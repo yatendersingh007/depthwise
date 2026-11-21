@@ -28,6 +28,8 @@ export const nextSnap = (m: SnapMode): SnapMode => SNAP_MODES[(SNAP_MODES.indexO
 export interface Prefs {
   /** Snap anchors to bar prices (holding Ctrl flips it while drawing). */
   snap: SnapMode;
+  /** Snapping also reaches the values of price-pane indicator lines (moving averages, bands) at that bar. */
+  snapIndicators: boolean;
   /** Keep the armed tool after each drawing (Esc goes back to the cursor). */
   sticky: boolean;
   /** Side a new trade planner starts on. */
@@ -58,7 +60,7 @@ export interface DrawingsState {
 }
 
 const DEFAULT_GROUP_TOOL = Object.fromEntries(GROUPS.map((g) => [g.id, TOOLS.find((t) => t.group === g.id && !t.hidden)!.id])) as Record<GroupId, DrawingType>;
-export const DEFAULT_PREFS: Prefs = { snap: "off", sticky: false, plannerSide: "long", keymap: {}, sizing: null, groupTool: DEFAULT_GROUP_TOOL };
+export const DEFAULT_PREFS: Prefs = { snap: "off", snapIndicators: false, sticky: false, plannerSide: "long", keymap: {}, sizing: null, groupTool: DEFAULT_GROUP_TOOL };
 const INITIAL: DrawingsState = { ready: false, dropped: 0, present: {}, past: [], future: [], tool: "cursor", prefs: DEFAULT_PREFS, ghost: null };
 
 let state = INITIAL;
@@ -80,6 +82,7 @@ export function normalizePrefs(raw: Partial<Prefs> & { magnet?: unknown }): Pref
   const snap = SNAP_MODES.includes(raw.snap as SnapMode) ? (raw.snap as SnapMode) : raw.magnet === true ? "hard" : "off";
   return {
     snap,
+    snapIndicators: raw.snapIndicators === true,
     sticky: raw.sticky === true,
     plannerSide: raw.plannerSide === "short" ? "short" : "long",
     keymap: normalizeKeymap(raw.keymap),

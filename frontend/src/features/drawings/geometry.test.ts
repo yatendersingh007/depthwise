@@ -150,6 +150,10 @@ describe("snap", () => {
     // Tolerance N = 0.5 (price units for a few px): 14.7 is 0.3 from the high, 14 is 1.0 (2N) away.
     expect(snapPrice(c, 14.7, "soft", 0.5)).toBe(15);
     expect(snapPrice(c, 14, "soft", 0.5)).toBe(14);
+    // +Indicators: an indicator value nearer than any OHLC price wins; soft still needs it in reach.
+    expect(snapPrice(c, 13.4, "hard", 0.5, [13.5, NaN])).toBe(13.5);
+    expect(snapPrice(c, 13.4, "soft", 0.05, [13.5])).toBe(13.4);
+    expect(snapPrice(c, 13.4, "off", 0.5, [13.4])).toBe(13.4);
     expect(snapPrice(c, 14, "hard", 0.5)).toBe(15);
     expect(snapPrice(c, 14.7, "off", 0.5)).toBe(14.7);
   });

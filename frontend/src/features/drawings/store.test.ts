@@ -87,6 +87,8 @@ describe("prefs", () => {
   it("maps the old magnet flag to hard snap and validates the rest", () => {
     expect(normalizePrefs({ magnet: true }).snap).toBe("hard");
     expect(normalizePrefs({}).snap).toBe("off");
+    expect(normalizePrefs({}).snapIndicators).toBe(false);
+    expect(normalizePrefs({ snapIndicators: true }).snapIndicators).toBe(true);
     expect(normalizePrefs({ snap: "soft", sticky: true, plannerSide: "short" })).toMatchObject({ snap: "soft", sticky: true, plannerSide: "short" });
     expect(normalizePrefs({ groupTool: { planner: "short" } as never }).groupTool.planner).toBe("long");
   });

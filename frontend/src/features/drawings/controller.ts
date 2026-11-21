@@ -101,17 +101,22 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     return mode === "off" ? "hard" : "off";
   };
 
-  /** Chart position under (x, y); `bar` snaps the time to the nearest bar, `snap` the price to its open/high/low/close. */
+  /**
+   * Chart position under (x, y); `bar` snaps the time to the nearest bar, `snap` the price to its
+   * open/high/low/close (and, with the +Indicators pref, to price-pane indicator lines at that bar).
+   */
   const anchorAt = (x: number, y: number, bar: boolean, snap: SnapMode): Anchor | null => {
     const l = xToLogical(chart, x);
     const price = priceAt(y);
     if (l == null || price == null) return null;
     const time = logicalToTime(candles(), step(), bar ? Math.round(l) : l);
     if (time == null) return null;
-    const c = snap !== "off" ? candles()[Math.round(l)] : undefined;
+    const index = Math.round(l);
+    const c = snap !== "off" ? candles()[index] : undefined;
     if (!c) return { time, price };
     const tolerance = Math.abs(price - (priceAt(y + SOFT_SNAP_PX) ?? price));
-    return { time, price: snapPrice(c, price, snap, tolerance) };
+    const levels = getDrawingsState().prefs.snapIndicators ? (ctx.indicatorLevels?.(index) ?? []) : [];
+    return { time, price: snapPrice(c, price, snap, tolerance, levels) };
   };
 
   /** A new long/short with the stop 40px away and the target at 2R, 24 bars wide, sized like the last one. */

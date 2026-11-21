@@ -164,13 +164,15 @@ export function snapToOhlc(c: Candle, price: number): number {
 }
 
 /**
- * Snap: the bar's open, high, low or close nearest to `price`. "hard" always
+ * Snap: the bar's open, high, low or close nearest to `price`, or one of
+ * `extra` (indicator values at that bar) when it is nearer. "hard" always
  * snaps; "soft" only when that price is within `tolerance` (a price distance,
  * e.g. a few pixels converted at the current scale); "off" never does.
  */
-export function snapPrice(c: Candle, price: number, mode: "off" | "soft" | "hard", tolerance: number): number {
+export function snapPrice(c: Candle, price: number, mode: "off" | "soft" | "hard", tolerance: number, extra: readonly number[] = []): number {
   if (mode === "off") return price;
-  const near = snapToOhlc(c, price);
+  let near = snapToOhlc(c, price);
+  for (const v of extra) if (Number.isFinite(v) && Math.abs(v - price) < Math.abs(near - price)) near = v;
   return mode === "hard" || Math.abs(near - price) <= tolerance ? near : price;
 }
 

@@ -220,3 +220,18 @@ export function lineOptions(p: Plot): LineSeriesPartialOptions {
     ...(p.priceScaleId ? { priceScaleId: p.priceScaleId } : {}),
   };
 }
+
+/**
+ * Prices that price-pane indicator lines hold at bar `index` (moving averages, bands, VWAP...), for
+ * snapping drawings to indicator values. Histograms, sub-pane plots and plots on their own hidden
+ * scale (volume, oscillators drawn on the price pane) are not in price units, so they are left out.
+ */
+export function priceLevelsAt(plots: readonly Plot[], index: number): number[] {
+  const out: number[] = [];
+  for (const p of plots) {
+    if (p.pane !== "main" || p.type !== "line" || p.priceScaleId) continue;
+    const v = p.values[index];
+    if (v != null && Number.isFinite(v)) out.push(v);
+  }
+  return out;
+}

@@ -75,7 +75,7 @@ export default function CellOverlay() {
         {hints[ui.step] ?? hints[0]}
         {prefs.snap !== "off" && tool !== "alert" && !freehand && (
           <span className={styles.magnetChip}>
-            <UiIcon name="snap" size={12} /> Snap {SNAP_LABELS[prefs.snap].toLowerCase()}
+            <UiIcon name="snap" size={12} /> Snap {SNAP_LABELS[prefs.snap].toLowerCase()}{prefs.snapIndicators ? " + indicators" : ""}
           </span>
         )}
         {prefs.sticky && tool !== "alert" && (

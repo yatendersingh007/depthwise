@@ -24,6 +24,8 @@ export interface ChartCellState {
   active: boolean;
   dataVersion: number;
   candles: () => readonly Candle[];
+  /** Prices of the drawn price-pane indicator lines at a bar index (see ChartPluginContext.indicatorLevels). */
+  indicatorLevels: (index: number) => readonly number[];
   /** This cell's indicator instances and a setter (chart overlays such as the indicator legend use them). */
   indicators: readonly IndicatorInstance[];
   setIndicators: (indicators: IndicatorInstance[]) => void;
@@ -113,6 +115,7 @@ export function useChartPluginHost(cell: ChartCellState, onCandles: (candles: re
       dataVersion,
       container,
       candles: () => cellRef.current.candles(),
+      indicatorLevels: (index) => cellRef.current.indicatorLevels(index),
       onBar: (fn) => {
         bars.current.add(fn);
         return () => {

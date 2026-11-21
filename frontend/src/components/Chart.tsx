@@ -33,7 +33,7 @@ import { OrderLineLayer, type OrderLine } from "@/lib/drawings";
 import { compact, formatPct, formatPrice, precisionFor } from "@/lib/format";
 import { DEFAULT_TOP_MARGIN, legendTopMargin, paneLayout, withPaneStretches, type IndicatorInstance } from "@/lib/indicatorModel";
 import { emptyHistory, record, redoStep, undoStep } from "@/features/indicators/history";
-import { COLORS, indicatorPlots, lineOptions, plotSignature as signatureOf, type Plot } from "@/lib/plots";
+import { COLORS, indicatorPlots, lineOptions, plotSignature as signatureOf, priceLevelsAt, type Plot } from "@/lib/plots";
 import { findBar, heikinAshi, heikinAshiBar, isLineType } from "@/lib/series";
 import {
   intervalLabel,
@@ -202,6 +202,8 @@ export default function Chart(props: Props) {
   const baseRef = useRef<number | null>(null);
   /** Pane of each indicator series; pane-0 overlays share the price axis format. */
   const plotPanes = useRef<Record<string, number>>({});
+  /** The drawn indicator plots (with values), for snapping drawings to indicator lines. */
+  const plotsRef = useRef<readonly Plot[]>([]);
   const hoveringRef = useRef(false);
   /** Bumped on every symbol/interval change so late responses for the old one are ignored. */
   const genRef = useRef(0);
@@ -254,6 +256,7 @@ export default function Chart(props: Props) {
     active,
     dataVersion,
     candles: () => shown(),
+    indicatorLevels: (index) => priceLevelsAt(plotsRef.current, index),
     indicators,
     setIndicators: (list) => live.current.onIndicatorsChange(list),
     panes: paneSlots,
@@ -659,6 +662,7 @@ export default function Chart(props: Props) {
     const candles = shown();
     const plots = indicatorPlots(candles, drawnIndicators(indicators, indicatorsHidden));
     const signature = plots.map(signatureOf).join(";") + `@${precisionRef.current}`;
+    plotsRef.current = plots;
 
     // Same set of series (e.g. older bars were prepended): just refresh their data.
     if (signature === plotSignature.current) {
@@ -802,7 +806,7 @@ export default function Chart(props: Props) {
     }
     mainRef.current?.update(mainPoint(bar, type));
     volumeRef.current?.update(volumeBar(candle));
-    updatePlotsTail(list, drawnIndicators(live.current.indicators, getCanvasModes().hidden.indicators), plotSeries.current);
+    plotsRef.current = updatePlotsTail(list, drawnIndicators(live.current.indicators, getCanvasModes().hidden.indicators), plotSeries.current);
     if (!hoveringRef.current) setLegend(legendOf(candle));
     plugins.emitBar(candle);
   });
@@ -882,15 +886,17 @@ export default function Chart(props: Props) {
 }
 
 /** Recompute indicators and push only the newest point to each series. */
-function updatePlotsTail(candles: Candle[], indicators: readonly IndicatorInstance[], series: Record<string, ISeriesApi<SeriesType>>) {
+function updatePlotsTail(candles: Candle[], indicators: readonly IndicatorInstance[], series: Record<string, ISeriesApi<SeriesType>>): Plot[] {
   const i = candles.length - 1;
   const time = t(candles[i].time);
-  for (const p of indicatorPlots(candles, indicators)) {
+  const plots = indicatorPlots(candles, indicators);
+  for (const p of plots) {
     const s = series[p.id];
     if (!s) continue;
     if (p.repaint) s.setData(plotData(candles, p));
     else s.update(p.values[i] == null ? { time } : plotPoint(p, time, i));
   }
+  return plots;
 }
 
 /** While this chart is the focused one, share its handle with the workspace (panels, top-bar actions). */

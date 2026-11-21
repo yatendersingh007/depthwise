@@ -37,7 +37,7 @@ export default function CanvasControls() {
   const btnRef = useRef<HTMLButtonElement>(null);
 
   const anyOn = Object.values(modes.hidden).some(Boolean) || Object.values(modes.locked).some(Boolean);
-  const summary = [canvasModesSummary(modes), `Snap ${SNAP_LABELS[prefs.snap].toLowerCase()}`, prefs.sticky ? "Sticky tool on" : ""].filter(Boolean).join(". ");
+  const summary = [canvasModesSummary(modes), `Snap ${SNAP_LABELS[prefs.snap].toLowerCase()}${prefs.snap !== "off" && prefs.snapIndicators ? " + indicators" : ""}`, prefs.sticky ? "Sticky tool on" : ""].filter(Boolean).join(". ");
 
   return (
     <>
@@ -162,8 +162,18 @@ function Popover({ anchor, onClose }: { anchor: RefObject<HTMLButtonElement | nu
             </button>
           ))}
         </div>
+        <div className={styles.scopeChips}>
+          <button
+            type="button"
+            className={`${styles.scopeChip} ${prefs.snapIndicators ? styles.scopeOn : ""}`}
+            aria-pressed={prefs.snapIndicators}
+            onClick={() => setPrefs({ snapIndicators: !prefs.snapIndicators })}
+          >
+            + Indicators
+          </button>
+        </div>
         <p className={styles.scopeHint}>
-          Soft snaps only near a bar&apos;s open, high, low or close; Hard always does. Hold Ctrl to flip it while placing.{snapKey ? ` ${snapKey} cycles.` : ""}
+          Soft snaps only near a bar&apos;s open, high, low or close; Hard always does. + Indicators adds the lines drawn on the price pane, such as moving averages and bands. Hold Ctrl to flip it while placing.{snapKey ? ` ${snapKey} cycles.` : ""}
         </p>
       </section>
 

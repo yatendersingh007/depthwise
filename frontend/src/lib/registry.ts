@@ -79,6 +79,11 @@ export interface ChartPluginContext {
   dataVersion: number;
   /** The raw candles behind the chart, oldest first. Do not mutate. */
   candles(): readonly Candle[];
+  /**
+   * Prices the visible price-pane indicator lines hold at bar `index` of `candles()` (moving
+   * averages, bands...), for snapping drawings to indicators. Empty when there are none.
+   */
+  indicatorLevels(index: number): readonly number[];
   /** Every live kline update (the forming bar, then each new bar). Returns an unsubscribe. */
   onBar(listener: (bar: Candle) => void): () => void;
   /**
