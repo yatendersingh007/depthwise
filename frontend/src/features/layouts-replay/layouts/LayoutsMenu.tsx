@@ -1,7 +1,9 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import LockBadge from "@/components/LockBadge";
 import { LayoutIcon } from "@/components/Toolbar";
+import { useEntitlement } from "@/hooks/useEntitlement";
 import { LAYOUTS, MAX_CHARTS } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { FIcon } from "../icons";
@@ -30,6 +32,8 @@ import { useLayoutsBridge } from "./useLayoutsBridge";
 export default function LayoutsMenu() {
   const ws = useWorkspace();
   const { layouts, grid, saveNow, switchTo, apply } = useLayoutsBridge();
+  const chartLimit = useEntitlement("charts").limit;
+  const overLimit = (count: number) => typeof chartLimit === "number" && count > chartLimit;
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -179,11 +183,13 @@ export default function LayoutsMenu() {
                   aria-pressed={grid.layout === l.value}
                   aria-label={l.label}
                   title={l.label}
+                  disabled={grid.layout !== l.value && overLimit(l.count)}
                   onClick={() => ws.setGrid({ layout: l.value })}
                 >
                   <LayoutIcon layout={l.value} />
                 </button>
               ))}
+              <LockBadge feature="charts" amount={MAX_CHARTS} label={`${MAX_CHARTS}-chart layouts`} />
             </div>
           </div>
 

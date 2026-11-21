@@ -134,13 +134,29 @@ npm run dev
   can be backtested on the current chart, saved or copied as StrategySpec JSON). One credit per question
   from the plan's monthly allowance. Analysis, not financial advice.
 
-Settings, drawings, device alerts, the paper account and tester settings are saved in the browser's localStorage.
+- **Accounts and plans:** email + password or Google sign-in. Signed in, layouts, drawings, indicator
+  templates, watchlists, alerts, the paper account, tester and Strategy Lab settings and screens sync to the
+  server (see *Accounts and cloud sync*); signed out, everything stays in the browser's localStorage. The
+  free plan is generous (unlimited indicators, up to 4 charts per layout, 20 server alerts, 25 AI questions
+  a month); Pro adds 6/8-chart layouts, portfolio backtests, webhooks, more alerts and AI credits. Locked
+  controls show an inline "Pro" badge that opens the plans view.
 
 ## Architecture
 
 ```
-browser ──REST──▶ backend /api/klines|symbols|tickers|depth|trades ──▶ exchange adapter ──▶ Binance / Bybit / OKX
-browser ──WS────▶ backend /ws ──(one shared upstream WS per venue)──▶ Binance / Bybit / OKX streams
+                      ┌──────────────────────── backend (Express 5 + ws, :4000) ───────────────────────┐
+ browser (Next.js)    │                                                                                │
+ ──REST /api/*──────▶ │ market routes ─▶ exchange adapters ──REST──────────────▶ Binance spot / USD-M  │
+ ──WS /ws───────────▶ │ ws/hub (ref-counted topics) ─▶ one upstream WS per venue ─▶ Bybit, OKX         │
+                      │   ├─ orderflow trackers (heatmap, footprint)                                   │
+                      │   ├─ alert engine ─▶ delivery: Web Push · Telegram · webhook · email (SMTP)    │
+                      │   └─ execution channel ◀─ Binance user-data stream (testnet by default)        │
+ ──/api/auth, state──▶│ auth (JWT cookie + sessions), cloud sync, plans                                │
+ ──/api/ai/chat─────▶ │ AI Copilot (tool loop) ─────────────────────────────────▶ Anthropic API       │
+                      │ screener (background, weight-budgeted)                                         │
+                      │                          SQLite (node:sqlite): users, sessions, state, alerts, │
+                      │                          deliveries, encrypted API keys, AI usage              │
+                      └────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 Every venue and market is an exchange adapter (`backend/src/exchanges/`: `binance.ts`, `binanceFutures.ts`,
@@ -276,6 +292,8 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `ORDERFLOW_FOOTPRINT_RETENTION_MIN` / `ORDERFLOW_FOOTPRINT_TICK_BPS` | `720` / `0.5` |
 | `ORDERFLOW_BACKFILL_PAGES` / `ORDERFLOW_LARGE_QUANTILE` | `30` (×1000 aggTrades) / `0.995` |
 | `ORDERFLOW_MAX_SYMBOLS` / `ORDERFLOW_IDLE_MIN` | `8` / `10` (symbols tracked at once; an unwatched symbol is dropped after this many minutes) |
+| `ORDERFLOW_EVICT_AFTER_SEC` | `120` (at capacity, how long a symbol must be idle before another may displace it) |
+| `SCREENER_WEIGHT_PER_MIN` | `900` Binance request weight per minute for the screener refresher (minimum 200) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 | `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
 | `MARKET_RATE_LIMIT_PER_MIN` | `600` requests per minute per client address to the public market-data and order-flow routes (a kline/delta read counts once per 1000 candles) |
@@ -304,6 +322,37 @@ reserved addresses are refused at connect time.
 
 `.env.example` lists every variable. Empty values count as unset.
 
+### Required for a full setup
+
+Nothing is required for local `npm run dev` (market data, charts, indicators, drawings, paper trading,
+backtests and the screener work out of the box). Set these to turn on the rest:
+
+| Feature | Variables |
+| --- | --- |
+| Production sessions | `JWT_SECRET` (32+ chars), `NODE_ENV=production`, `FRONTEND_ORIGIN`, `PUBLIC_API_URL`, `TRUST_PROXY` behind a proxy |
+| AI Copilot | `ANTHROPIC_API_KEY` |
+| Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+| Email alerts / confirmation links | `SMTP_URL`, `SMTP_FROM` |
+| Telegram alerts | `TELEGRAM_BOT_TOKEN` |
+| Stable Web Push keys across databases | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` |
+| Exchange-key trading | `KEY_ENCRYPTION_SECRET` (and `ALLOW_LIVE_TRADING=true` only if mainnet is wanted) |
+
+## Security notes
+
+- Sessions are httpOnly, `SameSite=Lax` cookies (Secure in production) backed by a revocable `sessions`
+  row; state-changing requests pass a CSRF origin check against `FRONTEND_ORIGIN`. Passwords are bcrypt
+  (72-byte cap); login and registration are rate-limited per client address.
+- Exchange API keys are encrypted with AES-256-GCM under `KEY_ENCRYPTION_SECRET`, never returned by the
+  API, and trading defaults to the Binance **testnet**. Use trade-only keys without withdrawal rights.
+- Webhook deliveries are HMAC-signed, do not follow redirects and refuse private/reserved addresses.
+- The WebSocket hub caps connections per address, streams per connection and distinct upstream topics,
+  and rejects unknown markets; the WS origin allowlist is enforced in production.
+- Strategy scripts run in a locked-down Web Worker with no network, storage or messaging, and a time limit.
+- AI requests need an account, are rate-limited and metered by plan credits; the model only sees our own
+  market data through tools. Plan gates in the UI are presentation; the server enforces alert, webhook,
+  AI and sync limits.
+- See [DEPLOY.md](DEPLOY.md) section 6 for the production checklist.
+
 ## Quality and deployment
 
 | Command | What it does |
@@ -312,6 +361,8 @@ reserved addresses are refused at connect time.
 | `npm run test:watch` | Vitest in watch mode; `npx vitest --project frontend` runs one project |
 | `npm run typecheck` | `tsc --noEmit` for both workspaces |
 | `npm run ci` | Typecheck + tests, as in `.github/workflows/ci.yml` (which also builds the app and Docker images) |
+| `npm run dev` | Backend (tsx watch, :4000) and frontend (Next dev, :3000) together |
+| `npm run build` | Production build of both workspaces |
 
 `docker compose up --build` runs the production images locally (set `JWT_SECRET` in `.env` first).
 [DEPLOY.md](DEPLOY.md) covers Vercel + Fly.io / Render / VM, environment variables, scaling, SQLite

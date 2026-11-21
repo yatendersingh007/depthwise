@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import LockBadge from "@/components/LockBadge";
 import { Icon } from "@/components/shell/Icon";
+import { useEntitlement } from "@/hooks/useEntitlement";
 import { HISTORY_OPTIONS } from "@/lib/backtest";
 import { MAX_PORTFOLIO, updateSettings, type LabSettings } from "./store";
 import { NumField, Section, SelectField } from "./fields";
@@ -11,6 +13,7 @@ const SYMBOL = /^[A-Z0-9]{2,20}$/;
 /** Capital, costs, fill model, history length and the portfolio symbol list. */
 export default function SettingsPanel({ settings, focused }: { settings: LabSettings; focused: string }) {
   const [draft, setDraft] = useState("");
+  const portfolioAllowed = useEntitlement("portfolioBacktests").allowed;
   const add = () => {
     const sym = draft.trim().toUpperCase();
     if (!SYMBOL.test(sym) || settings.symbols.includes(sym) || settings.symbols.length >= MAX_PORTFOLIO) return;
@@ -47,8 +50,14 @@ export default function SettingsPanel({ settings, focused }: { settings: LabSett
         title="Portfolio"
         aside={
           <label className="lab-switch">
-            <input type="checkbox" checked={settings.portfolio} onChange={(e) => updateSettings({ portfolio: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={settings.portfolio}
+              disabled={!settings.portfolio && !portfolioAllowed}
+              onChange={(e) => updateSettings({ portfolio: e.target.checked })}
+            />
             <span>Test several symbols</span>
+            <LockBadge feature="portfolioBacktests" />
           </label>
         }
       >
