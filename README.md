@@ -33,6 +33,13 @@ npm run dev
   plays a chime and sends a browser notification if allowed. Alerts are checked only while the page is open.
 - **Order book & trades** (sidebar): top bid/ask levels with depth bars and the spread, plus a live
   recent-trades feed. Click a price to load it into the paper-trading ticket.
+- **Order flow** ("Order flow" in the top bar): a depth **heatmap** of resting liquidity behind the candles
+  (recorded by the backend from the live book, with an intensity slider), **footprint** cells (bid × ask
+  volume per price, volume bars, 3:1 diagonal imbalances, point of control and bar delta; "Auto" shows them
+  when zoomed in, "Chart" switches to a footprint chart), a **CVD** pane (cumulative taker buy − sell volume)
+  and **large-trade bubbles** (top 0.5% of trades by notional). The **DOM** sidebar tab is a price ladder with
+  bid/ask size and traded volume per price; click a price to load it into the order ticket. Heatmap and
+  footprint history start when a symbol is first viewed (footprints also backfill ~30,000 recent trades).
 - **Paper trading** (bottom bar): a simulated 10,000 USDT account on live prices. Market, limit and stop
   orders, long or short (1x: exposure can't exceed equity), 0.1% commission, optional take profit / stop
   loss. Positions, stops, targets and working orders appear as lines on the chart; drag a line to move it,
@@ -58,6 +65,8 @@ browser ──WS────▶ backend /ws ──(one shared upstream WS)──
 The backend keeps a single upstream Binance WebSocket and ref-counts streams: the first browser
 subscriber to `btcusdt@kline_1m` triggers a `SUBSCRIBE`, the last one leaving triggers `UNSUBSCRIBE`.
 Order book and trade streams are coalesced by the backend and forwarded at most every 250 ms.
+Upstream streams are ref-counted, so the order-flow trackers (`backend/src/orderflow`) share them with
+browsers; they keep a bounded rolling heatmap and 1-minute footprint bars per watched symbol.
 Indicators are computed client-side (`frontend/src/lib/indicators.ts`, plotted via `lib/plots.ts`).
 Drawings and paper-trading lines are a Lightweight Charts series primitive (`lib/drawings.ts`); the
 backtest engine is `lib/backtest.ts`; the paper-trading engine is pure functions in `lib/paper.ts`.
@@ -76,7 +85,10 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/tickers?symbols=BTCUSDT,ETHUSDT` | 24h ticker snapshot |
 | `GET /api/depth?symbol=BTCUSDT&limit=20` | Order book snapshot |
 | `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent aggregate trades |
-| `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?}` |
+| `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades"\|"heatmap"\|"footprint", symbol, interval?}` |
+| `GET /api/orderflow/heatmap?symbol=BTCUSDT[&since=ms]` | Depth-heatmap columns `{ step, bucketMs, retentionMs, columns: [{ t, lo, q[] }] }` (average size per price bucket); live columns on the `heatmap` channel |
+| `GET /api/orderflow/footprint?symbol=BTCUSDT[&since=ms]` | 1-minute footprint bars `{ tick, coverageStart, threshold, bars: [{ t, lv: [[idx, bid, ask]], b, s }], large }`; live updates on the `footprint` channel |
+| `GET /api/orderflow/delta?symbol=BTCUSDT&interval=1h&limit=500[&startTime=ms][&endTime=ms]` | Taker buy / sell volume per candle `[{ t, b, s }]` (for CVD) |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie |
 | `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |
@@ -116,6 +128,12 @@ stays in localStorage as before.
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
+| `ORDERFLOW_HEATMAP_BUCKET_MS` / `ORDERFLOW_HEATMAP_RETENTION_MIN` | `5000` / `240` (heatmap column width and history kept per symbol) |
+| `ORDERFLOW_HEATMAP_STEP_BPS` / `ORDERFLOW_HEATMAP_MAX_ROWS` | `1` / `400` (price bucket in basis points, rows per column) |
+| `ORDERFLOW_HEATMAP_SNAPSHOT_MS` / `ORDERFLOW_HEATMAP_DEPTH_LIMIT` | `15000` / `1000` (wide REST book snapshot beyond the streamed top 20 levels) |
+| `ORDERFLOW_FOOTPRINT_RETENTION_MIN` / `ORDERFLOW_FOOTPRINT_TICK_BPS` | `720` / `0.5` |
+| `ORDERFLOW_BACKFILL_PAGES` / `ORDERFLOW_LARGE_QUANTILE` | `30` (×1000 aggTrades) / `0.995` |
+| `ORDERFLOW_MAX_SYMBOLS` / `ORDERFLOW_IDLE_MIN` | `8` / `10` (symbols tracked at once; an unwatched symbol is dropped after this many minutes) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 
 Tests: `npm test` (vitest; backend tests use an in-memory database).

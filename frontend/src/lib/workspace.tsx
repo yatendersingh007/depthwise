@@ -35,6 +35,8 @@ export interface Workspace {
   notify: Notify;
   alerts: ReturnType<typeof useAlerts>;
   trading: ReturnType<typeof usePaperTrading>;
+  /** Loads a price for the focused symbol into the paper-trading ticket and opens it. */
+  pickPrice(price: number): void;
   openSidebarTab(id: string): void;
   /** Opens a dock tab; passing the open one again keeps it open. */
   openDockTab(id: string): void;

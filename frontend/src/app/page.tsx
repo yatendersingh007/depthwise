@@ -319,6 +319,7 @@ export default function Home() {
       notify: toasts.push,
       alerts,
       trading,
+      pickPrice,
       openSidebarTab: (id) => {
         setSideTab(id);
         setMobilePane("side");
@@ -331,7 +332,7 @@ export default function Home() {
       openOverlay: (id, data) => setOverlay({ id, data }),
       closeOverlay,
     }),
-    [symbol, interval, chartType, setFocusedSymbol, updateChart, focus, chartHandle, theme, watchlist, toggleWatch, toasts.push, alerts, trading, closeOverlay],
+    [symbol, interval, chartType, setFocusedSymbol, updateChart, focus, chartHandle, theme, watchlist, toggleWatch, toasts.push, alerts, trading, pickPrice, closeOverlay],
   );
 
   return (

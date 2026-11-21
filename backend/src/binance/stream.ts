@@ -23,10 +23,13 @@ const BATCH_MS = 250;
  * Streams are added/removed at runtime with SUBSCRIBE/UNSUBSCRIBE, batched to
  * stay under Binance's 5 incoming messages/second limit. Reconnects with
  * backoff and re-subscribes everything that is still active.
+ * Streams are ref-counted: each subscribe() needs a matching unsubscribe(), so
+ * the browser hub and server-side consumers (order flow) can share a stream.
  */
 class BinanceStream extends EventEmitter {
   private ws: WebSocket | null = null;
-  private active = new Set<string>();
+  /** Stream name → number of subscribers. */
+  private active = new Map<string, number>();
   private pendingSub = new Set<string>();
   private pendingUnsub = new Set<string>();
   private flushTimer: NodeJS.Timeout | null = null;
@@ -37,8 +40,9 @@ class BinanceStream extends EventEmitter {
   private batchTimer: NodeJS.Timeout | null = null;
 
   subscribe(stream: string) {
-    if (this.active.has(stream)) return;
-    this.active.add(stream);
+    const refs = this.active.get(stream) ?? 0;
+    this.active.set(stream, refs + 1);
+    if (refs > 0) return;
     this.pendingUnsub.delete(stream);
     this.pendingSub.add(stream);
     this.ensureConnected();
@@ -46,7 +50,13 @@ class BinanceStream extends EventEmitter {
   }
 
   unsubscribe(stream: string) {
-    if (!this.active.delete(stream)) return;
+    const refs = this.active.get(stream);
+    if (!refs) return;
+    if (refs > 1) {
+      this.active.set(stream, refs - 1);
+      return;
+    }
+    this.active.delete(stream);
     this.pendingSub.delete(stream);
     this.pendingUnsub.add(stream);
     this.scheduleFlush();
@@ -61,7 +71,7 @@ class BinanceStream extends EventEmitter {
       console.log(`[binance] connected (${this.active.size} streams)`);
       this.reconnectDelay = 1000;
       this.pendingUnsub.clear();
-      this.pendingSub = new Set(this.active);
+      this.pendingSub = new Set(this.active.keys());
       this.scheduleFlush();
     });
 

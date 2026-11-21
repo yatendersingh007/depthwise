@@ -25,7 +25,7 @@ export interface Ticker {
   quoteVolume: number;
 }
 
-async function getJson<T>(path: string): Promise<T> {
+export async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${BINANCE_REST}${path}`);
   if (!res.ok) {
     throw new Error(`Binance ${res.status}: ${await res.text()}`);
@@ -33,7 +33,8 @@ async function getJson<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-type RawKline = [number, string, string, string, string, string, ...unknown[]];
+/** [openTime, open, high, low, close, volume, closeTime, quoteVolume, trades, takerBuyBaseVolume, ...] */
+export type RawKline = [number, string, string, string, string, string, number, string, number, string, ...unknown[]];
 
 const BINANCE_KLINE_MAX = 1000;
 
@@ -55,11 +56,11 @@ const toCandle = (k: RawKline): Candle => ({
 });
 
 /**
- * Up to `limit` candles. Binance caps one request at 1000, so larger limits
- * are paged. Without `startTime` this returns the latest candles up to
- * `endTime` (paging backwards); with it, candles from `startTime` onwards.
+ * Up to `limit` raw klines. Binance caps one request at 1000, so larger limits
+ * are paged. Without `startTime` this returns the latest klines up to
+ * `endTime` (paging backwards); with it, klines from `startTime` onwards.
  */
-export async function getKlines(symbol: string, interval: Interval, q: KlineQuery): Promise<Candle[]> {
+export async function getRawKlines(symbol: string, interval: Interval, q: KlineQuery): Promise<RawKline[]> {
   const base = `/api/v3/klines?symbol=${symbol}&interval=${interval}`;
   const pages: RawKline[][] = [];
   let remaining = q.limit;
@@ -75,7 +76,7 @@ export async function getKlines(symbol: string, interval: Interval, q: KlineQuer
       if (raw.length < n) break; // reached endTime or the latest candle
       start = raw[raw.length - 1][0] + 1;
     }
-    return pages.flat().map(toCandle);
+    return pages.flat();
   }
 
   let endTime = q.endTime;
@@ -88,8 +89,11 @@ export async function getKlines(symbol: string, interval: Interval, q: KlineQuer
     if (raw.length < n) break; // reached the start of the symbol's history
     endTime = raw[0][0] - 1;
   }
-  return pages.flat().map(toCandle);
+  return pages.flat();
 }
+
+export const getKlines = async (symbol: string, interval: Interval, q: KlineQuery): Promise<Candle[]> =>
+  (await getRawKlines(symbol, interval, q)).map(toCandle);
 
 export interface Trade {
   id: number;
@@ -105,8 +109,10 @@ type RawAggTrade = { a: number; p: string; q: string; T: number; m: boolean };
 
 export const toTrade = (t: RawAggTrade): Trade => ({ id: t.a, price: +t.p, qty: +t.q, time: t.T, sell: t.m });
 
-export async function getTrades(symbol: string, limit: number): Promise<Trade[]> {
-  const raw = await getJson<RawAggTrade[]>(`/api/v3/aggTrades?symbol=${symbol}&limit=${limit}`);
+/** Up to `limit` (max 1000) aggregate trades, oldest first: the latest ones, or from trade id `fromId` onwards. */
+export async function getTrades(symbol: string, limit: number, fromId?: number): Promise<Trade[]> {
+  const from = fromId != null ? `&fromId=${fromId}` : "";
+  const raw = await getJson<RawAggTrade[]>(`/api/v3/aggTrades?symbol=${symbol}&limit=${limit}${from}`);
   return raw.map(toTrade);
 }
 

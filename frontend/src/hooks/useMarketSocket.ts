@@ -5,10 +5,15 @@ import { WS_URL } from "@/lib/api";
 import type { BookLevel, Candle, Interval, MarketTrade, ServerMessage, Ticker } from "@/lib/types";
 
 type Status = "connecting" | "open" | "closed";
-type Sub = { channel: "kline"; symbol: string; interval: Interval } | { channel: "ticker" | "depth" | "trades"; symbol: string };
+/** A channel added by a backend feature (e.g. order flow); its messages carry `type: channel` and `symbol`. */
+export interface FeatureSub {
+  channel: string;
+  symbol: string;
+}
+type Sub = { channel: "kline"; symbol: string; interval: Interval } | { channel: "ticker" | "depth" | "trades"; symbol: string } | FeatureSub;
 type Listener = (msg: ServerMessage) => void;
 
-const keyOf = (s: Sub) => (s.channel === "kline" ? `kline:${s.symbol}:${s.interval}` : `${s.channel}:${s.symbol}`);
+const keyOf = (s: Sub) => ("interval" in s ? `kline:${s.symbol}:${s.interval}` : `${s.channel}:${s.symbol}`);
 
 const messageKey = (m: ServerMessage) => {
   switch (m.type) {
@@ -91,6 +96,24 @@ class MarketSocket {
 
 let socket: MarketSocket | null = null;
 const getSocket = () => (socket ??= new MarketSocket());
+
+/**
+ * Imperative subscription for non-React code (chart plugins, feature stores).
+ * The caller validates the message shape. Returns an unsubscribe.
+ */
+export function subscribeChannel(sub: FeatureSub, onMessage: (msg: unknown) => void): () => void {
+  return getSocket().subscribe(sub, onMessage);
+}
+
+/** Calls `fn` whenever the shared socket (re)opens, e.g. to refetch what was missed. Returns an unsubscribe. */
+export function onSocketOpen(fn: () => void): () => void {
+  const socket = getSocket();
+  let last = socket.status;
+  return socket.onStatus(() => {
+    if (socket.status === "open" && last !== "open") fn();
+    last = socket.status;
+  });
+}
 
 export function useSocketStatus(): Status {
   return useSyncExternalStore(

@@ -11,49 +11,86 @@ import { binanceStream, depthStream, klineStream, tickerStream, tradeStream, typ
  *   ← { type: "ticker", ticker }
  *   ← { type: "depth", symbol, bids, asks }      top 20 levels, at most every 250 ms
  *   ← { type: "trades", symbol, trades }         new trades since the last message, every 250 ms
+ * Server modules add more channels with registerChannel() (see orderflow/service.ts).
  */
-type ClientMsg = { op: "sub" | "unsub"; channel: "kline" | "ticker" | "depth" | "trades"; symbol: string; interval?: string };
+export interface ClientMsg {
+  op: "sub" | "unsub";
+  channel: string;
+  symbol: string;
+  interval?: string;
+}
 
-const subscribers = new Map<string, Set<WebSocket>>();
+/** Backs one client channel: maps a request to a stream key and starts/stops its source (ref-counted by the hub). */
+export interface ChannelProvider {
+  /** Stream key for a valid request (unique across channels), or null to ignore it. */
+  key(msg: ClientMsg): string | null;
+  /** First browser subscribed to `stream`. */
+  start(stream: string): void;
+  /** Last browser left `stream`. */
+  stop(stream: string): void;
+}
+
+const providers = new Map<string, ChannelProvider>();
+
+/** Adds a channel; payloads are delivered with publish(stream, payload). */
+export function registerChannel(channel: string, provider: ChannelProvider) {
+  providers.set(channel, provider);
+}
+
+const upstream = (toStream: (msg: ClientMsg) => string | null): ChannelProvider => ({
+  key: (msg) => (SYMBOL_RE.test(msg.symbol) ? toStream(msg) : null),
+  start: (stream) => binanceStream.subscribe(stream),
+  stop: (stream) => binanceStream.unsubscribe(stream),
+});
+registerChannel("ticker", upstream((m) => tickerStream(m.symbol)));
+registerChannel("depth", upstream((m) => depthStream(m.symbol)));
+registerChannel("trades", upstream((m) => tradeStream(m.symbol)));
+registerChannel("kline", upstream((m) => (isInterval(m.interval) ? klineStream(m.symbol, m.interval) : null)));
+
+const subscribers = new Map<string, { provider: ChannelProvider; clients: Set<WebSocket> }>();
 const clientStreams = new WeakMap<WebSocket, Set<string>>();
 
-function add(ws: WebSocket, stream: string) {
-  let set = subscribers.get(stream);
-  if (!set) subscribers.set(stream, (set = new Set()));
-  if (set.has(ws)) return;
-  set.add(ws);
+function add(ws: WebSocket, stream: string, provider: ChannelProvider) {
+  let entry = subscribers.get(stream);
+  if (!entry) subscribers.set(stream, (entry = { provider, clients: new Set() }));
+  if (entry.clients.has(ws)) return;
+  entry.clients.add(ws);
   clientStreams.get(ws)!.add(stream);
-  if (set.size === 1) binanceStream.subscribe(stream);
+  if (entry.clients.size === 1) provider.start(stream);
 }
 
 function remove(ws: WebSocket, stream: string) {
-  const set = subscribers.get(stream);
-  if (!set?.delete(ws)) return;
+  const entry = subscribers.get(stream);
+  if (!entry?.clients.delete(ws)) return;
   clientStreams.get(ws)?.delete(stream);
-  if (set.size === 0) {
+  if (entry.clients.size === 0) {
     subscribers.delete(stream);
-    binanceStream.unsubscribe(stream);
+    entry.provider.stop(stream);
   }
 }
 
-function toStream(msg: ClientMsg): string | null {
-  if (typeof msg.symbol !== "string" || !SYMBOL_RE.test(msg.symbol)) return null;
-  if (msg.channel === "ticker") return tickerStream(msg.symbol);
-  if (msg.channel === "depth") return depthStream(msg.symbol);
-  if (msg.channel === "trades") return tradeStream(msg.symbol);
-  if (msg.channel === "kline" && isInterval(msg.interval)) return klineStream(msg.symbol, msg.interval);
-  return null;
+/** Sends `payload` to every browser subscribed to `stream`. */
+export function publish(stream: string, payload: object) {
+  const entry = subscribers.get(stream);
+  if (!entry) return;
+  const data = JSON.stringify(payload);
+  for (const ws of entry.clients) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(data);
+  }
 }
 
 binanceStream.on("message", (msg: StreamMessage) => {
-  const set = subscribers.get(msg.stream);
-  if (!set) return;
-  const { stream: _stream, ...payload } = msg;
-  const data = JSON.stringify(payload);
-  for (const ws of set) {
-    if (ws.readyState === WebSocket.OPEN) ws.send(data);
-  }
+  const { stream, ...payload } = msg;
+  publish(stream, payload);
 });
+
+function parse(buf: unknown): ClientMsg | null {
+  try {
+    const msg = JSON.parse(String(buf));
+    if (msg && (msg.op === "sub" || msg.op === "unsub") && typeof msg.channel === "string" && typeof msg.symbol === "string") return msg;
+  } catch {}
+  return null;
+}
 
 export function attachHub(server: Server) {
   const wss = new WebSocketServer({ server, path: "/ws" });
@@ -62,16 +99,13 @@ export function attachHub(server: Server) {
     clientStreams.set(ws, new Set());
 
     ws.on("message", (buf) => {
-      let msg: ClientMsg;
-      try {
-        msg = JSON.parse(buf.toString());
-      } catch {
-        return;
-      }
-      const stream = toStream(msg);
+      const msg = parse(buf);
+      const provider = msg && providers.get(msg.channel);
+      if (!msg || !provider) return;
+      const stream = provider.key(msg);
       if (!stream) return;
-      if (msg.op === "sub") add(ws, stream);
-      else if (msg.op === "unsub") remove(ws, stream);
+      if (msg.op === "sub") add(ws, stream, provider);
+      else remove(ws, stream);
     });
 
     ws.on("close", () => {
