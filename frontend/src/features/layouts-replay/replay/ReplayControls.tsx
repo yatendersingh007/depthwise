@@ -1,8 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { formatPrice, formatTime } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
+import { actionFor, resolveKeymap, type ResolvedKeymap } from "../../drawings/shortcuts";
+import { getDrawingsState, subscribeDrawings } from "../../drawings/store";
+import { shortcutLabel } from "../../drawings/tools";
 import { FIcon } from "../icons";
 import { SPEEDS } from "./engine";
 import {
@@ -63,6 +66,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
   const ws = useWorkspace();
   const exit = useExitReplay();
   const prefs = usePrefs();
+  const { keymap } = useRewindKeys();
   const [date, setDate] = useState("");
   const room = useReserveRoom(session.phase);
 
@@ -134,19 +138,19 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
   return (
     <div ref={room} className="lr-replay" role="region" aria-label="Rewind controls">
       <div className="lr-row" role="group" aria-label="Playback">
-        <button className="icon-btn small" onClick={() => step(-1)} disabled={session.cursor <= session.startIndex} aria-label="Step back (Shift+Left)" title="Step back · Shift+←">
+        <button className="icon-btn small" onClick={() => step(-1)} disabled={session.cursor <= session.startIndex} aria-label={withKey("Step back", keymap.back)} title={withKey("Step back", keymap.back, " · ")}>
           <FIcon name="stepBack" size={15} />
         </button>
         <button
           className="icon-btn lr-play"
           onClick={() => (session.playing ? pause() : play())}
           disabled={ended}
-          aria-label={session.playing ? "Pause (Shift+Down)" : "Play (Shift+Down)"}
-          title={session.playing ? "Pause · Shift+↓" : "Play · Shift+↓"}
+          aria-label={withKey(session.playing ? "Pause" : "Play", keymap.play)}
+          title={withKey(session.playing ? "Pause" : "Play", keymap.play, " · ")}
         >
           <FIcon name={session.playing ? "pause" : "play"} size={16} />
         </button>
-        <button className="icon-btn small" onClick={() => step(1)} disabled={ended} aria-label="Step forward (Shift+Right)" title="Step forward · Shift+→">
+        <button className="icon-btn small" onClick={() => step(1)} disabled={ended} aria-label={withKey("Step forward", keymap.step)} title={withKey("Step forward", keymap.step, " · ")}>
           <FIcon name="stepForward" size={15} />
         </button>
       </div>
@@ -172,13 +176,39 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
   );
 }
 
-/** Shift+→ / Shift+← step, Shift+↓ plays or pauses (only while a replay is running). */
-export function replayShortcut(e: KeyboardEvent): boolean {
+/** "Label (key)" or, with a separator, "Label · key"; just the label when the key was cleared. */
+function withKey(label: string, key: string, sep?: string) {
+  if (!key) return label;
+  return sep ? `${label}${sep}${key}` : `${label} (${key})`;
+}
+
+const readKeymap = () => getDrawingsState().prefs.keymap;
+
+/** The live Rewind keys from the shared chart keymap (rebindable in the shortcuts sheet). */
+export function useRewindKeys() {
+  // Subscribes to the keymap only, so drawing edits do not re-render the Rewind bar.
+  const overrides = useSyncExternalStore(subscribeDrawings, readKeymap, readKeymap);
+  const km = resolveKeymap(overrides);
+  return {
+    resolved: km,
+    keymap: { back: shortcutLabel(km.rewindBack), step: shortcutLabel(km.rewindStep), play: shortcutLabel(km.rewindPlay) },
+  };
+}
+
+/** The Rewind action for a key press, if any: step back, step forward or play/pause. */
+export function rewindKeyAction(e: Parameters<typeof actionFor>[0], keymap: ResolvedKeymap): "back" | "step" | "play" | null {
+  const a = actionFor(e, keymap);
+  return a === "rewindBack" ? "back" : a === "rewindStep" ? "step" : a === "rewindPlay" ? "play" : null;
+}
+
+/** Runs the Rewind keys (, back, . forward, K play or pause by default) while a replay is running. */
+export function replayShortcut(e: KeyboardEvent, keymap: ResolvedKeymap): boolean {
   const s = getReplay();
-  if (!s || s.phase !== "active" || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false;
-  if (e.key === "ArrowRight") step(1);
-  else if (e.key === "ArrowLeft") step(-1);
-  else if (e.key === "ArrowDown") (s.playing ? pause : play)();
+  if (!s || s.phase !== "active") return false;
+  const a = rewindKeyAction(e, keymap);
+  if (a === "step") step(1);
+  else if (a === "back") step(-1);
+  else if (a === "play") (s.playing ? pause : play)();
   else return false;
   return true;
 }

@@ -8,8 +8,14 @@ import { ALERT_KEY, TOOLS, shortcutLabel, type Binding } from "./tools";
  * (store.ts), so they sync with the rest of the settings.
  */
 
-/** Something a key can do: arm a tool or run a canvas action. */
-export type KeyAction = DrawingType | "snap" | "sticky" | "hideAll";
+/** A key the drawing controller runs: arm a tool or run a canvas action. */
+export type DrawingKeyAction = DrawingType | "snap" | "sticky" | "hideAll";
+
+/** Chart keys run by other features (the indicator picker, Rewind) that share this keymap. */
+export type ChartKeyAction = "indicators" | "rewindBack" | "rewindStep" | "rewindPlay";
+
+/** Something a key can do. */
+export type KeyAction = DrawingKeyAction | ChartKeyAction;
 
 /** Overrides of the default keymap; null means the user cleared that key. */
 export type Keymap = Partial<Record<KeyAction, Binding | null>>;
@@ -22,14 +28,28 @@ export const CANVAS_ACTIONS: readonly { id: "snap" | "sticky" | "hideAll"; label
   { id: "hideAll", label: "Hide or show everything on the canvas", key: { code: "KeyO", shift: true } },
 ];
 
+/** Chart keys handled outside the drawing controller. Defaults are our own picks, rebindable like the rest. */
+export const CHART_ACTIONS: readonly { id: ChartKeyAction; label: string; key: Binding }[] = [
+  { id: "indicators", label: "Open the indicator picker", key: { code: "KeyI", shift: true } },
+  { id: "rewindBack", label: "Rewind: one bar back", key: { code: "Comma" } },
+  { id: "rewindStep", label: "Rewind: one bar forward", key: { code: "Period" } },
+  { id: "rewindPlay", label: "Rewind: play or pause", key: { code: "KeyK" } },
+];
+
+const CHART_ACTION_IDS: readonly string[] = CHART_ACTIONS.map((a) => a.id);
+
+/** True for keys the drawing controller runs itself; the rest belong to other features. */
+export const isDrawingAction = (a: KeyAction): a is DrawingKeyAction => !CHART_ACTION_IDS.includes(a);
+
 /** Tools with their own row in the keymap: every rail tool (the planner's short side shares the planner's key). */
 export const KEYMAP_TOOLS = TOOLS.filter((t) => !t.hidden);
 
-const ACTIONS: readonly KeyAction[] = [...KEYMAP_TOOLS.map((t) => t.id), ...CANVAS_ACTIONS.map((a) => a.id)];
+const ACTIONS: readonly KeyAction[] = [...KEYMAP_TOOLS.map((t) => t.id), ...CANVAS_ACTIONS.map((a) => a.id), ...CHART_ACTIONS.map((a) => a.id)];
 
 export const DEFAULT_KEYMAP: ResolvedKeymap = Object.fromEntries([
   ...KEYMAP_TOOLS.map((t) => [t.id, t.key ?? null]),
   ...CANVAS_ACTIONS.map((a) => [a.id, a.key]),
+  ...CHART_ACTIONS.map((a) => [a.id, a.key]),
 ]) as ResolvedKeymap;
 
 export const isKeyAction = (v: string): v is KeyAction => (ACTIONS as readonly string[]).includes(v);
@@ -104,7 +124,7 @@ export function normalizeKeymap(raw: unknown): Keymap {
 
 /** Name of an action for the sheet and notices. */
 export function actionLabel(a: KeyAction): string {
-  return KEYMAP_TOOLS.find((t) => t.id === a)?.label ?? CANVAS_ACTIONS.find((c) => c.id === a)?.label ?? a;
+  return KEYMAP_TOOLS.find((t) => t.id === a)?.label ?? CANVAS_ACTIONS.find((c) => c.id === a)?.label ?? CHART_ACTIONS.find((c) => c.id === a)?.label ?? a;
 }
 
 /** One row of the keyboard shortcuts sheet. `action` is set on rows that can be rebound. */
@@ -145,6 +165,10 @@ export function shortcutSections(keymap: ResolvedKeymap = DEFAULT_KEYMAP): Short
         { keys: "Ctrl+D", label: "Clone the selected drawing" },
         { keys: "Arrows", label: "Nudge the selected drawing (Shift for 10 steps)" },
       ],
+    },
+    {
+      title: "Chart",
+      rows: CHART_ACTIONS.map((a) => ({ keys: shortcutLabel(keymap[a.id]), label: a.label, action: a.id })),
     },
     {
       title: "Alerts",

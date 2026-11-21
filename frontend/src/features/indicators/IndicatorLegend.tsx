@@ -22,6 +22,9 @@ import {
 } from "@/lib/indicatorModel";
 import { computeInstance } from "@/lib/plots";
 import { useWorkspace } from "@/lib/workspace";
+import { chartKeysBlocked } from "../drawings/coords";
+import { actionFor, resolveKeymap } from "../drawings/shortcuts";
+import { getDrawingsState } from "../drawings/store";
 import { Glyph } from "./icons";
 import InstanceEditor from "./InstanceEditor";
 import { legendStartsCollapsed } from "./legendLayout";
@@ -39,11 +42,6 @@ function formatValue(v: number, precision: number | undefined) {
 }
 
 const LOCKED_TIP = "Indicators are locked (Canvas controls)";
-
-const isTyping = (t: EventTarget | null) => {
-  const el = t as HTMLElement | null;
-  return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
-};
 
 /**
  * Legend rows for a chart's indicators (under the OHLC legend): name and
@@ -103,12 +101,13 @@ export default function IndicatorLegend() {
     if (legendStartsCollapsed(host.clientWidth, host.clientHeight)) setCollapsed(true);
   }, [shownOnce]);
 
-  // "/" opens the indicator picker for the focused chart.
+  // The "indicators" chart key (Shift+I by default, rebindable in the shortcuts sheet) opens the picker for the focused chart.
   const openOverlay = ws.openOverlay;
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (e.defaultPrevented || chartKeysBlocked(e.target)) return;
+      if (actionFor(e, resolveKeymap(getDrawingsState().prefs.keymap)) !== "indicators") return;
       e.preventDefault();
       openOverlay("indicators");
     };

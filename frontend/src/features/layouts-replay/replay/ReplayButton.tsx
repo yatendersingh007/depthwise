@@ -5,12 +5,17 @@ import { chime } from "@/lib/sound";
 import { useWorkspace } from "@/lib/workspace";
 import { FIcon } from "../icons";
 import { gridCount } from "../layouts/model";
-import { typing } from "../ui";
-import { replayShortcut } from "./ReplayControls";
+import { chartKeysBlocked } from "../../drawings/coords";
+import { resolveKeymap } from "../../drawings/shortcuts";
+import { getDrawingsState } from "../../drawings/store";
+import { replayShortcut, useRewindKeys } from "./ReplayControls";
 import { armReplay, changeInterval, setReplayNotifier, useReplay } from "./store";
 import { useExitReplay } from "./useExitReplay";
 
-const KEYS_HINT = "Shift+→ step, Shift+← back, Shift+↓ play or pause";
+/** ". step, , back, K play or pause" from the live keymap; cleared keys are left out. */
+function keysHint(k: { back: string; step: string; play: string }) {
+  return [k.step && `${k.step} step`, k.back && `${k.back} back`, k.play && `${k.play} play or pause`].filter(Boolean).join(", ");
+}
 
 /**
  * Top-bar "Rewind" toggle. Also keeps the session bound to its cell: a new
@@ -23,6 +28,9 @@ export default function ReplayButton() {
   const exitRef = useRef(exit);
   exitRef.current = exit;
   const { notify } = ws;
+  const { keymap: keys } = useRewindKeys();
+  const hint = keysHint(keys);
+  const shortcuts = [keys.step, keys.back, keys.play].filter(Boolean).join(" ");
 
   useEffect(() => {
     setReplayNotifier((e) => {
@@ -42,7 +50,9 @@ export default function ReplayButton() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!typing(e) && replayShortcut(e)) e.preventDefault();
+      // Same gate as the other chart keys: never while typing or working in a panel, dialog or menu.
+      if (e.defaultPrevented || chartKeysBlocked(e.target)) return;
+      if (replayShortcut(e, resolveKeymap(getDrawingsState().prefs.keymap))) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -60,8 +70,8 @@ export default function ReplayButton() {
       aria-pressed={on}
       onClick={toggle}
       disabled={!grid}
-      aria-keyshortcuts="Shift+ArrowRight Shift+ArrowLeft Shift+ArrowDown"
-      title={on ? `Exit rewind · ${KEYS_HINT}` : `Rewind: step through past bars · ${KEYS_HINT}`}
+      aria-keyshortcuts={shortcuts || undefined}
+      title={on ? `Exit rewind${hint ? ` · ${hint}` : ""}` : `Rewind: step through past bars${hint ? ` · ${hint}` : ""}`}
     >
       <FIcon name="replay" size={16} />
       <span>{on ? "Exit rewind" : "Rewind"}</span>

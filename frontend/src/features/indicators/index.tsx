@@ -8,7 +8,7 @@ import "./indicators.css";
 
 /**
  * Indicator system: the picker modal (opened by the toolbar's Indicators
- * button or "/"), legend rows and pane headers on each chart, anchored-VWAP anchoring and the
+ * button or the rebindable chart key, Shift+I by default), legend rows and pane headers on each chart, anchored-VWAP anchoring and the
  * visible-range volume profile. Series drawing stays in Chart.tsx via lib/plots.
  */
 registerOverlay({ id: "indicators", title: "Indicators", variant: "modal", component: IndicatorPicker });

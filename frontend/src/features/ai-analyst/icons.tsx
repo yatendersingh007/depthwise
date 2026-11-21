@@ -2,12 +2,6 @@ import type { ReactNode } from "react";
 
 /** Feature icons in the shell's style (24px grid, 1.7 stroke, round caps); see components/shell/Icon. */
 const PATHS = {
-  spark: (
-    <>
-      <path d="M12 3.5l1.9 5.1a2 2 0 0 0 1.2 1.2L20.5 12l-5.4 2.2a2 2 0 0 0-1.2 1.2L12 20.5l-1.9-5.1a2 2 0 0 0-1.2-1.2L3.5 12l5.4-2.2a2 2 0 0 0 1.2-1.2z" />
-      <path d="M19 3v3M17.5 4.5h3" />
-    </>
-  ),
   range: (
     <>
       <path d="M5 4v16M19 4v16" />

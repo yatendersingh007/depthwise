@@ -10,6 +10,7 @@ import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { contextIndicators } from "./api";
 import { dataUsedLine } from "./dataUsed";
+import { Icon } from "@/components/shell/Icon";
 import { AiIcon } from "./icons";
 import { Markdown } from "./Markdown";
 import { AlertCard, DrawingsCard, StrategyCard } from "./ProposalCards";
@@ -137,7 +138,7 @@ export default function AnalystPanel() {
     <div className={styles.panel}>
       <header className={styles.header}>
         <span className={styles.brand} aria-hidden>
-          <AiIcon name="spark" size={16} />
+          <Icon name="analyst" size={16} />
         </span>
         <div className={styles.titles}>
           <span className={styles.title}>AI Analyst</span>
@@ -362,7 +363,7 @@ function Welcome(p: {
       <div className={styles.suggestions}>
         {items.map((s) => (
           <button type="button" key={s.title} className={styles.suggestion} onClick={s.run} disabled={p.disabled && !s.armsTool}>
-            <AiIcon name="spark" size={16} />
+            <Icon name="analyst" size={16} />
             <span>
               <b>{s.title}</b>
               <small>{s.hint}</small>
@@ -402,7 +403,7 @@ function Message({
   return (
     <article className={`${styles.msg} ${styles.assistant}`} aria-busy={m.streaming || undefined}>
       <span className={styles.meta}>
-        <AiIcon name="spark" size={13} /> Analyst
+        <Icon name="analyst" size={13} /> Analyst
       </span>
       {m.tools && m.tools.length > 0 && (
         <div className={styles.tools}>

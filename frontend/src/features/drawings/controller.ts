@@ -9,7 +9,7 @@ import { dist, logicalToTime, shiftAnchors, simplifyPath, snapPrice, timeToLogic
 import { dragHandle, type Part } from "./hit";
 import { DrawingsLayer } from "./layer";
 import type { Anchor, Drawing, DrawingType } from "./model";
-import { actionFor, resolveKeymap, type KeyAction } from "./shortcuts";
+import { actionFor, isDrawingAction, resolveKeymap, type DrawingKeyAction } from "./shortcuts";
 import { cloneDrawing, commitDrawings, drawingsFor, getDrawingsState, nextSnap, removeDrawing, setPrefs, setTool, subscribeDrawings, type SnapMode } from "./store";
 import { CLONE_BARS, isAlertKey, isMenuKey, isPlanner, toolDef } from "./tools";
 
@@ -379,7 +379,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
 
   // --- Keyboard (focused chart only) -------------------------------------------------
   /** Runs a keymap action: arm a tool (again to disarm), cycle snap, toggle sticky, hide everything. */
-  const runAction = (a: KeyAction) => {
+  const runAction = (a: DrawingKeyAction) => {
     const { tool, prefs } = getDrawingsState();
     if (a === "snap") setPrefs({ snap: nextSnap(prefs.snap) });
     else if (a === "sticky") setPrefs({ sticky: !prefs.sticky });
@@ -400,8 +400,11 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     }
     const action = actionFor(e, resolveKeymap(getDrawingsState().prefs.keymap));
     if (action) {
-      e.preventDefault();
-      runAction(action);
+      // Chart keys of other features (indicator picker, Rewind) are left for their own listeners.
+      if (isDrawingAction(action)) {
+        e.preventDefault();
+        runAction(action);
+      }
       return;
     }
     if (isAlertKey(e)) {

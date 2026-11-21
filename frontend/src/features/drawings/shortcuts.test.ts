@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_KEYMAP, SHORTCUTS_KEY, actionFor, normalizeKeymap, rebind, resolveKeymap, shortcutSections } from "./shortcuts";
+import { DEFAULT_KEYMAP, SHORTCUTS_KEY, actionFor, isDrawingAction, normalizeKeymap, rebind, resolveKeymap, shortcutSections } from "./shortcuts";
 import { ALERT_KEY, shortcutLabel } from "./tools";
 
 const press = (code: string, mods: Partial<{ shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean }> = {}) => ({
@@ -59,6 +59,38 @@ describe("keymap", () => {
     const dup = normalizeKeymap({ ellipse: { code: "KeyL" } });
     expect(resolveKeymap(dup).ellipse === null || resolveKeymap(dup).trend === null).toBe(true);
     expect(normalizeKeymap("junk")).toEqual({});
+  });
+});
+
+describe("chart keys of other features", () => {
+  const km = resolveKeymap({});
+
+  it("uses our own defaults: Shift+I for indicators, comma / period / K for Rewind", () => {
+    expect(actionFor(press("KeyI", { shiftKey: true }), km)).toBe("indicators");
+    expect(actionFor(press("KeyI"), km)).toBe("info");
+    expect(actionFor(press("Comma"), km)).toBe("rewindBack");
+    expect(actionFor(press("Period"), km)).toBe("rewindStep");
+    expect(actionFor(press("KeyK"), km)).toBe("rewindPlay");
+  });
+
+  it("does not bind slash or Shift+arrow chords", () => {
+    expect(actionFor(press("Slash"), km)).toBeNull();
+    for (const code of ["ArrowRight", "ArrowLeft", "ArrowDown"]) expect(actionFor(press(code, { shiftKey: true }), km)).toBeNull();
+  });
+
+  it("leaves them to their own feature, not the drawing controller", () => {
+    expect(isDrawingAction("indicators")).toBe(false);
+    expect(isDrawingAction("rewindStep")).toBe(false);
+    expect(isDrawingAction("trend")).toBe(true);
+    expect(isDrawingAction("snap")).toBe(true);
+  });
+
+  it("can be rebound and listed in the sheet", () => {
+    const next = resolveKeymap(rebind({}, "rewindPlay", { code: "KeyJ" }).keymap);
+    expect(actionFor(press("KeyJ"), next)).toBe("rewindPlay");
+    expect(actionFor(press("KeyK"), next)).toBeNull();
+    const chart = shortcutSections(next).find((s) => s.title === "Chart");
+    expect(chart?.rows.find((r) => r.action === "rewindPlay")?.keys).toBe("J");
   });
 });
 

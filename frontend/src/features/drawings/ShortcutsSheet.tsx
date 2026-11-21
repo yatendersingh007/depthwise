@@ -5,7 +5,7 @@ import { actionLabel, bindableCode, rebind, resolveKeymap, shortcutSections, typ
 import { setPrefs, useDrawings } from "./store";
 import styles from "./drawings.module.css";
 
-/** The keyboard shortcuts sheet (press ? anywhere outside a text field). Tool and canvas keys can be changed here. */
+/** The keyboard shortcuts sheet (press ? anywhere outside a text field). Tool, canvas and chart keys can be changed here. */
 export default function ShortcutsSheet() {
   const { prefs } = useDrawings();
   const keymap = resolveKeymap(prefs.keymap);
@@ -37,7 +37,7 @@ export default function ShortcutsSheet() {
   return (
     <div className={styles.keysSheet}>
       <p className={styles.keysIntro}>
-        Tool and canvas keys act on the focused chart and pause while you type or work in a panel. Choose a key to change it: press the new key, Backspace to clear,
+        Tool, canvas and chart keys act on the focused chart and pause while you type or work in a panel. Choose a key to change it: press the new key, Backspace to clear,
         or Esc to keep it.
       </p>
       <p className={styles.keysIntro} role="status" aria-live="polite">

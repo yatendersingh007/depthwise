@@ -32,7 +32,7 @@ npm run dev
   go-to-date on the focused chart, and a camera button to download or copy the chart (or the whole layout) as a
   PNG with a footer: wordmark, OHLC, capture time in UTC and the Lightweight Charts credit.
 - **Rewind** (top bar): click a bar (or pick a date / N bars back) to start, then play, pause
-  or step (Shift+→ / Shift+← / Shift+↓) at 1x-10x. Works on any timeframe (switching keeps the replay clock);
+  or step (`.` forward, `,` back, `K` play or pause; rebindable in the shortcuts sheet) at 1x-10x. Works on any timeframe (switching keeps the replay clock);
   history is fetched as the rewind advances, and indicators recompute on the replayed bars. A rewound chart is
   cut off from the live market: it shows a "Rewind · <time> UTC" badge, and gets no live candles, live
   paper-trading lines or live alert levels. The Rewind dock tab trades a separate 10,000 USDT paper account on
@@ -46,7 +46,7 @@ npm run dev
   visible-range volume profile with POC and value area, oscillators (RSI, Stochastic, Stoch RSI, MACD, CCI,
   Williams %R, ROC, Momentum, MFI, TRIX, Ultimate, Awesome, Elder Ray, %B), volume (Volume + MA, OBV, A/D,
   Chaikin Money Flow, CVD estimated from candles) and volatility (ATR, historical volatility, Z-score, band
-  width). The picker (Indicators button or `/`) has search, categories and favorites; legend rows on the
+  width). The picker (Indicators button or Shift+I on the focused chart, rebindable) has search, categories and favorites; legend rows on the
   chart show values at the crosshair with show/hide, settings and remove; templates save and apply
   indicator sets. Settings saved before version 2 are migrated.
 - **Drawing tools** (left rail, 30 tools in five groups with fixed category icons; the small arrow,

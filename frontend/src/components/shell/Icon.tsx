@@ -9,6 +9,15 @@ const PATHS = {
       <rect x="14" y="8" width="4" height="9" rx="1.2" />
     </>
   ),
+  /** The AI analyst: a candle with a pointer, i.e. "ask about this bar". */
+  analyst: (
+    <>
+      <path d="M8 3.5v3M8 15.5v4" />
+      <rect x="5.5" y="6.5" width="5" height="9" rx="1.2" />
+      <path d="M13.5 11.5 20 14l-2.8 1.1-1.1 2.9z" />
+      <path d="m17.2 15.1 2.4 2.4" />
+    </>
+  ),
   list: <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />,
   bell: (
     <>

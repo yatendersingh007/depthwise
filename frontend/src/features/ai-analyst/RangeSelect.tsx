@@ -5,6 +5,7 @@ import type { Logical } from "lightweight-charts";
 import { useChartInstance } from "@/lib/chartPluginHost";
 import { formatPct } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
+import { Icon } from "@/components/shell/Icon";
 import { AiIcon } from "./icons";
 import { AI_RANGE_KEY, isRangeToolChord } from "./keys";
 import { QUICK_RANGE_BARS, requestPrompt, selectLastBars, selectRange, setSelecting, setSelection, useCopilotStore } from "./store";
@@ -158,7 +159,7 @@ export function RangeSelectOverlay() {
             <b className="num">{selection.bars}</b> bars <b className={`num ${selection.changePct >= 0 ? "up" : "down"}`}>{formatPct(selection.changePct)}</b>
           </span>
           <button className="hint-btn neutral" onClick={() => ask(EXPLAIN_PROMPT)}>
-            <AiIcon name="spark" size={14} /> Explain selection
+            <Icon name="analyst" size={14} /> Explain selection
           </button>
           <button className="hint-btn neutral" onClick={() => ask(DESCRIBE_PROMPT)}>
             Describe
