@@ -17,7 +17,11 @@ import type { Side, Sizing } from "./spec";
  *   each bar's close of business (using that bar's high/low), so they can only
  *   trigger from the next bar on.
  * - Leverage 1x: total exposure never exceeds equity; orders are scaled down.
- * - Positions still open at the end are closed at the last close (with costs).
+ * - Positions still open at the end stay open: they are reported in `open`,
+ *   marked at the last close (unrealized, no exit costs) and kept out of the
+ *   closed-trade list. `closeAtEnd` flattens them instead (walk-forward folds).
+ * - Every trade records why it opened (`entryReason`) and closed (`exitReason`
+ *   plus an optional `exitNote`, e.g. the exit rule that fired).
  */
 
 export type FillModel = "nextOpen" | "close";
@@ -34,8 +38,15 @@ export interface EntryOrder {
   stop?: Level;
   take?: TakeLevel;
   trail?: Exclude<Level, { kind: "price" }>;
+  /** Why the position opens, e.g. the entry rule that fired. Shown in the trade log and CSV. */
+  reason?: string;
 }
-export type Order = EntryOrder | { type: "exit" };
+export interface ExitOrder {
+  type: "exit";
+  /** Why the position closes, e.g. the exit rule that fired. */
+  reason?: string;
+}
+export type Order = EntryOrder | ExitOrder;
 
 export interface PositionView {
   side: Side;
@@ -81,6 +92,8 @@ export interface EngineConfig {
   fill: FillModel;
   /** Unix seconds. Earlier bars only warm up indicators: no trading, no equity points. */
   startTime?: number;
+  /** Close positions still open after the last bar (reason "end") instead of reporting them as open. */
+  closeAtEnd?: boolean;
 }
 
 export type ExitReason = "signal" | "stop" | "take" | "trail" | "end";
@@ -93,10 +106,33 @@ export interface Trade {
   exitTime: number;
   exitPrice: number;
   exitReason: ExitReason;
+  /** Why it opened (rule label, script reason). */
+  entryReason: string;
+  /** Detail for the exit, e.g. the exit rule or the reversing entry rule. */
+  exitNote?: string;
   qty: number;
   pnl: number;
   /** P&L relative to the entry value, in percent. */
   pnlPct: number;
+  fees: number;
+  bars: number;
+}
+
+/** A position still open after the last bar, marked at that bar's close. */
+export interface OpenTrade {
+  symbol: string;
+  side: Side;
+  entryTime: number;
+  entryPrice: number;
+  entryReason: string;
+  qty: number;
+  /** Time and close of the last bar, where the position is marked. */
+  markTime: number;
+  markPrice: number;
+  /** Unrealized P&L at the mark, net of the entry commission (no exit costs). */
+  pnl: number;
+  pnlPct: number;
+  /** Commission paid so far (entry side only). */
   fees: number;
   bars: number;
 }
@@ -109,7 +145,10 @@ export interface EquityPoint {
 export interface EngineResult {
   symbols: string[];
   capital: number;
+  /** Closed trades, in the order they closed. */
   trades: Trade[];
+  /** Positions still open after the last bar (empty with `closeAtEnd`). */
+  open: OpenTrade[];
   equity: EquityPoint[];
   /** Equal-weight buy & hold of the same symbols and capital. */
   benchmark: EquityPoint[];
@@ -126,6 +165,7 @@ interface Position {
   entryTime: number;
   entryFee: number;
   entryIndex: number;
+  entryReason: string;
   stop: number | null;
   take: number | null;
   trail: EntryOrder["trail"] | null;
@@ -184,7 +224,7 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
     return fill + dir * dist;
   };
 
-  const close = (st: AssetState, rawPrice: number, time: number, index: number, reason: ExitReason, slipped: boolean) => {
+  const close = (st: AssetState, rawPrice: number, time: number, index: number, reason: ExitReason, slipped: boolean, note?: string) => {
     const p = st.pos!;
     const buy = p.side === "short";
     const price = slipped ? slip(rawPrice, buy, st.data.tickSize) : rawPrice;
@@ -203,6 +243,8 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
       exitTime: time,
       exitPrice: price,
       exitReason: reason,
+      entryReason: p.entryReason,
+      ...(note ? { exitNote: note } : {}),
       qty: p.qty,
       pnl,
       pnlPct: (pnl / (p.qty * p.entryPrice)) * 100,
@@ -249,6 +291,7 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
       entryTime: time,
       entryFee: f,
       entryIndex: index,
+      entryReason: o.reason || (o.side === "long" ? "Long entry" : "Short entry"),
       stop: validStop,
       take,
       trail: o.trail ?? null,
@@ -260,11 +303,11 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
   const execute = (st: AssetState, o: Order, price: number, time: number, index: number) => {
     const p = st.pos;
     if (o.type === "exit") {
-      if (p) close(st, price, time, index, "signal", true);
+      if (p) close(st, price, time, index, "signal", true, o.reason);
       return;
     }
     if (p && p.side === o.side) return;
-    if (p) close(st, price, time, index, "signal", true);
+    if (p) close(st, price, time, index, "signal", true, `Reversed: ${o.reason || (o.side === "long" ? "long entry" : "short entry")}`);
     open(st, o, price, time, index);
   };
 
@@ -350,13 +393,36 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
     if (states.some((st) => st.pos)) exposedBars++;
   }
 
+  const openTrades: OpenTrade[] = [];
   for (const st of states) {
     const n = st.data.candles.length;
-    if (st.pos && n) close(st, st.data.candles[n - 1].close, st.data.candles[n - 1].time, n - 1, "end", true);
+    const p = st.pos;
+    if (!p || !n) continue;
+    const lastBar = st.data.candles[n - 1];
+    if (cfg.closeAtEnd) {
+      close(st, lastBar.close, lastBar.time, n - 1, "end", true);
+      continue;
+    }
+    const pnl = (p.side === "long" ? lastBar.close - p.entryPrice : p.entryPrice - lastBar.close) * p.qty - p.entryFee;
+    openTrades.push({
+      symbol: st.data.symbol,
+      side: p.side,
+      entryTime: p.entryTime,
+      entryPrice: p.entryPrice,
+      entryReason: p.entryReason,
+      qty: p.qty,
+      markTime: lastBar.time,
+      markPrice: lastBar.close,
+      pnl,
+      pnlPct: (pnl / (p.qty * p.entryPrice)) * 100,
+      fees: p.entryFee,
+      bars: n - 1 - p.entryIndex,
+    });
   }
-  if (equity.length) equity[equity.length - 1].value = cash;
+  // Closed positions settle in cash; open ones are marked at the last close.
+  if (equity.length) equity[equity.length - 1].value = equityNow();
 
-  return { symbols: assets.map((a) => a.symbol), capital: cfg.capital, trades, equity, benchmark: benchmark(assets, cfg.capital, startTime), exposedBars, fees, slippage };
+  return { symbols: assets.map((a) => a.symbol), capital: cfg.capital, trades, open: openTrades, equity, benchmark: benchmark(assets, cfg.capital, startTime), exposedBars, fees, slippage };
 }
 
 function benchmark(assets: AssetData[], capital: number, startTime: number): EquityPoint[] {

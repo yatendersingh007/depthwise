@@ -28,7 +28,18 @@ export interface OrderOptions {
   /** Take profit at this multiple of the stop distance. */
   takeRR?: number;
   trailPct?: number;
+  /** Short note for the trade log ("why I bought"), up to 140 characters. */
+  reason?: string;
 }
+
+const MAX_REASON = 140;
+/** A script-supplied reason, trimmed and capped, or the fallback. */
+const scriptReason = (v: unknown, fallback: string) => {
+  if (v === undefined || v === null) return fallback;
+  if (typeof v !== "string") throw new Error("reason must be a string.");
+  const s = v.trim().slice(0, MAX_REASON);
+  return s ? `Script: ${s}` : fallback;
+};
 
 export type ScriptOnBar = (ctx: unknown, ta: unknown) => void;
 export type FunctionConstructorLike = new (...args: string[]) => (...args: unknown[]) => unknown;
@@ -42,9 +53,10 @@ ctx.position     null | { side, qty, entryPrice, bars, unrealized, stop, take }
 ctx.equity, ctx.cash, ctx.params.<name>, ctx.state (kept between bars)
 ctx.buy(opts?)   go long (reverses a short)
 ctx.sell(opts?)  go short (reverses a long)
-ctx.close()      flatten
+ctx.close(reason?) flatten
   opts: { size, sizeType: "percentEquity" | "fixed" | "riskPercent",
-          stopPct, stopPrice, stopAtr, takePct, takePrice, takeRR, trailPct }
+          stopPct, stopPrice, stopAtr, takePct, takePrice, takeRR, trailPct,
+          reason }   reason = short note shown in the trade log
 ctx.log(...values)
 ta.sma|ema|rsi|highest|lowest|roc(length, src = "close", offset = 0)
 ta.atr(length, offset = 0)   ta.vwap(offset = 0)
@@ -162,6 +174,7 @@ export function scriptStrategy(onBar: ScriptOnBar, script: ScriptSource, assets:
           stop,
           take,
           trail: trailPct ? { kind: "pct", value: trailPct } : undefined,
+          reason: scriptReason(o.reason, side === "long" ? "Script: ctx.buy()" : "Script: ctx.sell()"),
         };
       };
 
@@ -189,8 +202,8 @@ export function scriptStrategy(onBar: ScriptOnBar, script: ScriptSource, assets:
         sell(opts?: unknown) {
           order = entry("short", opts);
         },
-        close() {
-          order = { type: "exit" };
+        close(reason?: unknown) {
+          order = { type: "exit", reason: scriptReason(reason, "Script: ctx.close()") };
         },
         log(...values: unknown[]) {
           if (logs.length < MAX_LOGS) {

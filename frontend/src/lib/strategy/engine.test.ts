@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_BACKTEST, runBacktest, type BacktestSettings } from "../backtest";
 import type { Candle } from "../types";
+import { buildAssumptions, historyShortfall } from "./assumptions";
 import { estimateTickSize, runEngine, type AssetData, type EngineConfig, type Order, type Strategy } from "./engine";
 import { runJob, type BacktestJob } from "./job";
-import { computeMetrics, drawdownSeries, monthlyReturns, tradesToCsv } from "./metrics";
+import { CSV_COLUMNS, computeMetrics, drawdownSeries, monthlyReturns, tradesToCsv, type Metrics } from "./metrics";
 import { applyParams, comboCount, gridCombos, listTunables, walkForwardWindows } from "./optimizer";
 import { parseStrategySpec, type StrategySpec } from "./spec";
-import { SCRIPT_TEMPLATE, SPEC_TEMPLATES } from "./templates";
+import { DEFAULT_PRESET_PARAMS, SCRIPT_TEMPLATE, SPEC_TEMPLATES, parseLegacyPreset, presetToSpec, type LegacyPreset } from "./templates";
 import { pickBest, walkForward, type Executor } from "./walkforward";
 
 const H = 3600;
@@ -30,18 +32,23 @@ describe("engine fills", () => {
   it("fills a signal at the next bar's open by default", () => {
     const candles = [bar(0, 100, 101, 99, 100), bar(1, 105, 106, 104, 105), bar(2, 110, 111, 109, 110)];
     const r = runEngine([asset(candles)], scripted({ 0: buy }), free);
-    expect(r.trades).toHaveLength(1);
-    expect(r.trades[0].entryPrice).toBe(105);
-    expect(r.trades[0].exitReason).toBe("end");
-    expect(r.trades[0].exitPrice).toBe(110);
+    expect(r.trades).toHaveLength(0);
+    expect(r.open).toHaveLength(1);
+    expect(r.open[0].entryPrice).toBe(105);
+    expect(r.open[0].markPrice).toBe(110);
     expect(r.equity.at(-1)!.value).toBeCloseTo(10_000 * (110 / 105));
+    // closeAtEnd flattens it instead (walk-forward folds).
+    const flat = runEngine([asset(candles)], scripted({ 0: buy }), { ...free, closeAtEnd: true });
+    expect(flat.open).toHaveLength(0);
+    expect(flat.trades[0].exitReason).toBe("end");
+    expect(flat.trades[0].exitPrice).toBe(110);
   });
 
   it("fills at the signal bar's close with the close model", () => {
     const candles = [bar(0, 100, 101, 99, 100), bar(1, 105, 106, 104, 105)];
     const r = runEngine([asset(candles)], scripted({ 0: buy }), { ...free, fill: "close" });
-    expect(r.trades[0].entryPrice).toBe(100);
-    expect(r.trades[0].bars).toBe(1);
+    expect(r.open[0].entryPrice).toBe(100);
+    expect(r.open[0].bars).toBe(1);
   });
 
   it("charges commission and slippage (bps + ticks) against the trader", () => {
@@ -94,15 +101,15 @@ describe("engine fills", () => {
     const order: Order = { type: "entry", side: "long", sizing: { type: "riskPercent", value: 1 }, stop: { kind: "pct", value: 2 } };
     const r = runEngine([asset(candles)], scripted({ 0: order }), free);
     // 1% of 10,000 = 100 risked over a 2-point stop → 50 units.
-    expect(r.trades[0].qty).toBeCloseTo(50);
+    expect(r.open[0].qty).toBeCloseTo(50);
     const big: Order = { type: "entry", side: "long", sizing: { type: "riskPercent", value: 10 }, stop: { kind: "pct", value: 1 } };
-    expect(runEngine([asset(candles)], scripted({ 0: big }), free).trades[0].qty).toBeCloseTo(100);
+    expect(runEngine([asset(candles)], scripted({ 0: big }), free).open[0].qty).toBeCloseTo(100);
   });
 
   it("shares capital across symbols in a portfolio", () => {
     const half: Order = { type: "entry", side: "long", sizing: { type: "percentEquity", value: 60 } };
     const r = runEngine([asset(flat(4), "A"), asset(flat(4), "B")], scripted({ 0: half }), free);
-    const [a, b] = r.trades;
+    const [a, b] = r.open;
     expect(a.qty * a.entryPrice).toBeCloseTo(6000);
     expect(b.qty * b.entryPrice).toBeCloseTo(4000); // capped by the remaining equity
     expect(r.benchmark.at(-1)!.value).toBeCloseTo(10_000);
@@ -112,8 +119,9 @@ describe("engine fills", () => {
     const candles = flat(10);
     const r = runEngine([asset(candles)], scripted({ 2: buy, 7: buy }), { ...free, startTime: candles[5].time });
     expect(r.equity[0].time).toBe(candles[5].time);
-    expect(r.trades).toHaveLength(1);
-    expect(r.trades[0].entryTime).toBe(candles[8].time);
+    expect(r.trades).toHaveLength(0);
+    expect(r.open).toHaveLength(1);
+    expect(r.open[0].entryTime).toBe(candles[8].time);
   });
 
   it("goes short and reverses", () => {
@@ -122,7 +130,8 @@ describe("engine fills", () => {
     const r = runEngine([asset(candles)], scripted({ 0: short, 1: buy }), free);
     expect(r.trades[0].side).toBe("short");
     expect(r.trades[0].pnl).toBeCloseTo(10_000 * 0.1);
-    expect(r.trades[1].side).toBe("long");
+    expect(r.trades[0].exitNote).toMatch(/^Reversed/);
+    expect(r.open[0].side).toBe("long");
   });
 
   it("estimates the tick size from prices", () => {
@@ -182,7 +191,9 @@ describe("rule specs", () => {
       exit: {},
     };
     const r = runJob(job(spec, candles));
-    expect(r.result.trades[0].entryTime).toBe(candles[4].time); // rising for 3 bars on bar 3, filled on bar 4
+    expect(r.result.open[0].entryTime).toBe(candles[4].time); // rising for 3 bars on bar 3, filled on bar 4
+    // The OR branch that fired is the entry reason.
+    expect(r.result.open[0].entryReason).toBe("Long entry: close is rising for 3 bars");
   });
 });
 
@@ -296,5 +307,249 @@ describe("optimizer and walk-forward", () => {
     expect(wf.combined.equity[0].time).toBe(wf.folds[0].window.oosStart);
     for (const t of wf.combined.trades) expect(t.entryTime).toBeGreaterThanOrEqual(wf.folds[0].window.oosStart);
     expect(pickBest([], "sharpe", 0)).toBeNull();
+  });
+
+  it("flattens every fold but the last, which may end open", async () => {
+    const job: BacktestJob = { source, assets: [asset(wave(1200))], config: free, intervalSec: H };
+    const sync: Executor = {
+      batch: async (j, combos) => combos.map((combo) => ({ combo, metrics: runJob({ ...j, source: applyParams(j.source, combo) }).metrics })),
+      run: async (j) => runJob(j),
+    };
+    const ranges = [{ path: "/entry/long/conditions/0/left/params/period", label: "fast", from: 5, to: 9, step: 2 }];
+    const wf = await walkForward(job, ranges, { folds: 3, isRatio: 0.7, metric: "netProfitPct", minTrades: 1 }, sync);
+    expect(wf.combined.open.length).toBeLessThanOrEqual(1);
+    for (const f of wf.folds.slice(0, -1)) expect(f.outOfSample.openTrades).toBe(0);
+  });
+});
+
+/** Every number in the metrics (side stats included) is a number, never NaN. */
+const noNaN = (m: Metrics) => {
+  const walk = (v: unknown, path: string) => {
+    if (typeof v === "number") expect(Number.isNaN(v), path).toBe(false);
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
+  };
+  walk(m, "metrics");
+};
+
+describe("open positions at the end (strategy-23)", () => {
+  // Win: buy on bar 0 (fills 100 on bar 1), exit on bar 2 (fills 110 on bar 3).
+  const prices = [100, 100, 110, 110, 110, 110, 80, 60];
+  const candles = prices.map((p, i) => bar(i, p, p, p, p));
+  const closedOnly: Record<number, Order> = { 0: buy, 2: { type: "exit" } };
+  // Same, then a second buy on bar 4 (fills 110 on bar 5) that is losing and still open at the end.
+  const withOpen: Record<number, Order> = { ...closedOnly, 4: buy };
+
+  it("reports the open position as unrealized and keeps it out of closed-trade stats", () => {
+    const base = computeMetrics(runEngine([asset(candles)], scripted(closedOnly), free), H);
+    const r = runEngine([asset(candles)], scripted(withOpen), free);
+    const m = computeMetrics(r, H);
+    expect(r.trades).toHaveLength(1);
+    expect(r.open).toHaveLength(1);
+    expect(m.openTrades).toBe(1);
+    expect(m.openPnl).toBeLessThan(0);
+    expect(r.open[0].markPrice).toBe(60);
+    expect(r.open[0].pnl).toBeCloseTo(r.open[0].qty * (60 - 110));
+    // Closed-trade stats are those of the run without the open position.
+    expect(m.trades).toBe(1);
+    expect(m.winRate).toBe(base.winRate);
+    expect(m.winRate).toBe(100);
+    expect(m.profitFactor).toBe(Infinity);
+    expect(m.maxConsecutiveLosses).toBe(0);
+    expect(m.closedPnl).toBeCloseTo(base.closedPnl);
+    // Equity (and net profit) include the open P&L.
+    expect(m.netProfit).toBeCloseTo(m.closedPnl + m.openPnl);
+    expect(r.equity.at(-1)!.value).toBeCloseTo(10_000 + m.closedPnl + m.openPnl);
+  });
+
+  it("exports open positions as status 'open' rows after the closed trades", () => {
+    const r = runEngine([asset(candles)], scripted(withOpen), free);
+    const lines = tradesToCsv(r.trades, { open: r.open }).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1].split(",")[3]).toBe("closed");
+    expect(lines[2].split(",")[3]).toBe("open");
+  });
+});
+
+describe("zero-trade runs (strategy-25)", () => {
+  const never: StrategySpec = {
+    ...SPEC_TEMPLATES[0].spec,
+    entry: { long: { type: "group", logic: "and", conditions: [{ type: "compare", left: { type: "price", source: "close" }, op: ">", right: { type: "const", value: 1e12 } }] } },
+    exit: {},
+  };
+
+  it("gives null ratios instead of NaN or Infinity", () => {
+    const { metrics: m, result } = runJob({ source: { kind: "rules", spec: never }, assets: [asset(wave(300))], config: free, intervalSec: H });
+    expect(result.trades).toHaveLength(0);
+    expect(result.open).toHaveLength(0);
+    expect(m.trades).toBe(0);
+    expect(m.openTrades).toBe(0);
+    for (const k of ["winRate", "profitFactor", "avgTradePct", "expectancy", "avgBarsInTrade"] as const) expect(m[k], k).toBeNull();
+    for (const side of ["all", "long", "short"] as const) expect(m.sides[side].profitFactor).toBeNull();
+    noNaN(m);
+    expect(Object.values(m).filter((v) => v === Infinity || v === -Infinity)).toHaveLength(0);
+    expect(m.netProfit).toBe(0);
+  });
+});
+
+describe("All / Long / Short split (strategy-22)", () => {
+  it("long and short stats add up to all", () => {
+    const spec: StrategySpec = { ...SPEC_TEMPLATES[0].spec, direction: "both" };
+    const { metrics: m, result } = runJob({ source: { kind: "rules", spec }, assets: [asset(wave(2000))], config: { ...free, commissionPct: 0.1 }, intervalSec: H });
+    const { all, long, short } = m.sides;
+    expect(long.trades).toBeGreaterThan(0);
+    expect(short.trades).toBeGreaterThan(0);
+    expect(long.trades + short.trades).toBe(all.trades);
+    expect(all.trades).toBe(result.trades.length);
+    expect(long.wins + short.wins).toBe(all.wins);
+    expect(long.losses + short.losses).toBe(all.losses);
+    expect(long.netProfit + short.netProfit).toBeCloseTo(all.netProfit, 6);
+    expect(long.grossProfit + short.grossProfit).toBeCloseTo(all.grossProfit, 6);
+    expect(long.fees + short.fees).toBeCloseTo(all.fees, 6);
+    expect(m.wins).toBe(all.wins);
+    expect(m.winRate).toBeCloseTo((all.wins / all.trades) * 100);
+    noNaN(m);
+  });
+});
+
+describe("trade reasons (strategy-24)", () => {
+  it("records the rule that opened and closed each trade", () => {
+    const { result } = runJob({ source: { kind: "rules", spec: SPEC_TEMPLATES[0].spec }, assets: [asset(wave(600))], config: free, intervalSec: H });
+    const t = result.trades[0];
+    expect(t.entryReason).toBe("Long entry: EMA(9) crosses above EMA(21)");
+    expect(t.exitReason).toBe("signal");
+    expect(t.exitNote).toBe("Long exit: EMA(9) crosses below EMA(21)");
+  });
+
+  it("labels stop-loss exits and script reasons", () => {
+    const candles = [bar(0, 100, 100, 100, 100), bar(1, 100, 100, 100, 100), bar(2, 100, 101, 90, 95)];
+    const r = runEngine([asset(candles)], scripted({ 0: { ...buy, stop: { kind: "pct", value: 5 }, reason: "test entry" } as Order }), free);
+    expect(r.trades[0].exitReason).toBe("stop");
+    expect(r.trades[0].entryReason).toBe("test entry");
+    const csv = tradesToCsv(r.trades).split("\n");
+    expect(csv[1]).toContain("Stop loss");
+    const s = runJob({
+      source: { kind: "script", script: { code: `function onBar(ctx){ if (ctx.index===5) ctx.buy({reason:"dip"}); if (ctx.index===9) ctx.close("done"); }`, params: {} } },
+      assets: [asset(wave(20))],
+      config: free,
+      intervalSec: H,
+    });
+    expect(s.result.trades[0].entryReason).toBe("Script: dip");
+    expect(s.result.trades[0].exitNote).toBe("Script: done");
+  });
+});
+
+describe("assumptions and CSV (strategy-11, strategy-12)", () => {
+  const input = {
+    symbols: ["BTCUSDT"],
+    interval: "1h",
+    capital: 10_000,
+    commissionPct: 0.1,
+    slippageBps: 2,
+    slippageTicks: 1,
+    fill: "nextOpen" as const,
+    spec: SPEC_TEMPLATES[0].spec,
+    requestedBars: 5000,
+    maxBars: 200_000,
+    bars: 1200,
+    first: 1_700_000_000,
+    last: 1_700_000_000 + 1199 * H,
+    complete: true,
+  };
+
+  it("lists every field and warns when history is shorter than requested", () => {
+    const a = buildAssumptions(input);
+    const keys = a.map((x) => x.key);
+    for (const k of ["capital", "sizing", "commission", "slippage", "fill", "intrabar", "requested", "tested", "bars"] as const) expect(keys).toContain(k);
+    const bars = a.find((x) => x.key === "bars")!;
+    expect(bars.warn).toBe(true);
+    expect(bars.value).toMatch(/1,200 of 5,000 requested/);
+    expect(a.find((x) => x.key === "tested")!.value).toMatch(/^2023-11-14 22:13 UTC to /);
+    expect(historyShortfall(5000, 1200, true)).toBe(true);
+    expect(historyShortfall(5000, 5000, false)).toBe(false);
+    expect(historyShortfall(0, 1200, true)).toBe(false); // "all history" asked: nothing is missing
+    expect(buildAssumptions({ ...input, bars: 5000, complete: false }).find((x) => x.key === "bars")!.warn).toBe(false);
+  });
+
+  it("writes the assumptions block and entry/exit reason columns", () => {
+    const r = runJob({ source: { kind: "rules", spec: SPEC_TEMPLATES[0].spec }, assets: [asset(wave(800))], config: free, intervalSec: H });
+    const assumptions = buildAssumptions(input);
+    const lines = tradesToCsv(r.result.trades, { open: r.result.open, assumptions }).split("\n");
+    const head = lines.filter((l) => l.startsWith("# "));
+    expect(head).toHaveLength(assumptions.length + 1);
+    for (const a of assumptions) expect(head.some((l) => l.startsWith(`# ${a.label}: `))).toBe(true);
+    const header = lines[head.length];
+    expect(header).toBe(CSV_COLUMNS.join(","));
+    expect(header).toContain("entry_reason");
+    expect(header).toContain("exit_reason");
+    expect(lines.length - head.length - 1).toBe(r.result.trades.length + r.result.open.length);
+    expect(lines[head.length + 1]).toContain("Long entry: EMA(9) crosses above EMA(21)");
+  });
+});
+
+describe("templates match the legacy presets (strategy-2)", () => {
+  const candles = wave(3000);
+  const cfg: EngineConfig = { ...free, commissionPct: 0.1 };
+
+  const compare = (preset: LegacyPreset, legacy: BacktestSettings) => {
+    const old = runBacktest(candles, legacy).trades;
+    const spec = presetToSpec(preset);
+    expect(parseStrategySpec(spec).ok).toBe(true);
+    const { result } = runJob({ source: { kind: "rules", spec }, assets: [asset(candles)], config: cfg, intervalSec: H });
+    // The legacy engine force-closes at the end; the Lab reports that position as open instead.
+    const lastOld = old.at(-1);
+    const oldClosed = lastOld?.exitReason === "end" ? old.slice(0, -1) : old;
+    expect(old.length).toBeGreaterThan(3);
+    expect(result.trades).toHaveLength(oldClosed.length);
+    result.trades.forEach((t, k) => {
+      const o = oldClosed[k];
+      expect({ side: t.side, entryTime: t.entryTime, exitTime: t.exitTime, exitReason: t.exitReason }).toEqual({
+        side: o.side,
+        entryTime: o.entryTime,
+        exitTime: o.exitTime,
+        exitReason: o.exitReason,
+      });
+      expect(t.entryPrice).toBeCloseTo(o.entryPrice, 8);
+      expect(t.exitPrice).toBeCloseTo(o.exitPrice, 8);
+      // Sizing differs only by the Lab's 1x fee headroom, so returns per trade match.
+      expect(t.pnlPct).toBeCloseTo(o.pnlPct, 8);
+    });
+    if (lastOld?.exitReason === "end") {
+      expect(result.open).toHaveLength(1);
+      expect(result.open[0].entryTime).toBe(lastOld.entryTime);
+      expect(result.open[0].side).toBe(lastOld.side);
+    } else expect(result.open).toHaveLength(0);
+  };
+
+  for (const t of SPEC_TEMPLATES) {
+    it(`${t.spec.name}: same trades as the legacy preset, long only and long/short`, () => {
+      const legacy = { ...DEFAULT_BACKTEST, strategy: t.id, feePct: 0.1, bars: 0 };
+      compare({ strategy: t.id, params: DEFAULT_PRESET_PARAMS[t.id], direction: "long" } as LegacyPreset, { ...legacy, direction: "long" });
+      compare({ strategy: t.id, params: DEFAULT_PRESET_PARAMS[t.id], direction: "both" } as LegacyPreset, { ...legacy, direction: "both" });
+      // The built-in template is the long-only preset.
+      expect(t.spec).toEqual(presetToSpec({ strategy: t.id, params: DEFAULT_PRESET_PARAMS[t.id], direction: "long" } as LegacyPreset));
+    });
+  }
+
+  it("matches with stop-loss, take-profit and SMA presets too", () => {
+    const params = { type: "sma" as const, fast: 5, slow: 30 };
+    compare(
+      { strategy: "maCross", params, direction: "both", stopPct: 3, takePct: 6, sizePct: 100 },
+      { ...DEFAULT_BACKTEST, strategy: "maCross", maCross: params, direction: "both", feePct: 0.1, stopPct: 3, takePct: 6, bars: 0 },
+    );
+  });
+
+  it("validates stored presets (AI analyst hand-off, ai-17)", () => {
+    const ai = { version: 1, name: "Fast RSI", strategy: "rsiReversion", params: { period: 7, oversold: 25, overbought: 75 }, direction: "both", sizePct: 50, feePct: 0.05, stopPct: 2, takePct: 0 };
+    const p = parseLegacyPreset(ai)!;
+    expect(p).not.toBeNull();
+    const spec = presetToSpec(p);
+    expect(spec.name).toBe("Fast RSI");
+    expect(spec.direction).toBe("both");
+    expect(spec.sizing).toEqual({ type: "percentEquity", value: 50 });
+    expect(spec.risk).toEqual({ stopLoss: { type: "percent", value: 2 } });
+    expect(parseStrategySpec(spec).ok).toBe(true);
+    expect(parseLegacyPreset({ ...ai, strategy: "nope" })).toBeNull();
+    expect(parseLegacyPreset({ ...ai, params: { period: "7" } })).toBeNull();
+    expect(parseLegacyPreset({ ...ai, direction: "short" })).toBeNull();
   });
 });

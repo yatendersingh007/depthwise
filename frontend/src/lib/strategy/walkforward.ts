@@ -1,4 +1,4 @@
-import type { EngineResult, EquityPoint, Trade } from "./engine";
+import type { EngineResult, EquityPoint, OpenTrade, Trade } from "./engine";
 import type { BacktestJob, BacktestOutput } from "./job";
 import { computeMetrics, score, type Metrics, type RankMetric } from "./metrics";
 import { applyParams, gridCombos, sliceAssets, stitchEquity, walkForwardWindows, type Combo, type ParamRange, type WalkForwardWindow } from "./optimizer";
@@ -68,7 +68,11 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
   let isCagr = 0;
   let isYears = 0;
 
-  for (const w of windows) {
+  let open: OpenTrade[] = [];
+
+  for (const [k, w] of windows.entries()) {
+    // Each fold is flattened at its end so the next starts from cash; only the last fold can end with an open position.
+    const lastFold = k === windows.length - 1;
     const isJob: BacktestJob = { ...job, assets: sliceAssets(job.assets, w.isStart, w.isEnd), config: { ...job.config, startTime: undefined } };
     const best = pickBest(await exec.batch(isJob, combos), opts.metric, opts.minTrades);
     if (!best) throw new Error("The in-sample search produced no results.");
@@ -76,8 +80,9 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
       ...job,
       source: applyParams(job.source, best.combo),
       assets: sliceAssets(job.assets, w.isStart, w.oosEnd),
-      config: { ...job.config, startTime: w.oosStart },
+      config: { ...job.config, startTime: w.oosStart, closeAtEnd: !lastFold },
     });
+    if (lastFold) open = oos.result.open;
     folds.push({ window: w, best: best.combo, inSample: best.metrics, outOfSample: oos.metrics });
     segments.push(oos.result.equity);
     benchSegments.push(oos.result.benchmark);
@@ -98,6 +103,7 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
     symbols: job.assets.map((a) => a.symbol),
     capital,
     trades,
+    open,
     equity: stitchEquity(segments, capital),
     benchmark: stitchEquity(benchSegments, capital),
     exposedBars,
