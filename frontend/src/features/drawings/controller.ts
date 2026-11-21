@@ -1,0 +1,399 @@
+import { uid } from "@/lib/drawings";
+import type { ChartPluginContext, ChartPluginInstance } from "@/lib/registry";
+import { INTERVAL_SECONDS } from "@/lib/types";
+import { cellFor } from "./cell";
+import { isTyping, logicalToX, xToLogical } from "./coords";
+import { dist, logicalToTime, shiftAnchors, simplifyPath, snapToOhlc, timeToLogical, type Pt } from "./geometry";
+import { dragHandle, type Part } from "./hit";
+import { DrawingsLayer } from "./layer";
+import type { Anchor, Drawing, DrawingType } from "./model";
+import { cloneDrawing, commitDrawings, drawingsFor, getDrawingsState, removeDrawing, setTool, subscribeDrawings } from "./store";
+import { CLONE_BARS, toolDef } from "./tools";
+
+interface Drag {
+  part: Part;
+  origin: Drawing;
+  draft: Drawing;
+  startLogical: number;
+  startPrice: number;
+  moved: boolean;
+}
+
+/** Press-drag farther than this places the first two points in one gesture. */
+const DRAG_PX = 4;
+/** Default distance from entry to stop of a new position, in px (target is 2R). */
+const POSITION_RISK_PX = 40;
+const POSITION_BARS = 24;
+
+/**
+ * Chart plugin that owns drawing on one chart cell: placing, selecting,
+ * dragging, keyboard edits. Paints through a DrawingsLayer on the price
+ * series; selection and text editing live in the cell (see cell.ts) so the
+ * React overlay can show the style bar and editor.
+ */
+export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance {
+  let ctx = initial;
+  const { chart, mainSeries: series, container: el } = initial;
+  const cell = cellFor(chart);
+  cell.symbol = ctx.symbol;
+
+  const step = () => INTERVAL_SECONDS[ctx.interval];
+  const candles = () => ctx.candles();
+  const toLogical = (time: number) => timeToLogical(candles(), step(), time);
+  const toX = (time: number) => {
+    const l = toLogical(time);
+    return l == null ? null : logicalToX(chart, l);
+  };
+  const layer = new DrawingsLayer({ candles, step, toX, toLogical });
+  series.attachPrimitive(layer);
+
+  const list = () => drawingsFor(ctx.symbol);
+  const priceAt = (y: number) => series.coordinateToPrice(y);
+
+  // Placement and gesture state.
+  let points: Anchor[] = [];
+  let preview: Drawing | null = null;
+  let freehand: (Pt & { a: Anchor })[] | null = null;
+  let down: (Pt & { anchor: Anchor }) | null = null;
+  let drag: Drag | null = null;
+  let hover: string | null = null;
+  let gesture = false;
+  let lastPress: { id: string; at: number } | null = null;
+  let lastClick: (Pt & { at: number }) | null = null;
+
+  const sync = () => {
+    const st = getDrawingsState();
+    const ds = list();
+    const ed = cell.ui.editing;
+    layer.setState({
+      drawings: drag ? ds.map((d) => (d.id === drag!.draft.id ? drag!.draft : d)) : ds,
+      preview,
+      selected: cell.ui.selected,
+      hovered: hover,
+      interactive: st.tool === "cursor",
+      editing: ed && !ed.isNew ? ed.draft.id : null,
+      allHidden: st.prefs.allHidden,
+    });
+    el.classList.toggle("drawing", st.tool !== "cursor");
+  };
+
+  const resetPending = () => {
+    points = [];
+    preview = null;
+    freehand = null;
+    down = null;
+    lastClick = null;
+    if (cell.ui.step) cell.set({ step: 0 });
+  };
+
+  const magnetOn = (e: { ctrlKey: boolean; metaKey: boolean }) => getDrawingsState().prefs.magnet !== (e.ctrlKey || e.metaKey);
+
+  /** Chart position under (x, y); `bar` snaps the time to the nearest bar, `magnet` the price to its OHLC. */
+  const anchorAt = (x: number, y: number, bar: boolean, magnet: boolean): Anchor | null => {
+    const l = xToLogical(chart, x);
+    const price = priceAt(y);
+    if (l == null || price == null) return null;
+    const time = logicalToTime(candles(), step(), bar ? Math.round(l) : l);
+    if (time == null) return null;
+    const c = magnet ? candles()[Math.round(l)] : undefined;
+    return { time, price: c ? snapToOhlc(c, price) : price };
+  };
+
+  /** A new long/short with the stop 40px away and the target at 2R, 24 bars wide. */
+  const position = (type: "long" | "short", e: Anchor, id: string): Drawing => {
+    const y = series.priceToCoordinate(e.price) ?? 0;
+    const dir = type === "long" ? 1 : -1;
+    const stop = priceAt(y + POSITION_RISK_PX * dir) ?? e.price * (1 - 0.01 * dir);
+    const target = e.price + 2 * (e.price - stop);
+    const l = toLogical(e.time) ?? 0;
+    const end = logicalToTime(candles(), step(), Math.round(l) + POSITION_BARS) ?? e.time;
+    return { id, type, points: [e, { time: end, price: target }, { time: end, price: stop }] };
+  };
+
+  const build = (type: DrawingType, pts: Anchor[], id: string): Drawing =>
+    type === "long" || type === "short" ? position(type, pts[0], id) : { id, type, points: pts };
+
+  const finish = (d: Drawing) => {
+    resetPending();
+    if (toolDef(d.type).placement.kind !== "freehand") setTool("cursor");
+    if (toolDef(d.type).text === "content") {
+      cell.startEdit(d, true);
+      return;
+    }
+    commitDrawings(ctx.symbol, [...list(), d]);
+    cell.select(d.id);
+  };
+
+  const finishPath = () => {
+    const tool = getDrawingsState().tool;
+    if (tool !== "path" || points.length < 2) return resetPending();
+    finish(build("path", points, uid()));
+  };
+
+  const finishFreehand = () => {
+    const tool = getDrawingsState().tool;
+    const pts = freehand ?? [];
+    freehand = null;
+    preview = null;
+    if ((tool === "brush" || tool === "highlighter") && pts.length >= 2) {
+      finish({ id: uid(), type: tool, points: simplifyPath(pts, 0.8).map((p) => p.a) });
+    }
+    sync();
+  };
+
+  /** One placement click of the armed tool. */
+  const place = (anchor: Anchor, at: Pt) => {
+    const tool = getDrawingsState().tool;
+    if (tool === "cursor") return;
+    if (tool === "alert") {
+      const last = candles()[candles().length - 1];
+      if (last) cell.addAlert?.(anchor.price, last.close);
+      setTool("cursor");
+      return;
+    }
+    const placement = toolDef(tool).placement;
+    if (placement.kind === "freehand") return;
+    if (placement.kind === "path") {
+      const now = performance.now();
+      const double = lastClick != null && now - lastClick.at < 350 && dist(lastClick, at) < 8;
+      lastClick = { ...at, at: now };
+      if (double) return finishPath();
+      points = [...points, anchor];
+      preview = build(tool, points, "preview");
+      cell.set({ step: 1 });
+      return;
+    }
+    const pts = [...points, anchor];
+    if (pts.length < placement.count) {
+      points = pts;
+      cell.set({ step: pts.length });
+      return;
+    }
+    finish(build(tool, pts, uid()));
+  };
+
+  const shift = (d: Drawing, dl: number, dp: number): Drawing => ({ ...d, points: shiftAnchors(d.points, candles(), step(), dl, dp) });
+
+  const moveDrag = (dr: Drag, pt: Pt, e: PointerEvent): Drawing => {
+    if (dr.part.kind === "body") {
+      const l = xToLogical(chart, pt.x);
+      const price = priceAt(pt.y);
+      if (l == null || price == null) return dr.draft;
+      return shift(dr.origin, Math.round(l - dr.startLogical), price - dr.startPrice);
+    }
+    const to = anchorAt(pt.x, pt.y, true, magnetOn(e));
+    return to ? dragHandle(dr.origin, dr.part.index, to) : dr.draft;
+  };
+
+  // --- Pointer handling -----------------------------------------------------------
+  // Capture phase on the cell: runs before Chart.tsx (order lines) and the
+  // chart's own listeners. A gesture we take is stopped there, so the chart
+  // never pans underneath it. Presses on HTML overlays are left alone.
+  const local = (e: MouseEvent): Pt => {
+    const r = el.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const onCanvas = (e: Event) => e.target instanceof Element && el.contains(e.target) && e.target.closest(".chart") != null;
+  const inPricePane = ({ x, y }: Pt) => x >= 0 && y >= 0 && x <= chart.timeScale().width() && y <= (chart.panes()[0]?.getHeight() ?? 0);
+
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || !onCanvas(e)) return;
+    const pt = local(e);
+    if (!inPricePane(pt) || cell.ui.editing) return; // an open editor commits on blur first
+    const st = getDrawingsState();
+    if (st.tool !== "cursor") {
+      const isFreehand = st.tool !== "alert" && toolDef(st.tool).placement.kind === "freehand";
+      const anchor = anchorAt(pt.x, pt.y, !isFreehand, !isFreehand && magnetOn(e));
+      if (!anchor) return;
+      if (isFreehand) freehand = [{ ...pt, a: anchor }];
+      else down = { ...pt, anchor };
+    } else {
+      const hit = layer.hit(pt.x, pt.y);
+      const origin = hit && list().find((d) => d.id === hit.id);
+      const startLogical = xToLogical(chart, pt.x);
+      const startPrice = priceAt(pt.y);
+      if (!hit || !origin || startLogical == null || startPrice == null) {
+        cell.select(null);
+        return; // empty space: let the chart pan
+      }
+      const now = performance.now();
+      const again = lastPress?.id === origin.id && now - lastPress.at < 400;
+      lastPress = { id: origin.id, at: now };
+      cell.select(origin.id);
+      if (again && toolDef(origin.type).text === "content") {
+        lastPress = null;
+        cell.startEdit(origin, false);
+      } else if (!origin.locked && !st.prefs.allLocked) {
+        drag = { part: hit.part, origin, draft: origin, startLogical, startPrice, moved: false };
+      }
+      sync();
+    }
+    gesture = true;
+    e.preventDefault(); // also suppresses the compatibility mousedown
+    e.stopPropagation();
+  };
+
+  const swallow = (e: Event) => {
+    if (gesture) e.stopPropagation();
+  };
+
+  const onPointerMove = (e: PointerEvent) => {
+    const pt = local(e);
+    if (drag) {
+      drag.draft = moveDrag(drag, pt, e);
+      drag.moved = true;
+      sync();
+      return;
+    }
+    const st = getDrawingsState();
+    if (freehand && (st.tool === "brush" || st.tool === "highlighter")) {
+      if (dist(freehand[freehand.length - 1], pt) < 2) return;
+      const a = anchorAt(pt.x, pt.y, false, false);
+      if (!a) return;
+      freehand.push({ ...pt, a });
+      preview = { id: "preview", type: st.tool, points: freehand.map((p) => p.a) };
+      sync();
+      return;
+    }
+    if (st.tool === "cursor") {
+      const id = onCanvas(e) && inPricePane(pt) ? (layer.hit(pt.x, pt.y)?.id ?? null) : null;
+      if (id !== hover) {
+        hover = id;
+        sync();
+      }
+      return;
+    }
+    if (st.tool === "alert") return;
+    // Rubber-band preview from the points placed so far, or from where a press-drag began.
+    const placement = toolDef(st.tool).placement;
+    if (placement.kind === "freehand" || (placement.kind === "points" && placement.count < 2)) return;
+    const base = points.length ? points : down && dist(down, pt) > DRAG_PX ? [down.anchor] : [];
+    const end = base.length && inPricePane(pt) ? anchorAt(pt.x, pt.y, true, magnetOn(e)) : null;
+    if (end) {
+      preview = build(st.tool, [...base, end], "preview");
+      sync();
+    }
+  };
+
+  const onPointerUp = (e: PointerEvent) => {
+    gesture = false;
+    if (drag) {
+      const dr = drag;
+      drag = null;
+      if (dr.moved) commitDrawings(ctx.symbol, list().map((d) => (d.id === dr.draft.id ? dr.draft : d)));
+      sync();
+      return;
+    }
+    if (freehand) return finishFreehand();
+    const start = down;
+    down = null;
+    if (!start) return;
+    const pt = local(e);
+    const dragged = dist(pt, start) > DRAG_PX;
+    const anchor = dragged ? anchorAt(pt.x, pt.y, true, magnetOn(e)) : start.anchor;
+    if (!anchor) return;
+    const tool = getDrawingsState().tool;
+    // Press-drag-release places the first two points in one gesture.
+    if (dragged && points.length === 0 && tool !== "cursor" && tool !== "alert") {
+      const placement = toolDef(tool).placement;
+      if (placement.kind === "path" || (placement.kind === "points" && placement.count > 1)) points = [start.anchor];
+    }
+    place(anchor, dragged ? pt : start);
+    sync();
+  };
+
+  const onPointerCancel = () => {
+    gesture = false;
+    down = null;
+    drag = null;
+    freehand = null;
+    preview = null;
+    sync();
+  };
+
+  // --- Keyboard (focused chart only) -------------------------------------------------
+  const onKey = (e: KeyboardEvent) => {
+    if (!ctx.active || isTyping(e.target) || cell.ui.editing) return;
+    const sel = list().find((d) => d.id === cell.ui.selected);
+    if (e.key === "Escape") {
+      resetPending();
+      cell.select(null);
+      sync();
+      return;
+    }
+    if (e.key === "Enter" && getDrawingsState().tool === "path") {
+      e.preventDefault();
+      finishPath();
+      sync();
+      return;
+    }
+    if (!sel) return;
+    const movable = !sel.locked && !getDrawingsState().prefs.allLocked;
+    const mod = e.ctrlKey || e.metaKey;
+    if ((e.key === "Delete" || e.key === "Backspace") && !mod) {
+      e.preventDefault();
+      if (!movable) return;
+      removeDrawing(ctx.symbol, sel.id);
+      cell.select(null);
+    } else if (mod && !e.altKey && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      cell.select(cloneDrawing(ctx.symbol, sel, shift(sel, CLONE_BARS, 0).points).id);
+    } else if (e.key.startsWith("Arrow") && !mod && !e.altKey && movable && (e.target === document.body || el.contains(e.target as Node))) {
+      e.preventDefault();
+      const n = e.shiftKey ? 10 : 1;
+      const y = series.priceToCoordinate(sel.points[0].price) ?? 0;
+      const px = Math.abs((priceAt(y) ?? 0) - (priceAt(y + 1) ?? 0));
+      const moves: Record<string, [number, number]> = { ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, px * n], ArrowDown: [0, -px * n] };
+      const [dl, dp] = moves[e.key] ?? [0, 0];
+      commitDrawings(ctx.symbol, list().map((d) => (d.id === sel.id ? shift(d, dl, dp) : d)));
+    }
+  };
+
+  let lastTool = getDrawingsState().tool;
+  const offStore = subscribeDrawings(() => {
+    const st = getDrawingsState();
+    if (st.tool !== lastTool) {
+      lastTool = st.tool;
+      resetPending();
+      hover = null;
+    }
+    if (cell.ui.selected && !list().some((d) => d.id === cell.ui.selected)) cell.select(null);
+    sync();
+  });
+  const offCell = cell.subscribe(sync);
+
+  el.addEventListener("pointerdown", onPointerDown, true);
+  el.addEventListener("mousedown", swallow, true);
+  el.addEventListener("touchstart", swallow, true);
+  window.addEventListener("pointermove", onPointerMove);
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerCancel);
+  window.addEventListener("keydown", onKey);
+  sync();
+
+  return {
+    update(next) {
+      if (next.symbol !== ctx.symbol || !next.active) {
+        cell.finishEdit(true); // saves to the symbol it was typed on
+        resetPending();
+        cell.select(null);
+      }
+      ctx = next;
+      cell.symbol = next.symbol;
+      sync();
+    },
+    destroy() {
+      offStore();
+      offCell();
+      el.removeEventListener("pointerdown", onPointerDown, true);
+      el.removeEventListener("mousedown", swallow, true);
+      el.removeEventListener("touchstart", swallow, true);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("keydown", onKey);
+      el.classList.remove("drawing");
+      series.detachPrimitive(layer);
+    },
+  };
+}

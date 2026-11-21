@@ -1,0 +1,267 @@
+"use client";
+
+import { useEffect, useState, type InputHTMLAttributes } from "react";
+import { useChartInstance, type ChartInstance } from "@/lib/chartPluginHost";
+import { INTERVAL_SECONDS } from "@/lib/types";
+import { useWorkspace } from "@/lib/workspace";
+import { cellFor, useCellUi, type Cell, type Editing } from "./cell";
+import { logicalToX } from "./coords";
+import { shiftAnchors, timeToLogical } from "./geometry";
+import { ToolIcon, UiIcon } from "./icons";
+import type { Anchor, Drawing, LineDash } from "./model";
+import { cloneDrawing, removeDrawing, updateDrawing, useDrawings } from "./store";
+import { CLONE_BARS, DRAWING_COLORS, drawingName, styleOf, toolDef } from "./tools";
+import styles from "./drawings.module.css";
+
+/** Screen position of an anchor in a chart cell. */
+function anchorPos(inst: ChartInstance, a: Anchor) {
+  const l = timeToLogical(inst.candles(), INTERVAL_SECONDS[inst.interval], a.time);
+  const x = l == null ? null : logicalToX(inst.chart, l);
+  const y = inst.mainSeries.priceToCoordinate(a.price);
+  return x == null || y == null ? null : { x, y };
+}
+
+/** React layer over each chart cell: placement hint, text editor and the selected drawing's style bar. */
+export default function CellOverlay() {
+  const inst = useChartInstance();
+  const ws = useWorkspace();
+  const cell = inst ? cellFor(inst.chart) : null;
+  const ui = useCellUi(cell);
+  const { tool, prefs, present } = useDrawings();
+  const symbol = inst?.symbol ?? "";
+  const addAlert = ws.alerts.add;
+
+  useEffect(() => {
+    if (!cell) return;
+    cell.addAlert = (price, refPrice) => addAlert(symbol, price, refPrice);
+    return () => {
+      cell.addAlert = null;
+    };
+  }, [cell, symbol, addAlert]);
+
+  if (!inst || !cell || !inst.active) return null;
+  if (ui.editing) return <TextEditor inst={inst} cell={cell} editing={ui.editing} />;
+
+  if (tool !== "cursor") {
+    const hints = tool === "alert" ? ["Click a price level to set an alert"] : toolDef(tool).hints;
+    const freehand = tool !== "alert" && toolDef(tool).placement.kind === "freehand";
+    return (
+      <div className={`chart-hint ${styles.hint}`} role="status" aria-live="polite">
+        {hints[ui.step] ?? hints[0]}
+        {prefs.magnet && tool !== "alert" && !freehand && (
+          <span className={styles.magnetChip}>
+            <UiIcon name="magnet" size={12} /> Magnet
+          </span>
+        )}
+        <span>
+          <kbd>Esc</kbd> {freehand ? "to finish" : "to cancel"}
+        </span>
+      </div>
+    );
+  }
+
+  const selected = ui.selected ? (present[symbol] ?? []).find((d) => d.id === ui.selected) : undefined;
+  return selected ? <StyleBar key={selected.id} inst={inst} d={selected} cell={cell} allLocked={prefs.allLocked} /> : null;
+}
+
+function TextEditor({ inst, cell, editing }: { inst: ChartInstance; cell: Cell; editing: Editing }) {
+  const { draft } = editing;
+  // A callout's text sits in its bubble (second point); other text tools at their anchor.
+  const at = anchorPos(inst, draft.points[draft.type === "callout" && draft.points[1] ? 1 : 0]);
+  if (!at) return null;
+  return (
+    <textarea
+      className={`text-editor ${styles.editor}`}
+      style={{ left: Math.max(4, at.x - 5), top: Math.max(4, at.y - 14) }}
+      autoFocus
+      rows={Math.min(5, editing.text.split("\n").length)}
+      value={editing.text}
+      placeholder={`${toolDef(draft.type).label}: type, Enter to finish`}
+      aria-label={`${toolDef(draft.type).label} text`}
+      maxLength={500}
+      onChange={(e) => cell.setEditText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          cell.finishEdit(true);
+        } else if (e.key === "Escape") cell.finishEdit(false);
+        e.stopPropagation();
+      }}
+      onBlur={() => cell.finishEdit(true)}
+    />
+  );
+}
+
+const WIDTHS = [1, 2, 3, 4];
+const DASHES: { value: LineDash; label: string; pattern?: string }[] = [
+  { value: "solid", label: "Solid" },
+  { value: "dashed", label: "Dashed", pattern: "4 3" },
+  { value: "dotted", label: "Dotted", pattern: "1 3" },
+];
+
+/** Commits on Enter or blur, so typing doesn't flood the undo history. */
+function DeferredInput({ value, onCommit, className, ...rest }: { value: string; onCommit: (v: string) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <input
+      {...rest}
+      className={`input ${className ?? ""}`}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => draft !== value && onCommit(draft)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        else if (e.key === "Escape") {
+          setDraft(value);
+          (e.target as HTMLInputElement).blur();
+        }
+        e.stopPropagation();
+      }}
+    />
+  );
+}
+
+function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawing; cell: Cell; allLocked: boolean }) {
+  const { symbol } = inst;
+  const def = toolDef(d.type);
+  const st = styleOf(d);
+  const set = (patch: Partial<Drawing>) => updateDrawing(symbol, d.id, patch);
+  const isPosition = d.type === "long" || d.type === "short";
+  const textSize = def.text === "content" && d.type === "text";
+  const locked = d.locked || allLocked;
+
+  const clone = () => {
+    const points = shiftAnchors(d.points, inst.candles(), INTERVAL_SECONDS[inst.interval], CLONE_BARS, 0);
+    cell.select(cloneDrawing(symbol, d, points).id);
+  };
+
+  return (
+    <div className={`chart-hint selection ${styles.styleBar}`} role="group" aria-label={`${def.label} style`}>
+      <ToolIcon tool={d.type} size={16} />
+      <span className={styles.name} title={drawingName(d)}>
+        {drawingName(d)}
+      </span>
+      {!def.ownColors && (
+        <>
+          <span className={styles.divider} />
+          <span className="swatches" role="group" aria-label="Color">
+            {DRAWING_COLORS.map((c) => (
+              <button
+                key={c}
+                className={`swatch-btn ${st.color === c ? "on" : ""}`}
+                style={{ background: c }}
+                title={`Color ${c}`}
+                aria-label={`Color ${c}`}
+                aria-pressed={st.color === c}
+                onClick={() => set({ color: c })}
+              />
+            ))}
+          </span>
+        </>
+      )}
+      {(def.stroke || textSize) && (
+        <div className={`seg ${styles.miniSeg}`} role="group" aria-label={textSize ? "Text size" : "Line width"}>
+          {WIDTHS.map((w) => (
+            <button
+              key={w}
+              className={Math.round(st.width) === w ? "on" : ""}
+              aria-pressed={Math.round(st.width) === w}
+              aria-label={textSize ? `Size ${w}` : `${w}px`}
+              title={textSize ? `Size ${w}` : `${w}px`}
+              onClick={() => set({ width: w })}
+            >
+              {textSize ? ["S", "M", "L", "XL"][w - 1] : <svg width="16" height="10" aria-hidden><line x1="1" y1="5" x2="15" y2="5" stroke="currentColor" strokeWidth={w} strokeLinecap="round" /></svg>}
+            </button>
+          ))}
+        </div>
+      )}
+      {def.stroke && (
+        <div className={`seg ${styles.miniSeg}`} role="group" aria-label="Line style">
+          {DASHES.map((s) => (
+            <button key={s.value} className={st.dash === s.value ? "on" : ""} aria-pressed={st.dash === s.value} aria-label={s.label} title={s.label} onClick={() => set({ dash: s.value })}>
+              <svg width="18" height="10" aria-hidden>
+                <line x1="1" y1="5" x2="17" y2="5" stroke="currentColor" strokeWidth="2" strokeDasharray={s.pattern} strokeLinecap="round" />
+              </svg>
+            </button>
+          ))}
+        </div>
+      )}
+      {def.fill && (
+        <label className={styles.fill}>
+          Fill
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={Math.round(st.fill * 100)}
+            aria-valuetext={`${Math.round(st.fill * 100)}%`}
+            onChange={(e) => set({ fill: Number(e.target.value) / 100 })}
+          />
+        </label>
+      )}
+      {def.text === "label" && (
+        <DeferredInput className={styles.textInput} value={d.text ?? ""} placeholder="Label" aria-label="Label" maxLength={80} onCommit={(v) => set({ text: v.trim() || undefined })} />
+      )}
+      {def.text === "content" && (
+        <button className="hint-btn neutral" onClick={() => cell.startEdit(d, false)}>
+          <UiIcon name="edit" size={14} /> Edit text
+        </button>
+      )}
+      {isPosition && (
+        <label className={styles.fill}>
+          Qty
+          <DeferredInput
+            className={styles.qtyInput}
+            type="number"
+            min={0}
+            step="any"
+            inputMode="decimal"
+            value={String(d.qty ?? 1)}
+            aria-label="Quantity"
+            onCommit={(v) => {
+              const n = Number(v);
+              if (Number.isFinite(n) && n > 0) set({ qty: n });
+            }}
+          />
+        </label>
+      )}
+      <span className={styles.divider} />
+      <button
+        className="icon-btn ghost small"
+        aria-label={d.locked ? "Unlock" : "Lock"}
+        title={allLocked ? "All drawings are locked (rail)" : d.locked ? "Unlock" : "Lock in place"}
+        aria-pressed={!!d.locked}
+        onClick={() => set({ locked: d.locked ? undefined : true })}
+      >
+        <UiIcon name={d.locked ? "lock" : "unlock"} size={16} />
+      </button>
+      <button
+        className="icon-btn ghost small"
+        aria-label="Hide"
+        title="Hide (show it again from the Drawings tab)"
+        onClick={() => {
+          set({ hidden: true });
+          cell.select(null);
+        }}
+      >
+        <UiIcon name="eyeOff" size={16} />
+      </button>
+      <button className="icon-btn ghost small" aria-label="Clone" title="Clone (Ctrl+D)" onClick={clone}>
+        <UiIcon name="clone" size={16} />
+      </button>
+      <button
+        className="hint-btn"
+        disabled={locked}
+        title={locked ? "Unlock to delete" : "Delete (Del)"}
+        onClick={() => {
+          removeDrawing(symbol, d.id);
+          cell.select(null);
+        }}
+      >
+        Delete <kbd>Del</kbd>
+      </button>
+    </div>
+  );
+}

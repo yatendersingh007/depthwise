@@ -1,0 +1,97 @@
+import { useSyncExternalStore } from "react";
+import type { IChartApi } from "lightweight-charts";
+import type { Drawing } from "./model";
+import { commitDrawings, drawingsFor, removeDrawing, updateDrawing } from "./store";
+
+/** A text drawing being typed into the HTML editor over the chart. */
+export interface Editing {
+  /** The drawing as it will be saved (new ones are not in the store yet). */
+  draft: Drawing;
+  isNew: boolean;
+  text: string;
+}
+
+export interface CellUi {
+  selected: string | null;
+  editing: Editing | null;
+  /** Placement step of the armed tool (0 before the first click), for the hint. */
+  step: number;
+}
+
+/**
+ * Per-chart-cell drawing UI state, shared by the chart plugin (canvas side)
+ * and the chart overlay (React side). Keyed by the chart, which outlives the
+ * price series, so a chart-type change keeps the selection.
+ */
+export class Cell {
+  ui: CellUi = { selected: null, editing: null, step: 0 };
+  symbol = "";
+  /** Adds a price alert; provided by the chart overlay, which can reach the workspace. */
+  addAlert: ((price: number, refPrice: number) => void) | null = null;
+  private listeners = new Set<() => void>();
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+
+  getUi = () => this.ui;
+
+  set(patch: Partial<CellUi>) {
+    this.ui = { ...this.ui, ...patch };
+    this.listeners.forEach((fn) => fn());
+  }
+
+  select(id: string | null) {
+    if (id !== this.ui.selected) this.set({ selected: id });
+  }
+
+  startEdit(draft: Drawing, isNew: boolean) {
+    this.set({ editing: { draft, isNew, text: draft.text ?? "" } });
+  }
+
+  setEditText(text: string) {
+    if (this.ui.editing) this.set({ editing: { ...this.ui.editing, text } });
+  }
+
+  /** Ends text editing; saving empty text deletes the drawing (or drops a new one). */
+  finishEdit(save: boolean) {
+    const ed = this.ui.editing;
+    if (!ed) return;
+    this.set({ editing: null });
+    if (!save) return;
+    const text = ed.text.trim();
+    const { id } = ed.draft;
+    if (ed.isNew) {
+      if (!text) return;
+      commitDrawings(this.symbol, [...drawingsFor(this.symbol), { ...ed.draft, text }]);
+      this.select(id);
+    } else if (text) {
+      if (text !== ed.draft.text) updateDrawing(this.symbol, id, { text });
+    } else {
+      removeDrawing(this.symbol, id);
+      this.select(null);
+    }
+  }
+}
+
+const cells = new WeakMap<IChartApi, Cell>();
+
+export function cellFor(chart: IChartApi): Cell {
+  let cell = cells.get(chart);
+  if (!cell) {
+    cell = new Cell();
+    cells.set(chart, cell);
+  }
+  return cell;
+}
+
+const NO_UI: CellUi = { selected: null, editing: null, step: 0 };
+const noop = () => () => {};
+
+/** The cell's UI state in React (or an idle state without a chart). */
+export function useCellUi(cell: Cell | null): CellUi {
+  return useSyncExternalStore(cell?.subscribe ?? noop, cell?.getUi ?? (() => NO_UI), () => NO_UI);
+}

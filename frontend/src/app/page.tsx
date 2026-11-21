@@ -1,13 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import "@/features";
 import Toolbar from "@/components/Toolbar";
 import Watchlist from "@/components/Watchlist";
 import AlertsPanel from "@/components/AlertsPanel";
 import OrderBook from "@/components/OrderBook";
-import DrawingToolbar from "@/components/DrawingToolbar";
 import Toasts from "@/components/Toasts";
 import Attribution from "@/components/Attribution";
 import BrandMark from "@/components/shell/BrandMark";
@@ -35,8 +34,6 @@ import {
   LAYOUTS,
   TIMEFRAMES,
   type ChartConfig,
-  type Drawing,
-  type DrawingTool,
   type IndicatorSettings,
   type Interval,
   type Layout,
@@ -59,10 +56,7 @@ const DEFAULT_CHARTS: ChartConfig[] = CHART_SYMBOLS.slice(0, 4).map((symbol) => 
   scale: "normal",
 }));
 const STORAGE_KEY = "tradeview:v1";
-const DRAWINGS_KEY = "tradeview:drawings";
 const BACKTEST_KEY = "tradeview:backtest";
-const NO_DRAWINGS: Drawing[] = [];
-const UNDO_LIMIT = 100;
 
 /** Sidebar/dock tab ids: built-ins plus any registered feature tab. */
 type SideTab = string;
@@ -106,40 +100,14 @@ function restoreCharts(s: Partial<Saved>): ChartConfig[] {
   return restored.map((c, i) => c ?? { ...DEFAULT_CHARTS[i], symbol: spare.shift() ?? DEFAULT_CHARTS[i].symbol });
 }
 
-// --- Drawings with undo/redo ------------------------------------------------------
-type DrawingMap = Record<string, Drawing[]>;
-interface DrawState {
-  present: DrawingMap;
-  past: DrawingMap[];
-  future: DrawingMap[];
-}
-type DrawAction = { type: "load"; value: DrawingMap } | { type: "set"; symbol: string; list: Drawing[] } | { type: "undo" } | { type: "redo" };
-
-function drawReducer(s: DrawState, a: DrawAction): DrawState {
-  switch (a.type) {
-    case "load":
-      return { present: a.value, past: [], future: [] };
-    case "set":
-      return { present: { ...s.present, [a.symbol]: a.list }, past: [...s.past, s.present].slice(-UNDO_LIMIT), future: [] };
-    case "undo":
-      if (s.past.length === 0) return s;
-      return { present: s.past[s.past.length - 1], past: s.past.slice(0, -1), future: [s.present, ...s.future] };
-    case "redo":
-      if (s.future.length === 0) return s;
-      return { present: s.future[0], past: [...s.past, s.present], future: s.future.slice(1) };
-  }
-}
-
 export default function Home() {
   const [charts, setCharts] = useState<ChartConfig[]>(DEFAULT_CHARTS);
   const [layout, setLayout] = useState<Layout>("1");
   const [active, setActive] = useState(0);
   const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
-  const [draw, dispatchDraw] = useReducer(drawReducer, { present: {}, past: [], future: [] });
   const [backtest, setBacktest] = useState<BacktestSettings>(DEFAULT_BACKTEST);
   const [sideTab, setSideTab] = useState<SideTab>("watchlist");
   const [bottom, setBottom] = useState<BottomPanel>(null);
-  const [tool, setTool] = useState<DrawingTool>("cursor");
   const [testerTrades, setTesterTrades] = useState<TesterTrades | null>(null);
   const [picked, setPicked] = useState<{ symbol: string; price: number } | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -160,7 +128,6 @@ export default function Home() {
   const focus = Math.min(active, count - 1);
   const { symbol, interval, indicators, chartType, scale } = charts[focus];
   const trading = usePaperTrading(symbol, toasts.push);
-  const drawings = draw.present;
 
   // Restore saved state after mount (avoids SSR hydration mismatch).
   useEffect(() => {
@@ -172,7 +139,6 @@ export default function Home() {
     if (typeof s.sideTab === "string") setSideTab(s.sideTab);
     if (typeof s.bottom === "string") setBottom(s.bottom);
     else if (s.bottom === undefined && s.testerOpen) setBottom("tester");
-    dispatchDraw({ type: "load", value: loadJson<DrawingMap>(DRAWINGS_KEY, {}) });
     const bt = { ...DEFAULT_BACKTEST, ...loadJson<Partial<BacktestSettings>>(BACKTEST_KEY, {}) };
     if (!HISTORY_OPTIONS.includes(bt.bars)) bt.bars = DEFAULT_BACKTEST.bars;
     setBacktest(bt);
@@ -183,30 +149,8 @@ export default function Home() {
     if (hydrated) saveJson(STORAGE_KEY, { charts, layout, active, watchlist, sideTab, bottom });
   }, [hydrated, charts, layout, active, watchlist, sideTab, bottom]);
   useEffect(() => {
-    if (hydrated) saveJson(DRAWINGS_KEY, drawings);
-  }, [hydrated, drawings]);
-  useEffect(() => {
     if (hydrated) saveJson(BACKTEST_KEY, backtest);
   }, [hydrated, backtest]);
-
-  // Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) undo and redo drawing changes.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      const k = e.key.toLowerCase();
-      if (k === "z" && !e.shiftKey) {
-        e.preventDefault();
-        dispatchDraw({ type: "undo" });
-      } else if (k === "y" || (k === "z" && e.shiftKey)) {
-        e.preventDefault();
-        dispatchDraw({ type: "redo" });
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 
   // Header quote for the focused chart: REST snapshot, then live mini-ticker.
   useEffect(() => {
@@ -233,8 +177,6 @@ export default function Home() {
     [],
   );
 
-  const setDrawingsFor = useCallback((s: string, list: Drawing[]) => dispatchDraw({ type: "set", symbol: s, list }), []);
-  const focusedDrawings = drawings[symbol] ?? NO_DRAWINGS;
   const quote = ticker && ticker.symbol === symbol ? ticker : null;
   const armedCount = alerts.alerts.filter((a) => !a.triggeredAt).length;
   const positionCount = Object.keys(trading.account.positions).length;
@@ -348,18 +290,6 @@ export default function Home() {
 
         <aside className="rail glass" aria-label="Tools">
           <BrandMark />
-          <DrawingToolbar
-            tool={tool}
-            onTool={setTool}
-            drawingCount={focusedDrawings.length}
-            onClearDrawings={() => {
-              if (window.confirm(`Remove all ${focusedDrawings.length} drawings on ${symbol}?`)) setDrawingsFor(symbol, []);
-            }}
-            canUndo={draw.past.length > 0}
-            canRedo={draw.future.length > 0}
-            onUndo={() => dispatchDraw({ type: "undo" })}
-            onRedo={() => dispatchDraw({ type: "redo" })}
-          />
           {railGroups.map(({ id, label, component: Group }) => (
             <div key={id} className="rail-group" role="group" aria-label={label}>
               <Group />
@@ -420,12 +350,7 @@ export default function Home() {
                   indicators={c.indicators}
                   chartType={c.chartType}
                   scale={c.scale}
-                  drawings={drawings[c.symbol] ?? NO_DRAWINGS}
-                  onDrawingsChange={(list) => setDrawingsFor(c.symbol, list)}
-                  tool={tool}
-                  onToolDone={() => setTool("cursor")}
                   alerts={alerts.alerts.filter((a) => a.symbol === c.symbol && !a.triggeredAt)}
-                  onAddAlert={(price, ref) => alerts.add(c.symbol, price, ref)}
                   trades={
                     i === focus && testerTrades && testerTrades.symbol === c.symbol && testerTrades.interval === c.interval
                       ? testerTrades.trades
