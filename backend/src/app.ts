@@ -1,20 +1,16 @@
 import cors from "cors";
-import express, { type ErrorRequestHandler } from "express";
+import express from "express";
 import { authRouter } from "./auth/routes.js";
-import type { AppContext } from "./context.js";
+import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
+import { errorHandler, notFound } from "./http/errors.js";
+import { limitRequestSize } from "./http/limits.js";
 import { requireAllowedOrigin } from "./http/origin.js";
+import { requestContext } from "./http/requestLog.js";
+import { securityHeaders } from "./http/security.js";
 import { market } from "./routes/market.js";
 import { devBillingRouter, plansRouter } from "./routes/plans.js";
 import { stateRouter } from "./routes/state.js";
-
-/** Body-parser and other errors that carry an HTTP status (e.g. 413 payload too large, 400 bad JSON). */
-const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
-  if (res.headersSent) return next(err);
-  const status = typeof err?.status === "number" && err.status >= 400 && err.status < 500 ? err.status : 500;
-  if (status === 500) console.error(err);
-  res.status(status).json({ error: status === 500 ? "Internal server error" : err.message });
-};
 
 /** The HTTP API without the listening server or WebSocket hub, so tests can mount it on any port. */
 export function createApp(ctx: AppContext) {
@@ -22,7 +18,11 @@ export function createApp(ctx: AppContext) {
   app.disable("x-powered-by");
   if (ctx.trustProxy !== undefined) app.set("trust proxy", ctx.trustProxy);
 
+  const http = ctx.http ?? DEFAULT_HTTP_SETTINGS;
+  app.use(requestContext({ log: http.logRequests }));
+  app.use(securityHeaders({ hsts: http.hsts }));
   app.use(cors({ origin: ctx.frontendOrigins, credentials: true }));
+  app.use(limitRequestSize(http));
   app.use(requireAllowedOrigin(ctx.frontendOrigins));
 
   const health: express.RequestHandler = (_req, res) => {
@@ -38,6 +38,7 @@ export function createApp(ctx: AppContext) {
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   app.use("/api", market);
 
+  app.use(notFound);
   app.use(errorHandler);
   return app;
 }
