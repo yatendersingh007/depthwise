@@ -2,6 +2,7 @@ import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { binanceStream } from "../binance/stream.js";
 import { getAdapter } from "../exchanges/index.js";
+import { isKnownSymbol } from "../exchanges/known.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.js";
 import type { Channel, ExchangeId, MarketType, StreamMessage, TopicSource, UpstreamStatus } from "../exchanges/types.js";
 import { errorFrame, MAX_CLIENT_MESSAGE_BYTES, parseClientMessage, parseFeatureMessage, parseSocketChannelMessage, type ClientMsg, type FeatureMsg } from "./protocol.js";
@@ -12,6 +13,10 @@ export interface HubOptions {
   maxSubscriptions: number;
   /** Concurrent connections; upgrades beyond it are refused with 503. */
   maxClients: number;
+  /** Concurrent connections from one client address; upgrades beyond it are refused with 429. */
+  maxClientsPerIp?: number;
+  /** The client address of an upgrade request (honouring trust proxy); defaults to the socket's peer address. */
+  clientIp?: (req: IncomingMessage) => string;
   /** When set, browser upgrades from other origins are refused with 403 (no Origin header passes). */
   allowedOrigins?: string[];
   heartbeatMs?: number;
@@ -23,6 +28,7 @@ const REFILL_PER_SECOND = 40;
 /** Malformed frames tolerated before the socket is closed. */
 const MAX_INVALID = 20;
 const POLICY_VIOLATION = 1008;
+const DEFAULT_MAX_CLIENTS_PER_IP = 20;
 
 const DERIV_CHANNELS = new Set<Channel>(["mark", "liquidations"]);
 
@@ -58,6 +64,19 @@ const listeners = new Map<string, Set<StreamListener>>();
 
 const keyOf = (source: TopicSource, topic: string) => `${source.name}|${topic}`;
 const refCount = (key: string) => (entries.get(key)?.clients.size ?? 0) + (listeners.get(key)?.size ?? 0);
+
+/** Distinct open topics per source, browsers and server-side listeners together. */
+const openTopics = new Map<TopicSource, number>();
+const openTopic = (source: TopicSource, topic: string) => {
+  openTopics.set(source, (openTopics.get(source) ?? 0) + 1);
+  source.subscribe(topic);
+};
+const closeTopic = (source: TopicSource, topic: string) => {
+  openTopics.set(source, Math.max(0, (openTopics.get(source) ?? 0) - 1));
+  source.unsubscribe(topic);
+};
+/** Browsers may not open a new topic on a full source; server-side listeners always may (sources keep headroom for them). */
+const sourceFull = (source: TopicSource) => source.maxTopics !== undefined && (openTopics.get(source) ?? 0) >= source.maxTopics;
 
 const send = (ws: WebSocket, payload: unknown) => {
   if (ws.readyState === WebSocket.OPEN) ws.send(typeof payload === "string" ? payload : JSON.stringify(payload));
@@ -107,11 +126,11 @@ export function subscribeStream(stream: string, listener: StreamListener): () =>
   if (set.has(listener)) return () => {};
   attach(binanceStream);
   set.add(listener);
-  if (refCount(key) === 1) binanceStream.subscribe(stream);
+  if (refCount(key) === 1) openTopic(binanceStream, stream);
   return () => {
     if (!set.delete(listener)) return;
     if (set.size === 0) listeners.delete(key);
-    if (refCount(key) === 0) binanceStream.unsubscribe(stream);
+    if (refCount(key) === 0) closeTopic(binanceStream, stream);
   };
 }
 
@@ -198,21 +217,25 @@ async function resolve(msg: ClientMsg): Promise<Resolved | null> {
     clientSymbol = qualify(ref);
   }
   const adapter = getAdapter(exchange, market);
+  if (symbol !== "ALL" && !(await isKnownSymbol(adapter, symbol))) return null;
   const t = await adapter.topic(channel, symbol, msg.interval);
   if (!t) throw new Error(`${adapter.label} has no ${channel}${msg.interval ? ` ${msg.interval}` : ""} stream`);
   return { key: keyOf(t.source, t.topic), entry: { source: t.source, topic: t.topic, clientSymbol, exchange, market } };
 }
 
-function add(ws: WebSocket, client: Client, { key, entry: info }: Resolved) {
+/** Subscribes the socket; false when that would open a topic on a source that is already full. */
+function add(ws: WebSocket, client: Client, { key, entry: info }: Resolved): boolean {
+  if (refCount(key) === 0 && sourceFull(info.source)) return false;
   let entry = entries.get(key);
   if (!entry) entries.set(key, (entry = { ...info, clients: new Set() }));
-  if (entry.clients.has(ws)) return;
+  if (entry.clients.has(ws)) return true;
   entry.clients.add(ws);
   client.keys.add(key);
   attach(entry.source);
-  if (refCount(key) === 1) entry.source.subscribe(entry.topic);
+  if (refCount(key) === 1) openTopic(entry.source, entry.topic);
   const status = entry.source.status;
   if (!status.ok) send(ws, { type: "upstream", exchange: entry.exchange, market: entry.market, ...status });
+  return true;
 }
 
 function remove(ws: WebSocket, client: Client, key: string) {
@@ -220,11 +243,14 @@ function remove(ws: WebSocket, client: Client, key: string) {
   if (!entry?.clients.delete(ws)) return;
   client.keys.delete(key);
   if (entry.clients.size === 0) entries.delete(key);
-  if (refCount(key) === 0) entry.source.unsubscribe(entry.topic);
+  if (refCount(key) === 0) closeTopic(entry.source, entry.topic);
 }
 
 export function attachHub(server: Server, opts: HubOptions) {
   const origins = opts.allowedOrigins && new Set(opts.allowedOrigins);
+  const maxPerIp = opts.maxClientsPerIp ?? DEFAULT_MAX_CLIENTS_PER_IP;
+  const ipOf = opts.clientIp ?? ((req: IncomingMessage) => req.socket.remoteAddress ?? "");
+  const perIp = new Map<string, number>();
   const wss = new WebSocketServer({
     server,
     path: "/ws",
@@ -232,11 +258,14 @@ export function attachHub(server: Server, opts: HubOptions) {
     verifyClient: (info, done) => {
       if (wss.clients.size >= opts.maxClients) return done(false, 503, "Too many connections");
       if (origins && info.origin && !origins.has(info.origin)) return done(false, 403, "Origin not allowed");
+      if ((perIp.get(ipOf(info.req)) ?? 0) >= maxPerIp) return done(false, 429, "Too many connections from this address");
       done(true);
     },
   });
 
   wss.on("connection", (ws, req) => {
+    const ip = ipOf(req);
+    perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
     const client: Client = { keys: new Set(), features: new Set(), sockets: new Set(), bucket: new TokenBucket(BURST, REFILL_PER_SECOND), invalid: 0, alive: true };
     clients.set(ws, client);
     // Messages resolve asynchronously (OKX looks up instruments); keep each socket's order.
@@ -302,8 +331,10 @@ export function attachHub(server: Server, opts: HubOptions) {
           if (!client.keys.has(r.key) && subscriptionCount() >= opts.maxSubscriptions) {
             return send(ws, errorFrame("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`, where));
           }
+          if (!add(ws, client, r)) {
+            return send(ws, errorFrame("subscription_limit", "The server is at its live-stream capacity; try again later", where));
+          }
           resolved.set(id, r.key);
-          add(ws, client, r);
         } catch (err) {
           send(ws, errorFrame("subscription_failed", err instanceof Error ? err.message : "Subscription failed", where));
         }
@@ -314,6 +345,9 @@ export function attachHub(server: Server, opts: HubOptions) {
     ws.on("error", () => undefined);
     ws.on("pong", () => (client.alive = true));
     ws.on("close", () => {
+      const left = (perIp.get(ip) ?? 1) - 1;
+      if (left > 0) perIp.set(ip, left);
+      else perIp.delete(ip);
       queue = queue.then(() => {
         for (const key of [...client.keys]) remove(ws, client, key);
         for (const stream of [...client.features]) removeFeature(ws, client, stream);

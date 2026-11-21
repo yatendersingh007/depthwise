@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppContext, GoogleOAuthSettings } from "../context.js";
 import type { User } from "../db/repos/users.js";
 import { baseCookie, readCookie } from "./cookies.js";
+import { sessionsRevoked } from "./sessionEvents.js";
 import { startSession } from "./session.js";
 
 /**
@@ -18,7 +19,7 @@ const STATE_COOKIE = "tv_oauth_state";
 const STATE_TTL_MS = 10 * 60_000;
 
 const tokenResponse = z.object({ access_token: z.string() });
-const userInfo = z.object({
+export const userInfo = z.object({
   sub: z.string().min(1),
   email: z.email(),
   email_verified: z.boolean().optional(),
@@ -87,16 +88,30 @@ export function googleRouter(ctx: AppContext, google: GoogleOAuthSettings): Rout
   return router;
 }
 
-/** Matches by Google account, then by verified email (linking it), else creates an account. */
-function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): User {
+/**
+ * Matches by Google account, then by verified email, else creates an account. Linking by email
+ * never leaves a second way in: an account whose email was never proven (password registration
+ * without confirmation) loses its password and sessions to the Google account that proved it.
+ */
+export function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): User {
   const { users } = ctx.repos;
   const linked = users.findByGoogleSub(info.sub);
   if (linked) return linked;
-  const byEmail = users.findByEmail(info.email);
-  if (byEmail) {
+  const existing = users.findCredentials(info.email);
+  if (existing) {
     if (!info.email_verified) throw new Error("unverified Google email matches an existing account");
-    users.linkGoogle(byEmail.id, info.sub);
-    return byEmail;
+    if (existing.googleSub) throw new Error("the account with this email is linked to another Google account");
+    const { user } = existing;
+    if (existing.passwordHash && !user.emailVerified) {
+      users.claimForGoogle(user.id, info.sub);
+      sessionsRevoked(user.id);
+    } else users.linkGoogle(user.id, info.sub);
+    return { ...user, emailVerified: true };
   }
-  return users.create({ email: info.email, displayName: info.name?.trim() || info.email.split("@")[0], googleSub: info.sub });
+  return users.create({
+    email: info.email,
+    displayName: info.name?.trim() || info.email.split("@")[0],
+    googleSub: info.sub,
+    emailVerified: info.email_verified === true,
+  });
 }

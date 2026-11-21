@@ -8,6 +8,8 @@ export interface User {
   email: string;
   displayName: string;
   plan: PlanId;
+  /** True once the user proved they own `email` (Google or a confirmation link). */
+  emailVerified: boolean;
   createdAt: number;
 }
 
@@ -18,6 +20,7 @@ export interface UserRow {
   display_name: string;
   plan: PlanId;
   google_sub: string | null;
+  email_verified_at: number | null;
   created_at: number;
 }
 
@@ -26,6 +29,7 @@ export const toUser = (r: UserRow): User => ({
   email: r.email,
   displayName: r.display_name,
   plan: r.plan,
+  emailVerified: r.email_verified_at !== null,
   createdAt: r.created_at,
 });
 
@@ -34,6 +38,8 @@ export interface NewUser {
   displayName: string;
   passwordHash?: string;
   googleSub?: string;
+  /** Set when the provider vouches for the email (Google's email_verified). */
+  emailVerified?: boolean;
 }
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
@@ -43,10 +49,13 @@ export function usersRepo(db: DatabaseSync) {
   const byEmail = db.prepare("SELECT * FROM users WHERE email = ?");
   const byGoogle = db.prepare("SELECT * FROM users WHERE google_sub = ?");
   const insert = db.prepare(
-    "INSERT INTO users (id, email, password_hash, display_name, google_sub, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO users (id, email, password_hash, display_name, google_sub, email_verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
   const setPlan = db.prepare("UPDATE users SET plan = ? WHERE id = ?");
-  const setGoogle = db.prepare("UPDATE users SET google_sub = ? WHERE id = ?");
+  const setGoogle = db.prepare("UPDATE users SET google_sub = ?, email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?");
+  const dropPassword = db.prepare("UPDATE users SET password_hash = NULL WHERE id = ?");
+  const dropSessions = db.prepare("DELETE FROM sessions WHERE user_id = ?");
+  const setVerified = db.prepare("UPDATE users SET email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?");
 
   const one = (row: unknown) => row as UserRow | undefined;
 
@@ -54,7 +63,8 @@ export function usersRepo(db: DatabaseSync) {
     /** Throws a SQLite constraint error if the email (or Google account) is taken. */
     create(u: NewUser): User {
       const id = randomUUID();
-      insert.run(id, normalizeEmail(u.email), u.passwordHash ?? null, u.displayName, u.googleSub ?? null, Date.now());
+      const now = Date.now();
+      insert.run(id, normalizeEmail(u.email), u.passwordHash ?? null, u.displayName, u.googleSub ?? null, u.emailVerified ? now : null, now);
       return toUser(one(byId.get(id))!);
     },
     findById: (id: string) => {
@@ -65,16 +75,34 @@ export function usersRepo(db: DatabaseSync) {
       const r = one(byGoogle.get(sub));
       return r && toUser(r);
     },
-    /** The user plus their password hash, for login. */
-    findCredentials(email: string): { user: User; passwordHash: string | null } | undefined {
+    /** The user plus their sign-in methods, for login and account linking. */
+    findCredentials(email: string): { user: User; passwordHash: string | null; googleSub: string | null } | undefined {
       const r = one(byEmail.get(normalizeEmail(email)));
-      return r && { user: toUser(r), passwordHash: r.password_hash };
+      return r && { user: toUser(r), passwordHash: r.password_hash, googleSub: r.google_sub };
     },
     findByEmail: (email: string) => {
       const r = one(byEmail.get(normalizeEmail(email)));
       return r && toUser(r);
     },
-    linkGoogle: (id: string, sub: string) => void setGoogle.run(sub, id),
+    /** Links a Google account (which proved the email) and marks the email verified. */
+    linkGoogle: (id: string, sub: string) => void setGoogle.run(sub, Date.now(), id),
+    /**
+     * Hands an account whose email was never proven to the Google account that just proved it:
+     * whoever registered it with a password loses that password and every session.
+     */
+    claimForGoogle(id: string, sub: string) {
+      db.exec("BEGIN");
+      try {
+        dropPassword.run(id);
+        dropSessions.run(id);
+        setGoogle.run(sub, Date.now(), id);
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    },
+    markEmailVerified: (id: string) => void setVerified.run(Date.now(), id),
     setPlan: (id: string, plan: PlanId) => void setPlan.run(plan, id),
   };
 }

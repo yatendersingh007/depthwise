@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Request } from "express";
 import { WebSocket } from "ws";
+import { sessionEvents } from "../auth/sessionEvents.js";
 import { readSession } from "../auth/session.js";
 import type { AppContext } from "../context.js";
 import type { HubChannel } from "../ws/hub.js";
@@ -21,6 +22,8 @@ export type StreamState = "live" | "polling" | "idle";
 const KEEPALIVE_MS = 30 * 60_000;
 const POLL_MS = 5000;
 const RECONNECT_MAX_MS = 60_000;
+/** Sessions also end by expiring; joined sockets are re-checked this often. */
+const SESSION_CHECK_MS = 60_000;
 
 interface RawExecutionReport {
   e: "executionReport";
@@ -207,34 +210,59 @@ class UserFeed {
   }
 }
 
-/** The hub channel: authenticates the socket by its session cookie and origin, then joins the user's feed. */
+const sendStatus = (ws: WebSocket, message: string) => {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "execution", event: "status", stream: "idle", message }));
+};
+
+/**
+ * The hub channel: authenticates the socket by its session cookie and origin, then joins the user's
+ * feed. A socket leaves the feed as soon as its session ends (logout, password change elsewhere,
+ * account deletion, expiry).
+ */
 export function executionChannel(ctx: AppContext, service: ExecutionService = executionServiceFor(ctx)): HubChannel {
   const feeds = new Map<string, UserFeed>();
-  const owner = new WeakMap<WebSocket, string>();
+  const owner = new WeakMap<WebSocket, { userId: string; sessionId: string }>();
   const origins = new Set(ctx.frontendOrigins);
 
   service.events.on("reset", (userId: string) => feeds.get(userId)?.restart());
+
+  function leave(ws: WebSocket) {
+    const o = owner.get(ws);
+    if (!o) return;
+    owner.delete(ws);
+    if (feeds.get(o.userId)?.remove(ws)) feeds.delete(o.userId);
+  }
+
+  /** Drops the user's sockets (or everyone's) whose session is no longer active. */
+  function revalidate(userId?: string) {
+    const list = userId ? [feeds.get(userId)] : [...feeds.values()];
+    for (const feed of list) {
+      for (const ws of feed ? [...feed.sockets] : []) {
+        const o = owner.get(ws);
+        if (o && !ctx.repos.sessions.findActiveUser(o.sessionId, o.userId)) {
+          leave(ws);
+          sendStatus(ws, "Signed out");
+        }
+      }
+    }
+  }
+
+  sessionEvents.on("revoked", revalidate);
+  setInterval(() => revalidate(), SESSION_CHECK_MS).unref();
 
   return {
     subscribe(ws: WebSocket, req: IncomingMessage) {
       if (owner.has(ws)) return;
       const origin = req.headers.origin;
       // Only the cookie header is read, so the upgrade request stands in for an Express request.
-      const user = origin && !origins.has(origin) ? undefined : readSession(ctx, req as unknown as Request)?.user;
-      if (!user) {
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "execution", event: "status", stream: "idle", message: "Sign in required" }));
-        return;
-      }
-      owner.set(ws, user.id);
-      let feed = feeds.get(user.id);
-      if (!feed) feeds.set(user.id, (feed = new UserFeed(user.id, service)));
+      const session = origin && !origins.has(origin) ? undefined : readSession(ctx, req as unknown as Request);
+      if (!session) return sendStatus(ws, "Sign in required");
+      const userId = session.user.id;
+      owner.set(ws, { userId, sessionId: session.sessionId });
+      let feed = feeds.get(userId);
+      if (!feed) feeds.set(userId, (feed = new UserFeed(userId, service)));
       feed.add(ws);
     },
-    unsubscribe(ws: WebSocket) {
-      const userId = owner.get(ws);
-      if (!userId) return;
-      owner.delete(ws);
-      if (feeds.get(userId)?.remove(ws)) feeds.delete(userId);
-    },
+    unsubscribe: leave,
   };
 }

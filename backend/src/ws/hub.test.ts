@@ -12,6 +12,13 @@ vi.mock("../binance/stream.js", async (importOriginal) => {
   return { ...actual, binanceStream: Object.assign(new EventEmitter(), { name: "binance", status: { ok: true }, subscribe: vi.fn(), unsubscribe: vi.fn() }) };
 });
 
+// Symbols "listed" on Binance spot; anything else is an unknown market.
+vi.mock("../binance/rest.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../binance/rest.js")>();
+  const listed = ["BTCUSDT", "AAAUSDT", "BBBUSDT", "CCCUSDT"];
+  return { ...actual, getSymbols: vi.fn(async () => listed.map((symbol) => ({ symbol, baseAsset: symbol.slice(0, -4), quoteAsset: "USDT" }))) };
+});
+
 const upstream = binanceStream as unknown as { subscribe: ReturnType<typeof vi.fn>; unsubscribe: ReturnType<typeof vi.fn>; emit(e: string, m: unknown): void };
 
 let server: Server;
@@ -56,6 +63,7 @@ const sub = (symbol: string, channel = "ticker") => JSON.stringify({ op: "sub", 
 beforeEach(() => {
   upstream.subscribe.mockClear();
   upstream.unsubscribe.mockClear();
+  delete (binanceStream as { maxTopics?: number }).maxTopics;
 });
 
 afterEach(async () => {
@@ -99,6 +107,40 @@ describe("ws hub", () => {
     ws.close();
   });
 
+  it("rejects symbols the venue does not list without opening a stream", async () => {
+    await start();
+    const { ws, frames } = await connect();
+    ws.send(sub("ZZZZ1USDT"));
+    await until(() => frames.length === 1);
+    expect(frames[0]).toMatchObject({ type: "error", code: "invalid_message", error: "Unknown market" });
+    expect(upstream.subscribe).not.toHaveBeenCalled();
+    ws.close();
+  });
+
+  it("caps distinct upstream topics across all connections", async () => {
+    (binanceStream as { maxTopics?: number }).maxTopics = 2;
+    await start();
+    const a = await connect();
+    const b = await connect();
+    a.ws.send(sub("AAAUSDT"));
+    a.ws.send(sub("BBBUSDT"));
+    await until(() => upstream.subscribe.mock.calls.length === 2);
+    b.ws.send(sub("CCCUSDT"));
+    await until(() => b.frames.length === 1);
+    expect(b.frames[0]).toMatchObject({ type: "error", code: "subscription_limit", symbol: "CCCUSDT" });
+    // Joining a topic that is already open costs nothing.
+    b.ws.send(sub("AAAUSDT"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(b.frames).toHaveLength(1);
+    expect(upstream.subscribe).toHaveBeenCalledTimes(2);
+    // Freed capacity can be reused.
+    a.ws.close();
+    await until(() => upstream.unsubscribe.mock.calls.length === 1);
+    b.ws.send(sub("CCCUSDT"));
+    await until(() => upstream.subscribe.mock.calls.length === 3);
+    b.ws.close();
+  });
+
   it("answers malformed frames and closes after too many", async () => {
     await start();
     const { ws, frames } = await connect();
@@ -130,6 +172,20 @@ describe("ws hub", () => {
     const first = await connect();
     expect(await refusal()).toBe(503);
     first.ws.close();
+  });
+
+  it("refuses connections above the per-address cap and frees the slot on close", async () => {
+    await start({ maxClientsPerIp: 2 });
+    const a = await connect();
+    const b = await connect();
+    expect(await refusal()).toBe(429);
+    const gone = closed(a.ws);
+    a.ws.close();
+    await gone;
+    await new Promise((r) => setTimeout(r, 30));
+    const c = await connect();
+    b.ws.close();
+    c.ws.close();
   });
 
   it("terminates clients that stop answering pings", async () => {

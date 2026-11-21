@@ -2,11 +2,14 @@ import express, { Router, type Response } from "express";
 import { z } from "zod";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import type { AppContext } from "../context.js";
-import type { User } from "../db/repos/users.js";
+import { normalizeEmail, type User } from "../db/repos/users.js";
 import { validationError } from "../http/validation.js";
 import { limitsFor } from "../plans.js";
+import { pushEndpointProblem } from "./delivery/push.js";
 import { webhookUrlProblem } from "./delivery/ssrf.js";
 import { telegramBotName } from "./delivery/telegram.js";
+import { emailConfirmToken, readEmailConfirmToken } from "./emailConfirm.js";
+import type { ChannelConfig, Delivery } from "./repo.js";
 import { alertService, type AlertServiceOptions } from "./service.js";
 import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schema.js";
 
@@ -22,6 +25,8 @@ import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schem
  *   DELETE /api/alerts/events           → 204
  *   GET    /api/alerts/channels         → channel settings, availability, VAPID key
  *   PUT    /api/alerts/channels         { telegramChatId?, webhookUrl?, email?, rotateWebhookSecret? }
+ *                                        (a new email waits as emailPending until its confirmation link is opened)
+ *   GET    /api/alerts/channels/email/confirm ?token → text page (public; the signed token is the proof)
  *   POST   /api/alerts/channels/test    { channel } → { delivery }
  *   POST   /api/alerts/push             PushSubscription JSON → 204
  *   POST   /api/alerts/push/unsubscribe { endpoint } → 204
@@ -43,7 +48,13 @@ const channelsBody = z.object({
 });
 
 const pushBody = z.object({
-  endpoint: z.string().url().max(2000).refine((u) => u.startsWith("https://"), "Push endpoint must be https"),
+  endpoint: z
+    .string()
+    .max(2000)
+    .superRefine((u, c) => {
+      const problem = pushEndpointProblem(u);
+      if (problem) c.addIssue({ code: "custom", message: problem });
+    }),
   keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
 });
 
@@ -63,12 +74,48 @@ const inputOf = (a: Alert): AlertInput => ({
   active: a.active,
 });
 
+/**
+ * Applies a requested alert address to `next`. Addresses nobody has proven yet only become
+ * pending; returns the address that needs a confirmation link, if any.
+ */
+function applyEmail(next: ChannelConfig, user: User, requested: string | null): string | null {
+  const address = requested && normalizeEmail(requested);
+  const useAccount = !address || (address === user.email && user.emailVerified);
+  if (useAccount) {
+    next.email = null;
+    next.emailPending = null;
+    return null;
+  }
+  if (address === next.email) {
+    next.emailPending = null;
+    return null;
+  }
+  next.emailPending = address;
+  return address;
+}
+
 export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Router {
   const router = Router();
   const { requireAuth } = createAuthMiddleware(ctx);
   const { repo, notifier, engine, settings } = alertService(ctx, options);
   const lastTest = new Map<string, number>();
   let botName: Promise<string | null> | null = null;
+
+  // Opened from the confirmation email, possibly in a browser that isn't signed in.
+  router.get("/channels/email/confirm", (req, res) => {
+    res.type("text/plain").set("Cache-Control", "no-store");
+    const claim = typeof req.query.token === "string" ? readEmailConfirmToken(ctx.auth.jwtSecret, req.query.token) : null;
+    const user = claim && ctx.repos.users.findById(claim.userId);
+    const cfg = user && repo.channels(user.id);
+    if (!user || !cfg || cfg.emailPending !== claim.email) {
+      res.status(400).send("This confirmation link is invalid, expired or was replaced by a newer one.");
+      return;
+    }
+    const isAccountEmail = claim.email === user.email;
+    if (isAccountEmail) ctx.repos.users.markEmailVerified(user.id);
+    repo.saveChannels(user.id, { ...cfg, email: isAccountEmail ? null : claim.email, emailPending: null });
+    res.send(`Confirmed. TradeView alerts can now be emailed to ${claim.email}. You can close this tab.`);
+  });
 
   router.use(requireAuth, express.json({ limit: "32kb" }));
 
@@ -139,6 +186,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       config: repo.channels(user.id),
       available: notifier.available(user),
       accountEmail: user.email,
+      accountEmailVerified: user.emailVerified,
       vapidPublicKey: notifier.vapidPublicKey(),
       telegramBot: botName ? await botName : null,
       pushDevices: repo.pushSubscriptions(user.id).length,
@@ -156,7 +204,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     const next = { ...repo.channels(user.id) };
     const b = body.data;
     if (b.telegramChatId !== undefined) next.telegramChatId = b.telegramChatId;
-    if (b.email !== undefined) next.email = b.email;
+    const toConfirm = b.email !== undefined ? applyEmail(next, user, b.email) : null;
     if (b.webhookUrl !== undefined) {
       const problem = b.webhookUrl && webhookUrlProblem(b.webhookUrl);
       if (problem) {
@@ -167,7 +215,12 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     }
     if (b.rotateWebhookSecret) next.webhookSecret = repo.newWebhookSecret();
     repo.saveChannels(user.id, next);
-    res.json(await channelsJson(user));
+    let emailConfirmation: Delivery | undefined;
+    if (toConfirm) {
+      const link = `${ctx.publicApiUrl}/api/alerts/channels/email/confirm?token=${encodeURIComponent(emailConfirmToken(ctx.auth.jwtSecret, user.id, toConfirm))}`;
+      emailConfirmation = await notifier.sendConfirmation(user, toConfirm, link);
+    }
+    res.json({ ...(await channelsJson(user)), emailConfirmation });
   });
 
   router.post("/channels/test", async (req, res) => {

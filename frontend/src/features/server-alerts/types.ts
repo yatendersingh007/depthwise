@@ -74,16 +74,22 @@ export interface ChannelConfig {
   telegramChatId: string | null;
   webhookUrl: string | null;
   webhookSecret: string;
+  /** Confirmed alert address; null means the account email. */
   email: string | null;
+  /** Address waiting for its confirmation link. */
+  emailPending: string | null;
 }
 
 export interface ChannelsInfo {
   config: ChannelConfig;
   available: ChannelAvailability;
   accountEmail: string;
+  accountEmailVerified: boolean;
   vapidPublicKey: string;
   telegramBot: string | null;
   pushDevices: number;
+  /** Present after a save that mailed a confirmation link. */
+  emailConfirmation?: Delivery;
 }
 
 export const MAX_CONDITIONS = 5;

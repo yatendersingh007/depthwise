@@ -69,12 +69,15 @@ function SettingForm({
   initial,
   placeholder,
   toPatch,
+  savedText = () => "Saved.",
 }: {
   label: string;
   type?: string;
   initial: string;
   placeholder?: string;
   toPatch: (value: string) => ChannelsPatch;
+  /** Status text after a successful save; throw to report a problem. */
+  savedText?: (info: ChannelsInfo) => string;
 }) {
   const id = useId();
   const [value, setValue] = useState(initial);
@@ -83,8 +86,7 @@ function SettingForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void save.run(async () => {
-      await patchChannels(toPatch(value.trim()));
-      return "Saved.";
+      return savedText(await patchChannels(toPatch(value.trim())));
     });
   };
   return (
@@ -251,6 +253,13 @@ function WebhookCard({ info }: { info: ChannelsInfo }) {
   );
 }
 
+const emailSavedText = (info: ChannelsInfo) => {
+  const sent = info.emailConfirmation;
+  if (!sent) return "Saved.";
+  if (!sent.ok) throw new Error(sent.error ?? "Couldn't send the confirmation email");
+  return `Confirmation link sent to ${info.config.emailPending}.`;
+};
+
 function EmailCard({ info }: { info: ChannelsInfo }) {
   const test = useAction();
   if (!info.available.email) {
@@ -262,8 +271,24 @@ function EmailCard({ info }: { info: ChannelsInfo }) {
   }
   return (
     <ChannelCard title="Email">
-      <SettingForm label="Send to" type="email" initial={info.config.email ?? ""} placeholder={info.accountEmail} toPatch={(v) => ({ email: v || null })} />
-      <p>Leave empty to use your account email.</p>
+      <SettingForm
+        label="Send to"
+        type="email"
+        initial={info.config.email ?? ""}
+        placeholder={info.accountEmail}
+        toPatch={(v) => ({ email: v || null })}
+        savedText={emailSavedText}
+      />
+      {info.config.emailPending ? (
+        <p role="note">
+          Waiting for confirmation of {info.config.emailPending}. Open the link we emailed there; alerts go to{" "}
+          {info.config.email ?? (info.accountEmailVerified ? info.accountEmail : "no address")} until then.
+        </p>
+      ) : info.accountEmailVerified || info.config.email ? (
+        <p>Leave empty to use your account email.</p>
+      ) : (
+        <p>Your account email isn&apos;t confirmed yet. Enter it (or another address) above and open the link we send to start receiving alerts.</p>
+      )}
       <div className={s.inline}>
         <TestButton channel="email" onResult={test} />
       </div>

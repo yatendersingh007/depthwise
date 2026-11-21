@@ -1,9 +1,10 @@
+import { slidingWindow } from "../../ai/rateLimit.js";
 import type { User, UsersRepo } from "../../db/repos/users.js";
 import { limitsFor } from "../../plans.js";
 import type { AlertChannelSettings } from "../config.js";
 import type { AlertsRepo, Delivery } from "../repo.js";
 import type { Alert, Channel } from "../schema.js";
-import { createMailer } from "./email.js";
+import { createMailer, type EmailMessage, type Mailer } from "./email.js";
 import { resolveVapidKeys, sendPush, type VapidKeys } from "./push.js";
 import { sendTelegram } from "./telegram.js";
 import { sendWebhook, type WebhookOptions } from "./webhook.js";
@@ -26,15 +27,35 @@ export interface NotifierDeps {
   users: UsersRepo;
   settings: AlertChannelSettings;
   webhook?: WebhookOptions;
+  /** Replaces the SMTP mailer built from `settings` (tests). */
+  mailer?: Mailer;
 }
+
+const HOUR_MS = 3600_000;
+/** Mail caps so the server's sending identity can't be turned into a bulk relay. */
+const USER_EMAILS_PER_DAY = 100;
+const EMAILS_PER_HOUR = 1000;
+const USER_CONFIRMATIONS_PER_HOUR = 5;
 
 const titleOf = (n: Notification) => `${n.test ? "Test: " : ""}${n.alert.name || `${n.alert.symbol} alert`}`;
 
 /** Fans a notification out to the user's chosen channels and reports a Delivery per channel. */
-export function createNotifier({ repo, users, settings, webhook }: NotifierDeps) {
+export function createNotifier(deps: NotifierDeps) {
+  const { repo, users, settings, webhook } = deps;
   let vapid: VapidKeys | null = null;
   const vapidKeys = () => (vapid ??= resolveVapidKeys(repo));
-  const mailer = settings.smtpUrl ? createMailer(settings.smtpUrl, settings.smtpFrom) : null;
+  const mailer = deps.mailer ?? (settings.smtpUrl ? createMailer(settings.smtpUrl, settings.smtpFrom) : null);
+  const userMail = slidingWindow(24 * HOUR_MS, USER_EMAILS_PER_DAY);
+  const globalMail = slidingWindow(HOUR_MS, EMAILS_PER_HOUR);
+  const confirmations = slidingWindow(HOUR_MS, USER_CONFIRMATIONS_PER_HOUR);
+
+  /** Sends within the per-user and global caps. */
+  function mail(userId: string, m: EmailMessage): Promise<Delivery> {
+    if (!mailer) return Promise.resolve({ ok: false, attempts: 0, error: "email is not configured on this server" });
+    if (userMail.take(userId) > 0) return Promise.resolve({ ok: false, attempts: 0, error: "Daily email limit reached" });
+    if (globalMail.take("all") > 0) return Promise.resolve({ ok: false, attempts: 0, error: "The server is sending too much email; try again later" });
+    return mailer(m);
+  }
 
   const available = (user: Pick<User, "plan">): ChannelAvailability => ({
     push: true,
@@ -77,15 +98,30 @@ export function createNotifier({ repo, users, settings, webhook }: NotifierDeps)
           },
           webhook,
         );
-      case "email":
-        return mailer!({ to: cfg.email ?? user.email, subject: `${title} · ${n.alert.symbol}`, text: `${n.message}\n\n${n.readings.join("\n")}` });
+      case "email": {
+        // Only addresses whose owner clicked a confirmation link (or Google vouched for) get mail.
+        const to = cfg.email ?? (user.emailVerified ? user.email : null);
+        if (!to) return { ok: false, attempts: 0, error: "Confirm your email address first" };
+        return mail(user.id, { to, subject: `${title} · ${n.alert.symbol}`, text: `${n.message}\n\n${n.readings.join("\n")}` });
+      }
     }
+  }
+
+  /** Mails `link`, which proves `to` belongs to the user; fixed text, so nothing user-written reaches strangers. */
+  function sendConfirmation(user: User, to: string, link: string): Promise<Delivery> {
+    if (confirmations.take(user.id) > 0) return Promise.resolve({ ok: false, attempts: 0, error: "Too many confirmation emails; try again later" });
+    return mail(user.id, {
+      to,
+      subject: "Confirm your TradeView alert email",
+      text: `Someone asked to send TradeView price alerts to this address.\n\nTo confirm, open:\n${link}\n\nIf this wasn't you, ignore this email and nothing will be sent.`,
+    });
   }
 
   return {
     available,
     vapidPublicKey: () => vapidKeys().publicKey,
     send,
+    sendConfirmation,
     /** Delivers to each channel in parallel; a missing user (deleted meanwhile) delivers nothing. */
     async deliver(n: Notification, channels: readonly Channel[]): Promise<Partial<Record<Channel, Delivery>>> {
       const user = users.findById(n.alert.userId);

@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import type { AppContext } from "../context.js";
 import type { User } from "../db/repos/users.js";
 import { clearSessionCookie, readCookie, SESSION_COOKIE, setSessionCookie } from "./cookies.js";
+import { sessionsRevoked } from "./sessionEvents.js";
 
 interface TokenClaims {
   userId: string;
@@ -44,6 +45,8 @@ export function readSession(ctx: AppContext, req: Request): { user: User; sessio
 /** Revokes the current session (if any) and clears the cookie. */
 export function endSession(ctx: AppContext, req: Request, res: Response) {
   const current = readSession(ctx, req);
-  if (current) ctx.repos.sessions.delete(current.sessionId);
   clearSessionCookie(res, ctx.auth);
+  if (!current) return;
+  ctx.repos.sessions.delete(current.sessionId);
+  sessionsRevoked(current.user.id);
 }

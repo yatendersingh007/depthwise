@@ -3,6 +3,7 @@ import { klineStream } from "../binance/stream.js";
 import type { AppContext } from "../context.js";
 import { subscribeStream } from "../ws/hub.js";
 import { alertSettingsFromEnv, type AlertChannelSettings } from "./config.js";
+import type { Mailer } from "./delivery/email.js";
 import { createNotifier, type Notifier } from "./delivery/index.js";
 import type { WebhookOptions } from "./delivery/webhook.js";
 import { AlertEngine } from "./engine.js";
@@ -21,6 +22,7 @@ const services = new WeakMap<AppContext, AlertService>();
 export interface AlertServiceOptions {
   settings?: AlertChannelSettings;
   webhook?: WebhookOptions;
+  mailer?: Mailer;
 }
 
 /**
@@ -33,7 +35,7 @@ export function alertService(ctx: AppContext, options: AlertServiceOptions = {})
   if (!s) {
     const repo = alertsRepo(ctx.db);
     const settings = options.settings ?? alertSettingsFromEnv();
-    const notifier = createNotifier({ repo, users: ctx.repos.users, settings, webhook: options.webhook });
+    const notifier = createNotifier({ repo, users: ctx.repos.users, settings, webhook: options.webhook, mailer: options.mailer });
     const engine = new AlertEngine({
       repo,
       notifier,

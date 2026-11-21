@@ -16,12 +16,14 @@ import {
   PUBLIC_API_URL,
   TRUST_PROXY,
   WS_MAX_CLIENTS,
+  WS_MAX_CLIENTS_PER_IP,
   WS_MAX_SUBSCRIPTIONS,
 } from "./config.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { createRepos } from "./db/repos/index.js";
 import { executionChannel } from "./execution/index.js";
+import { clientIpResolver } from "./http/clientIp.js";
 import { attachHub, registerHubChannel } from "./ws/hub.js";
 
 const db = openDatabase(DB_PATH);
@@ -47,13 +49,16 @@ const ctx: AppContext = {
 
 registerHubChannel("execution", executionChannel(ctx));
 
-const server = createServer({ maxHeaderSize: 16 * 1024 }, createApp(ctx));
+const app = createApp(ctx);
+const server = createServer({ maxHeaderSize: 16 * 1024 }, app);
 // Slowloris guards: a request must send its headers within 15 s and finish within 30 s.
 server.headersTimeout = 15_000;
 server.requestTimeout = 30_000;
 const hub = attachHub(server, {
   maxSubscriptions: WS_MAX_SUBSCRIPTIONS,
   maxClients: WS_MAX_CLIENTS,
+  maxClientsPerIp: WS_MAX_CLIENTS_PER_IP,
+  clientIp: clientIpResolver(app),
   // Only enforced in production so dev works from any local hostname.
   allowedOrigins: IS_PROD ? FRONTEND_ORIGINS : undefined,
 });

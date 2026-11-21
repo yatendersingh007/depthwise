@@ -82,6 +82,8 @@ export interface TopicSource {
   on(event: "status", fn: (status: UpstreamStatus) => void): unknown;
   readonly name: string;
   readonly status: UpstreamStatus;
+  /** Distinct topics browsers may hold open on this source at once (the venue's per-connection limit, with headroom). */
+  readonly maxTopics?: number;
 }
 
 export type UpstreamStatus = { ok: true } | { ok: false; error: string; blocked: boolean };

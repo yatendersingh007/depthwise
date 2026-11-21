@@ -222,4 +222,14 @@ describe("execution API", () => {
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("no_key");
   });
+
+  it("throttles order requests per user", async () => {
+    await mount();
+    await connect();
+    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => order(`burst-${i}`)));
+    const limited = results.filter((r) => r.status === 429);
+    expect(limited).toHaveLength(2);
+    expect(Number(limited[0].headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(binance.ordersSent()).toBe(10);
+  });
 });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PLANS } from "../plans.js";
 import { startTestApp, type TestClient } from "../test/harness.js";
+import type { EmailMessage } from "./delivery/email.js";
 import { alertService } from "./service.js";
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
@@ -101,7 +102,7 @@ describe("alerts API", () => {
   });
 
   it("registers push subscriptions", async () => {
-    const sub = { endpoint: "https://push.example.com/abc", keys: { p256dh: "key", auth: "auth" } };
+    const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "key", auth: "auth" } };
     expect((await c.post("/api/alerts/push", sub)).status).toBe(204);
     expect((await c.get("/api/alerts/channels")).body.pushDevices).toBe(1);
     expect((await c.post("/api/alerts/push", { ...sub, endpoint: "http://insecure" })).status).toBe(400);
@@ -122,5 +123,92 @@ describe("alerts API", () => {
 
     expect((await c.del("/api/alerts/events")).status).toBe(204);
     expect((await c.get("/api/alerts/events")).body.events).toEqual([]);
+  });
+});
+
+describe("push subscription safety", () => {
+  const sub = (n: number, keys = { p256dh: `key-${n}`, auth: `auth-${n}` }) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys });
+
+  it("only accepts endpoints on known browser push services", async () => {
+    for (const endpoint of ["https://10.0.0.5:8443/x", "https://169.254.169.254/latest", "https://internal.corp/x", "https://fcm.googleapis.com:8443/x"]) {
+      expect((await c.post("/api/alerts/push", { ...sub(1), endpoint })).status).toBe(400);
+    }
+    expect((await c.post("/api/alerts/push", { ...sub(1), endpoint: "https://abc.notify.windows.com/w/?token=x" })).status).toBe(204);
+  });
+
+  it("keeps the newest subscriptions per user", async () => {
+    for (let i = 0; i < 12; i++) expect((await c.post("/api/alerts/push", sub(i))).status).toBe(204);
+    expect((await c.get("/api/alerts/channels")).body.pushDevices).toBe(10);
+  });
+
+  it("does not let another user take over a known endpoint", async () => {
+    await c.post("/api/alerts/push", sub(1));
+    const other = app.client();
+    await other.register("other@example.com");
+    await other.post("/api/alerts/push", sub(1, { p256dh: "attacker", auth: "attacker" }));
+    expect((await other.get("/api/alerts/channels")).body.pushDevices).toBe(0);
+    expect((await c.get("/api/alerts/channels")).body.pushDevices).toBe(1);
+  });
+});
+
+describe("alert email confirmation", () => {
+  let mail: EmailMessage[];
+  let mailApp: Awaited<ReturnType<typeof startTestApp>>;
+  let m: TestClient;
+
+  beforeEach(async () => {
+    mail = [];
+    mailApp = await startTestApp({}, {
+      settings: { smtpFrom: "alerts@test" },
+      mailer: async (msg) => {
+        mail.push(msg);
+        return { ok: true, attempts: 1 };
+      },
+    });
+    m = mailApp.client();
+    await m.register();
+  });
+  afterEach(() => mailApp.close());
+
+  const linkIn = (text: string) => {
+    const url = new URL(/https?:\/\/\S+/.exec(text)![0]);
+    return url.pathname + url.search;
+  };
+
+  it("mails nothing to an address until its owner opens the confirmation link", async () => {
+    const saved = await m.put("/api/alerts/channels", { email: "stranger@example.com" });
+    expect(saved.body.config).toMatchObject({ email: null, emailPending: "stranger@example.com" });
+    expect(saved.body.emailConfirmation).toMatchObject({ ok: true });
+    expect(mail).toHaveLength(1);
+    expect(mail[0].to).toBe("stranger@example.com");
+
+    // Unconfirmed, and the account email is unverified too: the test alert goes nowhere.
+    const test = await m.post("/api/alerts/channels/test", { channel: "email" });
+    expect(test.body.delivery).toMatchObject({ ok: false, error: "Confirm your email address first" });
+    expect(mail).toHaveLength(1);
+
+    expect((await fetch(`${mailApp.base}/api/alerts/channels/email/confirm?token=forged`)).status).toBe(400);
+    const confirm = await fetch(mailApp.base + linkIn(mail[0].text));
+    expect(confirm.status).toBe(200);
+    const after = await m.get("/api/alerts/channels");
+    expect(after.body.config).toMatchObject({ email: "stranger@example.com", emailPending: null });
+    // Links are single-use.
+    expect((await fetch(mailApp.base + linkIn(mail[0].text))).status).toBe(400);
+  });
+
+  it("confirming the account email verifies the account", async () => {
+    await m.put("/api/alerts/channels", { email: "trader@example.com" });
+    expect((await fetch(mailApp.base + linkIn(mail[0].text))).status).toBe(200);
+    const info = (await m.get("/api/alerts/channels")).body;
+    expect(info).toMatchObject({ accountEmailVerified: true, config: { email: null, emailPending: null } });
+    expect((await m.post("/api/alerts/channels/test", { channel: "email" })).body.delivery.ok).toBe(true);
+    expect(mail.at(-1)!.to).toBe("trader@example.com");
+  });
+
+  it("limits confirmation emails per user", async () => {
+    for (let i = 0; i < 5; i++) expect((await m.put("/api/alerts/channels", { email: `x${i}@example.com` })).body.emailConfirmation.ok).toBe(true);
+    const over = await m.put("/api/alerts/channels", { email: "x9@example.com" });
+    expect(over.body.emailConfirmation).toMatchObject({ ok: false });
+    expect(mail).toHaveLength(5);
   });
 });

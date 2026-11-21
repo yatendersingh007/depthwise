@@ -278,7 +278,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `ORDERFLOW_MAX_SYMBOLS` / `ORDERFLOW_IDLE_MIN` | `8` / `10` (symbols tracked at once; an unwatched symbol is dropped after this many minutes) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 | `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
-| `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS` | `200` streams per connection, `5000` connections |
+| `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS`, `WS_MAX_CLIENTS_PER_IP` | `200` streams per connection, `5000` connections, `20` per client address |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@tradeview.invalid` |
 | `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users store their chat id in the Channels view |
 | `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `TradeView Alerts <alerts@localhost>` |

@@ -17,7 +17,12 @@ export interface UpstreamProtocol {
   heartbeat?: { everyMs: number; frame: string };
   /** Drops per-topic parser state (local order books, merged tickers); no topic = everything. */
   reset?(topic?: string): void;
+  /** Distinct topics browsers may open (default DEFAULT_MAX_TOPICS). */
+  maxTopics?: number;
 }
+
+/** Binance allows 1024 streams per connection; this leaves room for server-side consumers. */
+const DEFAULT_MAX_TOPICS = 900;
 
 /** Busy streams are coalesced and forwarded at most this often. */
 const BATCH_MS = 250;
@@ -51,6 +56,10 @@ export class Upstream extends EventEmitter implements TopicSource {
 
   get name() {
     return this.protocol.name;
+  }
+
+  get maxTopics() {
+    return this.protocol.maxTopics ?? DEFAULT_MAX_TOPICS;
   }
 
   /** Active topics (for diagnostics and tests). */

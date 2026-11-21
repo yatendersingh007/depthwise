@@ -6,16 +6,15 @@ import { planFor } from "../plans.js";
 import { validationError } from "../http/validation.js";
 import { googleRouter } from "./google.js";
 import { createAuthMiddleware } from "./middleware.js";
-import { hashPassword, verifyPassword } from "./password.js";
+import { hashPassword, newPassword, verifyPassword } from "./password.js";
 import { rateLimit } from "./rateLimit.js";
 import { endSession, startSession } from "./session.js";
 
 const email = z.email().max(254);
-const password = z.string().min(8, "Password must be at least 8 characters").max(200);
 
 const registerBody = z.object({
   email,
-  password,
+  password: newPassword,
   displayName: z.string().trim().min(1).max(60).optional(),
 });
 

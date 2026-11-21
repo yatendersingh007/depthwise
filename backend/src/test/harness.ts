@@ -1,5 +1,6 @@
 import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
+import { alertService, type AlertServiceOptions } from "../alerts/service.js";
 import { createApp } from "../app.js";
 import type { AppContext } from "../context.js";
 import { openDatabase } from "../db/index.js";
@@ -8,7 +9,7 @@ import { createRepos } from "../db/repos/index.js";
 export const TEST_ORIGIN = "http://localhost:3000";
 
 /** A fresh in-memory app listening on a random port. */
-export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}) {
+export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}, alerts?: AlertServiceOptions) {
   const db = openDatabase(":memory:");
   const ctx: AppContext = {
     db,
@@ -26,6 +27,7 @@ export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}) 
     publicApiUrl: "http://localhost:0",
     devBilling: true,
   };
+  if (alerts) alertService(ctx, alerts);
   const server: Server = createServer(createApp(ctx));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

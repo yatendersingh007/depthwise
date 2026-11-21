@@ -8,8 +8,10 @@ import type { BatchRow } from "./walkforward";
  * Strategy worker. User scripts run here, so before handling a request the
  * global scope is locked down: network, storage, nested workers, messaging
  * and the code-generating constructors are removed, after the engine has
- * captured what it needs. The main thread also enforces a time limit by
- * terminating the worker, which stops runaway loops.
+ * captured what it needs. Dynamic `import()` is syntax and can't be removed;
+ * the worker script's own CSP (next.config.ts) denies it and every other
+ * request. The main thread also enforces a time limit by terminating the
+ * worker, which stops runaway loops.
  */
 
 type Scope = { postMessage(message: unknown): void; onmessage: ((e: MessageEvent<WorkerRequest>) => void) | null };
@@ -19,10 +21,15 @@ const SafeFunction = Function as unknown as FunctionConstructorLike;
 
 const BLOCKED = [
   "fetch",
+  "fetchLater",
   "XMLHttpRequest",
   "WebSocket",
+  "WebSocketStream",
   "WebTransport",
   "EventSource",
+  "Notification",
+  "reportError",
+  "WebAssembly",
   "importScripts",
   "indexedDB",
   "caches",

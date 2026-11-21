@@ -2,8 +2,9 @@ import express, { Router, type Response } from "express";
 import { z } from "zod";
 import { accountJson } from "../auth/routes.js";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
-import { hashPassword, verifyPassword } from "../auth/password.js";
+import { hashPassword, newPassword, verifyPassword } from "../auth/password.js";
 import { rateLimit } from "../auth/rateLimit.js";
+import { sessionsRevoked } from "../auth/sessionEvents.js";
 import { endSession, readSession } from "../auth/session.js";
 import type { AppContext } from "../context.js";
 import { validationError } from "../http/validation.js";
@@ -13,7 +14,7 @@ const profileBody = z.object({ displayName: z.string().trim().min(1, "Name can't
 
 const passwordBody = z.object({
   currentPassword: z.string().max(200).optional(),
-  newPassword: z.string().min(8, "Password must be at least 8 characters").max(200),
+  newPassword,
 });
 
 const deleteBody = z.object({
@@ -59,7 +60,7 @@ export function accountRouter(ctx: AppContext): Router {
     if (!(await checkPassword(user.id, body.data.currentPassword, res))) return;
     repo.setPasswordHash(user.id, await hashPassword(body.data.newPassword, ctx.auth.bcryptRounds));
     const session = readSession(ctx, req);
-    if (session) repo.endOtherSessions(user.id, session.sessionId);
+    if (session && repo.endOtherSessions(user.id, session.sessionId) > 0) sessionsRevoked(user.id);
     res.status(204).end();
   });
 
@@ -70,6 +71,7 @@ export function accountRouter(ctx: AppContext): Router {
     if (!(await checkPassword(user.id, body.data.password, res))) return;
     endSession(ctx, req, res);
     repo.deleteUser(user.id);
+    sessionsRevoked(user.id);
     res.status(204).end();
   });
 

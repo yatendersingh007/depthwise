@@ -1,5 +1,28 @@
+import { Agent } from "node:https";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import type { AlertsRepo, Delivery } from "../repo.js";
+import { safeLookup } from "./ssrf.js";
+
+/** Hosts of the browser vendors' push services; subscriptions to anything else are refused. */
+const PUSH_HOSTS = ["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"];
+const PUSH_HOST_SUFFIXES = [".push.services.mozilla.com", ".notify.windows.com", ".push.apple.com"];
+
+/** Null when `endpoint` is an https URL on a known push service, else the reason it is refused. */
+export function pushEndpointProblem(endpoint: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return "Push endpoint must be a URL";
+  }
+  if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) return "Push endpoint must be a plain https URL";
+  const host = url.hostname.toLowerCase();
+  if (PUSH_HOSTS.includes(host) || PUSH_HOST_SUFFIXES.some((s) => host.endsWith(s))) return null;
+  return "Push endpoint is not a known browser push service";
+}
+
+// Defense in depth: even an allowed host may never resolve to a private address.
+const agent = new Agent({ keepAlive: true, lookup: safeLookup });
 
 export interface VapidKeys {
   publicKey: string;
@@ -38,7 +61,7 @@ export interface PushPayload {
 
 /** Sends to every subscription of the user; subscriptions the push service reports gone are removed. */
 export async function sendPush(repo: AlertsRepo, vapid: VapidKeys, userId: string, payload: PushPayload): Promise<Delivery> {
-  const subs = repo.pushSubscriptions(userId);
+  const subs = repo.pushSubscriptions(userId).filter((s) => pushEndpointProblem(s.endpoint) === null);
   if (subs.length === 0) return { ok: false, attempts: 0, error: "No browser is subscribed to push" };
   const body = JSON.stringify(payload);
   const results = await Promise.all(
@@ -46,6 +69,7 @@ export async function sendPush(repo: AlertsRepo, vapid: VapidKeys, userId: strin
       try {
         await sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, {
           vapidDetails: vapid,
+          agent,
           TTL: 3600,
           urgency: "high",
           timeout: 8000,

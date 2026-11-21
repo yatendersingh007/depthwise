@@ -92,9 +92,14 @@ export interface ChannelConfig {
   webhookUrl: string | null;
   /** HMAC key for the X-TradeView-Signature header; shown to its owner so they can verify payloads. */
   webhookSecret: string;
-  /** Delivery address; null means the account email. */
+  /** Confirmed delivery address; null means the account email (once that is verified). */
   email: string | null;
+  /** Address waiting for its confirmation link; never mailed alerts. */
+  emailPending: string | null;
 }
+
+/** Push subscriptions kept per user; registering more evicts the oldest. */
+export const MAX_PUSH_SUBSCRIPTIONS = 10;
 
 export interface PushSubscriptionRecord {
   endpoint: string;
@@ -148,19 +153,30 @@ export function alertsRepo(db: DatabaseSync) {
        SELECT id FROM alert_events WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
   );
 
-  const getChannels = db.prepare("SELECT telegram_chat_id, webhook_url, webhook_secret, email FROM alert_channels WHERE user_id = ?");
+  const getChannels = db.prepare(
+    "SELECT telegram_chat_id, webhook_url, webhook_secret, email, email_pending FROM alert_channels WHERE user_id = ?",
+  );
   const upsertChannels = db.prepare(
-    `INSERT INTO alert_channels (user_id, telegram_chat_id, webhook_url, webhook_secret, email, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO alert_channels (user_id, telegram_chat_id, webhook_url, webhook_secret, email, email_pending, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (user_id) DO UPDATE SET telegram_chat_id = excluded.telegram_chat_id, webhook_url = excluded.webhook_url,
-       webhook_secret = excluded.webhook_secret, email = excluded.email, updated_at = excluded.updated_at`,
+       webhook_secret = excluded.webhook_secret, email = excluded.email, email_pending = excluded.email_pending,
+       updated_at = excluded.updated_at`,
   );
 
   const pushByUser = db.prepare("SELECT endpoint, p256dh, auth FROM alert_push_subscriptions WHERE user_id = ?");
+  // An endpoint moves to another account only with the browser's own keys (e.g. a second account
+  // signing in on the same browser); knowing the endpoint URL alone is not enough.
   const upsertPush = db.prepare(
     `INSERT INTO alert_push_subscriptions (endpoint, user_id, p256dh, auth, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
-       user_agent = excluded.user_agent`,
+       user_agent = excluded.user_agent, created_at = excluded.created_at
+     WHERE alert_push_subscriptions.user_id = excluded.user_id
+        OR (alert_push_subscriptions.p256dh = excluded.p256dh AND alert_push_subscriptions.auth = excluded.auth)`,
+  );
+  const trimPush = db.prepare(
+    `DELETE FROM alert_push_subscriptions WHERE user_id = ? AND endpoint NOT IN
+       (SELECT endpoint FROM alert_push_subscriptions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
   );
   const removePush = db.prepare("DELETE FROM alert_push_subscriptions WHERE endpoint = ? AND user_id = ?");
   const removePushAny = db.prepare("DELETE FROM alert_push_subscriptions WHERE endpoint = ?");
@@ -175,11 +191,13 @@ export function alertsRepo(db: DatabaseSync) {
 
   const channels = (userId: string): ChannelConfig => {
     const r = getChannels.get(userId) as
-      | { telegram_chat_id: string | null; webhook_url: string | null; webhook_secret: string; email: string | null }
+      | { telegram_chat_id: string | null; webhook_url: string | null; webhook_secret: string; email: string | null; email_pending: string | null }
       | undefined;
-    if (r) return { telegramChatId: r.telegram_chat_id, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, email: r.email };
-    const fresh: ChannelConfig = { telegramChatId: null, webhookUrl: null, webhookSecret: newSecret(), email: null };
-    upsertChannels.run(userId, null, null, fresh.webhookSecret, null, Date.now()); // keeps the secret stable
+    if (r) {
+      return { telegramChatId: r.telegram_chat_id, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, email: r.email, emailPending: r.email_pending };
+    }
+    const fresh: ChannelConfig = { telegramChatId: null, webhookUrl: null, webhookSecret: newSecret(), email: null, emailPending: null };
+    upsertChannels.run(userId, null, null, fresh.webhookSecret, null, null, Date.now()); // keeps the secret stable
     return fresh;
   };
 
@@ -259,13 +277,15 @@ export function alertsRepo(db: DatabaseSync) {
 
     channels,
     saveChannels(userId: string, c: ChannelConfig) {
-      upsertChannels.run(userId, c.telegramChatId, c.webhookUrl, c.webhookSecret, c.email, Date.now());
+      upsertChannels.run(userId, c.telegramChatId, c.webhookUrl, c.webhookSecret, c.email, c.emailPending, Date.now());
     },
     newWebhookSecret: newSecret,
 
     pushSubscriptions: (userId: string) => pushByUser.all(userId) as unknown as PushSubscriptionRecord[],
+    /** Saves the subscription and keeps only the user's newest MAX_PUSH_SUBSCRIPTIONS. */
     savePush(userId: string, s: PushSubscriptionRecord, userAgent: string | undefined) {
       upsertPush.run(s.endpoint, userId, s.p256dh, s.auth, userAgent?.slice(0, 200) ?? null, Date.now());
+      trimPush.run(userId, userId, MAX_PUSH_SUBSCRIPTIONS);
     },
     removePush: (userId: string, endpoint: string) => void removePush.run(endpoint, userId),
     /** Drops a subscription the push service reported as gone. */

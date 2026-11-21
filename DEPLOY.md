@@ -138,7 +138,8 @@ Set `TRUST_PROXY=loopback` (or `1`) when the proxy runs on the same host.
   sharding (several upstream connections), which is not implemented.
 - **Vertical first.** The hub is light: forwarding JSON to a few thousand sockets fits on one small
   machine. `WS_MAX_CLIENTS` (default 5000) caps connections per instance and `WS_MAX_SUBSCRIPTIONS`
-  (default 200) caps streams per connection.
+  (default 200) caps streams per connection; `WS_MAX_CLIENTS_PER_IP` (default 20) caps connections
+  per client address, and at most 900 distinct live streams are open upstream at once.
 - **SQLite means one writer.** Run exactly one backend instance per database file. Scaling out needs
   either a database server or splitting users across instances; do not mount one volume on two
   machines.

@@ -1,5 +1,6 @@
 import express, { Router, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
+import { slidingWindow } from "../ai/rateLimit.js";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import { rateLimit } from "../auth/rateLimit.js";
 import { SYMBOL_RE } from "../config.js";
@@ -77,6 +78,20 @@ const handle =
     }
   };
 
+/**
+ * Per-user throttle for signed exchange requests: a runaway client must not get the shared
+ * server IP rate-limited or banned by the exchange for everyone.
+ */
+function perUserLimit(windowMs: number, max: number): RequestHandler {
+  const window = slidingWindow(windowMs, max);
+  return (req, res, next) => {
+    const waitMs = window.take(currentUser(req).id);
+    if (waitMs === 0) return next();
+    res.setHeader("Retry-After", String(Math.max(1, Math.ceil(waitMs / 1000))));
+    res.status(429).json({ error: "Too many order requests. Slow down.", code: "rate_limited" });
+  };
+}
+
 const sendOutcome = (res: Response, o: Outcome) => res.status(o.httpStatus).json(o.body);
 
 /**
@@ -99,6 +114,9 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
   const { requireAuth } = createAuthMiddleware(ctx);
   router.use(requireAuth, express.json({ limit: "8kb" }));
   const uid = (req: Request) => currentUser(req).id;
+  // Shared by place, replace and cancel: 10 per second per user.
+  const orderLimit = perUserLimit(1000, 10);
+  const cancelAllLimit = perUserLimit(60_000, 5);
 
   router.get("/status", (req, res) => {
     res.json(service.status(uid(req)));
@@ -167,6 +185,7 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
 
   router.post(
     "/orders",
+    orderLimit,
     handle(async (req, res) => {
       const body = orderBody.safeParse(req.body);
       if (!body.success) return validationError(res, body.error);
@@ -176,6 +195,7 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
 
   router.post(
     "/orders/replace",
+    orderLimit,
     handle(async (req, res) => {
       const body = replaceBody.safeParse(req.body);
       if (!body.success) return validationError(res, body.error);
@@ -185,6 +205,7 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
 
   router.post(
     "/orders/cancel-all",
+    cancelAllLimit,
     handle(async (req, res) => {
       res.json(await service.cancelAll(uid(req)));
     }),
@@ -192,6 +213,7 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
 
   router.delete(
     "/orders/:symbol/:clientOrderId",
+    orderLimit,
     handle(async (req, res) => {
       const s = symbol.safeParse(req.params.symbol);
       const id = clientOrderId.safeParse(req.params.clientOrderId);

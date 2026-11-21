@@ -64,3 +64,6 @@ export const WS_MAX_SUBSCRIPTIONS = envInt(env.WS_MAX_SUBSCRIPTIONS, 200);
 
 /** Concurrent browser WebSocket connections the hub accepts. */
 export const WS_MAX_CLIENTS = envInt(env.WS_MAX_CLIENTS, 5000);
+
+/** Concurrent WebSocket connections from one client address (one browser opens a single socket). */
+export const WS_MAX_CLIENTS_PER_IP = envInt(env.WS_MAX_CLIENTS_PER_IP, 20);
