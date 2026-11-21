@@ -1,14 +1,29 @@
 "use client";
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { formatPrice } from "@/lib/format";
 import type { OverlayProps } from "@/lib/registry";
-import { TIMEFRAMES, type Interval } from "@/lib/types";
+import { intervalLabel, TIMEFRAMES, type Interval } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { ConditionRow, conditionProblem } from "./ConditionRow";
-import { CHANNEL_LABEL, defaultCondition, defaultName, newAlertInput, TRIGGER_LABEL } from "./describe";
+import {
+  CHANNEL_LABEL,
+  defaultCondition,
+  defaultName,
+  FIRE_HINT,
+  FIRE_LABEL,
+  FIRE_MODES,
+  fireModeFields,
+  fireModeOf,
+  insertToken,
+  MESSAGE_TOKENS,
+  newAlertInput,
+  previewMessage,
+  type MessageToken,
+} from "./describe";
 import { AlertIcon } from "./icons";
 import { createServerAlert, errorMessage, loadAlerts, updateServerAlert, useServerAlerts } from "./store";
-import { CHANNELS, MAX_CONDITIONS, type AlertInput, type EvaluateOn, type ServerAlert, type TriggerMode } from "./types";
+import { CHANNELS, MAX_CONDITIONS, type AlertInput, type Condition, type ServerAlert } from "./types";
 import s from "./alerts.module.css";
 
 export const EDITOR_OVERLAY_ID = "server-alert-editor";
@@ -19,7 +34,13 @@ export interface EditorData {
   draft?: AlertInput;
   /** Current price, to prefill new price conditions. */
   price?: number | null;
+  /** Sheet title (read by OverlayHost), e.g. "New alert · BTCUSDT · 1h". */
+  overlayTitle?: string;
 }
+
+/** The editor sheet's title for a new or existing alert. */
+export const editorTitle = (a: Pick<AlertInput, "symbol" | "interval">, editing: boolean) =>
+  `${editing ? "Edit alert" : "New alert"} · ${a.symbol} · ${intervalLabel(a.interval)}`;
 
 const SYMBOL_RE = /^[A-Z0-9]{2,20}$/;
 
@@ -46,12 +67,6 @@ function toLocalInput(ms: number) {
   return d.toISOString().slice(0, 16);
 }
 
-const TRIGGER_HINT: Record<TriggerMode, string> = {
-  once: "Fires the first time, then switches itself off.",
-  every_bar: "Fires at most once per bar while the conditions hold.",
-  every_time: "Fires each time the conditions become true again.",
-};
-
 export default function AlertEditor({ data, close }: OverlayProps) {
   const ws = useWorkspace();
   const { alert, draft, price = null } = (data ?? {}) as EditorData;
@@ -60,13 +75,31 @@ export default function AlertEditor({ data, close }: OverlayProps) {
   const [expiryMode, setExpiryMode] = useState(form.expiresAt == null ? "never" : "custom");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ids = { name: useId(), symbol: useId(), interval: useId(), cooldown: useId(), expiry: useId(), expiryAt: useId(), message: useId() };
+  const ids = { name: useId(), symbol: useId(), interval: useId(), cooldown: useId(), expiry: useId(), expiryAt: useId(), message: useId(), messageHint: useId(), condLimit: useId() };
 
   useEffect(() => {
     if (phase === "idle") void loadAlerts();
   }, [phase]);
 
   const patch = (p: Partial<AlertInput>) => setForm((f) => ({ ...f, ...p }));
+  const mode = fireModeOf(form);
+  // "Once" checks price-only alerts live and indicator alerts on candle close, so re-derive it as conditions change.
+  const setConditions = (conditions: Condition[]) => patch(mode === "once" ? { conditions, ...fireModeFields("once", { ...form, conditions }) } : { conditions });
+  const full = form.conditions.length >= MAX_CONDITIONS;
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  const addToken = (token: MessageToken) => {
+    const el = messageRef.current;
+    const text = form.message ?? "";
+    const { text: next, caret } = insertToken(text, token, el?.selectionStart ?? text.length, el?.selectionEnd ?? text.length);
+    patch({ message: next });
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(caret, caret);
+    });
+  };
+  const preview = form.message?.trim()
+    ? previewMessage(form.message, { symbol: form.symbol || "BTCUSDT", price: price != null ? formatPrice(price) : "64,250.5", interval: form.interval, time: "2026-01-15 14:30 UTC" })
+    : null;
 
   const problems = [
     !SYMBOL_RE.test(form.symbol) && "Enter a symbol such as BTCUSDT",
@@ -138,18 +171,25 @@ export default function AlertEditor({ data, close }: OverlayProps) {
               index={i}
               condition={c}
               price={price}
-              onChange={(next) => patch({ conditions: form.conditions.map((x, j) => (j === i ? next : x)) })}
-              onRemove={form.conditions.length > 1 ? () => patch({ conditions: form.conditions.filter((_, j) => j !== i) }) : undefined}
+              onChange={(next) => setConditions(form.conditions.map((x, j) => (j === i ? next : x)))}
+              onRemove={form.conditions.length > 1 ? () => setConditions(form.conditions.filter((_, j) => j !== i)) : undefined}
             />
           </div>
         ))}
         <div className={s.toolbar}>
-          <p className={s.hint}>{form.conditions.length > 1 ? "All conditions must be true at the same time." : "Add more to require several at once."}</p>
+          <p className={s.hint} id={ids.condLimit} aria-live="polite">
+            {full
+              ? `That's the most an alert can hold (${MAX_CONDITIONS}). Remove one to add another, or split them over two alerts.`
+              : form.conditions.length > 1
+                ? "All conditions must be true at the same time."
+                : "Add more to require several at once."}
+          </p>
           <button
             type="button"
             className="btn small"
-            disabled={form.conditions.length >= MAX_CONDITIONS}
-            onClick={() => patch({ conditions: [...form.conditions, defaultCondition("rsi", price)] })}
+            disabled={full}
+            aria-describedby={full ? ids.condLimit : undefined}
+            onClick={() => setConditions([...form.conditions, defaultCondition("rsi", price)])}
           >
             <AlertIcon name="plus" size={14} /> Add condition
           </button>
@@ -157,48 +197,30 @@ export default function AlertEditor({ data, close }: OverlayProps) {
       </fieldset>
 
       <fieldset className={s.group}>
-        <legend>Check on</legend>
-        <div className="seg" role="group" aria-label="Check on">
-          {(["tick", "close"] as EvaluateOn[]).map((v) => (
-            <button key={v} type="button" className={form.evaluateOn === v ? "on" : ""} aria-pressed={form.evaluateOn === v} onClick={() => patch({ evaluateOn: v })}>
-              {v === "tick" ? "Every tick" : "Bar close"}
+        <legend>Fires</legend>
+        <div className={`seg ${s.segWrap}`} role="group" aria-label="Fires">
+          {FIRE_MODES.map((m) => (
+            <button key={m} type="button" className={mode === m ? "on" : ""} aria-pressed={mode === m} onClick={() => patch(fireModeFields(m, form))}>
+              {FIRE_LABEL[m]}
             </button>
           ))}
         </div>
-        <p className={s.hint}>
-          {form.evaluateOn === "tick" ? "Reacts within seconds, using the forming bar." : "Waits for each bar to close: fewer false signals."}
-        </p>
-      </fieldset>
-
-      <fieldset className={s.group}>
-        <legend>Trigger</legend>
-        <div className="seg" role="group" aria-label="Trigger">
-          {(Object.keys(TRIGGER_LABEL) as TriggerMode[]).map((v) => (
-            <button key={v} type="button" className={form.triggerMode === v ? "on" : ""} aria-pressed={form.triggerMode === v} onClick={() => patch({ triggerMode: v })}>
-              {TRIGGER_LABEL[v]}
-            </button>
-          ))}
-        </div>
-        <p className={s.hint}>{TRIGGER_HINT[form.triggerMode]}</p>
+        <p className={s.hint}>{FIRE_HINT[mode]}</p>
         <div className={s.grid2}>
-          <span className={s.stack}>
-            <label className={s.label} htmlFor={ids.cooldown}>
-              Cooldown
-            </label>
-            <select
-              id={ids.cooldown}
-              className={`input ${s.select}`}
-              value={form.cooldownSec}
-              disabled={form.triggerMode === "once"}
-              onChange={(e) => patch({ cooldownSec: Number(e.target.value) })}
-            >
-              {COOLDOWNS.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </span>
+          {mode === "every_tick" && (
+            <span className={s.stack}>
+              <label className={s.label} htmlFor={ids.cooldown}>
+                Cooldown
+              </label>
+              <select id={ids.cooldown} className={`input ${s.select}`} value={form.cooldownSec} onChange={(e) => patch({ cooldownSec: Number(e.target.value) })}>
+                {COOLDOWNS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </span>
+          )}
           <span className={s.stack}>
             <label className={s.label} htmlFor={ids.expiry}>
               Expires
@@ -265,7 +287,7 @@ export default function AlertEditor({ data, close }: OverlayProps) {
             );
           })}
         </div>
-        <p className={s.hint}>Every firing is also kept in History and shown here while the app is open. Set up channels in the Channels tab.</p>
+        <p className={s.hint}>Every firing is also kept in History and shown here while the app is open. Set up channels with the Channels button at the top of the Alerts panel.</p>
       </fieldset>
 
       <span className={s.stack}>
@@ -279,16 +301,30 @@ export default function AlertEditor({ data, close }: OverlayProps) {
           Message (optional)
         </label>
         <textarea
+          ref={messageRef}
           id={ids.message}
           className={`input ${s.textarea}`}
           maxLength={500}
           value={form.message ?? ""}
-          placeholder="e.g. {{symbol}} broke out at {{price}}"
+          placeholder="e.g. {symbol} broke out at {price}"
+          aria-describedby={ids.messageHint}
           onChange={(e) => patch({ message: e.target.value })}
         />
-        <p className={s.hint}>
-          Use <code>{"{{symbol}}"}</code>, <code>{"{{price}}"}</code> and <code>{"{{interval}}"}</code>. Empty: the condition readings are sent.
+        <div className={s.tokens} role="group" aria-label="Insert a value into the message">
+          {MESSAGE_TOKENS.map((t) => (
+            <button key={t} type="button" className={s.token} onClick={() => addToken(t)} aria-label={`Insert ${t}`}>
+              {`{${t}}`}
+            </button>
+          ))}
+        </div>
+        <p id={ids.messageHint} className={s.hint}>
+          The values are filled in when the alert fires; the time is in UTC. Leave it empty to send the condition readings.
         </p>
+        {preview && (
+          <p className={s.preview} aria-live="polite">
+            <span className={s.label}>Preview</span> {preview}
+          </p>
+        )}
       </span>
 
       <div aria-live="polite">{error && <p className={s.error}>{error}</p>}</div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { formatDateTime, formatPrice } from "@/lib/format";
 import type { PriceAlert } from "@/lib/types";
@@ -10,26 +10,57 @@ import { clearHistory, errorMessage, loadEvents, loadMoreEvents, useAlertEvents 
 import type { AlertEvent, Channel } from "./types";
 import s from "./alerts.module.css";
 
-/** Server firing log when signed in; the device's triggered alerts otherwise. */
-export default function HistoryView({ signedIn, local, onSelect }: { signedIn: boolean; local: PriceAlert[]; onSelect: (symbol: string) => void }) {
-  return <div className={s.view}>{signedIn ? <ServerHistory onSelect={onSelect} /> : <LocalHistory alerts={local} onSelect={onSelect} />}</div>;
+interface HistoryProps {
+  signedIn: boolean;
+  local: PriceAlert[];
+  onSelect: (symbol: string) => void;
+  /** Empty-state action: back to the list with the price field focused. */
+  onCreate: () => void;
 }
 
-function ServerHistory({ onSelect }: { onSelect: (symbol: string) => void }) {
+/** Server firing log when signed in; the device's triggered alerts otherwise. */
+export default function HistoryView({ signedIn, local, onSelect, onCreate }: HistoryProps) {
+  return (
+    <div className={s.view}>
+      {signedIn ? <ServerHistory onSelect={onSelect} onCreate={onCreate} /> : <LocalHistory alerts={local} onSelect={onSelect} onCreate={onCreate} />}
+    </div>
+  );
+}
+
+function EmptyHistory({ children, onCreate }: { children: ReactNode; onCreate: () => void }) {
+  return (
+    <div className="empty-state">
+      {children}
+      <div className={s.emptyActions}>
+        <button type="button" className="btn small" onClick={onCreate}>
+          Set an alert
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ServerHistory({ onSelect, onCreate }: { onSelect: (symbol: string) => void; onCreate: () => void }) {
   const ws = useWorkspace();
   const { phase, events, hasMore, error } = useAlertEvents();
   const [loadingMore, setLoadingMore] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   useEffect(() => {
     void loadEvents();
   }, []);
 
   const clear = async () => {
-    if (!window.confirm("Clear all alert history? This can't be undone.")) return;
+    setClearing(true);
     try {
       await clearHistory();
+      ws.notify({ kind: "fill", title: "History cleared", body: "Alerts keep running; new firings will be logged here." });
     } catch (err) {
       ws.notify({ kind: "error", title: "Couldn't clear the history", body: errorMessage(err) });
+    } finally {
+      setClearing(false);
+      setConfirming(false);
     }
   };
 
@@ -52,15 +83,39 @@ function ServerHistory({ onSelect }: { onSelect: (symbol: string) => void }) {
       </div>
     );
   }
-  if (events.length === 0) return <div className="empty-state">Nothing has fired yet. Every firing of a server alert is logged here with how it was delivered.</div>;
+  if (events.length === 0)
+    return <EmptyHistory onCreate={onCreate}>Nothing has fired yet. Every firing of a server alert is logged here with how it was delivered.</EmptyHistory>;
 
   return (
     <>
       <div className={s.sectionLabel}>
         <span>Last {events.length} firings</span>
-        <button type="button" className="link-btn" onClick={() => void clear()}>
-          Clear
-        </button>
+        {confirming ? (
+          <span className={s.confirm} role="group" aria-label="Clear all alert history?">
+            <span>Clear all? This can&apos;t be undone.</span>
+            <button type="button" className="btn small" disabled={clearing} onClick={() => void clear()}>
+              Clear
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              autoFocus
+              onClick={() => setConfirming(false)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setConfirming(false);
+                }
+              }}
+            >
+              Keep
+            </button>
+          </span>
+        ) : (
+          <button type="button" className="link-btn" onClick={() => setConfirming(true)}>
+            Clear
+          </button>
+        )}
       </div>
       <ol className={s.list} aria-label="Alert history">
         {events.map((e) => (
@@ -119,9 +174,10 @@ function EventRow({ event: e, onSelect }: { event: AlertEvent; onSelect: (symbol
   );
 }
 
-function LocalHistory({ alerts, onSelect }: { alerts: PriceAlert[]; onSelect: (symbol: string) => void }) {
+function LocalHistory({ alerts, onSelect, onCreate }: { alerts: PriceAlert[]; onSelect: (symbol: string) => void; onCreate: () => void }) {
   const fired = alerts.filter((a) => a.triggeredAt).sort((a, b) => b.triggeredAt! - a.triggeredAt!);
-  if (fired.length === 0) return <div className="empty-state">No device alerts have triggered yet. Sign in to keep a full history of server alerts.</div>;
+  if (fired.length === 0)
+    return <EmptyHistory onCreate={onCreate}>No device alerts have triggered yet. Sign in to keep a full history of server alerts.</EmptyHistory>;
   return (
     <ol className={s.list} aria-label="Triggered alerts">
       {fired.map((a) => (

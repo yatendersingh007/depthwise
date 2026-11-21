@@ -530,11 +530,6 @@
   list-style: none;
 }
 
-/* Unseen-firings count on the History tab. */
-.tabCount {
-  margin-left: 6px;
-}
-
 /* ---------- New price alert sheet (from the chart) ---------- */
 .sheetHead {
   display: flex;
@@ -561,4 +556,149 @@
   color: var(--text-2);
   background: var(--fill-sunken);
   border: 1px solid var(--border);
+}
+
+/* ---------- Manager header: one list, History and Channels behind icon buttons ---------- */
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  flex: none;
+  min-height: 32px;
+}
+.headTitle {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--text);
+}
+.headBtn {
+  position: relative;
+}
+.headCount {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  pointer-events: none;
+}
+.back {
+  flex: none;
+}
+
+/* Status chips and search above the list */
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.chipsBar {
+  flex: none;
+}
+.chipsBar :global(.pill-tab) {
+  flex: 0 0 auto;
+}
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.search > input {
+  flex: 1;
+  min-width: 0;
+  padding-left: 30px;
+}
+
+.emptyActions,
+.calloutActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+
+/* Inline two-step confirmation (no blocking browser dialog) */
+.confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-2);
+}
+
+/* A card's recent firings */
+.timeline {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.timelineList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.timelineList li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.timelineList time {
+  color: var(--text-3);
+}
+.timelineMsg {
+  flex-basis: 100%;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+/* The fire-mode segment wraps on narrow sheets */
+.segWrap {
+  flex-wrap: wrap;
+}
+
+/* Message token chips and preview */
+.tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.token {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  font: 600 var(--fs-xs) / 1 var(--font-mono-stack);
+  color: var(--text-2);
+  background: var(--fill-sunken);
+  border: 1px solid var(--border);
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
+}
+.token:hover {
+  background: var(--fill-hover);
+  border-color: var(--border-strong);
+}
+.preview {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  background: var(--fill-sunken);
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
 }

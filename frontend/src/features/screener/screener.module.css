@@ -179,6 +179,86 @@
 .addBtn {
   align-self: flex-start;
 }
+.condValues {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.labelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.labelRow .label {
+  margin-top: 0;
+}
+.historyBtns {
+  display: inline-flex;
+  gap: 2px;
+}
+.confirm {
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+/* Active conditions above the table: click the text to edit, ✕ to remove. */
+.chipBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 12px 0;
+  list-style: none;
+}
+.condChip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--fill-hover);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.condChipText {
+  min-height: 26px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--r-pill) 0 0 var(--r-pill);
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+.condChipText:hover {
+  color: var(--text);
+}
+.condChipRemove {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  min-height: 26px;
+  border-radius: 0 var(--r-pill) var(--r-pill) 0;
+  color: var(--text-3);
+}
+.condChipRemove:hover {
+  color: var(--text);
+  background: var(--fill-active);
+}
+.emptyConds {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  text-align: left;
+}
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-2);
+  margin-top: 10px;
+}
 
 /* ---------- Right column: results ---------- */
 .main {
@@ -319,8 +399,32 @@
 .table th[aria-sort] .sortBtn {
   color: var(--text);
 }
+/* Fixed height: the body is windowed on ROW_H (ScreenerTable.tsx). */
 .row {
+  height: 37px;
   cursor: pointer;
+}
+.spacer td {
+  padding: 0;
+  border: 0;
+}
+.spacer:hover td {
+  background: none;
+}
+/* A cell whose value changed in the last refresh. */
+.flash {
+  animation: cell-flash var(--dur-3) var(--ease-out) 3 alternate;
+}
+@keyframes cell-flash {
+  from {
+    background: var(--accent-soft);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flash {
+    animation: none;
+    box-shadow: inset 0 -2px 0 var(--accent-soft);
+  }
 }
 .row:focus-visible {
   outline: 2px solid var(--focus);

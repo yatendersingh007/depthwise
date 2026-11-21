@@ -49,12 +49,26 @@ const EXPIRY_SWEEP_MS = 60_000;
 /** Extra bars kept beyond the deepest lookback. */
 const SLACK = 50;
 
-/** Fills {{symbol}}, {{interval}}, {{price}} in a custom alert message. */
-const renderMessage = (a: Alert, ev: Evaluation) =>
+const TOKEN_RE = /\{\{\s*(symbol|interval|price|time)\s*\}\}|\{\s*(symbol|interval|price|time)\s*\}/g;
+
+/** "2026-11-22 10:15 UTC": the firing time in a custom message, always UTC so it reads the same everywhere. */
+const utcStamp = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * Fills {symbol}, {price}, {interval} and {time} in a custom alert message. The older
+ * double-brace form ({{symbol}}) is still accepted for messages saved before the switch.
+ * With no custom message, the condition readings are sent.
+ */
+export const renderMessage = (
+  a: Pick<Alert, "message" | "symbol" | "interval">,
+  ev: Pick<Evaluation, "price" | "readings">,
+  firedAt: number,
+) =>
   a.message
-    ? a.message.replace(/\{\{\s*(symbol|interval|price)\s*\}\}/g, (_, k: string) =>
-        k === "symbol" ? a.symbol : k === "interval" ? a.interval : fmt(ev.price),
-      )
+    ? a.message.replace(TOKEN_RE, (_, legacy: string | undefined, key: string | undefined) => {
+        const k = legacy ?? key;
+        return k === "symbol" ? a.symbol : k === "interval" ? a.interval : k === "time" ? utcStamp(firedAt) : fmt(ev.price);
+      })
     : `${a.symbol} ${a.interval}: ${ev.readings.join(" · ")}`;
 
 /**
@@ -223,7 +237,7 @@ export class AlertEngine {
   private fire(armed: Armed, ev: Evaluation, barTime: number, now: number) {
     const a = armed.alert;
     const { repo, notifier } = this.deps;
-    const message = renderMessage(a, ev);
+    const message = renderMessage(a, ev, now);
     let eventId: number;
     try {
       repo.markFired(a.id, now, barTime);

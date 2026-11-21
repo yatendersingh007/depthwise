@@ -5,7 +5,7 @@ import { formatPrice } from "@/lib/format";
 import type { OverlayProps } from "@/lib/registry";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { EDITOR_OVERLAY_ID, type EditorData } from "./AlertEditor";
+import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./AlertEditor";
 import { newAlertInput } from "./describe";
 import { alertLevel, directionFor, levelStep, levelText, type PriceAlertDraft } from "./level";
 import { useSession } from "./session";
@@ -48,11 +48,12 @@ export default function PriceAlertSheet({ data, close }: OverlayProps) {
     setSaving(true);
     // A typed level is snapped to the tick too, so it is a price the market can print.
     const final = alertLevel(symbol, level);
-    const where = await ws.alerts.add(symbol, final, refPrice, { interval, direction });
+    // Unless the user picked a direction, useAlerts decides it from the live price (never a chart's candles).
+    const where = await ws.alerts.add(symbol, final, refPrice, picked ? { interval, direction: picked } : { interval });
     ws.notify({
       kind: "fill",
       title: "Alert set",
-      body: `${symbol} ${VERB[direction].toLowerCase()} ${formatPrice(final)}. ${where === "server" ? "It runs on the server, even with this tab closed." : "Checked while TradeView is open in this browser."}`,
+      body: `${symbol} at ${formatPrice(final)}. ${where === "server" ? "It runs on the server, even with this tab closed." : "Checked while TradeView is open in this browser."}`,
     });
     close();
   }
@@ -61,7 +62,7 @@ export default function PriceAlertSheet({ data, close }: OverlayProps) {
     const final = alertLevel(symbol, level);
     const input = newAlertInput(symbol, interval, final);
     input.conditions = [{ kind: "price", op: direction === "above" ? "crosses_above" : "crosses_below", value: final }];
-    ws.openOverlay(EDITOR_OVERLAY_ID, { draft: input, price: refPrice } satisfies EditorData);
+    ws.openOverlay(EDITOR_OVERLAY_ID, { draft: input, price: refPrice, overlayTitle: editorTitle(input, false) } satisfies EditorData);
   };
 
   return (

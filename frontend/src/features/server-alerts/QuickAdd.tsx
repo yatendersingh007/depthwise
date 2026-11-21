@@ -3,14 +3,23 @@
 import { useEffect, useId, useState } from "react";
 import { ALERT_KEY, shortcutLabel } from "@/features/drawings/tools";
 import { SHORTCUTS_OVERLAY_ID } from "@/features/drawings/shortcuts";
+import { useReplay } from "@/features/layouts-replay/replay/store";
 import { formatPrice } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
+import { rewindBlocksAlerts } from "./describe";
 
 const NUDGES = [-5, -1, 1, 5];
 
+/** Id of the level input, so empty states can send focus here. */
+export const QUICK_ADD_INPUT_ID = "alerts-quick-add-level";
+
+/** Puts focus in the quick-add level field (from an empty state's "Set an alert"). */
+export const focusQuickAdd = () => requestAnimationFrame(() => document.getElementById(QUICK_ADD_INPUT_ID)?.focus());
+
 /**
  * One-line price alert. Signed in it creates a server alert (via useAlerts().add), signed out
- * a local one that is checked while the page is open.
+ * a local one that is checked while the page is open. Off while Rewind is on: alerts are always
+ * checked against live prices, so a level is never typed next to a replayed chart.
  */
 export default function QuickAdd({
   symbol,
@@ -24,16 +33,19 @@ export default function QuickAdd({
   onAdd: (symbol: string, level: number, refPrice: number) => void;
 }) {
   const ws = useWorkspace();
-  const inputId = useId();
+  const replay = useReplay();
+  const blocked = rewindBlocksAlerts(replay);
+  const noteId = useId();
   const [text, setText] = useState("");
   useEffect(() => setText(""), [symbol]);
 
   const level = Number(text);
-  const valid = text.trim() !== "" && Number.isFinite(level) && level > 0 && price != null;
+  const valid = !blocked && text.trim() !== "" && Number.isFinite(level) && level > 0 && price != null;
 
   return (
     <form
       className="alert-form"
+      aria-describedby={blocked ? noteId : undefined}
       onSubmit={(e) => {
         e.preventDefault();
         if (!valid) return;
@@ -41,7 +53,7 @@ export default function QuickAdd({
         setText("");
       }}
     >
-      <label className="alert-form-head" htmlFor={inputId}>
+      <label className="alert-form-head" htmlFor={QUICK_ADD_INPUT_ID}>
         <span>
           Price alert for <b>{symbol}</b>
         </span>
@@ -49,7 +61,7 @@ export default function QuickAdd({
       </label>
       <div className="alert-form-row">
         <input
-          id={inputId}
+          id={QUICK_ADD_INPUT_ID}
           className="input num alert-input"
           type="number"
           step="any"
@@ -57,6 +69,7 @@ export default function QuickAdd({
           inputMode="decimal"
           placeholder={price != null ? formatPrice(price).replace(/,/g, "") : "Price"}
           value={text}
+          disabled={blocked}
           onChange={(e) => setText(e.target.value)}
         />
         <button type="submit" className="btn primary" disabled={!valid}>
@@ -65,19 +78,31 @@ export default function QuickAdd({
       </div>
       <div className="nudges" role="group" aria-label="Set the level relative to the current price">
         {NUDGES.map((n) => (
-          <button key={n} type="button" className="nudge" disabled={price == null} onClick={() => price != null && setText(String(+(price * (1 + n / 100)).toPrecision(6)))}>
+          <button
+            key={n}
+            type="button"
+            className="nudge"
+            disabled={price == null || blocked}
+            onClick={() => price != null && setText(String(+(price * (1 + n / 100)).toPrecision(6)))}
+          >
             {n > 0 ? "+" : ""}
             {n}%
           </button>
         ))}
       </div>
-      <p className="alert-tip">
-        {serverSide ? "Runs on the server, even with this tab closed. " : "Checked while this page is open. "}
-        On the chart, press <kbd>{shortcutLabel(ALERT_KEY)}</kbd> for the crosshair price or right-click a price.{" "}
-        <button type="button" className="link-btn" onClick={() => ws.openOverlay(SHORTCUTS_OVERLAY_ID)}>
-          All shortcuts
-        </button>
-      </p>
+      {blocked ? (
+        <p id={noteId} className="alert-tip" role="status">
+          New alerts are off while Rewind is on, because alerts are checked against live prices. Exit Rewind to add one; existing alerts keep running.
+        </p>
+      ) : (
+        <p className="alert-tip">
+          {serverSide ? "Runs on the server, even with this tab closed. " : "Checked while this page is open. "}
+          On the chart, press <kbd>{shortcutLabel(ALERT_KEY)}</kbd> for the crosshair price or right-click a price.{" "}
+          <button type="button" className="link-btn" onClick={() => ws.openOverlay(SHORTCUTS_OVERLAY_ID)}>
+            All shortcuts
+          </button>
+        </p>
+      )}
     </form>
   );
 }

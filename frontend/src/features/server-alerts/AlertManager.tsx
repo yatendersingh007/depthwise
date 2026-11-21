@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { loadJson, saveJson } from "@/lib/storage";
-import type { AddAlertOptions } from "@/hooks/useAlerts";
-import type { PriceAlert } from "@/lib/types";
+import type { AddAlertOptions, LocalAlert } from "./addAlert";
 import AlertsView from "./AlertsView";
 import ChannelsView from "./ChannelsView";
 import HistoryView from "./HistoryView";
+import { AlertIcon } from "./icons";
+import { focusQuickAdd } from "./QuickAdd";
 import { useSession } from "./session";
 import { loadAlerts, useServerAlerts } from "./store";
 import { clearUnseen, unseenLabel, useUnseen } from "./unseen";
@@ -16,7 +17,7 @@ import s from "./alerts.module.css";
 export interface ManagerProps {
   symbol: string;
   price: number | null;
-  alerts: PriceAlert[];
+  alerts: LocalAlert[];
   permission: NotificationPermission | "unsupported";
   onAdd: (symbol: string, price: number, refPrice: number, opts?: AddAlertOptions) => unknown;
   onRemove: (id: string) => void;
@@ -27,34 +28,36 @@ export interface ManagerProps {
   shown?: boolean;
 }
 
+/** The main list, or one of the secondary views opened from the header buttons. */
 type View = "alerts" | "history" | "channels";
-const VIEWS: { id: View; label: string; serverOnly?: boolean }[] = [
-  { id: "alerts", label: "Alerts" },
-  { id: "history", label: "History" },
-  { id: "channels", label: "Channels", serverOnly: true },
-];
+const VIEW_TITLE: Record<View, string> = { alerts: "Alerts", history: "History", channels: "Channels" };
 const VIEW_KEY = "tradeview:server-alerts.view";
 
-/** Glass alert manager: alerts (server + this device), firing history and delivery channels. */
+/**
+ * Glass alert manager. One list of alerts (server and this device) with status chips and a
+ * firing timeline per card; the firing history and delivery channels open from header buttons
+ * and come back with "Back to alerts".
+ */
 export default function AlertManager(p: ManagerProps) {
   const session = useSession();
   const signedIn = session.status === "authenticated";
   const server = useServerAlerts();
   const [view, setView] = useState<View>("alerts");
-  const tabsRef = useRef<HTMLDivElement>(null);
   const unseen = useUnseen();
+  const backRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<View | null>(null);
+  const headRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const saved = loadJson<View>(VIEW_KEY, "alerts");
-    if (VIEWS.some((v) => v.id === saved)) setView(saved);
+    if (saved in VIEW_TITLE) setView(saved);
   }, []);
 
   useEffect(() => {
     if (signedIn && server.phase === "idle") void loadAlerts();
   }, [signedIn, server.phase]);
 
-  const views = VIEWS.filter((v) => signedIn || !v.serverOnly);
-  const current = views.some((v) => v.id === view) ? view : "alerts";
+  const current: View = view === "channels" && !signedIn ? "alerts" : view;
   const historyOnScreen = current === "history" && p.shown !== false;
 
   // Firings count as seen once the history is on screen (and stay cleared while it is).
@@ -62,49 +65,76 @@ export default function AlertManager(p: ManagerProps) {
     if (historyOnScreen && unseen > 0) clearUnseen();
   }, [historyOnScreen, unseen]);
 
-  const select = (v: View) => {
+  const go = (v: View) => {
+    openerRef.current = v === "alerts" ? current : null;
+    navigated.current = true;
     setView(v);
     saveJson(VIEW_KEY, v);
   };
 
-  const onKey = (e: KeyboardEvent) => {
-    const i = views.findIndex((v) => v.id === current);
-    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: views.length - 1 }[e.key];
-    if (to == null) return;
-    e.preventDefault();
-    const next = views[(to + views.length) % views.length];
-    select(next.id);
-    tabsRef.current?.querySelector<HTMLElement>(`[data-view="${next.id}"]`)?.focus();
+  // Keep focus where the user is: on "Back" after opening a view, on the button that opened it after
+  // going back. Only after a click here, never when the saved view is restored on load.
+  const navigated = useRef(false);
+  useEffect(() => {
+    if (!navigated.current) return;
+    navigated.current = false;
+    if (current !== "alerts") backRef.current?.focus({ preventScroll: true });
+    else if (openerRef.current) headRef.current?.querySelector<HTMLElement>(`[data-view="${openerRef.current}"]`)?.focus({ preventScroll: true });
+  }, [current]);
+
+  const createFromEmpty = () => {
+    go("alerts");
+    focusQuickAdd();
   };
 
   return (
     <div className={s.manager}>
-      <div ref={tabsRef} className={`seg ${s.tabs}`} role="tablist" aria-label="Alert views" onKeyDown={onKey}>
-        {views.map((v) => (
-          <button
-            key={v.id}
-            id={`alerts-view-${v.id}`}
-            data-view={v.id}
-            type="button"
-            role="tab"
-            aria-selected={current === v.id}
-            aria-controls="alerts-view-panel"
-            tabIndex={current === v.id ? 0 : -1}
-            className={current === v.id ? "on" : ""}
-            onClick={() => select(v.id)}
-          >
-            {v.label}
-            {v.id === "history" && unseen > 0 && current !== "history" && (
-              <span className={`count accent ${s.tabCount}`} aria-label={`${unseen} new`}>
-                {unseenLabel(unseen)}
-              </span>
+      <div ref={headRef} className={s.head}>
+        {current === "alerts" ? (
+          <>
+            <h3 className={s.headTitle}>Alerts</h3>
+            <button
+              type="button"
+              data-view="history"
+              className={`icon-btn small ghost ${s.headBtn}`}
+              aria-label={unseen > 0 ? `History, ${unseen} new firing${unseen === 1 ? "" : "s"}` : "History"}
+              title="Firing history"
+              onClick={() => go("history")}
+            >
+              <AlertIcon name="history" />
+              {unseen > 0 && (
+                <span className={`count accent ${s.headCount}`} aria-hidden>
+                  {unseenLabel(unseen)}
+                </span>
+              )}
+            </button>
+            {signedIn && (
+              <button
+                type="button"
+                data-view="channels"
+                className={`icon-btn small ghost ${s.headBtn}`}
+                aria-label="Delivery channels"
+                title="Delivery channels"
+                onClick={() => go("channels")}
+              >
+                <AlertIcon name="send" />
+              </button>
             )}
-          </button>
-        ))}
+          </>
+        ) : (
+          <>
+            <button ref={backRef} type="button" className={`btn small ${s.back}`} onClick={() => go("alerts")}>
+              <AlertIcon name="back" size={14} /> Back to alerts
+            </button>
+            <h3 className={s.headTitle}>{VIEW_TITLE[current]}</h3>
+          </>
+        )}
       </div>
-      <div id="alerts-view-panel" role="tabpanel" aria-labelledby={`alerts-view-${current}`} className={s.manager}>
+      <div className={s.manager} role="region" aria-label={VIEW_TITLE[current]}>
         {current === "alerts" && <AlertsView p={p} signedIn={signedIn} />}
-        {current === "history" && <HistoryView signedIn={signedIn} local={p.alerts.filter((a) => !a.id.startsWith("srv:"))} onSelect={p.onSelect} />}
+        {current === "history" && (
+          <HistoryView signedIn={signedIn} local={p.alerts.filter((a) => !a.id.startsWith("srv:"))} onSelect={p.onSelect} onCreate={createFromEmpty} />
+        )}
         {current === "channels" && signedIn && <ChannelsView />}
       </div>
     </div>

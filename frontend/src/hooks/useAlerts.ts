@@ -8,8 +8,9 @@ import { formatPrice } from "@/lib/format";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { chime } from "@/lib/sound";
 import { loadJson, saveJson } from "@/lib/storage";
-import type { Interval, PriceAlert } from "@/lib/types";
-import { directionFor } from "@/features/server-alerts/level";
+import { fetchTickers } from "@/lib/api";
+import type { PriceAlert } from "@/lib/types";
+import { addPriceAlert, type AddAlertOptions, type AddedTo, type LocalAlert } from "@/features/server-alerts/addAlert";
 import { noteFirings } from "@/features/server-alerts/unseen";
 import { useSession } from "@/features/server-alerts/session";
 import {
@@ -29,16 +30,10 @@ const SERVER_PREFIX = "srv:";
 
 type Permission = NotificationPermission | "unsupported";
 
-/** Options for a new price alert. */
-export interface AddAlertOptions {
-  /** Evaluation interval stored with a server alert (the chart's interval). Default "1m". */
-  interval?: Interval;
-  /** Wait for a rise ("above") or a fall ("below"); by default decided from `refPrice`. */
-  direction?: "above" | "below";
-}
+export type { AddAlertOptions, AddedTo, LocalAlert };
 
-/** Where a new alert ended up: on the server, or in this browser. */
-export type AddedTo = "server" | "local";
+/** How long `add` waits for a live quote before falling back to the caller's reference price. */
+const QUOTE_TIMEOUT_MS = 2500;
 
 /** Price levels of active server alerts, drawn as alert lines on the chart. */
 function serverLines(alerts: ServerAlert[]): PriceAlert[] {
@@ -63,11 +58,13 @@ function serverLines(alerts: ServerAlert[]): PriceAlert[] {
  * keep working either way.
  */
 export function useAlerts(notify: Notify) {
-  const [local, setLocal] = useState<PriceAlert[]>([]);
+  const [local, setLocal] = useState<LocalAlert[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [permission, setPermission] = useState<Permission>("default");
   const localRef = useRef(local);
   localRef.current = local;
+  /** Last live price per symbol seen on the ticker stream (never a rewound chart's candles). */
+  const livePrices = useRef(new Map<string, number>());
 
   const session = useSession();
   const signedIn = session.status === "authenticated";
@@ -76,7 +73,7 @@ export function useAlerts(notify: Notify) {
 
   useEffect(() => {
     const restore = () => {
-      const list = loadJson<PriceAlert[]>(STORAGE_KEY, []);
+      const list = loadJson<LocalAlert[]>(STORAGE_KEY, []);
       localRef.current = list;
       setLocal(list);
     };
@@ -110,13 +107,14 @@ export function useAlerts(notify: Notify) {
   const armedSymbols = [...new Set(local.filter((a) => !a.triggeredAt).map((a) => a.symbol))].sort();
 
   useTickerStream(armedSymbols, (t) => {
+    livePrices.current.set(t.symbol, t.price);
     const hits = localRef.current.filter(
       (a) => !a.triggeredAt && a.symbol === t.symbol && (a.direction === "above" ? t.price >= a.price : t.price <= a.price),
     );
     if (hits.length === 0) return;
     const ids = new Set(hits.map((a) => a.id));
     const now = Date.now();
-    const mark = (list: PriceAlert[]) => list.map((a) => (ids.has(a.id) && !a.triggeredAt ? { ...a, triggeredAt: now } : a));
+    const mark = (list: LocalAlert[]) => list.map((a) => (ids.has(a.id) && !a.triggeredAt ? { ...a, triggeredAt: now } : a));
     localRef.current = mark(localRef.current); // don't fire twice before the re-render lands
     setLocal(mark);
 
@@ -141,49 +139,50 @@ export function useAlerts(notify: Notify) {
     } catch {}
   }, []);
 
-  const addLocal = useCallback(
-    (symbol: string, price: number, refPrice: number, direction?: "above" | "below") => {
-      const alert: PriceAlert = { id: uid(), symbol, price, direction: direction ?? directionFor(price, refPrice), createdAt: Date.now() };
-      setLocal((list) => [...list, alert]);
-      if (typeof Notification !== "undefined" && Notification.permission === "default") void enableNotifications();
-    },
-    [enableNotifications],
-  );
+  /** The live last price: from the ticker stream when this hook already follows the symbol, else one REST quote. */
+  const livePrice = useCallback(async (symbol: string): Promise<number | null> => {
+    const streamed = livePrices.current.get(symbol);
+    if (streamed != null) return streamed;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), QUOTE_TIMEOUT_MS);
+    });
+    try {
+      const quote = fetchTickers([symbol]).then((list) => list.find((t) => t.symbol === symbol)?.price ?? null);
+      return await Promise.race([quote, timeout]);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }, []);
 
   /**
-   * Create an alert at `price`; `refPrice` (the live price) decides whether it waits for a rise or a
-   * fall unless `opts.direction` says. Resolves to where it was saved.
+   * Create an alert at `price`. Unless `opts.direction` says, the live last price decides whether
+   * it waits for a rise or a fall; `refPrice` (what the caller saw) is only the fallback when no
+   * live quote arrives, so a level picked on a rewound chart is never set against a historical
+   * close. Never prompts for notification permission (see enableNotifications). Resolves to where
+   * the alert was saved.
    */
   const add = useCallback(
-    async (symbol: string, price: number, refPrice: number, opts: AddAlertOptions = {}): Promise<AddedTo> => {
-      const direction = opts.direction ?? directionFor(price, refPrice);
-      if (!signedIn) {
-        addLocal(symbol, price, refPrice, direction);
-        return "local";
-      }
-      const up = direction === "above";
-      return createServerAlert({
-        name: `${symbol} ${up ? "rises to" : "falls to"} ${formatPrice(price)}`,
-        symbol,
-        interval: opts.interval ?? "1m",
-        conditions: [{ kind: "price", op: up ? "crosses_above" : "crosses_below", value: price }],
-        evaluateOn: "tick",
-        triggerMode: "once",
-        cooldownSec: 0,
-        channels: ["push"],
-        message: null,
-        expiresAt: null,
-        active: true,
-      }).then(
-        () => "server" as const,
-        (err) => {
-          addLocal(symbol, price, refPrice, direction);
-          notify({ kind: "error", title: "Saved on this device instead", body: `${errorMessage(err)} The alert runs while this page is open.` });
-          return "local" as const;
+    (symbol: string, price: number, refPrice: number, opts: AddAlertOptions = {}): Promise<AddedTo> =>
+      addPriceAlert(
+        {
+          signedIn,
+          livePrice,
+          saveLocal: (alert) => setLocal((list) => [...list, alert]),
+          createServer: createServerAlert,
+          onServerError: (err) =>
+            notify({ kind: "error", title: "Saved on this device instead", body: `${errorMessage(err)} The alert runs while this page is open.` }),
+          newId: uid,
+          now: Date.now,
         },
-      );
-    },
-    [signedIn, addLocal, notify],
+        symbol,
+        price,
+        refPrice,
+        opts,
+      ),
+    [signedIn, livePrice, notify],
   );
 
   const remove = useCallback(
