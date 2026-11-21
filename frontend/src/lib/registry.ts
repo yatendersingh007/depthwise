@@ -134,10 +134,11 @@ function createSlot<T extends Entry>(kind: string): Slot<T> {
   return {
     register(entry) {
       // Re-registering an id replaces it (hot reload re-runs feature modules).
+      // Ties on `order` break by id so server and client render the same order (module load order differs).
       if (process.env.NODE_ENV !== "production" && entries.some((e) => e.id === entry.id)) {
         console.warn(`[registry] ${kind} "${entry.id}" registered twice; replacing.`);
       }
-      entries = [...entries.filter((e) => e.id !== entry.id), entry].sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+      entries = [...entries.filter((e) => e.id !== entry.id), entry].sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       emit();
       return () => {
         entries = entries.filter((e) => e !== entry);

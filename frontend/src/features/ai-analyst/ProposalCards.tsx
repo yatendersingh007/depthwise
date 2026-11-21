@@ -6,6 +6,7 @@ import { fetchKlines, fetchTickers } from "@/lib/api";
 import { runBacktest, type BacktestStats } from "@/lib/backtest";
 import { formatPct, formatPrice } from "@/lib/format";
 import { loadJson, saveJson } from "@/lib/storage";
+import { openInStrategyLab } from "@/features/strategy-lab/store";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { AiIcon } from "./icons";
@@ -120,6 +121,14 @@ export function StrategyCard({ spec, state, onState }: { spec: StrategySpec; sta
     onState("accepted");
   };
 
+  const openInLab = () => {
+    if (openInStrategyLab(spec, ws.openDockTab)) {
+      onState("accepted");
+    } else {
+      ws.notify({ kind: "error", title: "Couldn't open in Strategy Lab", body: "This proposal isn't a valid strategy." });
+    }
+  };
+
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(JSON.stringify(spec, null, 2));
@@ -166,8 +175,11 @@ export function StrategyCard({ spec, state, onState }: { spec: StrategySpec; sta
         <button className="btn small" onClick={backtest} disabled={preview.kind === "loading"}>
           {preview.kind === "done" ? "Re-run" : `Backtest on ${target}`}
         </button>
+        <button className="btn small primary" onClick={openInLab}>
+          Open in Strategy Lab
+        </button>
         {state === "pending" && (
-          <button className="btn small primary" onClick={save}>
+          <button className="btn small" onClick={save}>
             Save
           </button>
         )}
@@ -182,7 +194,7 @@ export function StrategyCard({ spec, state, onState }: { spec: StrategySpec; sta
       </div>
       {state === "accepted" && (
         <span className={styles.done}>
-          <AiIcon name="check" size={14} /> Saved to your strategies
+          <AiIcon name="check" size={14} /> Saved to your strategies (also listed in Strategy Lab)
         </span>
       )}
       {state === "dismissed" && <span className={styles.dismissed}>Dismissed</span>}
