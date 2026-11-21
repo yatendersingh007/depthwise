@@ -159,3 +159,12 @@ Several Claude sessions work on this project. Rules used so far:
 - Written Binance confirmation before any real billing (data-lic-14), and a payment provider.
 - Merge `v5-ux-polish` to `main` after a browser pass.
 - Product name, and the AI billing model (server credits only, or BYOK as well).
+
+### V5 browser pass and merge (2026-11-22)
+
+Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the running dev servers:
+- Working: LIVE feed badges (header, legend, watchlist), 1m bar countdown, footer attribution with "not affiliated", Bybit/OKX hidden, pane header controls, paper trading, alert panel with Alt+K hint.
+- Rewind: "Rewind · <time> UTC" badge, the replayed chart stays frozen while live prices move, new alerts are blocked with an explanation, Exit restores live.
+- Found and fixed (`6dd3826`): a React hydration mismatch (three sidebar tabs share `order: 120`, and module load order differs between server and client; the registry now breaks ties by id), and a Next.js warning about the raw theme `<script>` (now `next/script` with `beforeInteractive`).
+- ai-17 finished: the AI strategy card has "Open in Strategy Lab".
+- 92 test files, 896 tests pass. `v5-ux-polish` merged into `main`.
