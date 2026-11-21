@@ -24,6 +24,7 @@ import { computeInstance } from "@/lib/plots";
 import { useWorkspace } from "@/lib/workspace";
 import { Glyph } from "./icons";
 import InstanceEditor from "./InstanceEditor";
+import { legendStartsCollapsed } from "./legendLayout";
 import { indicatorUndoKeys } from "./PaneHeaders";
 import { safely } from "./safely";
 import { requestAnchor, toggleFavorite, useIndicatorPrefs } from "./store";
@@ -60,6 +61,9 @@ export default function IndicatorLegend() {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  /** Set once the legend has picked its starting state, or the user toggled it. */
+  const sized = useRef(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   /** The instance as it was when its settings opened: Cancel / Esc restore it exactly. */
@@ -86,6 +90,16 @@ export default function IndicatorLegend() {
     const id = window.setInterval(tick, TICK_MS);
     return () => window.clearInterval(id);
   }, [count, hoverIndex]);
+
+  // Small cells (phones, dense grids) start with the legend collapsed so it does not cover the chart.
+  const shownOnce = count > 0;
+  useEffect(() => {
+    if (sized.current || !shownOnce) return;
+    const host = rootRef.current?.parentElement;
+    if (!host) return;
+    sized.current = true;
+    if (legendStartsCollapsed(host.clientWidth, host.clientHeight)) setCollapsed(true);
+  }, [shownOnce]);
 
   // "/" opens the indicator picker for the focused chart.
   const openOverlay = ws.openOverlay;
@@ -182,13 +196,16 @@ export default function IndicatorLegend() {
   };
 
   return (
-    <div className="ix-legend" data-panel="indicators" onKeyDown={(e) => indicatorUndoKeys(e, history)}>
+    <div ref={rootRef} className="ix-legend" data-panel="indicators" onKeyDown={(e) => indicatorUndoKeys(e, history)}>
       <span className="ix-legend-bar">
         <button
           type="button"
           className="ix-legend-toggle"
           aria-expanded={!collapsed}
-          onClick={() => setCollapsed((c) => !c)}
+          onClick={() => {
+            sized.current = true;
+            setCollapsed((c) => !c);
+          }}
           title={collapsed ? "Show indicator legend" : "Hide indicator legend"}
         >
           <Glyph name="layers" size={13} />

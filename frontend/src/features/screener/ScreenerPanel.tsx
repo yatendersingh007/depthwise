@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { Icon } from "@/components/shell/Icon";
+import { formatTime } from "@/lib/format";
+import { utcClock } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
 import { FilterBuilder, focusCondition } from "./FilterBuilder";
 import { ScreenerIcon } from "./icons";
@@ -22,7 +24,6 @@ function useNow(ms: number) {
   return now;
 }
 
-const hhmm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** Text fields keep their own Ctrl+Z (editing the text), everything else in the panel undoes scan edits. */
 const isTextField = (t: EventTarget | null) =>
@@ -239,15 +240,15 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
           {/* Announces only changes of state, not the ticking age. */}
           <span className="sr-only" role="status">
             {fresh.kind === "offline"
-              ? `Screener offline. Showing data from ${data?.updatedAt ? hhmm(data.updatedAt) : "earlier"}, retrying.`
+              ? `Screener offline. Showing data from ${data?.updatedAt ? utcClock(data.updatedAt) : "earlier"}, retrying.`
               : fresh.kind === "stale"
                 ? "Screener data is stale."
                 : ""}
           </span>
-          <span className={styles.status} title={data?.updatedAt ? new Date(data.updatedAt).toLocaleString() : undefined}>
+          <span className={styles.status} title={data?.updatedAt ? formatTime(Math.floor(data.updatedAt / 1000)) : undefined}>
             {fresh.kind === "offline" ? (
               <span className={styles.statusWarn}>
-                {data?.updatedAt ? `Showing data from ${hhmm(data.updatedAt)}` : "Showing the last data"}
+                {data?.updatedAt ? `Showing data from ${utcClock(data.updatedAt)}` : "Showing the last data"}
                 {fresh.retryInSec != null ? `, retrying ${inText(fresh.retryInSec)}` : ", retrying"}
               </span>
             ) : fresh.kind === "stale" ? (

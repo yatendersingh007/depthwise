@@ -1192,6 +1192,29 @@ input[type="checkbox"] {
   color: var(--text);
   font-weight: 700;
 }
+/* Small cells (2x3 and 2x4 grids, any multi-chart grid on narrow screens): symbol, close and
+   change only, on one line, so the legend does not stack over most of the chart. (A container
+   query on the cell would make it the containing block of the fixed indicator settings sheet.) */
+:is(.layout-6, .layout-8) .legend {
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+:is(.layout-6, .layout-8) .legend .legend-extra {
+  display: none;
+}
+@media (max-width: 900px) {
+  :is(.layout-2, .layout-2r, .layout-3, .layout-4) .legend {
+    flex-wrap: nowrap;
+    gap: 8px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  :is(.layout-2, .layout-2r, .layout-3, .layout-4) .legend .legend-extra {
+    display: none;
+  }
+}
 .chart-overlay {
   position: absolute;
   inset: 0;
@@ -1424,7 +1447,29 @@ input[type="checkbox"] {
   box-shadow: var(--shadow-1), inset 3px 0 0 var(--accent);
 }
 .wl-sym {
+  min-width: 0;
+  overflow: hidden;
   font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wl-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+.wl-key-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--info);
+  box-shadow: 0 0 0 2px var(--info-soft);
 }
 .wl-sym small {
   color: var(--text-3);
@@ -2398,6 +2443,10 @@ input[type="checkbox"] {
     overflow: hidden;
     padding: 0 var(--s-1);
   }
+  /* The feed dot leads the quote so the clipped end is never the only freshness signal. */
+  .topbar-end .quote [data-feed-badge] {
+    order: -1;
+  }
   .topbar-end .pill-btn:has(> .pill-label) {
     justify-content: center;
     width: 36px;
@@ -2525,12 +2574,22 @@ input[type="checkbox"] {
   .layout-4 {
     grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr);
   }
+  /* Three or more charts on a phone: one readable chart per row, scrolled (snapping per chart) in
+     a column instead of squeezing every cell to a sliver. The right gutter is a scroll strip, as
+     touch drags on a chart pan the chart. */
   .layout-3,
   .layout-6,
   .layout-8 {
     grid-template: none;
-    grid-auto-rows: minmax(0, 1fr);
+    grid-auto-rows: minmax(260px, 1fr);
     grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-snap-type: y proximity;
+    padding-right: 14px;
+  }
+  :is(.layout-3, .layout-6, .layout-8) > .chart-cell {
+    scroll-snap-align: start;
   }
   .dock {
     min-height: 0;

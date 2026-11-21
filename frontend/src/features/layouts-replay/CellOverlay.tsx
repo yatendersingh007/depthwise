@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useChartInstance } from "@/lib/chartPluginHost";
 import { useWorkspace } from "@/lib/workspace";
 import RangeBar from "./chart/RangeBar";
@@ -26,6 +26,15 @@ export default function CellOverlay() {
   const multi = ws.grid ? gridCount(ws.grid.layout) > 1 : false;
   const replaying = replay != null && replay.cell === index && replay.symbol === cell?.symbol;
   const badge = replaying ? rewindBadgeText(replay) : null;
+  // The badge sits just left of the price axis; it re-renders with every replayed bar, so this keeps up.
+  let axisW = 0;
+  if (badge && cell) {
+    try {
+      axisW = cell.chart.priceScale("right").width();
+    } catch {
+      axisW = 0; // chart torn down mid-render
+    }
+  }
 
   return (
     <div ref={ref} className="lr-cell">
@@ -34,7 +43,10 @@ export default function CellOverlay() {
           {multi && <LinkChip cell={index} />}
           {/* Always on screen while replayed prices show, apart from the controls, so the cell is never taken for live. */}
           {badge && (
-            <span className="badge badge-accent lr-rewind-badge num" data-multi={multi || undefined}>
+            <span
+              className="badge badge-accent lr-rewind-badge num"
+              style={axisW > 0 ? ({ "--lr-axis-w": `${axisW}px` } as CSSProperties) : undefined}
+            >
               <FIcon name="replay" size={13} />
               {badge}
             </span>

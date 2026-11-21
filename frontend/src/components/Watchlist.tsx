@@ -5,7 +5,7 @@ import { fetchTickers } from "@/lib/api";
 import { formatPrice } from "@/lib/format";
 import type { Ticker } from "@/lib/types";
 import { useTickerStream } from "@/hooks/useMarketSocket";
-import { baseOf, feedMetaOf, quoteOf, type FeedMeta } from "@/lib/markets";
+import { baseOf, feedBadge, feedMetaOf, quoteOf, type FeedMeta } from "@/lib/markets";
 import { Icon } from "./shell/Icon";
 import MarketBadges from "./MarketBadges";
 
@@ -65,6 +65,9 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
     });
   });
 
+  // The live dot's meaning in plain view (its tooltip never shows on touch screens).
+  const anyLive = symbols.some((s) => feeds[s] && feedBadge(feeds[s], Math.max(now, feeds[s].asOf)).tone === "live");
+
   return (
     <div className="watchlist">
       <div className="wl-cols">
@@ -97,6 +100,11 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
           );
         })}
       </div>
+      {anyLive && (
+        <p className="wl-key">
+          <span className="wl-key-dot" aria-hidden /> Streaming live. Delayed or closed markets are labelled.
+        </p>
+      )}
     </div>
   );
 }

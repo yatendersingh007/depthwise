@@ -650,6 +650,37 @@
   padding-top: var(--s-2);
   border-top: 1px solid var(--border);
 }
+/* In the scrolling settings popover the footer stays in view (it sits flush with the bottom padding). */
+.ix-popover .ix-editor-commit {
+  position: sticky;
+  bottom: -14px;
+  z-index: 1;
+  margin-inline: -14px;
+  margin-bottom: -14px;
+  padding: var(--s-2) 14px 14px;
+  background: var(--glass-2);
+}
+
+/* An open popover or menu lifts the whole legend above pane headers and the per-cell controls
+   (date ranges, go-to-date), which otherwise share or exceed its layer and draw over it. */
+.ix-legend:has(.ix-popover, .ix-more-menu) {
+  z-index: 30;
+}
+
+/* Phone: settings open as a bottom sheet capped to the screen, clear of the bottom nav. */
+@media (max-width: 640px) {
+  .ix-popover {
+    position: fixed;
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - 84px - 72px - env(safe-area-inset-bottom, 0px));
+    transform-origin: bottom center;
+  }
+}
 
 /* Legend "more" menu. */
 .ix-legend-row {

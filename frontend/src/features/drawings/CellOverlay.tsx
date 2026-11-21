@@ -11,6 +11,7 @@ import { useWorkspace } from "@/lib/workspace";
 import { cellFor, cellRewound, useCellUi, type Cell, type ChartMenu, type Editing } from "./cell";
 import { logicalToX } from "./coords";
 import { flipPlannerPoints, riskQty, shiftAnchors, timeToLogical } from "./geometry";
+import { ALERT_HINT, hintFor, useCoarsePointer } from "./hints";
 import { ToolIcon, UiIcon } from "./icons";
 import type { Anchor, Drawing, LineDash, PositionSizing } from "./model";
 import { SNAP_LABELS, cloneDrawing, getDrawingsState, previewDrawing, removeDrawing, setPrefs, settlePreview, updateDrawing, useDrawings } from "./store";
@@ -34,6 +35,7 @@ export default function CellOverlay() {
   const { tool, prefs, present } = useDrawings();
   const modes = useCanvasModes();
   const replay = useReplay();
+  const coarse = useCoarsePointer();
   const symbol = inst?.symbol ?? "";
   // Read at call time, so the handler below needn't be re-installed on every workspace change.
   const latest = useRef({ ws, inst });
@@ -68,11 +70,11 @@ export default function CellOverlay() {
   if (tool !== "cursor") {
     const rewound = tool === "alert" && cellRewound(replay, inst.chart.chartElement(), symbol);
     const hints =
-      tool === "alert" ? [rewound ? "Alerts are off on a rewound chart. Exit Rewind to set one" : "Click a price level for a new alert, or press Enter to use the last price"] : toolDef(tool).hints;
+      tool === "alert" ? [rewound ? "Alerts are off on a rewound chart. Exit Rewind to set one" : ALERT_HINT] : toolDef(tool).hints;
     const freehand = tool !== "alert" && toolDef(tool).placement.kind === "freehand";
     return (
       <div className={`chart-hint ${styles.hint}`} role="status" aria-live="polite">
-        {hints[ui.step] ?? hints[0]}
+        <span>{hintFor(hints[ui.step] ?? hints[0], coarse)}</span>
         {prefs.snap !== "off" && tool !== "alert" && !freehand && (
           <span className={styles.magnetChip}>
             <UiIcon name="snap" size={12} /> Snap {SNAP_LABELS[prefs.snap].toLowerCase()}{prefs.snapIndicators ? " + indicators" : ""}
@@ -83,9 +85,11 @@ export default function CellOverlay() {
             <UiIcon name="sticky" size={12} /> Sticky
           </span>
         )}
-        <span>
-          <kbd>Esc</kbd> {freehand ? "to finish" : "to cancel"}
-        </span>
+        {!coarse && (
+          <span>
+            <kbd>Esc</kbd> {freehand ? "to finish" : "to cancel"}
+          </span>
+        )}
       </div>
     );
   }

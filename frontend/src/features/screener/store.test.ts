@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { utcClock } from "@/lib/markets";
 import { PRESETS, type ScreenerState } from "./screens";
 import {
   _resetScreensForTests,
@@ -161,5 +162,12 @@ describe("scan edits undo / redo", () => {
 
     updateScreens((s) => ({ ...s, activeId: PRESETS[1].id, draft: { conditions: PRESETS[1].conditions, sort: PRESETS[1].sort } }), false);
     expect(undoScreens()).toBe(false);
+  });
+});
+
+describe("screener offline time (utcClock)", () => {
+  it("formats the snapshot time in UTC with a zone label, never the viewer's local 12-hour time", () => {
+    expect(utcClock(Date.UTC(2026, 10, 22, 3, 10, 59))).toBe("03:10 UTC");
+    expect(utcClock(Date.UTC(2026, 10, 22, 21, 5))).toBe("21:05 UTC");
   });
 });

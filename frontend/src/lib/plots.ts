@@ -1,6 +1,6 @@
 import { LineStyle, LineType, type LineSeriesPartialOptions } from "lightweight-charts";
 import { indicatorDef, indicatorTitle, type IndicatorDef, type Output } from "./indicatorCatalog";
-import { resolvePanes, type IndicatorInstance, type LineWidth, type OutputStyle } from "./indicatorModel";
+import { instanceLabels, resolvePanes, type IndicatorInstance, type LineWidth, type OutputStyle } from "./indicatorModel";
 import type { Series } from "./indicators";
 import type { Candle } from "./types";
 
@@ -157,12 +157,14 @@ export const nonPriceUnits = (def: IndicatorDef) => def.placement === "pane";
 /** Every series to draw for a chart's indicator instances, in list order. */
 export function indicatorPlots(candles: readonly Candle[], instances: readonly IndicatorInstance[]): Plot[] {
   const panes = resolvePanes(instances);
+  // The same names the legend shows ("SMA 20 #2"), so duplicate axis tags can be told apart.
+  const labels = instanceLabels(instances);
   const plots: Plot[] = [];
   for (const inst of instances) {
     const pane = panes.get(inst.id);
     const def = indicatorDef(inst.type);
     if (!pane || !def) continue;
-    const title = indicatorTitle(def, inst.params);
+    const title = labels.get(inst.id) ?? indicatorTitle(def, inst.params);
     const ownScale = pane === "main" && nonPriceUnits(def) ? `ix-${inst.id}` : undefined;
     let first = true;
     computeInstance(candles, inst).outputs.forEach((o) => {

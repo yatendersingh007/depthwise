@@ -316,15 +316,17 @@
 .chart-wrap:not([data-panes="1"]) .lr-ranges {
   bottom: 3px;
 }
+/* ReplayControls measures the bar (it wraps in narrow cells) and sets --lr-reserve on the cell. */
 .chart-wrap:has(.lr-replay) {
-  --chart-reserve-bottom: 54px;
+  --chart-reserve-bottom: var(--lr-reserve, 54px);
 }
 
 /* Marks a rewound cell for as long as replayed prices show, apart from the controls. */
+/* Sits left of the price axis (CellOverlay sets --lr-axis-w) so it never overprints its labels. */
 .lr-rewind-badge {
   position: absolute;
   top: 6px;
-  right: 6px;
+  right: calc(var(--lr-axis-w, 64px) + 6px);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -333,16 +335,16 @@
   box-shadow: var(--shadow-1);
   pointer-events: none;
 }
-.lr-rewind-badge[data-multi] {
-  right: 40px;
-}
+/* Narrow cells: the legend fills the top, so the badge docks just above the Rewind bar instead
+   (ReplayControls counts it in the reserved strip, so it covers no candles either). */
 @container (max-width: 420px) {
   .lr-rewind-badge {
-    top: 36px;
-    right: 6px;
-  }
-  .lr-rewind-badge[data-multi] {
-    right: 6px;
+    top: auto;
+    right: auto;
+    left: 50%;
+    bottom: calc(var(--lr-replay-h, 46px) + 9px);
+    transform: translateX(-50%);
+    white-space: nowrap;
   }
 }
 

@@ -31,7 +31,7 @@ export default function MarketBadges({ symbol, always = false, feed, now, compac
   const fresh = feed ? feedBadge(feed, now ?? feed.asOf) : null;
   if (!showExchange && market === "spot" && !token && !fresh) return null;
   return (
-    <span className={styles.badges}>
+    <span className={`${styles.badges} ${feedOnly ? styles.feedOnly : ""}`} data-feed-badge={feedOnly || undefined}>
       {showExchange && <span className={`badge ${styles.badge}`}>{exchangeInfo(exchange).short}</span>}
       {market === "perp" && <span className={`badge badge-accent ${styles.badge}`}>PERP</span>}
       {token && (

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Icon } from "@/components/shell/Icon";
+import { ESC_LAYER_ATTR } from "@/components/shell/OverlayHost";
 import { useCanvasModes } from "@/lib/canvasModes";
 import { indicatorDef } from "@/lib/indicatorCatalog";
 import { duplicateInstance, instanceLabels, removeInstance, restoreInstance, updateInstance, type IndicatorInstance } from "@/lib/indicatorModel";
@@ -43,6 +44,11 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
     set(next);
   };
   const labels = instanceLabels(list);
+  /** Restores the open instance to how it was when its editor opened and collapses the editor. */
+  const cancelEdit = () => {
+    if (snapshot.current) set(restoreInstance(list, snapshot.current));
+    setOpen(null);
+  };
 
   return (
     <div className="ix-active">
@@ -57,11 +63,24 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
           const title = labels.get(inst.id) ?? inst.type;
           const expanded = open === inst.id;
           return (
-            <li key={inst.id} className={`ix-active-row ${inst.visible ? "" : "is-hidden"}`}>
+            <li
+              key={inst.id}
+              className={`ix-active-row ${inst.visible ? "" : "is-hidden"}`}
+              // An expanded editor is the innermost layer: Escape cancels its changes and collapses
+              // it (like its Cancel button) instead of closing the whole dialog with them kept.
+              {...(expanded ? { [ESC_LAYER_ATTR]: "" } : {})}
+              onKeyDown={(e) => {
+                if (!expanded || e.key !== "Escape" || e.defaultPrevented) return;
+                e.preventDefault();
+                cancelEdit();
+                document.getElementById(`ix-title-${inst.id}`)?.focus();
+              }}
+            >
               <div className="ix-active-head">
                 <span className="ix-dot" style={{ background: inst.color }} aria-hidden />
                 <button
                   type="button"
+                  id={`ix-title-${inst.id}`}
                   className="ix-active-title"
                   aria-expanded={expanded}
                   aria-controls={`ix-edit-${inst.id}`}
@@ -129,10 +148,7 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                       close();
                     }}
                     dirty={!!snapshot.current && JSON.stringify(snapshot.current) !== JSON.stringify(inst)}
-                    onCancel={() => {
-                      if (snapshot.current) set(restoreInstance(list, snapshot.current));
-                      setOpen(null);
-                    }}
+                    onCancel={cancelEdit}
                     onApply={() => setOpen(null)}
                   />
                 </div>

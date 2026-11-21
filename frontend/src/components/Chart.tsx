@@ -866,12 +866,12 @@ export default function Chart(props: Props) {
           </span>
           {/* Replayed or plugin candles are not the live feed, so they never carry a LIVE badge. */}
           {!overridden && <FeedBadge symbol={symbol} feed={liveFeed} />}
-          <span>O <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.o)}</b></span>
-          <span>H <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.h)}</b></span>
-          <span>L <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.l)}</b></span>
+          <span className="legend-extra">O <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.o)}</b></span>
+          <span className="legend-extra">H <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.h)}</b></span>
+          <span className="legend-extra">L <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.l)}</b></span>
           <span>C <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.c)}</b></span>
           <span className={legend.change >= 0 ? "up" : "down"}>{formatPct(legend.change)}</span>
-          <span>Vol <b>{compact(legend.v)}</b></span>
+          <span className="legend-extra">Vol <b>{compact(legend.v)}</b></span>
         </div>
       )}
       {loadingOlder && <div className="chart-older">Loading older bars…</div>}

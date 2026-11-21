@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { formatPrice } from "@/lib/format";
 import type { OverlayProps } from "@/lib/registry";
 import { intervalLabel } from "@/lib/types";
@@ -8,6 +8,7 @@ import { useWorkspace } from "@/lib/workspace";
 import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./AlertEditor";
 import { newAlertInput } from "./describe";
 import { alertLevel, directionFor, levelStep, levelText, type PriceAlertDraft } from "./level";
+import { isGhostClick } from "./ghostClick";
 import { useSession } from "./session";
 import s from "./alerts.module.css";
 
@@ -30,6 +31,17 @@ export default function PriceAlertSheet({ data, close }: OverlayProps) {
   const [text, setText] = useState(() => (draft ? levelText(draft.symbol, draft.price) : ""));
   const [picked, setPicked] = useState<Direction | null>(null);
   const [saving, setSaving] = useState(false);
+  const openedAt = useRef<number | null>(null);
+  useEffect(() => {
+    openedAt.current = performance.now();
+  }, []);
+  // Swallow the tap's own trailing click (keyboard presses report detail 0 and always go through).
+  const dropGhostClick = (e: MouseEvent) => {
+    if (e.detail > 0 && isGhostClick(openedAt.current, performance.now())) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
 
   if (!draft) {
     return <div className="empty-state">No price was picked. Right-click a price on the chart, or use the bell tool.</div>;
@@ -66,7 +78,7 @@ export default function PriceAlertSheet({ data, close }: OverlayProps) {
   };
 
   return (
-    <form className={s.form} onSubmit={submit} noValidate>
+    <form className={s.form} onSubmit={submit} onClickCapture={dropGhostClick} noValidate>
       <div className={s.sheetHead}>
         <span>
           <span className={s.sheetSymbol}>{symbol}</span> <span className="muted">· {intervalLabel(interval)}</span>

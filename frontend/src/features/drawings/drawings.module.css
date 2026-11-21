@@ -105,6 +105,16 @@
 .hint {
   gap: var(--s-2);
 }
+/* Narrow or touch screens: the hint wraps inside the cell instead of running off its edge. */
+@media (max-width: 640px), (pointer: coarse) {
+  :global(.chart-hint).hint {
+    flex-wrap: wrap;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+    border-radius: var(--r-lg);
+  }
+}
 .magnetChip {
   display: inline-flex;
   align-items: center;

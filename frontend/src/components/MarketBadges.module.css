@@ -1,5 +1,7 @@
 .badges {
   display: inline-flex;
+  flex: none; /* never squeezed to a sliver or wrapped apart from its symbol */
+  white-space: nowrap;
   align-items: center;
   gap: 3px;
   margin-left: 6px;
@@ -36,4 +38,22 @@
 .feed[data-tone="closed"] {
   background: var(--fill-active);
   color: var(--text-2);
+}
+
+/* Phones: the header's LIVE badge shrinks to a dot (its text stays for screen readers) so it fits
+   beside the price instead of being clipped behind the header buttons. */
+@media (max-width: 640px) {
+  .feedOnly {
+    margin-left: 2px;
+  }
+  .feedOnly .feed[data-tone="live"] {
+    width: 8px;
+    height: 8px;
+    padding: 0;
+    border-radius: var(--r-pill);
+    background: var(--info);
+    box-shadow: 0 0 0 2px var(--info-soft);
+    font-size: 0;
+    line-height: 0;
+  }
 }
