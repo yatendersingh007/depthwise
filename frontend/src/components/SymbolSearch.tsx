@@ -21,9 +21,10 @@ interface Venue {
   market: MarketType;
 }
 
+/** The venue search opens on: the chart's own, or Binance when that venue is not offered in this build. */
 function venueOf(id: string): Venue {
   const { exchange, market } = parseSymbol(id);
-  return { exchange, market };
+  return { exchange: EXCHANGES.some((e) => e.id === exchange) ? exchange : "binance", market };
 }
 
 type Listing = { status: "loading" } | { status: "ready"; list: SymbolInfo[] } | { status: "error"; error: string };
@@ -173,13 +174,16 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
             }}
           />
           <div className={styles.venues}>
-            <div className="seg" role="group" aria-label="Exchange">
-              {EXCHANGES.map((ex) => (
-                <button key={ex.id} className={venue.exchange === ex.id ? "on" : ""} aria-pressed={venue.exchange === ex.id} onClick={() => pickVenue({ ...venue, exchange: ex.id })}>
-                  {ex.label}
-                </button>
-              ))}
-            </div>
+            {/* One licensed venue in production builds: an exchange picker with one choice is noise. */}
+            {EXCHANGES.length > 1 && (
+              <div className="seg" role="group" aria-label="Exchange">
+                {EXCHANGES.map((ex) => (
+                  <button key={ex.id} className={venue.exchange === ex.id ? "on" : ""} aria-pressed={venue.exchange === ex.id} onClick={() => pickVenue({ ...venue, exchange: ex.id })}>
+                    {ex.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="seg" role="group" aria-label="Market">
               {MARKET_TYPES.map((m) => (
                 <button key={m.id} className={venue.market === m.id ? "on" : ""} aria-pressed={venue.market === m.id} onClick={() => pickVenue({ ...venue, market: m.id })}>
@@ -201,7 +205,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                 </div>
               ))}
             {listing.status === "error" && <div className="search-empty">Couldn&apos;t load symbols: {listing.error}</div>}
-            {listing.status === "ready" && results.length === 0 && <div className="search-empty">No matches on this exchange and market</div>}
+            {listing.status === "ready" && results.length === 0 && <div className="search-empty">No matches in this market</div>}
             <div role="listbox" id={listboxId} aria-label={query ? "Matching symbols" : "Popular symbols"} hidden={!showOptions}>
               {results.map((s, i) => {
                 const watched = watchlist.includes(s.symbol);

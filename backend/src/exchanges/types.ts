@@ -13,6 +13,44 @@ export type MarketType = (typeof MARKETS)[number];
 export const isExchange = (v: unknown): v is ExchangeId => typeof v === "string" && (EXCHANGES as readonly string[]).includes(v);
 export const isMarket = (v: unknown): v is MarketType => typeof v === "string" && (MARKETS as readonly string[]).includes(v);
 
+/**
+ * How fresh a number is. "live" streams as it happens; "delayed" lags by `delaySec`; "eod" is the
+ * last session close; "daily_ref" is a once-a-day reference value; "closed" means the market is shut.
+ */
+export const FEEDS = ["live", "delayed", "eod", "daily_ref", "closed"] as const;
+export type Feed = (typeof FEEDS)[number];
+
+/** Freshness stamp carried by every market-data message and REST payload. */
+export interface FeedStamp {
+  /** The venue the data came from. */
+  source: ExchangeId;
+  feed: Feed;
+  /** How far behind real time the data is, in seconds (0 when live). */
+  delaySec: number;
+  /** When the server produced or relayed it (ms). */
+  asOf: number;
+}
+
+/** The credit line a venue requires next to its data. */
+export interface Attribution {
+  text: string;
+  url: string;
+}
+
+/** Licensing and freshness facts about one venue. */
+export interface ProviderInfo {
+  exchange: ExchangeId;
+  label: string;
+  attribution: Attribution;
+  feed: Feed;
+  delaySec: number;
+  /**
+   * False when the venue's terms allow personal or non-commercial use only. Such venues are
+   * served only with ENABLE_NONCOMMERCIAL_VENUES set (see config.ts).
+   */
+  commercialUse: boolean;
+}
+
 /** One tradable instrument on one venue. `symbol` is normalized (BTCUSDT) whatever the venue calls it. */
 export interface MarketRef {
   exchange: ExchangeId;

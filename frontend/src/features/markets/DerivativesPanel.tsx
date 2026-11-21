@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import MarketBadges from "@/components/MarketBadges";
 import { formatPrice, formatQty } from "@/lib/format";
-import { parseSymbol, perpSymbolOf, splitPair } from "@/lib/markets";
+import { parseSymbol, perpSymbolOf, snapshotLabel, splitPair, utcClock } from "@/lib/markets";
 import type { MarkInfo } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { fetchDerivSummary, fetchFunding, fetchOpenInterest, type DerivSummary, type FundingPoint, type RatioPoint } from "./api";
-import { annualized, countdown, fundingPct, signedPct, usd } from "./format";
+import { annualized, countdown, derivsFreshness, fundingPct, signedPct, usd } from "./format";
 import LiquidationFeed from "./LiquidationFeed";
 import { SignedBars, Sparkline } from "./MiniCharts";
 import { setMarketsSettings, useMarketsSettings } from "./settings";
@@ -35,9 +36,11 @@ export default function DerivativesPanel() {
   const oi = usePoll(summary.data ? `oi:${perp}` : null, (s) => fetchOpenInterest(perp, "1h", 48, s), 60_000, perp);
 
   // The mark stream refreshes price and funding between summary polls.
-  const [mark, setMark] = useState<{ symbol: string; mark: MarkInfo } | null>(null);
-  useMarkStream(summary.data ? perp : null, (m) => setMark({ symbol: perp, mark: m }));
+  const [mark, setMark] = useState<{ symbol: string; mark: MarkInfo; at: number } | null>(null);
+  useMarkStream(summary.data ? perp : null, (m) => setMark({ symbol: perp, mark: m, at: Date.now() }));
   const live = summary.data && mark?.symbol === perp ? { ...summary.data, ...mark.mark } : summary.data;
+  const now = useNow(5000);
+  const fresh = derivsFreshness(summary.data?.asOf ?? summary.data?.time, mark?.symbol === perp ? mark.at : null, now);
 
   return (
     <div className={styles.panel}>
@@ -48,6 +51,12 @@ export default function DerivativesPanel() {
           </span>
           <small>Perpetual · Binance USD-M</small>
         </div>
+        {fresh?.kind === "live" && <MarketBadges symbol={perp} feed={{ feed: "live", delaySec: 0, asOf: fresh.asOf }} now={Math.max(now, fresh.asOf)} />}
+        {fresh?.kind === "snapshot" && (
+          <span className="badge badge-warn" title={`Not streaming. Values as of ${utcClock(fresh.asOf)}, refreshed every 15 seconds`}>
+            {snapshotLabel(fresh.asOf)}
+          </span>
+        )}
       </div>
       {(venue.exchange !== "binance" || venue.market !== "perp") && (
         <p className={styles.note}>Funding, open interest and liquidations come from Binance USD-M, the deepest perpetual market for this pair.</p>

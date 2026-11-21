@@ -9,7 +9,8 @@ const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", displ
 
 export const metadata: Metadata = {
   title: "TradeView — Crypto Charts",
-  description: "Live crypto charts with indicators, powered by Binance market data.",
+  // No exchange names here: venues are credited beside their data, never used for marketing.
+  description: "Live crypto charts with indicators, multi-chart layouts, alerts and paper trading.",
 };
 
 // Initial fallback only: the boot script and setTheme() repoint these at the in-app theme.

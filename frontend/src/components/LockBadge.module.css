@@ -14,6 +14,10 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   vertical-align: middle;
+  /* Sits above sibling rows inside menus so a click lands on the pill, not on what is under it. */
+  position: relative;
+  z-index: 1;
+  cursor: pointer;
   transition:
     border-color var(--dur-1) var(--ease-out),
     transform var(--dur-2) var(--ease-spring);

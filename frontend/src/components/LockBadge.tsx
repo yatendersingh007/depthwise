@@ -8,7 +8,8 @@ import styles from "./LockBadge.module.css";
 /**
  * Inline "Pro" lock next to a gated control. Renders nothing when the plan already covers the
  * feature (or while loading); otherwise a small pill that opens the plans view on that feature.
- * Pass `amount` for capacity limits (e.g. 6 charts).
+ * Pass `amount` for capacity limits (e.g. 6 charts); it is forwarded to the plans view so the
+ * banner names the plan that covers that amount, not merely the feature.
  */
 export default function LockBadge({ feature, amount = 1, label }: { feature: EntitlementFeature; amount?: number; label?: string }) {
   const ent = useEntitlement(feature, amount);
@@ -20,7 +21,7 @@ export default function LockBadge({ feature, amount = 1, label }: { feature: Ent
     <button
       type="button"
       className={styles.badge}
-      onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.plans, { feature })}
+      onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.plans, { feature, amount })}
       aria-label={`${what} needs ${planName}. See plans`}
       title={`${what} needs ${planName}`}
     >

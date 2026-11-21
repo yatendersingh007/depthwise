@@ -14,3 +14,26 @@
   letter-spacing: 0.04em;
   line-height: 16px;
 }
+
+/* Freshness: info blue for live (green/red stay reserved for price direction), amber for anything
+   not streaming, neutral for a closed market. */
+.feed[data-tone="live"] {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.feed[data-tone="delayed"] {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.liveDot {
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-radius: var(--r-pill);
+  background: var(--info);
+  box-shadow: 0 0 0 2px var(--info-soft);
+}
+.feed[data-tone="closed"] {
+  background: var(--fill-active);
+  color: var(--text-2);
+}

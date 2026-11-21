@@ -5,7 +5,7 @@ import { fetchTickers } from "@/lib/api";
 import { formatPrice } from "@/lib/format";
 import type { Ticker } from "@/lib/types";
 import { useTickerStream } from "@/hooks/useMarketSocket";
-import { baseOf, quoteOf } from "@/lib/markets";
+import { baseOf, feedMetaOf, quoteOf, type FeedMeta } from "@/lib/markets";
 import { Icon } from "./shell/Icon";
 import MarketBadges from "./MarketBadges";
 
@@ -18,9 +18,18 @@ interface Props {
 
 type Flash = "up" | "down" | undefined;
 
+/** Re-checks freshness this often so a stalled feed stops reading LIVE. */
+const FRESHNESS_TICK_MS = 15_000;
+
 export default function Watchlist({ symbols, active, onSelect, onRemove }: Props) {
   const [tickers, setTickers] = useState<Record<string, Ticker>>({});
   const [flash, setFlash] = useState<Record<string, Flash>>({});
+  const [feeds, setFeeds] = useState<Record<string, FeedMeta>>({});
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), FRESHNESS_TICK_MS);
+    return () => clearInterval(id);
+  }, []);
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   // Snapshot via REST so the list fills instantly, then stream updates.
@@ -28,11 +37,22 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
   useEffect(() => {
     if (!key) return;
     fetchTickers(key.split(","))
-      .then((list) => setTickers((prev) => ({ ...Object.fromEntries(list.map((t) => [t.symbol, t])), ...prev })))
+      .then((list) => {
+        setTickers((prev) => ({ ...Object.fromEntries(list.map((t) => [t.symbol, t])), ...prev }));
+        // The REST snapshot carries the same freshness stamp as the stream. Staleness is timed
+        // from when this browser received it, so a skewed server clock can't flip the badge.
+        const at = Date.now();
+        const metas = list.flatMap((t) => {
+          const m = feedMetaOf(t);
+          return m ? [[t.symbol, { ...m, asOf: at }] as const] : [];
+        });
+        setFeeds((prev) => ({ ...Object.fromEntries(metas), ...prev }));
+      })
       .catch(() => {});
   }, [key]);
 
-  useTickerStream(symbols, (t) => {
+  useTickerStream(symbols, (t, meta) => {
+    if (meta) setFeeds((prev) => ({ ...prev, [t.symbol]: { ...meta, asOf: Date.now() } }));
     setTickers((prev) => {
       const old = prev[t.symbol];
       if (old && old.price !== t.price) {
@@ -63,7 +83,7 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
                 <span className="wl-sym">
                   {baseOf(s)}
                   <small>/{quoteOf(s)}</small>
-                  <MarketBadges symbol={s} />
+                  <MarketBadges symbol={s} compact feed={feeds[s]} now={Math.max(now, feeds[s]?.asOf ?? 0)} />
                 </span>
                 <span className={`wl-price num ${flash[s] ? `flash-${flash[s]}` : ""}`}>{t ? formatPrice(t.price) : "—"}</span>
                 <span className={`wl-chg num ${dir}`}>
