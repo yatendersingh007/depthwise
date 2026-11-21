@@ -1,18 +1,20 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { indicatorDef } from "@/lib/indicatorCatalog";
-import { MAX_INDICATORS, cloneInstances } from "@/lib/indicatorModel";
 import { useWorkspace } from "@/lib/workspace";
-import { MAX_TEMPLATES, TEMPLATE_NAME_MAX, deleteTemplate, saveTemplate, useIndicatorPrefs, type IndicatorTemplate } from "./store";
+import { applyTemplate, type AddResult } from "./pickerLogic";
+import { MAX_TEMPLATES, TEMPLATE_NAME_MAX, deleteTemplate, renameTemplate, saveTemplate, useIndicatorPrefs, type IndicatorTemplate } from "./store";
 
-/** Save the focused chart's indicators as a named set, and apply saved sets. */
-export default function Templates({ onApplied }: { onApplied: () => void }) {
+/** Save the focused chart's indicators as a named set; apply, rename and delete saved sets. */
+export default function Templates({ onApplied, onBrowse }: { onApplied: (r: AddResult) => void; onBrowse: () => void }) {
   const ws = useWorkspace();
   const { templates } = useIndicatorPrefs();
   const [name, setName] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string; error?: string } | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const current = ws.indicators;
   const replacing = templates.some((t) => t.name.toLowerCase() === name.trim().toLowerCase());
 
@@ -25,16 +27,26 @@ export default function Templates({ onApplied }: { onApplied: () => void }) {
   };
 
   const apply = (t: IndicatorTemplate, mode: "replace" | "add") => {
-    const base = mode === "replace" ? [] : current;
-    const room = MAX_INDICATORS - base.length;
-    if (t.indicators.length === 0 || room <= 0) {
-      setMessage({ kind: "error", text: t.indicators.length === 0 ? `“${t.name}” has no usable indicators.` : `This chart already has ${MAX_INDICATORS} indicators.` });
+    if (t.indicators.length === 0) {
+      setMessage({ kind: "error", text: `“${t.name}” has no usable indicators.` });
       return;
     }
-    const added = cloneInstances(t.indicators).slice(0, room);
-    ws.setIndicators([...base, ...added]);
-    ws.notify({ kind: "fill", title: "Template applied", body: `${t.name}: ${added.length} indicators${added.length < t.indicators.length ? " (some skipped: chart limit)" : ""}` });
-    onApplied();
+    const result = applyTemplate(current, t.indicators, mode);
+    ws.setIndicators(result.list);
+    ws.notify({ kind: "fill", title: "Template applied", body: `${t.name}: ${result.added.length} indicators` });
+    onApplied(result);
+  };
+
+  const submitRename = (e: FormEvent) => {
+    e.preventDefault();
+    if (!renaming) return;
+    const r = renameTemplate(renaming.id, renaming.name);
+    if (!r.ok) {
+      setRenaming({ ...renaming, error: r.error });
+      return;
+    }
+    setMessage({ kind: "ok", text: `Renamed to “${renaming.name.trim()}”.` });
+    setRenaming(null);
   };
 
   return (
@@ -45,6 +57,7 @@ export default function Templates({ onApplied }: { onApplied: () => void }) {
         </label>
         <input
           id="ix-template-name"
+          ref={nameRef}
           className="input"
           value={name}
           maxLength={TEMPLATE_NAME_MAX}
@@ -60,34 +73,86 @@ export default function Templates({ onApplied }: { onApplied: () => void }) {
         {message?.text ?? `Templates are saved to your browser${templates.length ? ` (${templates.length}/${MAX_TEMPLATES})` : ""} and sync when you're signed in.`}
       </p>
       {templates.length === 0 ? (
-        <div className="empty-state">No templates yet. Set up indicators on a chart, name the set above and save it to reuse on any chart.</div>
+        <div className="empty-state">
+          No templates yet. A template saves this chart&apos;s indicators so you can reuse them on any chart.
+          <br />
+          {current.length > 0 ? (
+            <button type="button" className="btn small primary ix-empty-cta" onClick={() => nameRef.current?.focus()}>
+              Name this chart&apos;s set
+            </button>
+          ) : (
+            <button type="button" className="btn small primary ix-empty-cta" onClick={onBrowse}>
+              Browse the library
+            </button>
+          )}
+        </div>
       ) : (
         <ul className="ix-template-list" aria-label="Saved templates">
           {templates.map((t) => (
             <li key={t.id} className="ix-template-row">
-              <div className="ix-template-text">
-                <span className="ix-template-name">{t.name}</span>
-                <span className="ix-template-items">
-                  {t.indicators.map((i) => indicatorDef(i.type)?.short ?? i.type).join(" · ") || "Empty"}
-                </span>
-              </div>
-              <button type="button" className="btn small primary" onClick={() => apply(t, "replace")} title="Replace this chart's indicators">
-                Apply
-              </button>
-              <button type="button" className="btn small" onClick={() => apply(t, "add")} title="Add to this chart's indicators">
-                Add
-              </button>
-              <button
-                type="button"
-                className="icon-btn ghost small"
-                aria-label={`Delete template ${t.name}`}
-                title="Delete"
-                onClick={() => {
-                  if (window.confirm(`Delete the template “${t.name}”?`)) deleteTemplate(t.id);
-                }}
-              >
-                <Icon name="close" />
-              </button>
+              {renaming?.id === t.id ? (
+                <form className="ix-template-rename" onSubmit={submitRename}>
+                  <label className="sr-only" htmlFor={`ix-rename-${t.id}`}>
+                    New name for {t.name}
+                  </label>
+                  <input
+                    id={`ix-rename-${t.id}`}
+                    className="input"
+                    autoFocus
+                    value={renaming.name}
+                    maxLength={TEMPLATE_NAME_MAX}
+                    aria-invalid={renaming.error ? true : undefined}
+                    aria-describedby={renaming.error ? `ix-rename-err-${t.id}` : undefined}
+                    onChange={(e) => setRenaming({ id: t.id, name: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setRenaming(null);
+                      }
+                    }}
+                  />
+                  <button type="submit" className="btn small primary">
+                    Save
+                  </button>
+                  <button type="button" className="btn small" onClick={() => setRenaming(null)}>
+                    Cancel
+                  </button>
+                  {renaming.error && (
+                    <span id={`ix-rename-err-${t.id}`} className="ix-field-error">
+                      {renaming.error}
+                    </span>
+                  )}
+                </form>
+              ) : (
+                <>
+                  <div className="ix-template-text">
+                    <span className="ix-template-name">{t.name}</span>
+                    <span className="ix-template-items">
+                      {t.indicators.map((i) => indicatorDef(i.type)?.short ?? i.type).join(" · ") || "Empty"}
+                    </span>
+                  </div>
+                  <button type="button" className="btn small primary" onClick={() => apply(t, "replace")} title="Replace this chart's indicators">
+                    Apply
+                  </button>
+                  <button type="button" className="btn small" onClick={() => apply(t, "add")} title="Add to this chart's indicators">
+                    Add
+                  </button>
+                  <button type="button" className="btn small" onClick={() => setRenaming({ id: t.id, name: t.name })} aria-label={`Rename template ${t.name}`}>
+                    Rename
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn ghost small"
+                    aria-label={`Delete template ${t.name}`}
+                    title="Delete"
+                    onClick={() => {
+                      if (window.confirm(`Delete the template “${t.name}”?`)) deleteTemplate(t.id);
+                    }}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </>
+              )}
             </li>
           ))}
         </ul>

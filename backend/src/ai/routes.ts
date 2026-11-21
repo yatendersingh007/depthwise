@@ -32,7 +32,7 @@ const INTERVAL_SECONDS: Record<Interval, number> = {
 const MAX_RANGE_BARS = 1000;
 const HEARTBEAT_MS = 15_000;
 
-async function loadRange(market: MarketData, { symbol, interval, range }: ChatBody["context"]) {
+async function loadRange(market: MarketData, symbol: string, interval: Interval, range: { from: number; to: number } | undefined) {
   if (!range) return null;
   const bars = Math.floor((range.to - range.from) / INTERVAL_SECONDS[interval]) + 1;
   try {
@@ -57,7 +57,8 @@ function toApiMessages(body: ChatBody, context: string): BetaMessageParam[] {
 const sse = (res: Response, event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 
 /**
- * GET  /api/ai/status  feature availability, model and the caller's monthly credits.
+ * GET  /api/ai/status  feature availability and the caller's monthly credits. The model id is
+ *                      server configuration and is never sent to the browser.
  * POST /api/ai/chat    { messages, context } → text/event-stream of meta, text, tool, proposal,
  *                      notice, then done or error. One credit per request (refunded if the
  *                      request fails before any answer text).
@@ -75,7 +76,6 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     const user = req.user;
     res.json({
       enabled: client !== null,
-      model: settings.model,
       signedIn: Boolean(user),
       credits: user ? usage.credits(user.id, limitsFor(user.plan).aiCreditsPerMonth) : null,
     });
@@ -108,7 +108,12 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       return;
     }
 
-    const range = await loadRange(market, body.context);
+    const { symbol, interval } = body.context;
+    // The selected range wins; the visible bars are read only when nothing is selected.
+    const [range, visible] = await Promise.all([
+      loadRange(market, symbol, interval, body.context.range),
+      body.context.range ? null : loadRange(market, symbol, interval, body.context.visible),
+    ]);
 
     res.status(200);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -128,12 +133,12 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       sse(res, e.type, e);
     };
 
-    sse(res, "meta", { model: settings.model, credits: usage.credits(user.id, limit) });
+    sse(res, "meta", { credits: usage.credits(user.id, limit) });
     try {
       const result = await runChat({
         client,
         settings,
-        messages: toApiMessages(body, contextBlock(body.context, range)),
+        messages: toApiMessages(body, contextBlock(body.context, range, visible)),
         deps: { market },
         emit,
         signal: abort.signal,

@@ -837,3 +837,108 @@ export function indicatorTitle(def: IndicatorDef, params: Params): string {
   }
   return parts.join(" ");
 }
+
+/** Result of checking a typed number against a parameter's limits. */
+export type NumberCheck = { ok: true; value: number } | { ok: false; message: string };
+
+/** Validates raw input for a number parameter: no silent clamping, a message saying what is allowed. */
+export function checkNumberParam(param: NumberParam, raw: string): NumberCheck {
+  const range = `${param.min} to ${param.max}`;
+  const text = raw.trim();
+  const n = Number(text);
+  if (text === "" || !Number.isFinite(n)) return { ok: false, message: `Enter a number from ${range}.` };
+  if (param.kind === "int" && !Number.isInteger(n)) return { ok: false, message: `Enter a whole number from ${range}.` };
+  if (n < param.min || n > param.max) return { ok: false, message: `${param.label} must be from ${range}.` };
+  return { ok: true, value: param.kind === "int" ? n : Math.round(n * 1e6) / 1e6 };
+}
+
+// --- Search ------------------------------------------------------------------------
+
+export interface IndicatorMatch {
+  def: IndicatorDef;
+  score: number;
+  /** [start, end) ranges of `def.name` to highlight. */
+  highlight: [number, number][];
+}
+
+/** Word starts of a name, e.g. "Relative Strength Index" -> [0, 9, 18]. */
+function wordStarts(name: string): number[] {
+  const starts: number[] = [];
+  for (let i = 0; i < name.length; i++) if (/[a-z0-9]/i.test(name[i]) && (i === 0 || !/[a-z0-9]/i.test(name[i - 1]))) starts.push(i);
+  return starts;
+}
+
+/** Scores one query word against an indicator (0 = no match) and says which part of the name matched. */
+function scoreWord(def: IndicatorDef, word: string): { score: number; highlight: [number, number][] } {
+  const name = def.name.toLowerCase();
+  const short = def.short.toLowerCase();
+  const starts = wordStarts(def.name);
+  const acronym = starts.map((i) => name[i]).join("");
+  const keywords = (def.keywords ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const at = name.indexOf(word);
+  const nameHit: [number, number][] = at >= 0 ? [[at, at + word.length]] : [];
+  const acronymHit = (n: number): [number, number][] => starts.slice(0, n).map((i) => [i, i + 1]);
+
+  if (short === word) return { score: 1000, highlight: nameHit.length ? nameHit : acronym.startsWith(word) ? acronymHit(word.length) : [] };
+  if (acronym === word) return { score: 900, highlight: acronymHit(word.length) };
+  if (def.type.toLowerCase() === word) return { score: 850, highlight: nameHit };
+  if (short.startsWith(word)) return { score: 800, highlight: nameHit };
+  if (name.startsWith(word)) return { score: 700, highlight: nameHit };
+  const wordAt = starts.find((i) => name.startsWith(word, i));
+  if (wordAt != null) return { score: 600, highlight: [[wordAt, wordAt + word.length]] };
+  if (keywords.includes(word)) return { score: 550, highlight: [] };
+  if (keywords.some((k) => k.startsWith(word))) return { score: 500, highlight: [] };
+  if (acronym.startsWith(word) && word.length > 1) return { score: 450, highlight: acronymHit(word.length) };
+  if (at >= 0) return { score: 400, highlight: nameHit };
+  if (short.includes(word)) return { score: 350, highlight: [] };
+  if (keywords.some((k) => k.includes(word))) return { score: 250, highlight: [] };
+  if (def.description.toLowerCase().includes(word)) return { score: 100, highlight: [] };
+  // Loose subsequence in the name ("bolb" -> Bollinger Bands): typo-tolerant, lowest rank.
+  if (word.length >= 3) {
+    const hits: [number, number][] = [];
+    let from = 0;
+    for (const ch of word) {
+      const i = name.indexOf(ch, from);
+      if (i < 0) return { score: 0, highlight: [] };
+      hits.push([i, i + 1]);
+      from = i + 1;
+    }
+    return { score: 20, highlight: hits };
+  }
+  return { score: 0, highlight: [] };
+}
+
+/** Merges overlapping or touching ranges. */
+function mergeRanges(ranges: [number, number][]): [number, number][] {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  for (const r of sorted) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out;
+}
+
+/**
+ * Ranks indicators for a search query: exact short name and acronym first ("rsi", "bb", "macd",
+ * "vwap"), then prefixes, whole words, keywords, substrings, descriptions and loose subsequences.
+ * Every query word must match. Ties keep catalog order. An empty query returns everything.
+ */
+export function matchIndicators(query: string, defs: readonly IndicatorDef[] = INDICATORS): IndicatorMatch[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return defs.map((def) => ({ def, score: 0, highlight: [] }));
+  const out: (IndicatorMatch & { order: number })[] = [];
+  defs.forEach((def, order) => {
+    let score = 0;
+    const highlight: [number, number][] = [];
+    for (const w of words) {
+      const r = scoreWord(def, w);
+      if (r.score === 0) return;
+      score += r.score;
+      highlight.push(...r.highlight);
+    }
+    out.push({ def, score, highlight: mergeRanges(highlight), order });
+  });
+  return out.sort((a, b) => b.score - a.score || a.order - b.order).map(({ def, score, highlight }) => ({ def, score, highlight }));
+}

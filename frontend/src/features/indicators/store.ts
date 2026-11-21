@@ -96,6 +96,19 @@ export function saveTemplate(name: string, indicators: readonly IndicatorInstanc
   return template;
 }
 
+export type RenameResult = { ok: true } | { ok: false; error: string };
+
+/** Renames a template in place; refuses an empty name or one another template already uses. */
+export function renameTemplate(id: string, name: string): RenameResult {
+  const clean = name.trim().slice(0, TEMPLATE_NAME_MAX);
+  const { favorites, templates } = get();
+  if (!clean) return { ok: false, error: "Enter a name." };
+  if (!templates.some((t) => t.id === id)) return { ok: false, error: "That template no longer exists." };
+  if (templates.some((t) => t.id !== id && t.name.toLowerCase() === clean.toLowerCase())) return { ok: false, error: `Another template is already called “${clean}”.` };
+  set({ favorites, templates: templates.map((t) => (t.id === id ? { ...t, name: clean } : t)) });
+  return { ok: true };
+}
+
 export function deleteTemplate(id: string) {
   const { favorites, templates } = get();
   set({ favorites, templates: templates.filter((t) => t.id !== id) });

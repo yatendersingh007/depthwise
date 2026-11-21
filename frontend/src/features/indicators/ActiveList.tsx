@@ -1,21 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { useCanvasModes } from "@/lib/canvasModes";
-import { indicatorDef, indicatorTitle } from "@/lib/indicatorCatalog";
-import { removeInstance, updateInstance, type IndicatorInstance } from "@/lib/indicatorModel";
+import { indicatorDef } from "@/lib/indicatorCatalog";
+import { duplicateInstance, instanceLabels, removeInstance, restoreInstance, updateInstance, type IndicatorInstance } from "@/lib/indicatorModel";
 import { useWorkspace } from "@/lib/workspace";
 import { Glyph } from "./icons";
 import InstanceEditor from "./InstanceEditor";
 import { requestAnchor } from "./store";
 
-/** The focused chart's indicators: show/hide, reorder, edit inline, remove. */
+/** The focused chart's indicators: show/hide, reorder, duplicate, edit inline (with Cancel), remove. */
 export default function ActiveList({ close, onBrowse }: { close: () => void; onBrowse: () => void }) {
   const ws = useWorkspace();
   const list = ws.indicators;
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpenState] = useState<string | null>(null);
+  /** The open instance as it was when its editor opened (Cancel restores it). */
+  const snapshot = useRef<IndicatorInstance | null>(null);
   const locked = useCanvasModes().locked.indicators;
+  const setOpen = (id: string | null) => {
+    const inst = id ? list.find((i) => i.id === id) : undefined;
+    snapshot.current = inst ? { ...inst, params: { ...inst.params } } : null;
+    setOpenState(id);
+  };
 
   if (list.length === 0) {
     return (
@@ -35,6 +42,7 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
     [next[i], next[i + by]] = [next[i + by], next[i]];
     set(next);
   };
+  const labels = instanceLabels(list);
 
   return (
     <div className="ix-active">
@@ -46,7 +54,7 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
       <ul className="ix-active-list" aria-label="Indicators on this chart">
         {list.map((inst, i) => {
           const def = indicatorDef(inst.type);
-          const title = def ? indicatorTitle(def, inst.params) : inst.type;
+          const title = labels.get(inst.id) ?? inst.type;
           const expanded = open === inst.id;
           return (
             <li key={inst.id} className={`ix-active-row ${inst.visible ? "" : "is-hidden"}`}>
@@ -91,6 +99,16 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                     type="button"
                     className="icon-btn ghost small"
                     disabled={locked}
+                    onClick={() => set(duplicateInstance(list, inst.id))}
+                    aria-label={`Duplicate ${title}`}
+                    title="Duplicate"
+                  >
+                    <Glyph name="plus" />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn ghost small"
+                    disabled={locked}
                     onClick={() => set(removeInstance(list, inst.id))}
                     aria-label={`Remove ${title}`}
                     title={locked ? "Indicators are locked (Canvas controls)" : "Remove"}
@@ -110,6 +128,12 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                       requestAnchor(inst.id);
                       close();
                     }}
+                    dirty={!!snapshot.current && JSON.stringify(snapshot.current) !== JSON.stringify(inst)}
+                    onCancel={() => {
+                      if (snapshot.current) set(restoreInstance(list, snapshot.current));
+                      setOpen(null);
+                    }}
+                    onApply={() => setOpen(null)}
                   />
                 </div>
               )}

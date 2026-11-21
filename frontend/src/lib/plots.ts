@@ -1,6 +1,6 @@
-import { LineStyle, type LineSeriesPartialOptions } from "lightweight-charts";
-import { indicatorDef, indicatorTitle, type Output } from "./indicatorCatalog";
-import { resolvePanes, type IndicatorInstance, type LineWidth } from "./indicatorModel";
+import { LineStyle, LineType, type LineSeriesPartialOptions } from "lightweight-charts";
+import { indicatorDef, indicatorTitle, type IndicatorDef, type Output } from "./indicatorCatalog";
+import { resolvePanes, type IndicatorInstance, type LineWidth, type OutputStyle } from "./indicatorModel";
 import type { Series } from "./indicators";
 import type { Candle } from "./types";
 
@@ -28,6 +28,13 @@ export interface Plot {
   lineStyle?: "solid" | "dashed" | "dotted";
   /** Points only, no connecting line. */
   dots?: boolean;
+  /** Stepped line. */
+  step?: boolean;
+  /**
+   * A separate, hidden value scale on the price pane. Set for indicators in non-price units
+   * (volume, OBV, CVD, oscillators) drawn on the price pane, so they never rescale the price axis.
+   */
+  priceScaleId?: string;
   /** Earlier points can change on a new bar; redraw the whole series per tick. */
   repaint?: boolean;
 }
@@ -60,7 +67,7 @@ const stampOf = (candles: readonly Candle[]) => {
 };
 
 /** Runs one instance's computation (cached). Errors are caught and reported, never thrown. */
-export function computeInstance(candles: readonly Candle[], inst: IndicatorInstance): InstanceResult {
+export function computeInstance(candles: readonly Candle[], inst: Pick<IndicatorInstance, "type" | "params">): InstanceResult {
   const def = indicatorDef(inst.type);
   if (!def) return { outputs: [], error: "Unknown indicator" };
   const stamp = stampOf(candles);
@@ -83,6 +90,70 @@ export function computeInstance(candles: readonly Candle[], inst: IndicatorInsta
   return result;
 }
 
+// --- Output list for the settings popover (no live candles needed) -----------------
+let sample: Candle[] | null = null;
+/** A fixed, deterministic candle walk: enough bars for every indicator to produce its outputs. */
+function sampleCandles(): Candle[] {
+  if (sample) return sample;
+  let seed = 11;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let price = 100;
+  sample = Array.from({ length: 300 }, (_, i) => {
+    const open = price;
+    price = Math.max(1, price + (rand() - 0.5) * 3);
+    return { time: 1_700_000_000 + i * 3600, open, high: Math.max(open, price) + rand(), low: Math.min(open, price) - rand(), close: price, volume: 100 + rand() * 900 };
+  });
+  return sample;
+}
+
+export interface OutputInfo {
+  key: string;
+  label: string;
+  /** The output's built-in color, or null when it follows the instance color. */
+  color: string | null;
+  kind: "line" | "histogram";
+  dots: boolean;
+  style: "solid" | "dashed" | "dotted";
+}
+
+/** The outputs an instance draws (key, label, default look), for per-output appearance settings. */
+export function instanceOutputs(inst: Pick<IndicatorInstance, "type" | "params">): OutputInfo[] {
+  const def = indicatorDef(inst.type);
+  if (!def || def.custom) return [];
+  const candles = sampleCandles();
+  const params = def.params.some((p) => p.kind === "anchor") ? { ...inst.params, anchor: candles[100].time } : inst.params;
+  return computeInstance(candles, { type: inst.type, params }).outputs.map((o) => ({
+    key: o.key,
+    label: o.label,
+    color: o.color ?? null,
+    kind: o.kind ?? "line",
+    dots: o.dots ?? false,
+    style: o.style ?? "solid",
+  }));
+}
+
+// --- Colors ------------------------------------------------------------------------
+/** A color with its alpha multiplied by `opacity` (hex or rgb[a]); unknown formats pass through. */
+export function withOpacity(color: string, opacity: number | undefined): string {
+  if (opacity == null || opacity >= 1) return color;
+  const a = Math.max(0, Math.min(1, opacity));
+  const hex = /^#([0-9a-f]{3,8})$/i.exec(color);
+  if (hex) {
+    let h = hex[1];
+    if (h.length === 3 || h.length === 4) h = [...h].map((c) => c + c).join("");
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const base = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+    return `rgba(${r},${g},${b},${round(base * a)})`;
+  }
+  const rgb = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(color);
+  if (rgb) return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${round((rgb[4] != null ? Number(rgb[4]) : 1) * a)})`;
+  return color;
+}
+const round = (n: number) => Math.round(n * 1000) / 1000;
+
+/** An indicator whose values are not prices (oscillators, volume, OBV, CVD): it needs its own scale on the price pane. */
+export const nonPriceUnits = (def: IndicatorDef) => def.placement === "pane";
+
 /** Every series to draw for a chart's indicator instances, in list order. */
 export function indicatorPlots(candles: readonly Candle[], instances: readonly IndicatorInstance[]): Plot[] {
   const panes = resolvePanes(instances);
@@ -92,24 +163,38 @@ export function indicatorPlots(candles: readonly Candle[], instances: readonly I
     const def = indicatorDef(inst.type);
     if (!pane || !def) continue;
     const title = indicatorTitle(def, inst.params);
-    computeInstance(candles, inst).outputs.forEach((o, k) => {
+    const ownScale = pane === "main" && nonPriceUnits(def) ? `ix-${inst.id}` : undefined;
+    let first = true;
+    computeInstance(candles, inst).outputs.forEach((o) => {
+      const style: OutputStyle = inst.outputs?.[o.key] ?? {};
+      if (style.visible === false) return;
+      const kind = style.plot ?? (o.kind === "histogram" ? "histogram" : o.dots ? "dots" : "line");
+      // Histograms on the price pane always use the price scale in Chart.tsx, so a non-price
+      // histogram drawn there becomes a line on its own hidden scale instead.
+      const type = kind === "histogram" && !ownScale ? "histogram" : "line";
+      const color = withOpacity(style.color ?? o.color ?? inst.color, style.opacity);
+      // A chosen color replaces per-point colors; opacity applies to them.
+      const colors = style.color ? undefined : o.colors?.map((c) => (c ? withOpacity(c, style.opacity) : c));
       plots.push({
         id: `${inst.id}.${o.key}`,
         pane,
-        type: o.kind ?? "line",
-        title: o.axisLabel === false ? "" : k === 0 ? title : o.label,
-        color: o.color ?? inst.color,
+        type,
+        title: o.axisLabel === false ? "" : first ? title : o.label,
+        color,
         lineWidth: o.width ?? inst.lineWidth,
         values: o.values,
-        colors: o.colors,
-        // Reference levels go with each instance's first output, never on the price pane.
-        levels: k === 0 && pane !== "main" ? def.levels : undefined,
+        colors,
+        // Reference levels go with each instance's first drawn output, never on the price pane.
+        levels: first && pane !== "main" ? def.levels : undefined,
         lastValueVisible: o.axisLabel ?? true,
         precision: def.precision,
-        lineStyle: o.style,
-        dots: o.dots,
+        lineStyle: style.lineStyle ?? o.style,
+        dots: kind === "dots",
+        step: kind === "step",
+        priceScaleId: ownScale,
         repaint: def.repaint,
       });
+      first = false;
     });
   }
   return plots;
@@ -117,19 +202,21 @@ export function indicatorPlots(candles: readonly Candle[], instances: readonly I
 
 /** Identity of a plot's series options; a change means the series must be recreated. */
 export const plotSignature = (p: Plot) =>
-  [p.id, p.pane, p.type, p.title, p.color, p.lineWidth, p.lineStyle, p.dots, p.levels, p.precision, p.lastValueVisible].join("|");
+  [p.id, p.pane, p.type, p.title, p.color, p.lineWidth, p.lineStyle, p.dots, p.step, p.priceScaleId, p.levels, p.precision, p.lastValueVisible].join("|");
 
 const LINE_STYLES = { solid: LineStyle.Solid, dashed: LineStyle.Dashed, dotted: LineStyle.Dotted } as const;
 
-/** Line-series options for a line plot (color, width, style, dots). */
+/** Line-series options for a line plot (color, width, style, dots, steps, own scale). */
 export function lineOptions(p: Plot): LineSeriesPartialOptions {
   return {
     color: p.color,
     lineWidth: p.lineWidth ?? 2,
     lineStyle: LINE_STYLES[p.lineStyle ?? "solid"],
+    lineType: p.step ? LineType.WithSteps : LineType.Simple,
     lineVisible: !p.dots,
     pointMarkersVisible: p.dots ?? false,
     pointMarkersRadius: p.dots ? Math.max(1.5, (p.lineWidth ?? 2) * 0.9) : undefined,
     crosshairMarkerVisible: false,
+    ...(p.priceScaleId ? { priceScaleId: p.priceScaleId } : {}),
   };
 }
