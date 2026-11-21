@@ -33,6 +33,11 @@ export class WeightBudget {
     return true;
   }
 
+  /** Records weight that is spent regardless of the budget (it still counts against later takes). */
+  record(weight: number) {
+    this.spent.push({ at: this.now(), weight });
+  }
+
   /** Stops all spending until `untilMs`. */
   pause(untilMs: number) {
     this.blockedUntil = Math.max(this.blockedUntil, untilMs);

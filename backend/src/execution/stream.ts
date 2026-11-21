@@ -6,6 +6,7 @@ import { readSession } from "../auth/session.js";
 import type { AppContext } from "../context.js";
 import type { HubChannel } from "../ws/hub.js";
 import type { Balance, ExecOrder } from "./binance.js";
+import { ExchangeError } from "./errors.js";
 import type { Environment } from "./config.js";
 import { executionServiceFor } from "./instance.js";
 import type { ExecutionService } from "./service.js";
@@ -20,7 +21,11 @@ import type { ExecutionService } from "./service.js";
 export type StreamState = "live" | "polling" | "idle";
 
 const KEEPALIVE_MS = 30 * 60_000;
-const POLL_MS = 5000;
+/** Polling fallback cadence; it backs off to POLL_MAX_MS while the exchange or our budget refuses. */
+const POLL_MS = 20_000;
+const POLL_MAX_MS = 120_000;
+/** Open orders on every symbol cost 80 weight; per known symbol only 6, so the full scan is rare. */
+const FULL_SCAN_EVERY = 15;
 const RECONNECT_MAX_MS = 60_000;
 /** Sessions also end by expiring; joined sockets are re-checked this often. */
 const SESSION_CHECK_MS = 60_000;
@@ -77,6 +82,8 @@ class UserFeed {
   private listenKey: { env: Environment; key: string } | null = null;
   private timers: NodeJS.Timeout[] = [];
   private retryMs = 2000;
+  /** Symbols with open orders (or just ordered); the poller only asks about these between full scans. */
+  private readonly watched = new Set<string>();
   private generation = 0;
   private state: { stream: StreamState; mode: Environment; message?: string } = { stream: "idle", mode: "testnet" };
 
@@ -156,26 +163,61 @@ class UserFeed {
       if (gen !== this.generation || this.upstream !== ws) return;
       this.upstream = null;
       this.setState("polling", "Exchange stream disconnected; reconnecting");
-      const t = setTimeout(() => this.restart(), this.retryMs);
-      t.unref();
-      this.timers.push(t);
+      this.later(this.retryMs, () => this.restart());
       this.retryMs = Math.min(this.retryMs * 2, RECONNECT_MAX_MS);
     });
   }
 
-  /** Fallback when the user-data stream is unavailable: full snapshots every few seconds. */
+  /** Called when the user sends an order, so the poller includes its symbol. */
+  watch(symbol: string) {
+    this.watched.add(symbol);
+  }
+
+  private later(ms: number, fn: () => void) {
+    const t = setTimeout(() => {
+      this.timers = this.timers.filter((x) => x !== t);
+      fn();
+    }, ms);
+    t.unref();
+    this.timers.push(t);
+  }
+
+  /**
+   * Fallback when the user-data stream is unavailable: snapshots of balances and open orders. Binance
+   * weight is per server IP, so this polls slowly, asks only about known symbols between full scans,
+   * and skips ticks while the shared weight budget is low.
+   */
   private poll(gen: number) {
-    this.setState("polling", "Live stream unavailable; refreshing every 5 seconds");
+    this.setState("polling", "Live stream unavailable; refreshing every 20 seconds");
+    /** Successful ticks since the last full scan; null until one has succeeded. */
+    let sinceFull: number | null = null;
+    let delay = POLL_MS;
     const tick = async () => {
-      try {
-        const [orders, account] = await Promise.all([this.service.openOrders(this.userId), this.service.account(this.userId)]);
-        if (gen === this.generation) this.broadcast({ event: "snapshot", orders, balances: account.balances });
-      } catch {
-        // Next tick retries; REST errors surface in the panel's own requests.
-      }
+      if (gen !== this.generation) return;
+      const env = this.service.mode(this.userId);
+      if (this.service.weight[env].readsAvailable) {
+        try {
+          const full = sinceFull === null || sinceFull >= FULL_SCAN_EVERY;
+          const symbols = [...this.watched];
+          const [orders, account] = await Promise.all([
+            full ? this.service.openOrders(this.userId) : Promise.all(symbols.map((s) => this.service.openOrders(this.userId, s))).then((l) => l.flat()),
+            this.service.account(this.userId),
+          ]);
+          if (gen !== this.generation) return;
+          sinceFull = full ? 1 : (sinceFull ?? 0) + 1;
+          // Symbols added by watch() while the request ran stay watched.
+          for (const s of symbols) if (!orders.some((o) => o.symbol === s)) this.watched.delete(s);
+          for (const o of orders) this.watched.add(o.symbol);
+          this.broadcast({ event: "snapshot", orders, balances: account.balances });
+          delay = POLL_MS;
+        } catch (err) {
+          // REST errors surface in the panel's own requests; only rate limits slow the poller.
+          if (err instanceof ExchangeError && err.kind === "rate_limit") delay = Math.min(delay * 2, POLL_MAX_MS);
+        }
+      } else delay = Math.min(delay * 2, POLL_MAX_MS);
+      if (gen === this.generation) this.later(delay, () => void tick());
     };
     void tick();
-    this.every(POLL_MS, () => void tick());
   }
 
   private teardown() {
@@ -225,6 +267,7 @@ export function executionChannel(ctx: AppContext, service: ExecutionService = ex
   const origins = new Set(ctx.frontendOrigins);
 
   service.events.on("reset", (userId: string) => feeds.get(userId)?.restart());
+  service.events.on("order", (userId: string, symbol: string) => feeds.get(userId)?.watch(symbol));
 
   function leave(ws: WebSocket) {
     const o = owner.get(ws);

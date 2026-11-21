@@ -1,6 +1,7 @@
 import { ExchangeError, fromBinance } from "./errors.js";
 import { parseRules, type RawSymbolInfo, type Side, type SymbolRules } from "./filters.js";
 import { signedQuery, toQuery, type Params } from "./signing.js";
+import type { ExchangeWeight } from "./weight.js";
 
 export interface Credentials {
   apiKey: string;
@@ -13,6 +14,8 @@ export interface ClientOptions {
   recvWindowMs: number;
   timeoutMs: number;
   fetch?: typeof fetch;
+  /** Request-weight guard shared by all clients of this environment. */
+  weight?: ExchangeWeight;
 }
 
 /** An order as our API returns it (Binance fields, decimal strings kept exact). */
@@ -47,6 +50,15 @@ export interface AccountInfo {
 }
 
 type Security = "none" | "key" | "signed";
+
+/** Binance request weight, and whether the call is order / kill-switch traffic that must not be refused. */
+interface Cost {
+  weight: number;
+  critical: boolean;
+}
+
+const CRITICAL = (weight: number): Cost => ({ weight, critical: true });
+const READ = (weight: number): Cost => ({ weight, critical: false });
 
 interface RawOrder {
   symbol: string;
@@ -106,14 +118,15 @@ export class SpotClient {
   /** Re-measures the local→server clock offset (half the round trip is assumed each way). */
   async syncTime(): Promise<void> {
     const t0 = Date.now();
-    const { serverTime } = await this.request<{ serverTime: number }>("GET", "/api/v3/time", {}, "none");
+    const { serverTime } = await this.request<{ serverTime: number }>("GET", "/api/v3/time", {}, "none", CRITICAL(1));
     const t1 = Date.now();
     this.offsetMs = serverTime - Math.round((t0 + t1) / 2);
     this.syncedAt = t1;
   }
 
-  private async request<T>(method: string, path: string, params: Params, security: Security, retried = false): Promise<T> {
+  private async request<T>(method: string, path: string, params: Params, security: Security, cost: Cost, retried = false): Promise<T> {
     if (security === "signed" && Date.now() - this.syncedAt > TIME_SYNC_MS) await this.syncTime();
+    this.o.weight?.admit(cost.weight, cost.critical);
     const query =
       security === "signed"
         ? signedQuery(params, this.o.credentials.apiSecret, Date.now() + this.offsetMs, this.o.recvWindowMs)
@@ -128,6 +141,8 @@ export class SpotClient {
     } catch {
       throw new ExchangeError("unknown", "Could not reach the exchange");
     }
+    const retryAfterSec = Number(res.headers.get("retry-after") ?? 0);
+    this.o.weight?.observe(res.status, res.headers.get("x-mbx-used-weight-1m"), retryAfterSec > 0 ? retryAfterSec * 1000 : undefined);
     let text: string;
     try {
       // The body read shares the timeout; the request may already have been executed.
@@ -142,11 +157,11 @@ export class SpotClient {
       body = undefined;
     }
     if (res.ok) return body as T;
-    const err = fromBinance(res.status, body, Number(res.headers.get("retry-after") ?? 0));
+    const err = fromBinance(res.status, body, retryAfterSec);
     // A rejected timestamp means nothing was executed, so a single retry after a re-sync is safe.
     if (err.code === -1021 && security === "signed" && !retried) {
       this.syncedAt = 0;
-      return this.request(method, path, params, security, true);
+      return this.request(method, path, params, security, cost, true);
     }
     throw err;
   }
@@ -155,7 +170,7 @@ export class SpotClient {
     const key = `${this.o.rest}|${symbol}`;
     const hit = rulesCache.get(key);
     if (hit && Date.now() - hit.at < RULES_TTL_MS) return hit.rules;
-    const info = await this.request<{ symbols: RawSymbolInfo[] }>("GET", "/api/v3/exchangeInfo", { symbol }, "none");
+    const info = await this.request<{ symbols: RawSymbolInfo[] }>("GET", "/api/v3/exchangeInfo", { symbol }, "none", CRITICAL(20));
     const raw = info.symbols?.find((s) => s.symbol === symbol);
     if (!raw) throw new ExchangeError("rejected", `Unknown symbol ${symbol} on this exchange`, -1121);
     const rules = parseRules(raw);
@@ -164,38 +179,40 @@ export class SpotClient {
   }
 
   async lastPrice(symbol: string): Promise<string> {
-    return (await this.request<{ price: string }>("GET", "/api/v3/ticker/price", { symbol }, "none")).price;
+    return (await this.request<{ price: string }>("GET", "/api/v3/ticker/price", { symbol }, "none", CRITICAL(2))).price;
   }
 
   async account(): Promise<AccountInfo> {
-    const raw = await this.request<AccountInfo>("GET", "/api/v3/account", { omitZeroBalances: true }, "signed");
+    const raw = await this.request<AccountInfo>("GET", "/api/v3/account", { omitZeroBalances: true }, "signed", READ(20));
     return { canTrade: raw.canTrade, updateTime: raw.updateTime, balances: raw.balances.map(({ asset, free, locked }) => ({ asset, free, locked })) };
   }
 
-  async openOrders(symbol?: string): Promise<ExecOrder[]> {
-    return (await this.request<RawOrder[]>("GET", "/api/v3/openOrders", { symbol }, "signed")).map(toOrder);
+  /** `critical` for the kill switch, which must work even when reads are being refused. */
+  async openOrders(symbol?: string, critical = false): Promise<ExecOrder[]> {
+    const weight = symbol ? 6 : 80;
+    return (await this.request<RawOrder[]>("GET", "/api/v3/openOrders", { symbol }, "signed", { weight, critical })).map(toOrder);
   }
 
   async orderHistory(symbol: string, limit: number): Promise<ExecOrder[]> {
-    const raw = await this.request<RawOrder[]>("GET", "/api/v3/allOrders", { symbol, limit }, "signed");
+    const raw = await this.request<RawOrder[]>("GET", "/api/v3/allOrders", { symbol, limit }, "signed", READ(20));
     return raw.map(toOrder).sort((a, b) => b.time - a.time);
   }
 
   async getOrder(symbol: string, clientOrderId: string): Promise<ExecOrder> {
-    return toOrder(await this.request<RawOrder>("GET", "/api/v3/order", { symbol, origClientOrderId: clientOrderId }, "signed"));
+    return toOrder(await this.request<RawOrder>("GET", "/api/v3/order", { symbol, origClientOrderId: clientOrderId }, "signed", CRITICAL(4)));
   }
 
   async newOrder(params: Params): Promise<ExecOrder> {
-    return toOrder(await this.request<RawOrder>("POST", "/api/v3/order", { ...params, newOrderRespType: "RESULT" }, "signed"));
+    return toOrder(await this.request<RawOrder>("POST", "/api/v3/order", { ...params, newOrderRespType: "RESULT" }, "signed", CRITICAL(1)));
   }
 
   async cancelOrder(symbol: string, clientOrderId: string): Promise<ExecOrder> {
-    return toOrder(await this.request<RawOrder>("DELETE", "/api/v3/order", { symbol, origClientOrderId: clientOrderId }, "signed"));
+    return toOrder(await this.request<RawOrder>("DELETE", "/api/v3/order", { symbol, origClientOrderId: clientOrderId }, "signed", CRITICAL(1)));
   }
 
   /** Cancels every open order on one symbol. */
   async cancelAll(symbol: string): Promise<ExecOrder[]> {
-    const raw = await this.request<RawOrder[]>("DELETE", "/api/v3/openOrders", { symbol }, "signed");
+    const raw = await this.request<RawOrder[]>("DELETE", "/api/v3/openOrders", { symbol }, "signed", CRITICAL(1));
     return raw.filter((r) => typeof r.orderId === "number").map(toOrder);
   }
 
@@ -206,19 +223,20 @@ export class SpotClient {
       "/api/v3/order/cancelReplace",
       { ...params, cancelReplaceMode: "STOP_ON_FAILURE", newOrderRespType: "RESULT" },
       "signed",
+      CRITICAL(1),
     );
     return toOrder(res.newOrderResponse);
   }
 
   async createListenKey(): Promise<string> {
-    return (await this.request<{ listenKey: string }>("POST", "/api/v3/userDataStream", {}, "key")).listenKey;
+    return (await this.request<{ listenKey: string }>("POST", "/api/v3/userDataStream", {}, "key", CRITICAL(2))).listenKey;
   }
 
   async keepAliveListenKey(listenKey: string): Promise<void> {
-    await this.request("PUT", "/api/v3/userDataStream", { listenKey }, "key");
+    await this.request("PUT", "/api/v3/userDataStream", { listenKey }, "key", CRITICAL(2));
   }
 
   async closeListenKey(listenKey: string): Promise<void> {
-    await this.request("DELETE", "/api/v3/userDataStream", { listenKey }, "key");
+    await this.request("DELETE", "/api/v3/userDataStream", { listenKey }, "key", CRITICAL(2));
   }
 }

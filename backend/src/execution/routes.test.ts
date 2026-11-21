@@ -84,6 +84,13 @@ function fakeBinance() {
         const order = orders.get(params.get("origClientOrderId")!);
         return order ? json(200, order) : json(400, { code: -2013, msg: "Order does not exist." });
       }
+      case "GET /api/v3/openOrders":
+        return json(200, [...orders.values()].filter((o) => o.status === "NEW" && (!params.has("symbol") || o.symbol === params.get("symbol"))));
+      case "DELETE /api/v3/openOrders": {
+        const open = [...orders.values()].filter((o) => o.status === "NEW" && o.symbol === params.get("symbol"));
+        for (const o of open) o.status = "CANCELED";
+        return json(200, open);
+      }
       default:
         return json(404, { code: -1, msg: "not faked" });
     }
@@ -104,10 +111,11 @@ let base: string;
 let binance: ReturnType<typeof fakeBinance>;
 let c: TestClient;
 let cookie = "";
+let service: ExecutionService;
 
 async function mount(overrides: Partial<ExecutionSettings> = {}) {
   binance = fakeBinance();
-  const service = new ExecutionService(app.ctx.db, { ...settingsFromEnv({}), encryptionSecret: "e".repeat(40), ...overrides }, binance.impl);
+  service = new ExecutionService(app.ctx.db, { ...settingsFromEnv({}), encryptionSecret: "e".repeat(40), ...overrides }, binance.impl);
   const ex = express();
   ex.use("/api/execution", executionRouter(app.ctx, service));
   server = createServer(ex);
@@ -246,5 +254,28 @@ describe("execution API", () => {
     expect(limited).toHaveLength(2);
     expect(Number(limited[0].headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
     expect(binance.ordersSent()).toBe(10);
+  });
+
+  it("throttles signed reads per user but never the kill switch", async () => {
+    await mount();
+    await connect();
+    const reads = await Promise.all(Array.from({ length: 61 }, () => c.get("/api/execution/orders/open?symbol=BTCUSDT")));
+    expect(reads.filter((r) => r.status === 429)).toHaveLength(1);
+    expect((await c.post("/api/execution/orders/cancel-all")).status).toBe(200);
+  });
+
+  it("refuses reads once Binance reports the server IP near its weight limit, keeping orders and cancel-all working", async () => {
+    await mount();
+    await connect();
+    expect((await order("open-1")).status).toBe(200);
+    service.weight.testnet.observe(200, "5000");
+    const read = await c.get("/api/execution/account");
+    expect(read.status).toBe(429);
+    expect(read.body.code).toBe("rate_limit");
+    expect(Number(read.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect((await order("open-2")).status).toBe(200);
+    const killed = await c.post("/api/execution/orders/cancel-all");
+    expect(killed.status).toBe(200);
+    expect(killed.body.cancelled).toHaveLength(2);
   });
 });

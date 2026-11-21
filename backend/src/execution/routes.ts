@@ -82,13 +82,13 @@ const handle =
  * Per-user throttle for signed exchange requests: a runaway client must not get the shared
  * server IP rate-limited or banned by the exchange for everyone.
  */
-function perUserLimit(windowMs: number, max: number): RequestHandler {
+function perUserLimit(windowMs: number, max: number, message = "Too many order requests. Slow down."): RequestHandler {
   const window = slidingWindow(windowMs, max);
   return (req, res, next) => {
     const waitMs = window.take(currentUser(req).id);
     if (waitMs === 0) return next();
     res.setHeader("Retry-After", String(Math.max(1, Math.ceil(waitMs / 1000))));
-    res.status(429).json({ error: "Too many order requests. Slow down.", code: "rate_limited" });
+    res.status(429).json({ error: message, code: "rate_limited" });
   };
 }
 
@@ -117,6 +117,8 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
   // Shared by place, replace and cancel: 10 per second per user.
   const orderLimit = perUserLimit(1000, 10);
   const cancelAllLimit = perUserLimit(60_000, 5);
+  // Signed reads cost up to 80 weight each; the kill switch and orders are not counted here.
+  const readLimit = perUserLimit(60_000, 60, "Too many account requests. Slow down.");
 
   router.get("/status", (req, res) => {
     res.json(service.status(uid(req)));
@@ -151,6 +153,7 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
 
   router.get(
     "/account",
+    readLimit,
     handle(async (req, res) => {
       res.json(await service.account(uid(req)));
     }),
@@ -158,6 +161,7 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
 
   router.get(
     "/rules",
+    readLimit,
     handle(async (req, res) => {
       const s = symbol.safeParse(req.query.symbol);
       if (!s.success) return validationError(res, s.error);
@@ -167,6 +171,7 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
 
   router.get(
     "/orders/open",
+    readLimit,
     handle(async (req, res) => {
       const s = req.query.symbol === undefined ? undefined : symbol.safeParse(req.query.symbol);
       if (s && !s.success) return validationError(res, s.error);
@@ -176,6 +181,7 @@ export function executionRouter(ctx: AppContext, service: ExecutionService = exe
 
   router.get(
     "/orders/history",
+    readLimit,
     handle(async (req, res) => {
       const q = historyQuery.safeParse(req.query);
       if (!q.success) return validationError(res, q.error);

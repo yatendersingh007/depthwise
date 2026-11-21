@@ -43,7 +43,8 @@ export interface AppContext {
   google?: GoogleOAuthSettings;
   /** Enables POST /api/billing/dev-upgrade. Never true in production. */
   devBilling: boolean;
-  trustProxy?: string;
+  /** Express "trust proxy": hop count, true/false, or IP/subnet names (see parseTrustProxy). */
+  trustProxy?: number | boolean | string;
   /** Hardening knobs; DEFAULT_HTTP_SETTINGS when absent (tests). */
   http?: HttpSettings;
 }

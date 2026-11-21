@@ -41,8 +41,21 @@ export const FRONTEND_ORIGINS = (env.FRONTEND_ORIGIN ?? "http://localhost:3000")
 /** Public base URL of this API, used for OAuth redirect URIs. */
 export const PUBLIC_API_URL = (env.PUBLIC_API_URL ?? `http://localhost:${PORT}`).replace(/\/$/, "");
 
-/** Express "trust proxy" value; set it behind a reverse proxy so req.ip is the client address. */
-export const TRUST_PROXY = env.TRUST_PROXY;
+/**
+ * Express "trust proxy" from its env string. Express reads a string as IP/subnet names, so a hop
+ * count ("1") must become a number and "true"/"false" booleans; anything else stays a list of names.
+ */
+export function parseTrustProxy(raw: string | undefined): number | boolean | string | undefined {
+  if (raw === undefined) return undefined;
+  const v = raw.trim();
+  if (/^\d+$/.test(v)) return Number(v);
+  if (v === "true") return true;
+  if (v === "false") return false;
+  return v;
+}
+
+/** Set it behind a reverse proxy so req.ip is the client address (DEPLOY.md: TRUST_PROXY=1). */
+export const TRUST_PROXY = parseTrustProxy(env.TRUST_PROXY);
 
 export const GOOGLE_OAUTH =
   env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET

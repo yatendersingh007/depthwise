@@ -8,6 +8,7 @@ import { ExchangeError } from "./errors.js";
 import { normalizeOrder, type FilterResult, type OrderKind, type Side, type SymbolRules } from "./filters.js";
 import { executionRepo, type ApiKeySummary } from "./repo.js";
 import type { Params } from "./signing.js";
+import { ExchangeWeight } from "./weight.js";
 
 /** What a user must type to switch orders to mainnet. */
 export const LIVE_CONFIRM_PHRASE = "TRADE LIVE";
@@ -69,10 +70,15 @@ const errorBody = (err: ExchangeError) => ({ error: err.message, code: err.kind,
 /** Per-user live execution on Binance Spot: keys, mode, account data and orders. */
 export class ExecutionService {
   readonly repo;
-  /** Emits "reset" (userId) when a user's key or mode changes, so streams reconnect. */
+  /**
+   * Emits "reset" (userId) when a user's key or mode changes, so streams reconnect, and
+   * "order" (userId, symbol) after an order is sent, so the polling fallback watches that symbol.
+   */
   readonly events = new EventEmitter();
   private readonly encryptionReady: boolean;
   private readonly clients = new Map<string, SpotClient>();
+  /** Binance limits weight per IP, so every user's client of an environment shares one guard. */
+  readonly weight: Record<Environment, ExchangeWeight> = { testnet: new ExchangeWeight(), live: new ExchangeWeight() };
 
   constructor(
     db: DatabaseSync,
@@ -106,6 +112,7 @@ export class ExecutionService {
       recvWindowMs: this.settings.recvWindowMs,
       timeoutMs: this.settings.requestTimeoutMs,
       fetch: this.fetchImpl,
+      weight: this.weight[env],
     });
   }
 
@@ -189,7 +196,7 @@ export class ExecutionService {
   /** Kill switch: cancels every open order on every symbol. */
   async cancelAll(userId: string): Promise<{ cancelled: ExecOrder[]; failed: { symbol: string; error: string }[] }> {
     const client = this.client(userId);
-    const symbols = [...new Set((await client.openOrders()).map((o) => o.symbol))];
+    const symbols = [...new Set((await client.openOrders(undefined, true)).map((o) => o.symbol))];
     const results = await Promise.allSettled(symbols.map((s) => client.cancelAll(s)));
     const cancelled: ExecOrder[] = [];
     const failed: { symbol: string; error: string }[] = [];
@@ -299,6 +306,7 @@ export class ExecutionService {
     try {
       const order = await step.send();
       this.repo.touchKey(userId, EXCHANGE, env);
+      this.events.emit("order", userId, step.symbol);
       return finish("done", { httpStatus: 200, body: { order, sent: step.sent } });
     } catch (thrown) {
       // Anything unclassified may have happened after the exchange accepted the order.
