@@ -50,6 +50,16 @@ const byKey = new Map(ALL_ADAPTERS.map((a) => [refKey(a.exchange, a.market), a])
 export const isVenueEnabled = (exchange: ExchangeId): boolean =>
   !disabledSources().has(exchange) && (PROVIDERS[exchange].commercialUse || noncommercialVenuesEnabled());
 
+/**
+ * Whether this server may serve data from `source`, a venue id or another provider name (e.g. a
+ * feature channel's source). Venues follow isVenueEnabled; any other source is off only when
+ * DISABLED_SOURCES lists it.
+ */
+export const isSourceEnabled = (source: string): boolean => {
+  const id = source.toLowerCase();
+  return Object.hasOwn(PROVIDERS, id) ? isVenueEnabled(id as ExchangeId) : !disabledSources().has(id);
+};
+
 /** Venues this server serves, in display order. */
 export const enabledExchanges = (): ExchangeId[] => EXCHANGES.filter(isVenueEnabled);
 

@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { binanceStream } from "../binance/stream.js";
-import { feedStamp, getAdapter, isVenueEnabled } from "../exchanges/index.js";
+import { feedStamp, getAdapter, isSourceEnabled, isVenueEnabled } from "../exchanges/index.js";
 import { isKnownSymbol } from "../exchanges/known.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.js";
 import type { Channel, ExchangeId, MarketType, StreamMessage, TopicSource, UpstreamStatus } from "../exchanges/types.js";
@@ -196,7 +196,14 @@ export interface ChannelProvider {
 
 const providers = new Map<string, ChannelProvider>();
 const featureChannels = new Set<string>();
-const featureSubs = new Map<string, { provider: ChannelProvider; clients: Set<WebSocket> }>();
+interface FeatureSub {
+  provider: ChannelProvider;
+  /** The channel and symbol of the request that opened the stream, for frames about it. */
+  where: { channel: string; symbol: string };
+  clients: Set<WebSocket>;
+}
+const featureSubs = new Map<string, FeatureSub>();
+const featureSource = (provider: ChannelProvider) => provider.source ?? "binance";
 
 /** Adds a channel served by a server module; it delivers payloads with publish(stream, payload). */
 export function registerChannel(channel: string, provider: ChannelProvider) {
@@ -213,13 +220,13 @@ export function publish(stream: string, payload: object) {
 }
 
 /** Returns false when the provider refused to start the stream (nothing is recorded then). */
-function addFeature(ws: WebSocket, client: Client, stream: string, provider: ChannelProvider): boolean {
+function addFeature(ws: WebSocket, client: Client, stream: string, provider: ChannelProvider, where: FeatureSub["where"]): boolean {
   const entry = featureSubs.get(stream);
   if (entry) {
     entry.clients.add(ws);
   } else {
     if (!provider.start(stream)) return false;
-    featureSubs.set(stream, { provider, clients: new Set([ws]) });
+    featureSubs.set(stream, { provider, where, clients: new Set([ws]) });
   }
   client.features.add(stream);
   return true;
@@ -262,9 +269,13 @@ function notEntitled(client: Client, source: string, capability: Capability, whe
   return errorFrame("not_entitled", `${who} does not include ${capability} data from ${source}`, where);
 }
 
+const SWITCHED_OFF = "This data source has been switched off on this server";
+
 /**
  * Kill switch: drops every browser subscription on a venue that has been switched off since it
- * was opened (DISABLED_SOURCES), and tells each socket why. Server-side listeners keep their topics.
+ * was opened (DISABLED_SOURCES), and tells each socket why. Feature channels (order flow) on a
+ * switched-off source are dropped too, and their providers stopped once their last browser leaves,
+ * which releases the trackers' upstream topics. Other server-side listeners keep their topics.
  */
 export function enforceKillSwitch() {
   for (const [key, entry] of [...entries]) {
@@ -272,7 +283,21 @@ export function enforceKillSwitch() {
     for (const ws of [...entry.clients]) {
       const client = clients.get(ws);
       if (client) remove(ws, client, key);
-      send(ws, { type: "upstream", exchange: entry.exchange, market: entry.market, ok: false, blocked: true, error: "This data source has been switched off on this server" });
+      send(ws, { type: "upstream", exchange: entry.exchange, market: entry.market, ok: false, blocked: true, error: SWITCHED_OFF });
+    }
+  }
+  for (const [stream, sub] of [...featureSubs]) {
+    if (isSourceEnabled(featureSource(sub.provider))) continue;
+    for (const ws of [...sub.clients]) {
+      const client = clients.get(ws);
+      if (client) removeFeature(ws, client, stream);
+      else sub.clients.delete(ws);
+      send(ws, errorFrame("subscription_failed", SWITCHED_OFF, sub.where));
+    }
+    // Sockets already gone from the client map: make sure the provider is still stopped.
+    if (featureSubs.get(stream) === sub) {
+      featureSubs.delete(stream);
+      sub.provider.stop(stream);
     }
   }
 }
@@ -381,14 +406,15 @@ export function attachHub(server: Server, opts: HubOptions) {
       const unknown = () => send(ws, errorFrame("invalid_message", "Unknown market", where));
       if (!stream) return unknown();
       if (msg.op === "unsub") return removeFeature(ws, client, stream);
-      const refused = provider.capability && notEntitled(client, provider.source ?? "binance", provider.capability, where);
+      if (!isSourceEnabled(featureSource(provider))) return send(ws, errorFrame("subscription_failed", SWITCHED_OFF, where));
+      const refused = provider.capability && notEntitled(client, featureSource(provider), provider.capability, where);
       if (refused) return send(ws, refused);
       if (!client.features.has(stream) && !featureSubs.has(stream) && provider.accept && !(await provider.accept(msg).catch(() => false))) return unknown();
       if (ws.readyState !== WebSocket.OPEN) return;
       if (!client.features.has(stream) && subscriptionCount() >= opts.maxSubscriptions) {
         return send(ws, errorFrame("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`, where));
       }
-      if (!addFeature(ws, client, stream, provider)) {
+      if (!addFeature(ws, client, stream, provider, where)) {
         send(ws, errorFrame("subscription_limit", "The server is at its live-stream capacity; try again later", where));
       }
     };

@@ -48,6 +48,7 @@ export function marketDataFor(db?: DatabaseSync): MarketData {
     },
     async fundingOi(symbol) {
       assertOwnData(symbol);
+      getAdapter("binance", "perp"); // throws VenueDisabledError while Binance is switched off
       try {
         const [premium, oi] = await Promise.all([premiumIndex(symbol), openInterest(symbol)]);
         return {

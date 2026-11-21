@@ -8,7 +8,7 @@ import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
 import { executionRouter } from "./execution/index.js";
 import { errorHandler, notFound } from "./http/errors.js";
-import { requireCapability } from "./http/entitlement.js";
+import { requireCapability, requireSourceEnabled } from "./http/entitlement.js";
 import { limitRequestSize } from "./http/limits.js";
 import { marketLimit } from "./http/marketLimit.js";
 import { requireAllowedOrigin } from "./http/origin.js";
@@ -46,16 +46,16 @@ export function createApp(ctx: AppContext) {
   app.use("/api/state", stateRouter(ctx));
   app.use("/api/alerts", alertsRouter(ctx));
   app.use("/api/plans", plansRouter());
-  app.use("/api/screener", screenerRouter());
+  app.use("/api/screener", requireSourceEnabled("binance"), screenerRouter());
   app.use("/api/ai", aiRouter(ctx));
   app.use("/api/execution", executionRouter(ctx));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   // One shared per-IP budget: these proxies need no login and each call can spend upstream weight.
   const marketBudget = marketLimit(http.marketLimit);
   // Order flow, liquidations and derivatives stats are per-source plan capabilities (plans.ts).
-  app.use("/api/markets/derivs", requireCapability(ctx, "binance", (req) => (req.path.startsWith("/liquidations") ? "liquidations" : "derivatives")));
+  app.use("/api/markets/derivs", requireSourceEnabled("binance"), requireCapability(ctx, "binance", (req) => (req.path.startsWith("/liquidations") ? "liquidations" : "derivatives")));
   app.use("/api/markets", marketBudget, marketsRouter());
-  app.use("/api/orderflow", marketBudget, requireCapability(ctx, "binance", "orderflow"), orderflowRouter());
+  app.use("/api/orderflow", marketBudget, requireSourceEnabled("binance"), requireCapability(ctx, "binance", "orderflow"), orderflowRouter());
   app.use("/api", marketBudget, marketRouter(ctx));
 
   app.use(notFound);

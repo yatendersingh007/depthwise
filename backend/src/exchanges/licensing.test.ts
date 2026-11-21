@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { startTestApp } from "../test/harness.js";
-import { enabledExchanges, feedStamp, getAdapter, isVenueEnabled, PROVIDERS, VenueDisabledError } from "./index.js";
+import { enabledExchanges, feedStamp, getAdapter, isSourceEnabled, isVenueEnabled, PROVIDERS, VenueDisabledError } from "./index.js";
 
 const FLAG = "ENABLE_NONCOMMERCIAL_VENUES";
 const saved = process.env[FLAG];
 
 afterEach(() => {
+  delete process.env.DISABLED_SOURCES;
   if (saved === undefined) delete process.env[FLAG];
   else process.env[FLAG] = saved;
 });
@@ -102,6 +103,40 @@ describe("market routes with the gate off", () => {
       expect(new Set((res.body as { exchange: string }[]).map((v) => v.exchange))).toEqual(new Set(["binance", "bybit", "okx"]));
     } finally {
       await on.close();
+    }
+  });
+});
+
+describe("DISABLED_SOURCES kill switch on direct-source routes", () => {
+  it("isSourceEnabled follows the venue gate for venues and DISABLED_SOURCES for other sources", () => {
+    delete process.env[FLAG];
+    expect(isSourceEnabled("binance")).toBe(true);
+    expect(isSourceEnabled("bybit")).toBe(false);
+    expect(isSourceEnabled("acme")).toBe(true);
+    process.env.DISABLED_SOURCES = "binance, acme";
+    expect(isSourceEnabled("binance")).toBe(false);
+    expect(isSourceEnabled("acme")).toBe(false);
+  });
+
+  it("refuses the derivatives, screener and order-flow routes while Binance is switched off", async () => {
+    process.env.DISABLED_SOURCES = "binance";
+    const app = await startTestApp();
+    try {
+      const c = app.client();
+      for (const path of [
+        "/api/markets/derivs/summary?symbol=BTCUSDT",
+        "/api/markets/derivs/funding?symbol=BTCUSDT",
+        "/api/markets/derivs/liquidations?symbol=BTCUSDT",
+        "/api/screener",
+        "/api/orderflow/heatmap?symbol=BTCUSDT",
+        "/api/orderflow/footprint?symbol=BTCUSDT",
+      ]) {
+        const res = await c.get(path);
+        expect(res.status, path).toBe(400);
+        expect(res.body.code, path).toBe("venue_disabled");
+      }
+    } finally {
+      await app.close();
     }
   });
 });

@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { binanceStream } from "../binance/stream.js";
-import { attachHub, enforceKillSwitch, hubTopics, registerChannel, subscribeStream, type HubOptions } from "./hub.js";
+import { attachHub, enforceKillSwitch, hubTopics, publish, registerChannel, subscribeStream, type HubOptions } from "./hub.js";
 
 // The data-step-0 hub merge: alerts, order flow and AI market data all read through the hub and
 // the venue adapters, so they share one upstream subscription per topic and each venue's breaker.
@@ -176,6 +176,33 @@ describe("hub auth and entitlements", () => {
     ws.send(JSON.stringify({ op: "sub", channel: "ticker", symbol: "BTCUSDT" }));
     await until(() => frames.some((f) => f.type === "error"));
     expect(frames.find((f) => f.type === "error")).toMatchObject({ code: "subscription_failed" });
+    ws.close();
+  });
+
+  it("kill switch: DISABLED_SOURCES drops live feature-channel subscriptions and stops their provider", async () => {
+    const startFeed = vi.fn(() => true);
+    const stopFeed = vi.fn();
+    registerChannel("killfeed", { key: (m) => `kill:${m.symbol}`, start: startFeed, stop: stopFeed, source: "binance" });
+    await start();
+    const { ws, frames } = await connect();
+    ws.send(JSON.stringify({ op: "sub", channel: "killfeed", symbol: "BTCUSDT" }));
+    await until(() => startFeed.mock.calls.length === 1);
+
+    process.env.DISABLED_SOURCES = "binance";
+    enforceKillSwitch();
+    // The provider is stopped (tracker pool released) and the browser told why.
+    expect(stopFeed).toHaveBeenCalledWith("kill:BTCUSDT");
+    await until(() => frames.some((f) => f.type === "error"));
+    expect(frames.find((f) => f.type === "error")).toMatchObject({ code: "subscription_failed", channel: "killfeed", symbol: "BTCUSDT" });
+
+    // Frames the tracker still produces no longer reach the browser.
+    publish("kill:BTCUSDT", { type: "killfeed", n: 1 });
+    // New subscriptions are refused as switched off, without starting the provider.
+    ws.send(JSON.stringify({ op: "sub", channel: "killfeed", symbol: "ETHUSDT" }));
+    await until(() => frames.filter((f) => f.type === "error").length === 2);
+    expect(frames.filter((f) => f.type === "error")[1]).toMatchObject({ code: "subscription_failed", symbol: "ETHUSDT", error: expect.stringMatching(/switched off/) });
+    expect(frames.some((f) => f.type === "killfeed")).toBe(false);
+    expect(startFeed).toHaveBeenCalledTimes(1);
     ws.close();
   });
 });
