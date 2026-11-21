@@ -13,6 +13,7 @@ import { securityHeaders } from "./http/security.js";
 import { marketsRouter } from "./exchanges/routes.js";
 import { market } from "./routes/market.js";
 import { devBillingRouter, plansRouter } from "./routes/plans.js";
+import { screenerRouter } from "./screener/routes.js";
 import { stateRouter } from "./routes/state.js";
 
 /** The HTTP API without the listening server or WebSocket hub, so tests can mount it on any port. */
@@ -40,6 +41,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/state", stateRouter(ctx));
   app.use("/api/alerts", alertsRouter(ctx));
   app.use("/api/plans", plansRouter());
+  app.use("/api/screener", screenerRouter());
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   app.use("/api/markets", marketsRouter());
   app.use("/api", market);

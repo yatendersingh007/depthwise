@@ -28,7 +28,7 @@ export interface Ticker {
 
 const getJson = <T>(path: string): Promise<T> => getUpstreamJson<T>("Binance", `${BINANCE_REST}${path}`);
 
-type RawKline = [number, string, string, string, string, string, ...unknown[]];
+export type RawKline = [number, string, string, string, string, string, ...unknown[]];
 
 const BINANCE_KLINE_MAX = 1000;
 
@@ -40,7 +40,7 @@ export interface KlineQuery {
   endTime?: number;
 }
 
-const toCandle = (k: RawKline): Candle => ({
+export const toCandle = (k: RawKline): Candle => ({
   time: Math.floor(k[0] / 1000),
   open: +k[1],
   high: +k[2],
@@ -134,7 +134,7 @@ export async function getSymbols(): Promise<SymbolInfo[]> {
   return data;
 }
 
-interface Raw24h {
+export interface Raw24h {
   symbol: string;
   lastPrice: string;
   openPrice: string;
@@ -144,18 +144,20 @@ interface Raw24h {
   quoteVolume: string;
 }
 
+export const toTicker = (t: Raw24h): Ticker => ({
+  symbol: t.symbol,
+  price: +t.lastPrice,
+  open: +t.openPrice,
+  high: +t.highPrice,
+  low: +t.lowPrice,
+  changePct: +t.priceChangePercent,
+  quoteVolume: +t.quoteVolume,
+});
+
 export async function getTickers(symbols: string[]): Promise<Ticker[]> {
   if (symbols.length === 0) return [];
   const raw = await getJson<Raw24h[]>(
     `/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(symbols))}`,
   );
-  return raw.map((t) => ({
-    symbol: t.symbol,
-    price: +t.lastPrice,
-    open: +t.openPrice,
-    high: +t.highPrice,
-    low: +t.lowPrice,
-    changePct: +t.priceChangePercent,
-    quoteVolume: +t.quoteVolume,
-  }));
+  return raw.map(toTicker);
 }
