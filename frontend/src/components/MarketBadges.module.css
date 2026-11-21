@@ -1,0 +1,16 @@
+.badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.badge {
+  padding: 0 6px;
+  font-size: var(--fs-2xs);
+  font-family: var(--font-sans-stack);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 16px;
+}

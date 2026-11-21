@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { PaperTrading as Trading } from "@/hooks/usePaperTrading";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
+import { baseOf } from "@/lib/markets";
 import { DEFAULT_BALANCE, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
 
 interface Props {
@@ -25,7 +26,7 @@ const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
 export default function PaperTrading({ symbol, trading, picked, onPickedUsed, onSelectSymbol }: Props) {
   const { account, prices } = trading;
   const last = prices[symbol];
-  const base = symbol.replace(/USDT$/, "");
+  const base = baseOf(symbol);
   const sum = summarize(account, prices);
 
   const [side, setSide] = useState<Side>("buy");

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { formatPrice } from "@/lib/format";
+import { baseOf, quoteOf } from "@/lib/markets";
 import type { PriceAlert } from "@/lib/types";
 import { activateOnKey } from "@/lib/a11y";
 import { Icon } from "./shell/Icon";
@@ -127,8 +128,8 @@ function AlertRow({ alert: a, onRemove, onSelect }: { alert: PriceAlert; onRemov
         {fired ? "✓" : a.direction === "above" ? "↑" : "↓"}
       </span>
       <span className="alert-main">
-        <b>{a.symbol.replace(/USDT$/, "")}</b>
-        <small>/USDT</small> {a.direction === "above" ? "rises to" : "falls to"} <b>{formatPrice(a.price)}</b>
+        <b>{baseOf(a.symbol)}</b>
+        <small>/{quoteOf(a.symbol)}</small> {a.direction === "above" ? "rises to" : "falls to"} <b>{formatPrice(a.price)}</b>
         <span className="alert-sub">
           {fired
             ? `Triggered ${new Date(a.triggeredAt!).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}`

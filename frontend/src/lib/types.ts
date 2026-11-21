@@ -168,8 +168,33 @@ export interface MarketTrade {
   sell: boolean;
 }
 
+/** Mark price and funding of a Binance USD-M perpetual. */
+export interface MarkInfo {
+  markPrice: number;
+  indexPrice: number;
+  /** Fraction per funding interval, e.g. 0.0001 = 0.01%. */
+  fundingRate: number;
+  /** ms */
+  nextFundingTime: number;
+  /** ms */
+  time: number;
+}
+
+/** A forced liquidation; `side` is the position that was closed. */
+export interface Liquidation {
+  symbol: string;
+  side: "long" | "short";
+  price: number;
+  qty: number;
+  notional: number;
+  /** ms */
+  time: number;
+}
+
 export type ServerMessage =
   | { type: "kline"; symbol: string; interval: string; candle: Candle; closed: boolean }
   | { type: "ticker"; ticker: Ticker }
   | { type: "depth"; symbol: string; bids: BookLevel[]; asks: BookLevel[] }
-  | { type: "trades"; symbol: string; trades: MarketTrade[] };
+  | { type: "trades"; symbol: string; trades: MarketTrade[] }
+  | { type: "mark"; symbol: string; mark: MarkInfo }
+  | { type: "liquidations"; symbol: string; liquidations: Liquidation[] };
