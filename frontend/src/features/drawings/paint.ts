@@ -13,6 +13,7 @@ import {
   gannPoints,
   plannerFigures,
   positionOutcome,
+  ticksBetween,
   type PlannerFigures,
   type PositionOutcome,
   type Pt,
@@ -21,7 +22,7 @@ import {
 import { fibExtSpan, handlesOf, xAtLogical } from "./hit";
 import type { Drawing, PositionSizing } from "./model";
 import { boxOf, channelLine, pitchforkLines, positionGeom, screenPts, type Rect, type View } from "./screen";
-import { DASH_PATTERNS, FIB_COLORS, styleOf } from "./tools";
+import { DASH_PATTERNS, fibColor, styleOf } from "./tools";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -36,7 +37,7 @@ const sign = (n: number) => (n >= 0 ? "+" : "−");
 
 /** Paints one drawing (and its handles when selected or hovered). */
 export function paintDrawing(ctx: Ctx, d: Drawing, v: View, s: PaintState) {
-  const st = styleOf(d);
+  const st = styleOf(d, v.palette);
   ctx.strokeStyle = st.color;
   ctx.fillStyle = st.color;
   ctx.lineWidth = st.width + (s.selected ? 0.5 : 0);
@@ -62,7 +63,7 @@ const withPts = (fn: (ctx: Ctx, pts: Pt[], d: Drawing, v: View, s: PaintState) =
 /** Optional caption of lines and shapes, above the midpoint of a-b. */
 function label(ctx: Ctx, d: Drawing, v: View, at: Pt, align: CanvasTextAlign = "center") {
   if (!d.text) return;
-  caption(ctx, d.text, at.x, at.y - 6, styleOf(d).color, v, align, "bottom");
+  caption(ctx, d.text, at.x, at.y - 6, styleOf(d, v.palette).color, v, align, "bottom");
 }
 
 function caption(ctx: Ctx, text: string, x: number, y: number, color: string, v: View, align: CanvasTextAlign, baseline: CanvasTextBaseline, size = 12) {
@@ -138,19 +139,44 @@ function fillPoly(ctx: Ctx, pts: Pt[], color: string, alpha: number) {
 
 const mid = (a: Pt, b: Pt): Pt => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
-/** Change, percent, bars and duration between two anchors. */
-function moveText(d: Drawing, v: View) {
+/** What a range or measure line knows about the move between its two anchors. */
+export interface MoveStats {
+  dp: number;
+  pct: number;
+  ticks: number | null;
+  bars: number;
+  seconds: number;
+  volume: number;
+}
+
+function moveStats(d: Drawing, v: View): MoveStats {
   const [a, b] = d.points;
   const dp = b.price - a.price;
-  const pct = a.price ? (dp / a.price) * 100 : 0;
   const la = v.logical(a.time);
   const lb = v.logical(b.time);
-  const bars = la != null && lb != null ? Math.round(lb - la) : 0;
   return {
-    price: `${sign(dp)}${v.format(Math.abs(dp))} (${sign(pct)}${Math.abs(pct).toFixed(2)}%)`,
-    time: `${bars} bars, ${formatDuration(b.time - a.time)}`,
-    up: dp >= 0,
+    dp,
+    pct: a.price ? (dp / a.price) * 100 : 0,
+    ticks: ticksBetween(a.price, b.price, v.tick),
+    bars: la != null && lb != null ? Math.round(lb - la) : 0,
+    seconds: b.time - a.time,
+    volume: volumeBetween(v, a.time, b.time),
   };
+}
+
+/** The price line of a move: change with its Δ label, percent and ticks. */
+export const priceMoveText = (s: MoveStats, format: (p: number) => string) =>
+  `Δ ${sign(s.dp)}${format(Math.abs(s.dp))} (${sign(s.pct)}${Math.abs(s.pct).toFixed(2)}%)${tickText(s.ticks)}`;
+
+/** The time line of a move: bars and duration, each with its unit. */
+export const timeMoveText = (s: MoveStats) => `${Math.abs(s.bars).toLocaleString("en-US")} ${Math.abs(s.bars) === 1 ? "bar" : "bars"} · ${formatDuration(s.seconds)}`;
+
+/** Lines of a range's stats chip: every number carries a unit or label. */
+export function rangeLines(mode: "price" | "date" | "both", s: MoveStats, format: (p: number) => string): string[] {
+  const vol = `Vol ${compact(s.volume)}`;
+  if (mode === "price") return [priceMoveText(s, format)];
+  if (mode === "date") return [timeMoveText(s), vol];
+  return [priceMoveText(s, format), timeMoveText(s), vol];
 }
 
 function volumeBetween(v: View, t1: number, t2: number) {
@@ -168,12 +194,12 @@ function paintFibLevels(ctx: Ctx, v: View, levels: number[], priceAt: (level: nu
   ys.forEach((y, i) => {
     const next = ys[i + 1];
     if (y == null || next == null) return;
-    ctx.fillStyle = withAlpha(FIB_COLORS[(i + 1) % FIB_COLORS.length], 0.08);
+    ctx.fillStyle = withAlpha(fibColor(v.palette, i + 1), 0.08);
     ctx.fillRect(left, Math.min(y, next), right - left, Math.abs(next - y));
   });
   ys.forEach((y, i) => {
     if (y == null) return;
-    const color = FIB_COLORS[i % FIB_COLORS.length];
+    const color = fibColor(v.palette, i);
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     line(ctx, left, y, right, y);
@@ -195,8 +221,9 @@ function dashedGuide(ctx: Ctx, pts: Pt[], v: View) {
 /** Price, date or date-and-price range: a tinted box, arrows and a stats chip. */
 function paintRange(ctx: Ctx, d: Drawing, v: View, pts: Pt[], mode: "price" | "date" | "both") {
   const [a, b] = pts;
-  const m = moveText(d, v);
-  const color = d.color ?? (mode === "date" ? v.palette.line : m.up ? v.palette.up : v.palette.down);
+  const m = moveStats(d, v);
+  const up = m.dp >= 0;
+  const color = d.color ? styleOf(d, v.palette).color : mode === "date" ? v.palette.line : up ? v.palette.up : v.palette.down;
   const r = boxOf(a, b);
   ctx.save();
   ctx.setLineDash([]);
@@ -222,9 +249,8 @@ function paintRange(ctx: Ctx, d: Drawing, v: View, pts: Pt[], mode: "price" | "d
     line(ctx, r.x, b.y, r.x + r.w, b.y);
   }
   ctx.restore();
-  const lines =
-    mode === "price" ? [m.price] : mode === "date" ? [m.time, `Vol ${compact(volumeBetween(v, d.points[0].time, d.points[1].time))}`] : [m.price, m.time];
-  const above = mode === "date" || m.up;
+  const lines = rangeLines(mode, m, v.format);
+  const above = mode === "date" || up;
   const h = lines.length * 14 + 8;
   chip(ctx, lines, c.x, above ? r.y - h - 6 : r.y + r.h + 6, color, v.palette.onColor, v);
 }
@@ -232,29 +258,100 @@ function paintRange(ctx: Ctx, d: Drawing, v: View, pts: Pt[], mode: "price" | "d
 const tickText = (n: number | null) => (n == null ? "" : ` · ${n.toLocaleString("en-US")} ${n === 1 ? "tick" : "ticks"}`);
 const signedMoney = (n: number) => `${sign(n)}${formatMoney(Math.abs(n))}`;
 
+/** One row of the trade planner card: a spelled-out label and its figures. */
+export interface PlannerRow {
+  label: "Target" | "Stop" | "Qty" | "R:R" | "P&L";
+  value: string;
+  tone?: "up" | "down";
+}
+
 /**
- * The trade planner's text: target and stop rows with distance in price, %
- * and ticks plus the money at stake, and a centre row with side, qty, R:R
- * and status. Side and direction are always spelled out, never colour only.
+ * The trade planner card: a title naming the side and entry, then Target and
+ * Stop (distance in price, % and ticks, plus the money at stake), Qty, R:R and
+ * P&L. Side and direction are always spelled out, never colour only.
  */
-export function plannerText(
+export function plannerCard(
   side: Side,
   p: { entry: number; target: number; stop: number },
   f: PlannerFigures,
   outcome: PositionOutcome,
   format: (price: number) => string,
   sizing?: PositionSizing,
-): { target: string[]; stop: string[]; center: string[] } {
+): { title: string; rows: PlannerRow[] } {
   const dist = (n: number) => `${sign(n)}${format(Math.abs(n))}`;
   const pct = (n: number) => `${sign(n)}${Math.abs(n).toFixed(2)}%`;
-  const target = [`Target ${format(p.target)}  ${dist(f.reward)} (${pct(f.rewardPct)})${tickText(f.rewardTicks)}`, `Reward ${signedMoney(f.rewardMoney)}`];
-  const stop = [`Stop ${format(p.stop)}  ${dist(-f.risk)} (${pct(-f.riskPct)})${tickText(f.riskTicks)}`, `Risk ${signedMoney(-f.riskMoney)}`];
   const open = outcome.price != null ? (outcome.price - p.entry) * (side === "long" ? 1 : -1) * f.qty : 0;
-  const status =
-    outcome.status === "target" ? "Target hit" : outcome.status === "stop" ? "Stop hit" : outcome.status === "open" ? `Open ${signedMoney(open)}` : "Not started";
+  const pnl =
+    outcome.status === "target"
+      ? `Target hit ${signedMoney(f.rewardMoney)}`
+      : outcome.status === "stop"
+        ? `Stop hit ${signedMoney(-f.riskMoney)}`
+        : outcome.status === "open"
+          ? `Open ${signedMoney(open)}`
+          : "Not started";
   const basis = sizing ? (sizing.mode === "pct" ? ` (${sizing.risk}% of ${formatMoney(sizing.account)})` : ` (risking ${formatMoney(sizing.risk)})`) : "";
-  const center = [`${side === "long" ? "Long" : "Short"} ${format(p.entry)} · Qty ${formatQty(f.qty)}${basis}`, `R:R ${f.rr == null ? "—" : f.rr.toFixed(2)} · ${status}`];
-  return { target, stop, center };
+  return {
+    title: `${side === "long" ? "Long" : "Short"} from ${format(p.entry)}`,
+    rows: [
+      { label: "Target", value: `${format(p.target)}  ${dist(f.reward)} (${pct(f.rewardPct)})${tickText(f.rewardTicks)} · ${signedMoney(f.rewardMoney)}`, tone: "up" },
+      { label: "Stop", value: `${format(p.stop)}  ${dist(-f.risk)} (${pct(-f.riskPct)})${tickText(f.riskTicks)} · ${signedMoney(-f.riskMoney)}`, tone: "down" },
+      { label: "Qty", value: `${formatQty(f.qty)}${basis}` },
+      { label: "R:R", value: f.rr == null ? "—" : f.rr.toFixed(2) },
+      { label: "P&L", value: pnl },
+    ],
+  };
+}
+
+const CARD_PAD = 8;
+const CARD_ROW = 15;
+
+/** The planner card on the glass surface, beside the entry handle (flips left near the right edge). */
+function paintPlannerCard(ctx: Ctx, card: { title: string; rows: PlannerRow[] }, v: View, at: Pt): Rect {
+  const { palette } = v;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.font = `700 11px ${palette.fontFamily}`;
+  const titleW = ctx.measureText(card.title).width;
+  ctx.font = `600 11px ${palette.fontFamily}`;
+  const labelW = Math.max(...card.rows.map((r) => ctx.measureText(r.label).width));
+  ctx.font = `500 11px ${palette.monoFamily}`;
+  const valueW = Math.max(...card.rows.map((r) => ctx.measureText(r.value).width));
+  const w = Math.max(titleW, labelW + 12 + valueW) + CARD_PAD * 2 + 6;
+  const h = CARD_PAD * 2 + CARD_ROW * (card.rows.length + 1) + 2;
+  let x = at.x + 12;
+  if (x + w > v.width - 4) x = Math.max(4, at.x - 12 - w);
+  const y = Math.max(4, Math.min(at.y - h / 2, v.height - h - 4));
+  const r = { x, y, w, h };
+
+  ctx.fillStyle = palette.card;
+  ctx.strokeStyle = palette.cardBorder;
+  ctx.lineWidth = 1;
+  roundRect(ctx, x, y, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.font = `700 11px ${palette.fontFamily}`;
+  ctx.fillStyle = palette.text;
+  ctx.fillText(card.title, x + CARD_PAD, y + CARD_PAD + CARD_ROW / 2);
+  card.rows.forEach((row, i) => {
+    const ry = y + CARD_PAD + CARD_ROW * (i + 1.5) + 2;
+    const lx = x + CARD_PAD + 6;
+    if (row.tone) {
+      // A short bar in the zone colour next to the word; the word itself carries the meaning.
+      ctx.fillStyle = row.tone === "up" ? palette.up : palette.down;
+      ctx.fillRect(x + CARD_PAD, ry - 5, 2.5, 10);
+    }
+    ctx.font = `600 11px ${palette.fontFamily}`;
+    ctx.fillStyle = palette.muted;
+    ctx.fillText(row.label, lx, ry);
+    ctx.font = `500 11px ${palette.monoFamily}`;
+    ctx.fillStyle = palette.text;
+    ctx.fillText(row.value, lx + labelW + 12, ry);
+  });
+  ctx.restore();
+  return r;
 }
 
 function paintPosition(ctx: Ctx, d: Drawing, v: View, s: PaintState) {
@@ -262,7 +359,7 @@ function paintPosition(ctx: Ctx, d: Drawing, v: View, s: PaintState) {
   if (!g || d.points.length < 3) return;
   const side = d.type === "long" ? "long" : "short";
   const [e, t, sl] = d.points;
-  const { up, down, onColor } = v.palette;
+  const { up, down } = v.palette;
   const width = Math.max(1, g.right - g.left);
   ctx.save();
   ctx.setLineDash([]);
@@ -296,16 +393,14 @@ function paintPosition(ctx: Ctx, d: Drawing, v: View, s: PaintState) {
   line(ctx, g.left, g.yStop, g.right, g.yStop);
   ctx.restore();
 
-  const f = plannerFigures(side, e.price, t.price, sl.price, { qty: d.qty, sizing: d.sizing, tick: v.tick });
-  const text = plannerText(side, { entry: e.price, target: t.price, stop: sl.price }, f, outcome, v.format, d.sizing);
-  const cx = g.left + width / 2;
+  // Zone names at the far edge, so the zones read without colour.
   const targetAbove = g.yTarget < g.yStop;
-  const h = 2 * 14 + 8;
-  chip(ctx, text.target, cx, targetAbove ? g.yTarget - h - 4 : g.yTarget + 4, up, onColor, v);
-  chip(ctx, text.stop, cx, targetAbove ? g.yStop + 4 : g.yStop - h - 4, down, onColor, v);
-  const center = text.center;
-  const box = chip(ctx, center, cx, g.yEntry - 19, withAlpha(v.palette.bg, 0.92), v.palette.text, v);
-  v.boxes.set(d.id, box);
+  caption(ctx, "Target", g.right - 4, g.yTarget + (targetAbove ? 3 : -3), up, v, "right", targetAbove ? "top" : "bottom", 10);
+  caption(ctx, "Stop", g.right - 4, g.yStop + (targetAbove ? -3 : 3), down, v, "right", targetAbove ? "bottom" : "top", 10);
+
+  const f = plannerFigures(side, e.price, t.price, sl.price, { qty: d.qty, sizing: d.sizing, tick: v.tick });
+  const card = plannerCard(side, { entry: e.price, target: t.price, stop: sl.price }, f, outcome, v.format, d.sizing);
+  v.boxes.set(d.id, paintPlannerCard(ctx, card, v, { x: g.xStart, y: g.yEntry }));
 }
 
 const PAINTERS: Record<Drawing["type"], Painter> = {
@@ -324,17 +419,17 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
   arrow: withPts((ctx, [a, b], d, v) => {
     line(ctx, a.x, a.y, b.x, b.y);
     ctx.setLineDash([]);
-    arrowHead(ctx, a, b, 7 + styleOf(d).width * 2);
+    arrowHead(ctx, a, b, 7 + styleOf(d, v.palette).width * 2);
     label(ctx, d, v, mid(a, b));
   }),
   info: withPts((ctx, [a, b], d, v) => {
     line(ctx, a.x, a.y, b.x, b.y);
-    const m = moveText(d, v);
+    const m = moveStats(d, v);
     const angle = (Math.atan2(a.y - b.y, b.x - a.x) * 180) / Math.PI;
-    const lines = [m.price, m.time, `${angle.toFixed(1)}°`];
+    const lines = [priceMoveText(m, v.format), timeMoveText(m), `Angle ${angle.toFixed(1)}°`];
     const h = lines.length * 14 + 8;
     const below = b.y >= a.y;
-    v.boxes.set(d.id, chip(ctx, lines, b.x, below ? b.y + 10 : b.y - h - 10, withAlpha(v.palette.bg, 0.92), styleOf(d).color, v));
+    v.boxes.set(d.id, chip(ctx, lines, b.x, below ? b.y + 10 : b.y - h - 10, withAlpha(v.palette.bg, 0.92), styleOf(d, v.palette).color, v));
   }),
   hline: (ctx, d, v) => {
     const y = v.y(d.points[0].price);
@@ -350,14 +445,14 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     const x = v.x(d.points[0].time);
     if (x == null) return;
     line(ctx, x, 0, x, v.height);
-    if (d.text) caption(ctx, d.text, x + 6, 8, styleOf(d).color, v, "left", "top");
+    if (d.text) caption(ctx, d.text, x + 6, 8, styleOf(d, v.palette).color, v, "left", "top");
   },
   cross: withPts((ctx, [a], _d, v) => {
     line(ctx, 0, a.y, v.width, a.y);
     line(ctx, a.x, 0, a.x, v.height);
   }),
   channel: withPts((ctx, [a, b], d, v) => {
-    const st = styleOf(d);
+    const st = styleOf(d, v.palette);
     const par = channelLine(d, v, 1);
     if (!par) {
       line(ctx, a.x, a.y, b.x, b.y);
@@ -379,7 +474,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
       line(ctx, pts[0].x, pts[0].y, pts[1].x, pts[1].y);
       return;
     }
-    const st = styleOf(d);
+    const st = styleOf(d, v.palette);
     const f = pitchforkLines(pts, v);
     if (f.upper && f.lower) fillPoly(ctx, [f.upper[0], f.upper[1], f.lower[1], f.lower[0]], st.color, st.fill);
     seg(ctx, f.median);
@@ -409,11 +504,11 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     ctx.setLineDash([]);
     lines.forEach((l, i) => {
       const next = lines[i + 1];
-      if (l && next) fillPoly(ctx, [l[0], l[1], next[1], next[0]], FIB_COLORS[(i + 1) % FIB_COLORS.length], 0.07);
+      if (l && next) fillPoly(ctx, [l[0], l[1], next[1], next[0]], fibColor(v.palette, i + 1), 0.07);
     });
     lines.forEach((l, i) => {
       if (!l) return;
-      const color = FIB_COLORS[i % FIB_COLORS.length];
+      const color = fibColor(v.palette, i);
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       seg(ctx, l);
@@ -429,11 +524,11 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
       const x = xAtLogical(v, l);
       if (x == null || x < -2 || x > v.width + 2) return;
       line(ctx, x, 0, x, v.height);
-      caption(ctx, String(FIB_SEQUENCE[i]), x + 4, 8, styleOf(d).color, v, "left", "top", 11);
+      caption(ctx, String(FIB_SEQUENCE[i]), x + 4, 8, styleOf(d, v.palette).color, v, "left", "top", 11);
     });
   },
   gannFan: withPts((ctx, [a, b], d, v) => {
-    const color = styleOf(d).color;
+    const color = styleOf(d, v.palette).color;
     for (const g of gannPoints(a, b)) {
       const s = clipLine(a, g.to, v.width, v.height, false, true);
       if (!s) continue;
@@ -446,7 +541,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     }
   }),
   rect: withPts((ctx, [a, b], d, v) => {
-    const st = styleOf(d);
+    const st = styleOf(d, v.palette);
     const r = boxOf(a, b);
     if (st.fill > 0) {
       ctx.save();
@@ -458,7 +553,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     if (d.text) caption(ctx, d.text, r.x + 6, r.y + 6, st.color, v, "left", "top");
   }),
   ellipse: withPts((ctx, [a, b], d, v) => {
-    const st = styleOf(d);
+    const st = styleOf(d, v.palette);
     const c = mid(a, b);
     ctx.beginPath();
     ctx.ellipse(c.x, c.y, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
@@ -472,7 +567,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     if (d.text) caption(ctx, d.text, c.x, c.y, st.color, v, "center", "middle");
   }),
   triangle: withPts((ctx, pts, d, v) => {
-    const st = styleOf(d);
+    const st = styleOf(d, v.palette);
     if (pts.length === 3) fillPoly(ctx, pts, st.color, st.fill);
     polyline(ctx, pts, pts.length === 3);
     ctx.stroke();
@@ -486,17 +581,17 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     polyline(ctx, pts);
     ctx.stroke();
   }),
-  highlighter: withPts((ctx, pts, d) => {
+  highlighter: withPts((ctx, pts, d, v) => {
     ctx.save();
     ctx.globalAlpha *= 0.35;
     ctx.setLineDash([]);
-    ctx.lineWidth = styleOf(d).width * 4;
+    ctx.lineWidth = styleOf(d, v.palette).width * 4;
     polyline(ctx, pts);
     ctx.stroke();
     ctx.restore();
   }),
   text: withPts((ctx, [a], d, v, s) => {
-    const st = styleOf(d);
+    const st = styleOf(d, v.palette);
     const size = TEXT_SIZES[Math.min(3, Math.max(0, Math.round(st.width) - 1))];
     ctx.font = fontOf(v, size, 600);
     const lines = (d.text ?? "").split("\n");
@@ -515,7 +610,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     }
   }),
   callout: withPts((ctx, pts, d, v) => {
-    const st = styleOf(d);
+    const st = styleOf(d, v.palette);
     const a = pts[0];
     const b = pts[1] ?? { x: a.x + 40, y: a.y - 40 };
     ctx.save();
@@ -562,7 +657,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     v.boxes.set(d.id, { x: a.x - 4, y: r.y, w: r.w + 12, h: r.h + 6 });
   }),
   note: withPts((ctx, [a], d, v, s) => {
-    const st = styleOf(d);
+    const st = styleOf(d, v.palette);
     ctx.save();
     ctx.setLineDash([]);
     ctx.beginPath();

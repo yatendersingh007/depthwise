@@ -56,12 +56,22 @@
   --warn-soft: rgba(247, 185, 85, 0.15);
   --info: #5b9dff;
   --info-soft: rgba(91, 157, 255, 0.15);
-  /* Chart link groups (layouts): derived from theme tokens, so both themes follow */
-  --link-1: var(--info);
-  --link-2: var(--up);
-  --link-3: var(--warn);
-  --link-4: var(--down);
-  --link-5: var(--accent);
+  /* Data palette (drawings, link groups, series): hues kept apart from --up/--down so a
+     color never reads as a price direction. Literal colors: lib/theme.ts reads them for canvases. */
+  --data-1: #3b9eff;
+  --data-2: #2dd4bf;
+  --data-3: #f5b942;
+  --data-4: #b07cff;
+  --data-5: #f472b6;
+  --data-6: #a3e635;
+  --data-7: #fb923c;
+  --data-8: #8b93a7;
+  /* Chart link groups (layouts): data-palette hues, never the up/down/accent colors */
+  --link-1: var(--data-1);
+  --link-2: var(--data-4);
+  --link-3: var(--data-3);
+  --link-4: var(--data-5);
+  --link-5: var(--data-8);
 
   /* Chart canvas (read by lib/theme.ts; keep these literal colors) */
   --chart-bg: #0a0e18;
@@ -153,6 +163,15 @@
   --warn-soft: rgba(194, 124, 14, 0.13);
   --info: #2f6fe0;
   --info-soft: rgba(47, 111, 224, 0.12);
+  /* Data palette, darker steps that keep >= 3:1 on the white chart */
+  --data-1: #2f6fe0;
+  --data-2: #0f9488;
+  --data-3: #b7791f;
+  --data-4: #8b5cf6;
+  --data-5: #db2777;
+  --data-6: #65a30d;
+  --data-7: #ea580c;
+  --data-8: #6b7280;
   --chart-bg: #ffffff;
   --chart-text: #5c6374;
   --chart-grid: #f0f2f6;

@@ -1,4 +1,4 @@
-import { chartPalette } from "@/lib/theme";
+import { chartPalette, type ChartPalette } from "@/lib/theme";
 import type { Drawing, DrawingType, LineDash } from "./model";
 
 /** What the rail can arm: a drawing tool, the price-alert tool, or the plain cursor. */
@@ -11,15 +11,24 @@ export type Tool = "cursor" | "alert" | DrawingType;
  */
 export type Placement = { kind: "points"; count: number } | { kind: "path" } | { kind: "freehand" };
 
-export type GroupId = "lines" | "channels" | "fib" | "shapes" | "annotate" | "measure";
+export type GroupId = "lines" | "levels" | "shapes" | "notes" | "planner";
+
+/** A key that arms a tool or runs a canvas action: a single key (optionally with Shift) on the focused chart. */
+export interface Binding {
+  /** KeyboardEvent.code, so the binding sits on the same physical key on every layout. */
+  code: string;
+  shift?: boolean;
+  /** Only the fixed alert chord uses Alt; rebindable keys are single keys. */
+  alt?: boolean;
+}
 
 export interface ToolDef {
   id: DrawingType;
   label: string;
   group: GroupId;
   placement: Placement;
-  /** Alt + this KeyboardEvent.code arms the tool (with Shift when `shift`). */
-  key?: { code: string; shift?: boolean };
+  /** Default key on the focused chart (rebindable from the shortcuts sheet, see shortcuts.ts). */
+  key?: Binding;
   /** Hint per placement step. */
   hints: string[];
   /** "content": the text is the drawing (asks for it after placing); "label": optional caption. */
@@ -28,70 +37,78 @@ export interface ToolDef {
   fill?: boolean;
   /** Draws with the line styles (width, dash). */
   stroke?: boolean;
-  /** Uses its own colors (Fib levels, position zones) rather than the drawing color. */
+  /** Uses its own colors (Fib levels, planner zones) rather than the drawing color. */
   ownColors?: boolean;
+  /** Not listed in the rail: reached through another tool (the short side of the trade planner). */
+  hidden?: boolean;
 }
 
 const pts = (count: number): Placement => ({ kind: "points", count });
+const k = (letter: string, shift = false): Binding => ({ code: `Key${letter}`, ...(shift ? { shift: true } : {}) });
+
+const PLANNER_HINTS = ["Click the entry price. Switch between Long and Short from the style bar"];
 
 export const TOOLS: readonly ToolDef[] = [
-  { id: "trend", label: "Trend line", group: "lines", placement: pts(2), key: { code: "KeyT" }, hints: ["Click the start of the trend line", "Click the end"], text: "label", stroke: true },
-  { id: "ray", label: "Ray", group: "lines", placement: pts(2), key: { code: "KeyR" }, hints: ["Click where the ray starts", "Click a second point to aim it"], text: "label", stroke: true },
-  { id: "extended", label: "Extended line", group: "lines", placement: pts(2), key: { code: "KeyX" }, hints: ["Click a first point on the line", "Click a second point"], text: "label", stroke: true },
-  { id: "info", label: "Info line", group: "lines", placement: pts(2), key: { code: "KeyI" }, hints: ["Click the start", "Click the end to see change, bars and angle"], stroke: true },
-  { id: "arrow", label: "Arrow", group: "lines", placement: pts(2), hints: ["Click where the arrow starts", "Click where it points"], text: "label", stroke: true },
-  { id: "hline", label: "Horizontal line", group: "lines", placement: pts(1), key: { code: "KeyH" }, hints: ["Click to place a horizontal line"], text: "label", stroke: true },
-  { id: "hray", label: "Horizontal ray", group: "lines", placement: pts(1), key: { code: "KeyJ" }, hints: ["Click where the horizontal ray starts"], text: "label", stroke: true },
-  { id: "vline", label: "Vertical line", group: "lines", placement: pts(1), key: { code: "KeyV" }, hints: ["Click to place a vertical line"], text: "label", stroke: true },
-  { id: "cross", label: "Cross line", group: "lines", placement: pts(1), key: { code: "KeyC" }, hints: ["Click to place a cross line"], stroke: true },
+  { id: "trend", label: "Trend line", group: "lines", placement: pts(2), key: k("L"), hints: ["Click the start of the line", "Click the end"], text: "label", stroke: true },
+  { id: "ray", label: "Ray", group: "lines", placement: pts(2), key: k("R"), hints: ["Click where the ray starts", "Click a second point to aim it"], text: "label", stroke: true },
+  { id: "extended", label: "Extended line", group: "lines", placement: pts(2), key: k("X"), hints: ["Click a first point on the line", "Click a second point"], text: "label", stroke: true },
+  { id: "info", label: "Measure line", group: "lines", placement: pts(2), key: k("I"), hints: ["Click the start", "Click the end to see change, bars and angle"], stroke: true },
+  { id: "arrow", label: "Arrow", group: "lines", placement: pts(2), key: k("A"), hints: ["Click where the arrow starts", "Click where it points"], text: "label", stroke: true },
+  { id: "hline", label: "Horizontal line", group: "lines", placement: pts(1), key: k("H"), hints: ["Click to place a horizontal line"], text: "label", stroke: true },
+  { id: "hray", label: "Horizontal ray", group: "lines", placement: pts(1), key: k("H", true), hints: ["Click where the horizontal ray starts"], text: "label", stroke: true },
+  { id: "vline", label: "Vertical line", group: "lines", placement: pts(1), key: k("V"), hints: ["Click to place a vertical line"], text: "label", stroke: true },
+  { id: "cross", label: "Cross line", group: "lines", placement: pts(1), key: k("V", true), hints: ["Click to place a cross line"], stroke: true },
 
-  { id: "channel", label: "Parallel channel", group: "channels", placement: pts(3), key: { code: "KeyP", shift: true }, hints: ["Click the start of the base line", "Click the end of the base line", "Move to set the width, then click"], text: "label", fill: true, stroke: true },
-  { id: "pitchfork", label: "Pitchfork (Andrews)", group: "channels", placement: pts(3), hints: ["Click the pivot", "Click the first reaction point", "Click the second reaction point"], fill: true, stroke: true },
+  { id: "fib", label: "Fib retracement", group: "levels", placement: pts(2), key: k("F"), hints: ["Click the start of the move (level 1)", "Click the end of the move (level 0)"], ownColors: true },
+  { id: "fibExt", label: "Fib projection", group: "levels", placement: pts(3), key: k("F", true), hints: ["Click the start of the move", "Click the end of the move", "Click the pullback point to project from"], ownColors: true },
+  { id: "fibChannel", label: "Fib channel", group: "levels", placement: pts(3), hints: ["Click the start of the base line", "Click the end of the base line", "Move to set the channel width, then click"], ownColors: true },
+  { id: "fibTime", label: "Fib time zones", group: "levels", placement: pts(2), hints: ["Click the first zone", "Click to set one time unit"], stroke: true },
+  { id: "channel", label: "Parallel channel", group: "levels", placement: pts(3), key: k("C"), hints: ["Click the start of the base line", "Click the end of the base line", "Move to set the width, then click"], text: "label", fill: true, stroke: true },
+  { id: "pitchfork", label: "Pitchfork", group: "levels", placement: pts(3), key: k("C", true), hints: ["Click the pivot", "Click the first reaction point", "Click the second reaction point"], fill: true, stroke: true },
+  { id: "gannFan", label: "Gann fan", group: "levels", placement: pts(2), hints: ["Click the fan's origin", "Click to set the 1×1 angle"], stroke: true },
 
-  { id: "fib", label: "Fib retracement", group: "fib", placement: pts(2), key: { code: "KeyF" }, hints: ["Click the start of the move (level 1)", "Click the end of the move (level 0)"], ownColors: true },
-  { id: "fibExt", label: "Trend-based Fib extension", group: "fib", placement: pts(3), hints: ["Click the start of the move", "Click the end of the move", "Click the retracement point to project from"], ownColors: true },
-  { id: "fibChannel", label: "Fib channel", group: "fib", placement: pts(3), hints: ["Click the start of the base line", "Click the end of the base line", "Move to set the channel width, then click"], ownColors: true },
-  { id: "fibTime", label: "Fib time zones", group: "fib", placement: pts(2), hints: ["Click the first zone", "Click to set one time unit"], stroke: true },
-  { id: "gannFan", label: "Gann fan", group: "fib", placement: pts(2), hints: ["Click the fan's origin", "Click to set the 1×1 angle"], stroke: true },
-
-  { id: "rect", label: "Rectangle", group: "shapes", placement: pts(2), key: { code: "KeyR", shift: true }, hints: ["Click the first corner", "Click the opposite corner"], text: "label", fill: true, stroke: true },
-  { id: "ellipse", label: "Ellipse", group: "shapes", placement: pts(2), key: { code: "KeyE" }, hints: ["Click a corner of the ellipse's box", "Click the opposite corner"], text: "label", fill: true, stroke: true },
+  { id: "rect", label: "Rectangle", group: "shapes", placement: pts(2), key: k("B"), hints: ["Click the first corner", "Click the opposite corner"], text: "label", fill: true, stroke: true },
+  { id: "ellipse", label: "Ellipse", group: "shapes", placement: pts(2), key: k("E"), hints: ["Click a corner of the ellipse's box", "Click the opposite corner"], text: "label", fill: true, stroke: true },
   { id: "triangle", label: "Triangle", group: "shapes", placement: pts(3), hints: ["Click the first corner", "Click the second corner", "Click the third corner"], text: "label", fill: true, stroke: true },
   { id: "path", label: "Path", group: "shapes", placement: { kind: "path" }, hints: ["Click to start the path", "Click to add points; Enter or double-click to finish"], stroke: true },
-  { id: "brush", label: "Brush", group: "shapes", placement: { kind: "freehand" }, key: { code: "KeyB" }, hints: ["Press and drag to draw"], stroke: true },
+  { id: "brush", label: "Brush", group: "shapes", placement: { kind: "freehand" }, key: k("D"), hints: ["Press and drag to draw"], stroke: true },
   { id: "highlighter", label: "Highlighter", group: "shapes", placement: { kind: "freehand" }, hints: ["Press and drag to highlight"] },
 
-  { id: "text", label: "Text", group: "annotate", placement: pts(1), key: { code: "KeyT", shift: true }, hints: ["Click where the text should go"], text: "content" },
-  { id: "callout", label: "Callout", group: "annotate", placement: pts(2), hints: ["Click the point to call out", "Click where the bubble goes"], text: "content", fill: true },
-  { id: "priceLabel", label: "Price label", group: "annotate", placement: pts(1), hints: ["Click a price to label"], text: "label" },
-  { id: "note", label: "Anchored note", group: "annotate", placement: pts(1), key: { code: "KeyN" }, hints: ["Click where to pin the note"], text: "content" },
+  { id: "text", label: "Text", group: "notes", placement: pts(1), key: k("T"), hints: ["Click where the text should go"], text: "content" },
+  { id: "note", label: "Anchored note", group: "notes", placement: pts(1), key: k("N"), hints: ["Click where to pin the note"], text: "content" },
+  { id: "callout", label: "Callout", group: "notes", placement: pts(2), key: k("N", true), hints: ["Click the point to call out", "Click where the bubble goes"], text: "content", fill: true },
+  { id: "priceLabel", label: "Price label", group: "notes", placement: pts(1), hints: ["Click a price to label"], text: "label" },
 
-  { id: "priceRange", label: "Price range", group: "measure", placement: pts(2), hints: ["Click the first price", "Click the second price"] },
-  { id: "dateRange", label: "Date range", group: "measure", placement: pts(2), hints: ["Click the first date", "Click the second date"] },
-  { id: "measure", label: "Date and price range", group: "measure", placement: pts(2), key: { code: "KeyM" }, hints: ["Click the start of the range", "Click the end of the range"] },
-  { id: "long", label: "Long position", group: "measure", placement: pts(1), key: { code: "KeyL" }, hints: ["Click the entry price of the long"], ownColors: true },
-  { id: "short", label: "Short position", group: "measure", placement: pts(1), key: { code: "KeyS" }, hints: ["Click the entry price of the short"], ownColors: true },
+  { id: "long", label: "Trade planner", group: "planner", placement: pts(1), key: k("P"), hints: PLANNER_HINTS, ownColors: true },
+  { id: "short", label: "Trade planner", group: "planner", placement: pts(1), hints: PLANNER_HINTS, ownColors: true, hidden: true },
+  { id: "measure", label: "Range", group: "planner", placement: pts(2), key: k("M"), hints: ["Click the start of the range", "Click the end of the range"] },
+  { id: "priceRange", label: "Price range", group: "planner", placement: pts(2), hints: ["Click the first price", "Click the second price"] },
+  { id: "dateRange", label: "Date range", group: "planner", placement: pts(2), hints: ["Click the first date", "Click the second date"] },
 ];
 
 const BY_ID = new Map(TOOLS.map((t) => [t.id, t]));
 export const toolDef = (id: DrawingType): ToolDef => BY_ID.get(id)!;
 
+/** Tools grouped by what a trader is doing, not by geometry. */
 export const GROUPS: readonly { id: GroupId; label: string }[] = [
   { id: "lines", label: "Lines" },
-  { id: "channels", label: "Channels and pitchforks" },
-  { id: "fib", label: "Fibonacci and Gann" },
-  { id: "shapes", label: "Shapes and brushes" },
-  { id: "annotate", label: "Text and notes" },
-  { id: "measure", label: "Measure and positions" },
+  { id: "levels", label: "Levels & Fibs" },
+  { id: "shapes", label: "Shapes & Marks" },
+  { id: "notes", label: "Notes" },
+  { id: "planner", label: "Trade planner" },
 ];
 
-export const toolsIn = (group: GroupId) => TOOLS.filter((t) => t.group === group);
+/** The rail-visible tools of a group. */
+export const toolsIn = (group: GroupId) => TOOLS.filter((t) => t.group === group && !t.hidden);
+
+/** The two stored sides of the one trade planner tool. */
+export const isPlanner = (t: string): t is "long" | "short" => t === "long" || t === "short";
 
 /** A clone lands this many bars to the right of the original. */
 export const CLONE_BARS = 3;
 
-/** Opens a new price alert at the crosshair price of the focused chart (else its last price). */
-export const ALERT_KEY = { code: "KeyK" };
+/** Opens a new price alert at the crosshair price of the focused chart (else its last price). A fixed chord. */
+export const ALERT_KEY: Binding = { code: "KeyK", alt: true };
 
 type Chord = { altKey: boolean; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; code: string };
 
@@ -101,46 +118,81 @@ export const isAlertKey = (e: Chord) => e.altKey && !e.shiftKey && !e.ctrlKey &&
 /** True for the keys that open the chart's context menu from the keyboard (Menu key, Shift+F10). */
 export const isMenuKey = (e: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean }) =>
   !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
-/** Toggles the magnet. */
-export const MAGNET_KEY = { code: "KeyG" };
 
-/** Hides or shows everything on the canvas (Canvas controls, "objects off"). */
-export const HIDE_ALL_KEY = { code: "KeyO", shift: true };
+const KEY_NAMES: Record<string, string> = {
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Backquote: "`",
+};
 
-/** True for the hide-everything shortcut. */
-export const isHideAllKey = (e: { altKey: boolean; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; code: string }) =>
-  e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === HIDE_ALL_KEY.code;
+/** Visible name of a KeyboardEvent.code ("KeyL" → "L", "Digit3" → "3"). */
+export const keyName = (code: string) => KEY_NAMES[code] ?? code.replace(/^Key|^Digit/, "");
 
-export const shortcutLabel = (key: { code: string; shift?: boolean } | undefined) =>
-  key ? `Alt+${key.shift ? "Shift+" : ""}${key.code.replace(/^Key/, "")}` : "";
+/** "L", "Shift+H", "Alt+K"; empty for no binding. */
+export const shortcutLabel = (key: Binding | null | undefined) => (key ? `${key.alt ? "Alt+" : ""}${key.shift ? "Shift+" : ""}${keyName(key.code)}` : "");
 
 // --- Styles ---------------------------------------------------------------------------
 
-/** Colors offered for drawings: a data palette readable on both themes (DESIGN.md §4). */
-export const DRAWING_COLORS = ["#3b9eff", "#22c55e", "#ef4444", "#f5b942", "#b07cff", "#2dd4bf", "#f472b6", "#8b93a7"];
+/**
+ * Colors offered for drawings: the theme's data palette (`--data-1..8`, DESIGN.md §4). A drawing
+ * stores the token ("data-3"), so its color follows the light and dark themes. Older drawings may
+ * still hold a hex color, which is kept as is.
+ */
+export const DRAWING_COLORS = ["data-1", "data-2", "data-3", "data-4", "data-5", "data-6", "data-7", "data-8"] as const;
+export type ColorToken = (typeof DRAWING_COLORS)[number];
 
-/** Fib level colors (one per level, cycling). */
-export const FIB_COLORS = ["#8b93a7", "#f23645", "#ff9800", "#4caf50", "#089981", "#00bcd4", "#8b93a7", "#2962ff", "#b07cff", "#f23645", "#e91e63"];
+/** Names of the data palette colors, for swatch labels. */
+export const COLOR_NAMES: Record<ColorToken, string> = {
+  "data-1": "Blue",
+  "data-2": "Teal",
+  "data-3": "Gold",
+  "data-4": "Violet",
+  "data-5": "Pink",
+  "data-6": "Lime",
+  "data-7": "Orange",
+  "data-8": "Slate",
+};
 
-const DEFAULT_COLOR: Partial<Record<DrawingType, string>> = {
-  hline: "#f5b942",
-  hray: "#f5b942",
-  vline: "#8b93a7",
-  cross: "#8b93a7",
-  rect: "#b07cff",
-  ellipse: "#b07cff",
-  triangle: "#b07cff",
-  channel: "#2dd4bf",
-  pitchfork: "#2dd4bf",
-  fib: "#8b93a7",
-  fibExt: "#8b93a7",
-  fibChannel: "#8b93a7",
-  fibTime: "#00bcd4",
-  gannFan: "#ff9800",
-  brush: "#f472b6",
-  highlighter: "#f5b942",
-  note: "#f5b942",
-  callout: "#3b9eff",
+/** True for a stored data-palette color token. */
+export const isColorToken = (c: string): c is ColorToken => /^data-[1-8]$/.test(c);
+
+/** A stored color (data token or hex) as a canvas color in `palette`. */
+export function colorValue(c: string, palette: ChartPalette = chartPalette()): string {
+  if (!isColorToken(c)) return c;
+  return palette.data[Number(c.slice(5)) - 1] ?? palette.line;
+}
+
+/** Fib level colors as data-palette slots, one per level and cycling: our own hue order, kept off the up/down hues. */
+const FIB_ORDER = [8, 4, 1, 2, 3, 7, 8, 5, 6, 4, 1];
+
+/** Color of Fib level `i` in `palette`. */
+export const fibColor = (palette: ChartPalette, i: number) => palette.data[FIB_ORDER[i % FIB_ORDER.length] - 1] ?? palette.line;
+
+const DEFAULT_COLOR: Partial<Record<DrawingType, ColorToken>> = {
+  hline: "data-3",
+  hray: "data-3",
+  vline: "data-8",
+  cross: "data-8",
+  rect: "data-4",
+  ellipse: "data-4",
+  triangle: "data-4",
+  channel: "data-2",
+  pitchfork: "data-2",
+  fib: "data-8",
+  fibExt: "data-8",
+  fibChannel: "data-8",
+  fibTime: "data-2",
+  gannFan: "data-7",
+  brush: "data-5",
+  highlighter: "data-3",
+  note: "data-3",
+  callout: "data-1",
 };
 
 export interface ResolvedStyle {
@@ -151,14 +203,18 @@ export interface ResolvedStyle {
 }
 
 /** Uncolored text follows the theme's chart text color, so it stays readable after a theme switch. */
-function defaultColor(type: DrawingType): string {
-  if (type === "text") return chartPalette().text;
-  return DEFAULT_COLOR[type] ?? DRAWING_COLORS[0];
+function defaultColor(type: DrawingType, palette: ChartPalette): string {
+  if (type === "text") return palette.text;
+  return colorValue(DEFAULT_COLOR[type] ?? DRAWING_COLORS[0], palette);
 }
 
-export function styleOf(d: Drawing): ResolvedStyle {
+/** The stored color a drawing shows (token or hex; "" for theme text), for the swatch picker. */
+export const colorKey = (d: Drawing): string => d.color ?? (d.type === "text" ? "" : (DEFAULT_COLOR[d.type] ?? DRAWING_COLORS[0]));
+
+/** Style of a drawing with every color resolved for the current theme (read at paint time). */
+export function styleOf(d: Drawing, palette: ChartPalette = chartPalette()): ResolvedStyle {
   return {
-    color: d.color ?? defaultColor(d.type),
+    color: d.color ? colorValue(d.color, palette) : defaultColor(d.type, palette),
     width: d.width ?? (d.type === "brush" ? 2 : d.type === "highlighter" ? 3 : 1.5),
     dash: d.dash ?? (d.type === "fibTime" ? "dashed" : "solid"),
     fill: d.fill ?? (d.type === "callout" ? 0.9 : 0.12),
@@ -167,8 +223,8 @@ export function styleOf(d: Drawing): ResolvedStyle {
 
 export const DASH_PATTERNS: Record<LineDash, number[]> = { solid: [], dashed: [6, 4], dotted: [1.5, 3] };
 
-/** Human name of a drawing for lists and the style bar ("Text: Breakout"). */
+/** Human name of a drawing for lists and the style bar ("Text: Breakout", "Trade planner (Short)"). */
 export function drawingName(d: Drawing) {
-  const label = toolDef(d.type).label;
+  const label = isPlanner(d.type) ? `Trade planner (${d.type === "long" ? "Long" : "Short"})` : toolDef(d.type).label;
   return d.text ? `${label}: ${d.text.length > 28 ? `${d.text.slice(0, 27)}…` : d.text}` : label;
 }

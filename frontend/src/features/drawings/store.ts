@@ -3,7 +3,8 @@ import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { uid } from "@/lib/drawings";
 import { loadJson, saveJson } from "@/lib/storage";
 import { normalizeMap, normalizeSizing, type Drawing, type DrawingMap, type DrawingType, type PositionSizing } from "./model";
-import { GROUPS, TOOLS, toolDef, type GroupId, type Tool } from "./tools";
+import { normalizeKeymap, type Keymap } from "./shortcuts";
+import { GROUPS, TOOLS, isPlanner, toolDef, type GroupId, type Tool } from "./tools";
 
 /**
  * App-wide drawing state: drawings per symbol with undo/redo, the armed tool
@@ -13,12 +14,26 @@ import { GROUPS, TOOLS, toolDef, type GroupId, type Tool } from "./tools";
  */
 
 export const DRAWINGS_KEY = "tradeview:drawings";
-const PREFS_KEY = "tradeview:drawings-ui";
+export const PREFS_KEY = "tradeview:drawings-ui";
 const UNDO_LIMIT = 100;
 
+/** Snap strength: off, soft (only when the pointer is near a bar's open, high, low or close) or hard (always). */
+export type SnapMode = "off" | "soft" | "hard";
+export const SNAP_MODES: readonly SnapMode[] = ["off", "soft", "hard"];
+export const SNAP_LABELS: Record<SnapMode, string> = { off: "Off", soft: "Soft", hard: "Hard" };
+
+/** The next snap mode for the snap key: Off, Soft, Hard, then Off again. */
+export const nextSnap = (m: SnapMode): SnapMode => SNAP_MODES[(SNAP_MODES.indexOf(m) + 1) % SNAP_MODES.length];
+
 export interface Prefs {
-  /** Snap anchors to the nearest open/high/low/close (Ctrl inverts it while drawing). */
-  magnet: boolean;
+  /** Snap anchors to bar prices (holding Ctrl flips it while drawing). */
+  snap: SnapMode;
+  /** Keep the armed tool after each drawing (Esc goes back to the cursor). */
+  sticky: boolean;
+  /** Side a new trade planner starts on. */
+  plannerSide: "long" | "short";
+  /** The user's key overrides (see shortcuts.ts). */
+  keymap: Keymap;
   /** Account and risk last used on a trade planner; new ones start from it. */
   sizing: PositionSizing | null;
   /** Last tool used in each rail group (what the group button arms). */
@@ -37,8 +52,8 @@ export interface DrawingsState {
   prefs: Prefs;
 }
 
-const DEFAULT_GROUP_TOOL = Object.fromEntries(GROUPS.map((g) => [g.id, TOOLS.find((t) => t.group === g.id)!.id])) as Record<GroupId, DrawingType>;
-const DEFAULT_PREFS: Prefs = { magnet: false, sizing: null, groupTool: DEFAULT_GROUP_TOOL };
+const DEFAULT_GROUP_TOOL = Object.fromEntries(GROUPS.map((g) => [g.id, TOOLS.find((t) => t.group === g.id && !t.hidden)!.id])) as Record<GroupId, DrawingType>;
+export const DEFAULT_PREFS: Prefs = { snap: "off", sticky: false, plannerSide: "long", keymap: {}, sizing: null, groupTool: DEFAULT_GROUP_TOOL };
 const INITIAL: DrawingsState = { ready: false, dropped: 0, present: {}, past: [], future: [], tool: "cursor", prefs: DEFAULT_PREFS };
 
 let state = INITIAL;
@@ -50,18 +65,48 @@ function set(next: DrawingsState) {
   listeners.forEach((fn) => fn());
 }
 
-function readPrefs(): Prefs {
-  const raw = loadJson<Partial<Prefs>>(PREFS_KEY, {});
+/** Validates stored prefs; older saves had a `magnet` boolean, which maps to hard snap. */
+export function normalizePrefs(raw: Partial<Prefs> & { magnet?: unknown }): Prefs {
   const groupTool = { ...DEFAULT_GROUP_TOOL };
   for (const g of GROUPS) {
     const id = raw.groupTool?.[g.id];
-    if (id && TOOLS.some((t) => t.id === id && t.group === g.id)) groupTool[g.id] = id;
+    if (id && TOOLS.some((t) => t.id === id && t.group === g.id && !t.hidden)) groupTool[g.id] = id;
   }
-  return { magnet: raw.magnet === true, sizing: normalizeSizing(raw.sizing), groupTool };
+  const snap = SNAP_MODES.includes(raw.snap as SnapMode) ? (raw.snap as SnapMode) : raw.magnet === true ? "hard" : "off";
+  return {
+    snap,
+    sticky: raw.sticky === true,
+    plannerSide: raw.plannerSide === "short" ? "short" : "long",
+    keymap: normalizeKeymap(raw.keymap),
+    sizing: normalizeSizing(raw.sizing),
+    groupTool,
+  };
 }
+
+const readPrefs = () => normalizePrefs(loadJson<Partial<Prefs>>(PREFS_KEY, {}));
 
 function readDrawings() {
   return normalizeMap(loadJson<unknown>(DRAWINGS_KEY, {}));
+}
+
+/**
+ * Undo history after another device's drawings arrive: symbols the remote
+ * changed take the remote value in every past and future step, so undo and
+ * redo keep working on the rest and never bring back what the remote replaced.
+ */
+export function rebaseHistory(prev: DrawingMap, next: DrawingMap, past: DrawingMap[], future: DrawingMap[]) {
+  const symbols = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  const changed = [...symbols].filter((s) => JSON.stringify(prev[s] ?? null) !== JSON.stringify(next[s] ?? null));
+  if (changed.length === 0) return { past, future };
+  const rebase = (snap: DrawingMap): DrawingMap => {
+    const out = { ...snap };
+    for (const s of changed) {
+      if (next[s]) out[s] = next[s];
+      else delete out[s];
+    }
+    return out;
+  };
+  return { past: past.map(rebase), future: future.map(rebase) };
 }
 
 function install() {
@@ -69,11 +114,12 @@ function install() {
   installed = true;
   const { map, dropped } = readDrawings();
   set({ ...state, ready: true, dropped, present: map, prefs: readPrefs() });
-  // Another device won: take its drawings and forget local undo history (it no longer applies).
+  // Another device won: take its drawings and re-base local undo history onto them.
   onRemoteStateApplied((keys) => {
     if (keys.includes(DRAWINGS_KEY)) {
       const { map, dropped } = readDrawings();
-      set({ ...state, dropped, present: map, past: [], future: [] });
+      previewBase = null;
+      set({ ...state, dropped, present: map, ...rebaseHistory(state.present, map, state.past, state.future) });
     }
     if (keys.includes(PREFS_KEY)) set({ ...state, prefs: readPrefs() });
   });
@@ -110,6 +156,7 @@ export const drawingsFor = (symbol: string): Drawing[] => state.present[symbol] 
 
 /** Replaces a symbol's drawings as one undoable step. */
 export function commitDrawings(symbol: string, list: Drawing[]) {
+  settlePreview();
   const present = compactMap({ ...state.present, [symbol]: list });
   setPresent(present, { past: [...state.past, state.present].slice(-UNDO_LIMIT), future: [] });
 }
@@ -121,11 +168,48 @@ export function updateDrawing(symbol: string, id: string, patch: Partial<Drawing
   );
 }
 
+// --- Live edits (a slider drag): many changes on screen, one undo step ---------------------
+let previewBase: DrawingMap | null = null;
+
+/** Shows a change right away without adding an undo step; `settlePreview` records the whole run as one. */
+export function previewDrawing(symbol: string, id: string, patch: Partial<Drawing>) {
+  previewBase ??= state.present;
+  set({ ...state, present: compactMap({ ...state.present, [symbol]: drawingsFor(symbol).map((d) => (d.id === id ? { ...d, ...patch } : d)) }) });
+}
+
+/** Ends a run of previews: saves it and adds one undo step (none if nothing changed). */
+export function settlePreview() {
+  const base = previewBase;
+  if (!base) return;
+  previewBase = null;
+  if (base === state.present) return;
+  setPresent(state.present, { past: [...state.past, base].slice(-UNDO_LIMIT), future: [] });
+}
+
 export function removeDrawing(symbol: string, id: string) {
   commitDrawings(
     symbol,
     drawingsFor(symbol).filter((d) => d.id !== id),
   );
+}
+
+/** What Clear would do on a symbol: drawings it removes and locked ones it keeps. */
+export function clearCounts(list: readonly Drawing[], includeLocked: boolean, allLocked = false) {
+  const locked = list.filter((d) => d.locked || allLocked).length;
+  return { remove: includeLocked ? list.length : list.length - locked, keep: includeLocked ? 0 : locked };
+}
+
+/**
+ * Removes a symbol's drawings as one undoable step. Locked drawings (each
+ * drawing's lock, or `allLocked` from the canvas lock) stay unless
+ * `includeLocked`. Returns how many were removed.
+ */
+export function clearDrawings(symbol: string, includeLocked: boolean, allLocked = false): number {
+  const list = drawingsFor(symbol);
+  const keep = includeLocked ? [] : list.filter((d) => d.locked || allLocked);
+  if (keep.length === list.length) return 0;
+  commitDrawings(symbol, keep);
+  return list.length - keep.length;
 }
 
 /** Adds an unlocked, visible copy of `d` at `points` and returns it. */
@@ -137,22 +221,29 @@ export function cloneDrawing(symbol: string, d: Drawing, points: Drawing["points
 }
 
 export function undo() {
+  settlePreview();
   if (state.past.length === 0) return;
   setPresent(state.past[state.past.length - 1], { past: state.past.slice(0, -1), future: [state.present, ...state.future] });
 }
 
 export function redo() {
+  settlePreview();
   if (state.future.length === 0) return;
   setPresent(state.future[0], { past: [...state.past, state.present], future: state.future.slice(1) });
 }
 
-export function setTool(tool: Tool) {
+/** Arms a tool. `remember` (default) makes it what its rail group button arms next. */
+export function setTool(tool: Tool, remember = true) {
   if (tool === state.tool) return;
-  if (tool !== "cursor" && tool !== "alert") {
+  if (!remember) {
+    // e.g. Shift+click measure: a one-off that leaves the rail as it was.
+  } else if (tool !== "cursor" && tool !== "alert" && !isPlanner(tool)) {
     const group = toolDef(tool).group;
     if (state.prefs.groupTool[group] !== tool) {
       setPrefs({ groupTool: { ...state.prefs.groupTool, [group]: tool } });
     }
+  } else if (tool !== "cursor" && tool !== "alert" && state.prefs.groupTool.planner !== "long") {
+    setPrefs({ groupTool: { ...state.prefs.groupTool, planner: "long" } });
   }
   set({ ...state, tool });
 }

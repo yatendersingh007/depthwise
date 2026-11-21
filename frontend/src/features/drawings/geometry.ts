@@ -163,6 +163,17 @@ export function snapToOhlc(c: Candle, price: number): number {
   return best;
 }
 
+/**
+ * Snap: the bar's open, high, low or close nearest to `price`. "hard" always
+ * snaps; "soft" only when that price is within `tolerance` (a price distance,
+ * e.g. a few pixels converted at the current scale); "off" never does.
+ */
+export function snapPrice(c: Candle, price: number, mode: "off" | "soft" | "hard", tolerance: number): number {
+  if (mode === "off") return price;
+  const near = snapToOhlc(c, price);
+  return mode === "hard" || Math.abs(near - price) <= tolerance ? near : price;
+}
+
 export function formatDuration(seconds: number) {
   const s = Math.abs(seconds);
   const d = Math.floor(s / 86400);
@@ -173,7 +184,7 @@ export function formatDuration(seconds: number) {
   return `${m}m`;
 }
 
-// --- Fibonacci and Gann ---------------------------------------------------------
+// --- Fib levels and the Gann fan -------------------------------------------------
 
 export const FIB_RETRACEMENT = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 export const FIB_EXTENSION = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618, 2, 2.618];
@@ -229,9 +240,19 @@ export function pitchfork(p0: Pt, p1: Pt, p2: Pt) {
   };
 }
 
-// --- Long / short position tool ---------------------------------------------------
+// --- Trade planner (long and short sides) ---------------------------------------------
 
 export type Side = "long" | "short";
+
+/**
+ * The planner's points after switching side: target and stop mirror around
+ * the entry, so the same distances now sit on the other side.
+ */
+export function flipPlannerPoints(points: readonly Anchor[]): Anchor[] {
+  const [e, ...rest] = points;
+  if (!e) return [];
+  return [{ ...e }, ...rest.map((p) => ({ time: p.time, price: 2 * e.price - p.price }))];
+}
 
 export interface PositionStats {
   /** Price distance to target / stop, both positive when the levels are on the right side. */

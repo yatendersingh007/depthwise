@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { DrawingType } from "./model";
+import type { GroupId } from "./tools";
 
 /** 24px stroke icons for the drawing tools and their controls (same style as components/shell/Icon). */
 
@@ -170,12 +171,24 @@ const UI_PATHS = {
       <path d="M10 21a2 2 0 0 0 4 0" />
     </>
   ),
-  magnet: (
+  /** Snap: a point landing on a candle's high. */
+  snap: (
     <>
-      <path d="M5 4v7a7 7 0 0 0 14 0V4" />
-      <path d="M5 4h4v7a3 3 0 0 0 6 0V4h4M5 8h4M15 8h4" />
+      <path d="M8 3v4M8 17v4" />
+      <rect x="5" y="7" width="6" height="10" rx="1" />
+      <path d="M13 7h4" strokeDasharray="1.5 2.5" />
+      <circle cx="19.5" cy="7" r="2" />
     </>
   ),
+  sticky: (
+    <>
+      <path d="M7 17 17 7" />
+      {dot(5.5, 18.5, 2)}
+      <path d="M14 18.5a4.5 4.5 0 1 0 4.5-4.5" />
+      <path d="m18.5 11.5 0 2.5 2.5 0" />
+    </>
+  ),
+  close: <path d="M6 6l12 12M18 6 6 18" />,
   lock: (
     <>
       <rect x="5" y="11" width="14" height="9" rx="2" />
@@ -241,6 +254,44 @@ function Svg({ size, children }: { size: number; children: ReactNode }) {
   );
 }
 
-export const ToolIcon = ({ tool, size = 18 }: { tool: DrawingType; size?: number }) => <Svg size={size}>{TOOL_PATHS[tool]}</Svg>;
+/** Fixed category glyphs for the rail's group buttons (the face never changes with the last tool used). */
+const GROUP_PATHS: Record<GroupId, ReactNode> = {
+  lines: (
+    <>
+      <path d="M4 20 20 4" />
+      <path d="M4 11h6M14 20h6" />
+    </>
+  ),
+  levels: (
+    <>
+      <path d="M4 5h16M8 10h12M4 14.5h16M11 19h9" />
+      {dot(5, 10, 1.4)}
+      {dot(6, 19, 1.4)}
+    </>
+  ),
+  shapes: (
+    <>
+      <rect x="3.5" y="9.5" width="10" height="10" rx="1.5" />
+      <circle cx="15.5" cy="8.5" r="5" />
+    </>
+  ),
+  notes: (
+    <>
+      <path d="M5 4.5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 3.5v-3.5H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z" />
+      <path d="M8 8.5h8M8 11.5h5" />
+    </>
+  ),
+  planner: (
+    <>
+      <circle cx="12" cy="12" r="7.5" />
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+    </>
+  ),
+};
+
+export const GroupIcon = ({ group, size = 18 }: { group: GroupId; size?: number }) => <Svg size={size}>{GROUP_PATHS[group]}</Svg>;
+
+export const ToolIcon =({ tool, size = 18 }: { tool: DrawingType; size?: number }) => <Svg size={size}>{TOOL_PATHS[tool]}</Svg>;
 
 export const UiIcon = ({ name, size = 18 }: { name: UiIconName; size?: number }) => <Svg size={size}>{UI_PATHS[name]}</Svg>;

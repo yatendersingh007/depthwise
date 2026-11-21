@@ -20,6 +20,7 @@ import {
   segmentDist,
   shiftAnchors,
   simplifyPath,
+  snapPrice,
   snapToOhlc,
   ticksBetween,
   timeToLogical,
@@ -135,13 +136,31 @@ describe("time and logical index", () => {
   });
 });
 
-describe("magnet", () => {
+describe("snap", () => {
   it("snaps to the nearest open, high, low or close", () => {
     const c = bar(0, 10, 15, 8, 12);
     expect(snapToOhlc(c, 14.2)).toBe(15);
     expect(snapToOhlc(c, 11.4)).toBe(12);
     expect(snapToOhlc(c, 9.5)).toBe(10);
     expect(snapToOhlc(c, 1)).toBe(8);
+  });
+
+  it("hard always snaps, soft only within the tolerance, off never", () => {
+    const c = bar(0, 10, 15, 8, 12);
+    // Tolerance N = 0.5 (price units for a few px): 14.7 is 0.3 from the high, 14 is 1.0 (2N) away.
+    expect(snapPrice(c, 14.7, "soft", 0.5)).toBe(15);
+    expect(snapPrice(c, 14, "soft", 0.5)).toBe(14);
+    expect(snapPrice(c, 14, "hard", 0.5)).toBe(15);
+    expect(snapPrice(c, 14.7, "off", 0.5)).toBe(14.7);
+  });
+});
+
+describe("zero-height drawings", () => {
+  it("puts every Fib level on the same price when both anchors share it", () => {
+    const a = { time: 0, price: 100 };
+    const b = { time: 5, price: 100 };
+    for (const level of [0, 0.236, 0.5, 1, 1.618]) expect(fibPrice(a, b, level)).toBe(100);
+    expect(fibExtensionPrice(a, b, { time: 6, price: 90 }, 1.618)).toBe(90);
   });
 });
 

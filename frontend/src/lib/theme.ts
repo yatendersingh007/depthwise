@@ -27,10 +27,22 @@ export interface ChartPalette {
   muted: string;
   /** Text drawn on top of a colored chip (order-line labels, measure boxes). */
   onColor: string;
+  /** Card surface and edge for canvas-drawn cards (the trade planner): `--glass-2`, `--border-strong`. */
+  card: string;
+  cardBorder: string;
+  /** The data palette `--data-1..8` (drawing colors, Fib levels), in token order. */
+  data: string[];
   fontFamily: string;
+  /** Monospace stack for numbers drawn on the canvas (`--font-mono-stack`). */
+  monoFamily: string;
 }
 
-const TOKENS: Record<Exclude<keyof ChartPalette, "fontFamily">, string> = {
+type ColorKey = Exclude<keyof ChartPalette, "fontFamily" | "monoFamily" | "data">;
+
+/** Number of `--data-N` tokens. */
+export const DATA_COLORS = 8;
+
+const TOKENS: Record<ColorKey, string> = {
   bg: "--chart-bg",
   text: "--chart-text",
   grid: "--chart-grid",
@@ -48,6 +60,8 @@ const TOKENS: Record<Exclude<keyof ChartPalette, "fontFamily">, string> = {
   alert: "--warn",
   muted: "--text-3",
   onColor: "--on-color",
+  card: "--glass-2",
+  cardBorder: "--border-strong",
 };
 
 /** Used before the stylesheet is readable (never on screen in practice). */
@@ -69,7 +83,11 @@ const FALLBACK: ChartPalette = {
   alert: "#f7b955",
   muted: "#5d6884",
   onColor: "#ffffff",
+  card: "rgba(19,25,41,0.95)",
+  cardBorder: "rgba(255,255,255,0.14)",
+  data: ["#3b9eff", "#2dd4bf", "#f5b942", "#b07cff", "#f472b6", "#a3e635", "#fb923c", "#8b93a7"],
   fontFamily: "ui-sans-serif, system-ui, sans-serif",
+  monoFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
 };
 
 let palette: ChartPalette | null = null;
@@ -77,12 +95,19 @@ let palette: ChartPalette | null = null;
 function readPalette(): ChartPalette {
   if (typeof document === "undefined") return FALLBACK;
   const root = getComputedStyle(document.documentElement);
-  const out = { ...FALLBACK };
-  for (const [key, token] of Object.entries(TOKENS) as [keyof typeof TOKENS, string][]) {
+  const out = { ...FALLBACK, data: [...FALLBACK.data] };
+  for (const [key, token] of Object.entries(TOKENS) as [ColorKey, string][]) {
     const v = root.getPropertyValue(token).trim();
     if (v) out[key] = v;
   }
+  for (let i = 0; i < DATA_COLORS; i++) {
+    const v = root.getPropertyValue(`--data-${i + 1}`).trim();
+    if (v) out.data[i] = v;
+  }
   out.fontFamily = getComputedStyle(document.body).fontFamily || FALLBACK.fontFamily;
+  // --font-mono (set by next/font on <html>) is a plain family list; --font-mono-stack holds var().
+  const mono = root.getPropertyValue("--font-mono").trim();
+  out.monoFamily = mono ? `${mono}, ${FALLBACK.monoFamily}` : FALLBACK.monoFamily;
   return out;
 }
 

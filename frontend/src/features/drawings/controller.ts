@@ -1,16 +1,17 @@
-import { drawingMovable, getCanvasModes, subscribeCanvasModes } from "@/lib/canvasModes";
+import { drawingMovable, getCanvasModes, subscribeCanvasModes, toggleHidden } from "@/lib/canvasModes";
 import { uid } from "@/lib/drawings";
 import type { ChartPluginContext, ChartPluginInstance } from "@/lib/registry";
 import { INTERVAL_SECONDS } from "@/lib/types";
 import { alertLevel } from "@/features/server-alerts/level";
 import { cellFor, type ChartMenu } from "./cell";
-import { isTyping, logicalToX, xToLogical } from "./coords";
-import { dist, logicalToTime, shiftAnchors, simplifyPath, snapToOhlc, timeToLogical, type Pt } from "./geometry";
+import { chartKeysBlocked, logicalToX, xToLogical } from "./coords";
+import { dist, logicalToTime, shiftAnchors, simplifyPath, snapPrice, timeToLogical, type Pt } from "./geometry";
 import { dragHandle, type Part } from "./hit";
 import { DrawingsLayer } from "./layer";
 import type { Anchor, Drawing, DrawingType } from "./model";
-import { cloneDrawing, commitDrawings, drawingsFor, getDrawingsState, removeDrawing, setTool, subscribeDrawings } from "./store";
-import { CLONE_BARS, isAlertKey, isMenuKey, toolDef } from "./tools";
+import { actionFor, resolveKeymap, type KeyAction } from "./shortcuts";
+import { cloneDrawing, commitDrawings, drawingsFor, getDrawingsState, nextSnap, removeDrawing, setPrefs, setTool, subscribeDrawings, type SnapMode } from "./store";
+import { CLONE_BARS, isAlertKey, isMenuKey, isPlanner, toolDef } from "./tools";
 
 interface Drag {
   part: Part;
@@ -26,6 +27,8 @@ const DRAG_PX = 4;
 /** Default distance from entry to stop of a new position, in px (target is 2R). */
 const POSITION_RISK_PX = 40;
 const POSITION_BARS = 24;
+/** Soft snap reaches a bar price only within this many px of the pointer. */
+const SOFT_SNAP_PX = 10;
 
 /**
  * Chart plugin that owns drawing on one chart cell: placing, selecting,
@@ -90,17 +93,24 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     if (cell.ui.step) cell.set({ step: 0 });
   };
 
-  const magnetOn = (e: { ctrlKey: boolean; metaKey: boolean }) => getDrawingsState().prefs.magnet !== (e.ctrlKey || e.metaKey);
+  /** Snap strength for this pointer event: holding Ctrl (Cmd) flips it between off and hard. */
+  const snapFor = (e: { ctrlKey: boolean; metaKey: boolean }): SnapMode => {
+    const mode = getDrawingsState().prefs.snap;
+    if (!(e.ctrlKey || e.metaKey)) return mode;
+    return mode === "off" ? "hard" : "off";
+  };
 
-  /** Chart position under (x, y); `bar` snaps the time to the nearest bar, `magnet` the price to its OHLC. */
-  const anchorAt = (x: number, y: number, bar: boolean, magnet: boolean): Anchor | null => {
+  /** Chart position under (x, y); `bar` snaps the time to the nearest bar, `snap` the price to its open/high/low/close. */
+  const anchorAt = (x: number, y: number, bar: boolean, snap: SnapMode): Anchor | null => {
     const l = xToLogical(chart, x);
     const price = priceAt(y);
     if (l == null || price == null) return null;
     const time = logicalToTime(candles(), step(), bar ? Math.round(l) : l);
     if (time == null) return null;
-    const c = magnet ? candles()[Math.round(l)] : undefined;
-    return { time, price: c ? snapToOhlc(c, price) : price };
+    const c = snap !== "off" ? candles()[Math.round(l)] : undefined;
+    if (!c) return { time, price };
+    const tolerance = Math.abs(price - (priceAt(y + SOFT_SNAP_PX) ?? price));
+    return { time, price: snapPrice(c, price, snap, tolerance) };
   };
 
   /** A new long/short with the stop 40px away and the target at 2R, 24 bars wide, sized like the last one. */
@@ -115,12 +125,18 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     return { id, type, points: [e, { time: end, price: target }, { time: end, price: stop }], ...(sizing ? { sizing } : {}) };
   };
 
+  /** The trade planner tool places the side last chosen in its style bar. */
   const build = (type: DrawingType, pts: Anchor[], id: string): Drawing =>
-    type === "long" || type === "short" ? position(type, pts[0], id) : { id, type, points: pts };
+    isPlanner(type) ? position(getDrawingsState().prefs.plannerSide, pts[0], id) : { id, type, points: pts };
+
+  /** Set while Shift+click measures from the cursor tool: back to the cursor after, even with sticky on. */
+  let quickMeasure = false;
 
   const finish = (d: Drawing) => {
     resetPending();
-    if (toolDef(d.type).placement.kind !== "freehand") setTool("cursor");
+    const keep = getDrawingsState().prefs.sticky && !quickMeasure;
+    quickMeasure = false;
+    if (toolDef(d.type).placement.kind !== "freehand" && !keep) setTool("cursor");
     if (toolDef(d.type).text === "content") {
       cell.startEdit(d, true);
       return;
@@ -207,7 +223,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       if (l == null || price == null) return dr.draft;
       return shift(dr.origin, Math.round(l - dr.startLogical), price - dr.startPrice);
     }
-    const to = anchorAt(pt.x, pt.y, true, magnetOn(e));
+    const to = anchorAt(pt.x, pt.y, true, snapFor(e));
     return to ? dragHandle(dr.origin, dr.part.index, to) : dr.draft;
   };
 
@@ -227,10 +243,16 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     if (e.button !== 0 || !onCanvas(e)) return;
     const pt = local(e);
     if (!inPricePane(pt) || cell.ui.editing) return; // an open editor commits on blur first
-    const st = getDrawingsState();
+    let st = getDrawingsState();
+    if (st.tool === "cursor" && e.shiftKey && !layer.hit(pt.x, pt.y)) {
+      // Shift+click on empty chart: measure from here without picking the tool.
+      setTool("measure", false);
+      quickMeasure = true;
+      st = getDrawingsState();
+    }
     if (st.tool !== "cursor") {
       const isFreehand = st.tool !== "alert" && toolDef(st.tool).placement.kind === "freehand";
-      const anchor = anchorAt(pt.x, pt.y, !isFreehand, !isFreehand && magnetOn(e));
+      const anchor = anchorAt(pt.x, pt.y, !isFreehand, isFreehand ? "off" : snapFor(e));
       if (!anchor) return;
       if (isFreehand) freehand = [{ ...pt, a: anchor }];
       else down = { ...pt, anchor };
@@ -276,7 +298,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     const st = getDrawingsState();
     if (freehand && (st.tool === "brush" || st.tool === "highlighter")) {
       if (dist(freehand[freehand.length - 1], pt) < 2) return;
-      const a = anchorAt(pt.x, pt.y, false, false);
+      const a = anchorAt(pt.x, pt.y, false, "off");
       if (!a) return;
       freehand.push({ ...pt, a });
       preview = { id: "preview", type: st.tool, points: freehand.map((p) => p.a) };
@@ -296,7 +318,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     const placement = toolDef(st.tool).placement;
     if (placement.kind === "freehand" || (placement.kind === "points" && placement.count < 2)) return;
     const base = points.length ? points : down && dist(down, pt) > DRAG_PX ? [down.anchor] : [];
-    const end = base.length && inPricePane(pt) ? anchorAt(pt.x, pt.y, true, magnetOn(e)) : null;
+    const end = base.length && inPricePane(pt) ? anchorAt(pt.x, pt.y, true, snapFor(e)) : null;
     if (end) {
       preview = build(st.tool, [...base, end], "preview");
       sync();
@@ -318,7 +340,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     if (!start) return;
     const pt = local(e);
     const dragged = dist(pt, start) > DRAG_PX;
-    const anchor = dragged ? anchorAt(pt.x, pt.y, true, magnetOn(e)) : start.anchor;
+    const anchor = dragged ? anchorAt(pt.x, pt.y, true, snapFor(e)) : start.anchor;
     if (!anchor) return;
     const tool = getDrawingsState().tool;
     // Press-drag-release places the first two points in one gesture.
@@ -350,14 +372,30 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   };
 
   // --- Keyboard (focused chart only) -------------------------------------------------
+  /** Runs a keymap action: arm a tool (again to disarm), cycle snap, toggle sticky, hide everything. */
+  const runAction = (a: KeyAction) => {
+    const { tool, prefs } = getDrawingsState();
+    if (a === "snap") setPrefs({ snap: nextSnap(prefs.snap) });
+    else if (a === "sticky") setPrefs({ sticky: !prefs.sticky });
+    else if (a === "hideAll") toggleHidden("all");
+    else setTool(tool === a || (isPlanner(a) && isPlanner(tool)) ? "cursor" : a);
+  };
+
   const onKey = (e: KeyboardEvent) => {
-    if (!ctx.active || isTyping(e.target) || cell.ui.editing) return;
+    // Keys typed into a field, or pressed in a dock/sidebar panel, dialog or menu, belong there.
+    if (!ctx.active || e.defaultPrevented || chartKeysBlocked(e.target) || cell.ui.editing) return;
     const sel = list().find((d) => d.id === cell.ui.selected);
     if (e.key === "Escape") {
       closeMenu();
       resetPending();
       cell.select(null);
       sync();
+      return;
+    }
+    const action = actionFor(e, resolveKeymap(getDrawingsState().prefs.keymap));
+    if (action) {
+      e.preventDefault();
+      runAction(action);
       return;
     }
     if (isAlertKey(e)) {
