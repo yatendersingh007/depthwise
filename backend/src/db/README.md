@@ -52,3 +52,15 @@ Use `createAuthMiddleware(ctx).requireAuth` and `currentUser(req)` for signed-in
   enforced server-side.
 - `user_state` — `(user_id, key)` → JSON `value`, `version` (optimistic concurrency, +1 per write),
   `updated_at`. Backs `/api/state` and the frontend cloud sync.
+
+## Server alert tables (`002`)
+
+- `alerts` — one row per alert: `conditions` and `channels` are JSON, `trigger_mode` (`once` |
+  `every_bar` | `every_time`), `evaluate_on` (`tick` | `close`), `cooldown_sec`, `expires_at`, and the
+  firing state (`last_triggered_at`, `last_bar_time`, `trigger_count`). A fired `once` alert is set inactive.
+- `alert_events` — firing history with per-channel delivery results; kept (with `alert_id` NULL) when the
+  alert is deleted, pruned to the newest 500 per user.
+- `alert_channels` — per-user Telegram chat id, webhook URL and signing secret, email override.
+- `alert_push_subscriptions` — Web Push subscriptions (endpoint + keys); removed when the push service
+  answers 404/410.
+- `alert_settings` — server key/value settings, e.g. the generated VAPID key pair.

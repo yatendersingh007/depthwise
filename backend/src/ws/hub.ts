@@ -17,23 +17,41 @@ type ClientMsg = { op: "sub" | "unsub"; channel: "kline" | "ticker" | "depth" | 
 const subscribers = new Map<string, Set<WebSocket>>();
 const clientStreams = new WeakMap<WebSocket, Set<string>>();
 
+/** In-process consumers (e.g. the alert engine); they share the upstream ref-count with browsers. */
+export type StreamListener = (msg: StreamMessage) => void;
+const listeners = new Map<string, Set<StreamListener>>();
+
+const refCount = (stream: string) => (subscribers.get(stream)?.size ?? 0) + (listeners.get(stream)?.size ?? 0);
+
 function add(ws: WebSocket, stream: string) {
   let set = subscribers.get(stream);
   if (!set) subscribers.set(stream, (set = new Set()));
   if (set.has(ws)) return;
   set.add(ws);
   clientStreams.get(ws)!.add(stream);
-  if (set.size === 1) binanceStream.subscribe(stream);
+  if (refCount(stream) === 1) binanceStream.subscribe(stream);
 }
 
 function remove(ws: WebSocket, stream: string) {
   const set = subscribers.get(stream);
   if (!set?.delete(ws)) return;
   clientStreams.get(ws)?.delete(stream);
-  if (set.size === 0) {
-    subscribers.delete(stream);
-    binanceStream.unsubscribe(stream);
-  }
+  if (set.size === 0) subscribers.delete(stream);
+  if (refCount(stream) === 0) binanceStream.unsubscribe(stream);
+}
+
+/** Subscribes a server-side listener to an upstream stream (ref-counted with browser clients). Returns an unsubscribe. */
+export function subscribeStream(stream: string, listener: StreamListener): () => void {
+  let set = listeners.get(stream);
+  if (!set) listeners.set(stream, (set = new Set()));
+  if (set.has(listener)) return () => {};
+  set.add(listener);
+  if (refCount(stream) === 1) binanceStream.subscribe(stream);
+  return () => {
+    if (!set.delete(listener)) return;
+    if (set.size === 0) listeners.delete(stream);
+    if (refCount(stream) === 0) binanceStream.unsubscribe(stream);
+  };
 }
 
 function toStream(msg: ClientMsg): string | null {
@@ -46,6 +64,13 @@ function toStream(msg: ClientMsg): string | null {
 }
 
 binanceStream.on("message", (msg: StreamMessage) => {
+  for (const listener of listeners.get(msg.stream) ?? []) {
+    try {
+      listener(msg);
+    } catch (err) {
+      console.error("[hub] stream listener failed:", err);
+    }
+  }
   const set = subscribers.get(msg.stream);
   if (!set) return;
   const { stream: _stream, ...payload } = msg;

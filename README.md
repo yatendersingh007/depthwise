@@ -29,8 +29,13 @@ npm run dev
   handles to move it; a selected drawing can be recolored; double-click a text to edit it; Delete removes
   the selected one; Esc cancels. Ctrl+Z / Ctrl+Y (or the arrows in the bar) undo and redo. Drawings are
   saved per symbol and stay in place across timeframes.
-- **Price alerts:** bell tool (Alt+A) and click a price, or use the Alerts tab. A hit shows a toast,
-  plays a chime and sends a browser notification if allowed. Alerts are checked only while the page is open.
+- **Alerts:** bell tool (Alt+A) and click a price, or use the Alerts tab. Signed out, alerts live in the
+  browser and are checked while the page is open (toast, chime, browser notification). Signed in, alerts run
+  on the server around the clock: price crosses / above / below, % move over N bars, RSI levels and crosses,
+  SMA/EMA crosses, MACD signal crosses and Bollinger band touches, combined with AND (up to 5 conditions),
+  checked on every tick or on bar close, firing once, once per bar or every time (with cooldown and optional
+  expiry). Deliveries go to browser push (service worker, works with the tab closed), Telegram, a signed
+  webhook (Pro) or email, and every firing is kept in the History view with its delivery results.
 - **Order book & trades** (sidebar): top bid/ask levels with depth bars and the spread, plus a live
   recent-trades feed. Click a price to load it into the paper-trading ticket.
 - **Paper trading** (bottom bar): a simulated 10,000 USDT account on live prices. Market, limit and stop
@@ -46,7 +51,7 @@ npm run dev
   Shows net profit vs buy & hold, win rate, profit factor, max drawdown, an equity curve, the trade
   list, and entry/exit markers on the chart.
 
-Settings, drawings, alerts, the paper account and tester settings are saved in the browser's localStorage.
+Settings, drawings, device alerts, the paper account and tester settings are saved in the browser's localStorage.
 
 ## Architecture
 
@@ -89,6 +94,13 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `PUT /api/state/:key` | `{ value, version }`; optimistic concurrency (409 with `current` on mismatch), 256 KB per key |
 | `DELETE /api/state/:key[?version=n]` | Removes a key |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
+| `GET /api/alerts` | Server alerts with `usage: { active, limit }` and the channels `available` to the user |
+| `POST /api/alerts` / `PUT /api/alerts/:id` | Create / replace an alert (`symbol`, `interval`, `conditions[]`, `evaluateOn`, `triggerMode`, `cooldownSec`, `channels[]`, `message`, `expiresAt`, `active`); editing re-arms it |
+| `PATCH /api/alerts/:id` / `DELETE /api/alerts/:id` | `{ active }` to pause/resume; delete |
+| `GET /api/alerts/events?limit&before` | Firing history, newest first (`/events/since?after=id` for polling; `DELETE /events` clears) |
+| `GET` / `PUT /api/alerts/channels` | Telegram chat id, webhook URL + signing secret (`rotateWebhookSecret`), email; VAPID public key |
+| `POST /api/alerts/channels/test` | `{ channel }` sends a test message |
+| `POST /api/alerts/push` / `POST /api/alerts/push/unsubscribe` | Register / remove this browser's Web Push subscription |
 
 ### Accounts and cloud sync
 
@@ -117,6 +129,23 @@ stays in localStorage as before.
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@tradeview.invalid` |
+| `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users store their chat id in the Channels view |
+| `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `TradeView Alerts <alerts@localhost>` |
+
+### Server alerts
+
+`backend/src/alerts/`: `schema.ts` (zod definitions), `indicators.ts` + `evaluate.ts` (pure evaluation, the
+same formulas as the chart), `engine.ts` (subscribes to `<symbol>@kline_<interval>` through the hub's
+ref-counted `subscribeStream` only while an alert needs it, keeps a warmed-up candle buffer per stream,
+re-fetches history after a feed gap), `delivery/` (push, Telegram, webhook, email) and `routes.ts`.
+Tables are in migration `002_server_alerts.sql`. Active alerts per user are capped by the plan's
+`serverAlerts`; webhooks need a plan with `webhooks`.
+
+Webhooks are POSTed as JSON with `X-TradeView-Timestamp` and `X-TradeView-Signature: sha256=<hex>`, the
+HMAC-SHA256 of `"<timestamp>.<body>"` with the user's signing secret. 429/5xx and network errors are retried
+(1 s, 4 s, 15 s); redirects are not followed; hosts that resolve to private, loopback, link-local or other
+reserved addresses are refused at connect time.
 
 Tests: `npm test` (vitest; backend tests use an in-memory database).
 

@@ -1,0 +1,257 @@
+import type { Candle } from "../binance/rest.js";
+import type { StreamMessage } from "../binance/stream.js";
+import type { Interval } from "../config.js";
+import type { Notifier } from "./delivery/index.js";
+import { evaluateAlert, fmt, isExpired, shouldFire, type Evaluation } from "./evaluate.js";
+import type { AlertsRepo } from "./repo.js";
+import { lookback, type Alert } from "./schema.js";
+
+export interface EngineDeps {
+  repo: AlertsRepo;
+  notifier: Notifier;
+  /** Ref-counted upstream subscription (the WebSocket hub). Returns an unsubscribe. */
+  subscribe(stream: string, listener: (msg: StreamMessage) => void): () => void;
+  loadHistory(symbol: string, interval: Interval, limit: number): Promise<Candle[]>;
+  streamName(symbol: string, interval: Interval): string;
+  now?: () => number;
+  log?: Pick<Console, "warn" | "error">;
+}
+
+/** One upstream kline stream shared by every alert on that symbol and interval. */
+interface StreamState {
+  symbol: string;
+  interval: Interval;
+  candles: Candle[];
+  /** Bars loaded at the last history fetch. */
+  depth: number;
+  ready: boolean;
+  loading: boolean;
+  prevPrice: number | null;
+  alerts: Map<string, Armed>;
+  release: () => void;
+  retry?: NodeJS.Timeout;
+}
+
+interface Armed {
+  alert: Alert;
+  /** Whether the conditions held at the previous evaluation (edge detection for every_time). */
+  wasMet: boolean;
+}
+
+/** Nominal bar length, used only to notice gaps in the live feed (e.g. after a reconnect). */
+const BAR_SECONDS: Record<Interval, number> = {
+  "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400,
+  "6h": 21600, "12h": 43200, "1d": 86400, "3d": 259200, "1w": 604800, "1M": 2678400,
+};
+
+const HISTORY_RETRY_MS = 30_000;
+const EXPIRY_SWEEP_MS = 60_000;
+/** Extra bars kept beyond the deepest lookback. */
+const SLACK = 50;
+
+/** Fills {{symbol}}, {{interval}}, {{price}} in a custom alert message. */
+const renderMessage = (a: Alert, ev: Evaluation) =>
+  a.message
+    ? a.message.replace(/\{\{\s*(symbol|interval|price)\s*\}\}/g, (_, k: string) =>
+        k === "symbol" ? a.symbol : k === "interval" ? a.interval : fmt(ev.price),
+      )
+    : `${a.symbol} ${a.interval}: ${ev.readings.join(" · ")}`;
+
+/**
+ * Evaluates every active alert against the live Binance kline streams: on each tick (the
+ * forming bar's update) for "tick" alerts and on each closed bar for "close" alerts.
+ * Streams are subscribed through the hub only while some alert needs them.
+ */
+export class AlertEngine {
+  private streams = new Map<string, StreamState>();
+  private byAlert = new Map<string, string>();
+  private started = false;
+  private sweep?: NodeJS.Timeout;
+  private readonly now: () => number;
+  private readonly log: Pick<Console, "warn" | "error">;
+
+  constructor(private deps: EngineDeps) {
+    this.now = deps.now ?? Date.now;
+    this.log = deps.log ?? console;
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    for (const a of this.deps.repo.listActive()) this.arm(a);
+    this.sweep = setInterval(() => this.expireDue(), EXPIRY_SWEEP_MS);
+    this.sweep.unref();
+  }
+
+  stop() {
+    this.started = false;
+    clearInterval(this.sweep);
+    for (const s of this.streams.values()) {
+      clearTimeout(s.retry);
+      s.release();
+    }
+    this.streams.clear();
+    this.byAlert.clear();
+  }
+
+  /** Re-reads an alert after it was created or edited (no-op before start). */
+  refresh(alertId: string) {
+    if (!this.started) return;
+    this.disarm(alertId);
+    const a = this.deps.repo.get(alertId);
+    if (a) this.arm(a);
+  }
+
+  remove(alertId: string) {
+    if (this.started) this.disarm(alertId);
+  }
+
+  /** Number of upstream streams in use (for health/diagnostics and tests). */
+  get streamCount() {
+    return this.streams.size;
+  }
+
+  private arm(a: Alert) {
+    if (!a.active) return;
+    if (isExpired(a, this.now())) {
+      this.deps.repo.setActive(a.id, false);
+      return;
+    }
+    const key = this.deps.streamName(a.symbol, a.interval);
+    let s = this.streams.get(key);
+    if (!s) {
+      s = {
+        symbol: a.symbol,
+        interval: a.interval,
+        candles: [],
+        depth: 0,
+        ready: false,
+        loading: false,
+        prevPrice: null,
+        alerts: new Map(),
+        release: () => {},
+      };
+      this.streams.set(key, s);
+      const state = s;
+      s.release = this.deps.subscribe(key, (msg) => this.onMessage(state, msg));
+    }
+    s.alerts.set(a.id, { alert: a, wasMet: false });
+    this.byAlert.set(a.id, key);
+    if (this.needed(s) > s.depth) void this.loadHistory(s);
+  }
+
+  private disarm(alertId: string) {
+    const key = this.byAlert.get(alertId);
+    if (!key) return;
+    this.byAlert.delete(alertId);
+    const s = this.streams.get(key);
+    if (!s) return;
+    s.alerts.delete(alertId);
+    if (s.alerts.size === 0) {
+      clearTimeout(s.retry);
+      s.release();
+      this.streams.delete(key);
+    }
+  }
+
+  private needed(s: StreamState) {
+    let n = 2;
+    for (const { alert } of s.alerts.values()) n = Math.max(n, lookback(alert.conditions));
+    return n;
+  }
+
+  private async loadHistory(s: StreamState) {
+    if (s.loading) return;
+    s.loading = true;
+    const want = this.needed(s);
+    try {
+      const candles = await this.deps.loadHistory(s.symbol, s.interval, Math.min(want + SLACK, 1000));
+      if (this.streams.get(this.deps.streamName(s.symbol, s.interval)) !== s) return; // removed meanwhile
+      s.candles = candles;
+      s.depth = want;
+      s.ready = true;
+    } catch (err) {
+      this.log.warn(`[alerts] history for ${s.symbol} ${s.interval} failed: ${err instanceof Error ? err.message : err}`);
+      clearTimeout(s.retry);
+      s.retry = setTimeout(() => void this.loadHistory(s), HISTORY_RETRY_MS);
+      s.retry.unref();
+    } finally {
+      s.loading = false;
+    }
+    if (s.ready && this.needed(s) > s.depth) void this.loadHistory(s); // an alert needing more arrived meanwhile
+  }
+
+  private onMessage(s: StreamState, msg: StreamMessage) {
+    if (msg.type !== "kline" || !s.ready) return;
+    const bar = msg.candle;
+    const last = s.candles.at(-1);
+    if (last && bar.time < last.time) return;
+    if (last && bar.time === last.time) s.candles[s.candles.length - 1] = bar;
+    else {
+      if (last && bar.time - last.time > BAR_SECONDS[s.interval] * 1.5 && s.interval !== "1M") {
+        s.ready = false; // missed bars: refetch rather than compute on a gapped series
+        s.depth = 0;
+        void this.loadHistory(s);
+        return;
+      }
+      s.candles.push(bar);
+      const keep = s.depth + SLACK;
+      if (s.candles.length > keep) s.candles.splice(0, s.candles.length - keep);
+    }
+    this.evaluate(s, msg.closed);
+    s.prevPrice = bar.close;
+  }
+
+  private evaluate(s: StreamState, closed: boolean) {
+    const now = this.now();
+    const bar = s.candles.at(-1)!;
+    for (const armed of [...s.alerts.values()]) {
+      const a = armed.alert;
+      if (isExpired(a, now)) {
+        this.deps.repo.setActive(a.id, false);
+        this.disarm(a.id);
+        continue;
+      }
+      if (a.evaluateOn === "close" && !closed) continue;
+      const ev = evaluateAlert(a.conditions, { candles: s.candles, prevPrice: a.evaluateOn === "tick" ? s.prevPrice : null });
+      const fire = shouldFire(a, ev.met, armed.wasMet, now, bar.time);
+      armed.wasMet = ev.met;
+      if (fire) this.fire(armed, ev, bar.time, now);
+    }
+  }
+
+  private fire(armed: Armed, ev: Evaluation, barTime: number, now: number) {
+    const a = armed.alert;
+    const { repo, notifier } = this.deps;
+    const message = renderMessage(a, ev);
+    let eventId: number;
+    try {
+      repo.markFired(a.id, now, barTime);
+      eventId = repo.addEvent(a, ev.price, message, now);
+    } catch (err) {
+      // The alert or its owner was deleted under us (e.g. account removal): stop evaluating it.
+      this.log.error(`[alerts] could not record firing of ${a.id}:`, err);
+      this.disarm(a.id);
+      return;
+    }
+    armed.alert = { ...a, lastTriggeredAt: now, lastBarTime: barTime, triggerCount: a.triggerCount + 1 };
+    if (a.triggerMode === "once") this.disarm(a.id);
+    if (a.channels.length === 0) return;
+    notifier
+      .deliver({ eventId, alert: a, price: ev.price, message, readings: ev.readings, firedAt: now }, a.channels)
+      .then((d) => repo.setDeliveries(eventId, d))
+      .catch((err) => this.log.error("[alerts] delivery failed:", err));
+  }
+
+  private expireDue() {
+    const now = this.now();
+    for (const s of [...this.streams.values()]) {
+      for (const { alert } of [...s.alerts.values()]) {
+        if (isExpired(alert, now)) {
+          this.deps.repo.setActive(alert.id, false);
+          this.disarm(alert.id);
+        }
+      }
+    }
+  }
+}

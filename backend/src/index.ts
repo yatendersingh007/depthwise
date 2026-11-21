@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { startAlertEngine } from "./alerts/service.js";
 import { createApp } from "./app.js";
 import { resolveJwtSecret } from "./auth/secret.js";
 import {
@@ -41,6 +42,7 @@ const ctx: AppContext = {
 
 const server = createServer(createApp(ctx));
 const hub = attachHub(server);
+const stopAlerts = startAlertEngine(ctx);
 
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
@@ -54,6 +56,7 @@ function shutdown(signal: string) {
   stopping = true;
   console.log(`[api] ${signal}: shutting down`);
   setTimeout(() => process.exit(1), 5000).unref();
+  stopAlerts();
   hub.close();
   server.close(() => {
     db.close();

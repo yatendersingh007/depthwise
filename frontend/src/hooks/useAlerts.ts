@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTickerStream } from "./useMarketSocket";
 import type { Notify } from "./useToasts";
 import { uid } from "@/lib/drawings";
@@ -8,45 +8,93 @@ import { formatPrice } from "@/lib/format";
 import { chime } from "@/lib/sound";
 import { loadJson, saveJson } from "@/lib/storage";
 import type { PriceAlert } from "@/lib/types";
+import { useSession } from "@/features/server-alerts/session";
+import {
+  createServerAlert,
+  errorMessage,
+  loadAlerts,
+  removeServerAlert,
+  resetServerAlerts,
+  startEventFeed,
+  useServerAlerts,
+} from "@/features/server-alerts/store";
+import type { ServerAlert } from "@/features/server-alerts/types";
 
 const STORAGE_KEY = "tradeview:alerts";
+/** Ids of chart lines that stand for a server alert's price condition: `srv:<alert id>:<condition index>`. */
+const SERVER_PREFIX = "srv:";
 
 type Permission = NotificationPermission | "unsupported";
 
+/** Price levels of active server alerts, drawn as alert lines on the chart. */
+function serverLines(alerts: ServerAlert[]): PriceAlert[] {
+  return alerts.flatMap((a) =>
+    a.active
+      ? a.conditions.flatMap((c, i) =>
+          c.kind === "price"
+            ? [{ id: `${SERVER_PREFIX}${a.id}:${i}`, symbol: a.symbol, price: c.value, direction: c.op.includes("below") ? ("below" as const) : ("above" as const), createdAt: a.createdAt }]
+            : [],
+        )
+      : [],
+  );
+}
+
 /**
- * Price alerts, checked against the live 24h ticker of every symbol that has
- * an armed alert. A hit shows a toast, plays a chime and, if allowed, raises a
- * browser notification. Alerts only run while the app is open in a tab.
+ * Price alerts for the chart bell tool, the alert lines and the Alerts tab.
+ *
+ * Signed out, alerts live in this browser and are checked against the live ticker while the
+ * page is open: a hit shows a toast, plays a chime and raises a browser notification if allowed.
+ * Signed in, new alerts are created on the server (features/server-alerts) and keep running when
+ * the tab is closed; their firings arrive as toasts through the event feed. Existing local alerts
+ * keep working either way.
  */
 export function useAlerts(notify: Notify) {
-  const [alerts, setAlerts] = useState<PriceAlert[]>([]);
+  const [local, setLocal] = useState<PriceAlert[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [permission, setPermission] = useState<Permission>("default");
-  const alertsRef = useRef(alerts);
-  alertsRef.current = alerts;
+  const localRef = useRef(local);
+  localRef.current = local;
+
+  const session = useSession();
+  const signedIn = session.status === "authenticated";
+  const userId = session.account?.user.id;
+  const server = useServerAlerts();
 
   useEffect(() => {
-    setAlerts(loadJson<PriceAlert[]>(STORAGE_KEY, []));
+    setLocal(loadJson<PriceAlert[]>(STORAGE_KEY, []));
     setPermission(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
     setHydrated(true);
   }, []);
 
   useEffect(() => {
-    if (hydrated) saveJson(STORAGE_KEY, alerts);
-  }, [hydrated, alerts]);
+    if (hydrated) saveJson(STORAGE_KEY, local);
+  }, [hydrated, local]);
 
-  const armedSymbols = [...new Set(alerts.filter((a) => !a.triggeredAt).map((a) => a.symbol))].sort();
+  useEffect(() => {
+    if (userId) void loadAlerts();
+    else if (session.status === "anonymous") resetServerAlerts();
+  }, [userId, session.status]);
+
+  useEffect(() => {
+    if (!userId) return;
+    return startEventFeed((e) => {
+      notify({ kind: "alert", title: e.alertName, body: e.message });
+      chime();
+    });
+  }, [userId, notify]);
+
+  const armedSymbols = [...new Set(local.filter((a) => !a.triggeredAt).map((a) => a.symbol))].sort();
 
   useTickerStream(armedSymbols, (t) => {
-    const hits = alertsRef.current.filter(
+    const hits = localRef.current.filter(
       (a) => !a.triggeredAt && a.symbol === t.symbol && (a.direction === "above" ? t.price >= a.price : t.price <= a.price),
     );
     if (hits.length === 0) return;
     const ids = new Set(hits.map((a) => a.id));
     const now = Date.now();
     const mark = (list: PriceAlert[]) => list.map((a) => (ids.has(a.id) && !a.triggeredAt ? { ...a, triggeredAt: now } : a));
-    alertsRef.current = mark(alertsRef.current); // don't fire twice before the re-render lands
-    setAlerts(mark);
+    localRef.current = mark(localRef.current); // don't fire twice before the re-render lands
+    setLocal(mark);
 
     for (const a of hits) {
       const title = `${a.symbol} ${a.direction === "above" ? "rose to" : "fell to"} ${formatPrice(a.price)}`;
@@ -68,25 +116,53 @@ export function useAlerts(notify: Notify) {
     } catch {}
   }, []);
 
-  /** Create an alert at `price`; `refPrice` (the current price) decides whether it waits for a rise or a fall. */
-  const add = useCallback(
+  const addLocal = useCallback(
     (symbol: string, price: number, refPrice: number) => {
-      const alert: PriceAlert = {
-        id: uid(),
-        symbol,
-        price,
-        direction: price >= refPrice ? "above" : "below",
-        createdAt: Date.now(),
-      };
-      setAlerts((list) => [...list, alert]);
+      const alert: PriceAlert = { id: uid(), symbol, price, direction: price >= refPrice ? "above" : "below", createdAt: Date.now() };
+      setLocal((list) => [...list, alert]);
       if (typeof Notification !== "undefined" && Notification.permission === "default") void enableNotifications();
-      return alert;
     },
     [enableNotifications],
   );
 
-  const remove = useCallback((id: string) => setAlerts((list) => list.filter((a) => a.id !== id)), []);
-  const clearTriggered = useCallback(() => setAlerts((list) => list.filter((a) => !a.triggeredAt)), []);
+  /** Create an alert at `price`; `refPrice` (the current price) decides whether it waits for a rise or a fall. */
+  const add = useCallback(
+    (symbol: string, price: number, refPrice: number) => {
+      if (!signedIn) return addLocal(symbol, price, refPrice);
+      const up = price >= refPrice;
+      createServerAlert({
+        name: `${symbol} ${up ? "rises to" : "falls to"} ${formatPrice(price)}`,
+        symbol,
+        interval: "1m",
+        conditions: [{ kind: "price", op: up ? "crosses_above" : "crosses_below", value: price }],
+        evaluateOn: "tick",
+        triggerMode: "once",
+        cooldownSec: 0,
+        channels: ["push"],
+        message: null,
+        expiresAt: null,
+        active: true,
+      }).catch((err) => {
+        addLocal(symbol, price, refPrice);
+        notify({ kind: "error", title: "Saved on this device instead", body: `${errorMessage(err)} The alert runs while this page is open.` });
+      });
+    },
+    [signedIn, addLocal, notify],
+  );
+
+  const remove = useCallback(
+    (id: string) => {
+      if (!id.startsWith(SERVER_PREFIX)) return setLocal((list) => list.filter((a) => a.id !== id));
+      const alertId = id.slice(SERVER_PREFIX.length).split(":")[0];
+      removeServerAlert(alertId).catch((err) => notify({ kind: "error", title: "Couldn't delete the alert", body: errorMessage(err) }));
+    },
+    [notify],
+  );
+
+  const clearTriggered = useCallback(() => setLocal((list) => list.filter((a) => !a.triggeredAt)), []);
+
+  const lines = useMemo(() => (signedIn ? serverLines(server.alerts) : []), [signedIn, server.alerts]);
+  const alerts = useMemo(() => (lines.length ? [...local, ...lines] : local), [local, lines]);
 
   return { alerts, permission, add, remove, clearTriggered, enableNotifications };
 }
