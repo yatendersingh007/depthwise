@@ -1,0 +1,127 @@
+"use client";
+
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import * as authApi from "@/lib/auth";
+import type { Account, Plan, User } from "@/lib/auth";
+import {
+  flushCloudSync,
+  getSyncState,
+  startCloudSync,
+  stopCloudSync,
+  subscribeSyncState,
+  type SyncState,
+} from "@/lib/cloudSync";
+
+export type AuthStatus = "loading" | "authenticated" | "anonymous";
+
+export interface AuthContextValue {
+  status: AuthStatus;
+  user: User | null;
+  plan: Plan | null;
+  /** Why the session couldn't be checked (backend unreachable); the app keeps working locally. */
+  error: string | null;
+  sync: SyncState;
+  /** These reject with ApiError (status + server message) for the UI to show. */
+  login(email: string, password: string): Promise<Account>;
+  register(email: string, password: string, displayName?: string): Promise<Account>;
+  /** Pushes pending sync changes, then ends the session. Local data stays in the browser. */
+  logout(): Promise<void>;
+  /** Re-reads the session (e.g. after `?auth=google` or a plan change). */
+  refresh(): Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+/** Session state + cloud sync for its children. Mount once near the root. */
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [account, setAccount] = useState<Account | null>(null);
+  const [status, setStatus] = useState<AuthStatus>("loading");
+  const [error, setError] = useState<string | null>(null);
+  const sync = useSyncExternalStore(subscribeSyncState, getSyncState, getSyncState);
+
+  const apply = useCallback((next: Account | null) => {
+    setAccount(next);
+    setStatus(next ? "authenticated" : "anonymous");
+    setError(null);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      apply(await authApi.fetchMe());
+    } catch (err) {
+      setAccount(null);
+      setStatus("anonymous");
+      setError(err instanceof Error ? err.message : "Could not reach the server");
+    }
+  }, [apply]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const userId = account?.user.id;
+  useEffect(() => {
+    if (!userId) return;
+    startCloudSync(userId, { onUnauthorized: () => apply(null) });
+    // Leaves localStorage as is; unpushed edits stay newer locally and win at the next pull.
+    return stopCloudSync;
+  }, [userId, apply]);
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const next = await authApi.login(email, password);
+      apply(next);
+      return next;
+    },
+    [apply],
+  );
+
+  const register = useCallback(
+    async (email: string, password: string, displayName?: string) => {
+      const next = await authApi.register(email, password, displayName);
+      apply(next);
+      return next;
+    },
+    [apply],
+  );
+
+  const logout = useCallback(async () => {
+    await flushCloudSync().catch(() => undefined);
+    await authApi.logout();
+    apply(null);
+  }, [apply]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      status,
+      user: account?.user ?? null,
+      plan: account?.plan ?? null,
+      error,
+      sync,
+      login,
+      register,
+      logout,
+      refresh,
+    }),
+    [status, account, error, sync, login, register, logout, refresh],
+  );
+
+  return createElement(AuthContext.Provider, { value }, children);
+}
+
+/** The auth context; must be used inside <AuthProvider>. */
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used inside <AuthProvider>");
+  return ctx;
+}
