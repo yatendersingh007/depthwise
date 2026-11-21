@@ -1,48 +1,53 @@
 import type { Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
-import { isInterval, SYMBOL_RE } from "../config.js";
-import { binanceStream, depthStream, klineStream, tickerStream, tradeStream, type StreamMessage } from "../binance/stream.js";
+import { binanceStream, type StreamMessage } from "../binance/stream.js";
+import { errorFrame, MAX_CLIENT_MESSAGE_BYTES, parseClientMessage, streamOf } from "./protocol.js";
+import { TokenBucket } from "./tokenBucket.js";
 
-/**
- * Client protocol (JSON):
- *   → { op: "sub" | "unsub", channel: "kline", symbol: "BTCUSDT", interval: "1m" }
- *   → { op: "sub" | "unsub", channel: "ticker" | "depth" | "trades", symbol: "BTCUSDT" }
- *   ← { type: "kline", symbol, interval, candle, closed }
- *   ← { type: "ticker", ticker }
- *   ← { type: "depth", symbol, bids, asks }      top 20 levels, at most every 250 ms
- *   ← { type: "trades", symbol, trades }         new trades since the last message, every 250 ms
- */
-type ClientMsg = { op: "sub" | "unsub"; channel: "kline" | "ticker" | "depth" | "trades"; symbol: string; interval?: string };
+export interface HubOptions {
+  /** Streams one connection may hold at once; further subs get a `subscription_limit` error. */
+  maxSubscriptions: number;
+  /** Concurrent connections; upgrades beyond it are refused with 503. */
+  maxClients: number;
+  /** When set, browser upgrades from other origins are refused with 403 (no Origin header passes). */
+  allowedOrigins?: string[];
+  heartbeatMs?: number;
+}
+
+/** Messages a client may send in a burst, then per second; a reconnect re-sends every sub at once. */
+const BURST = 400;
+const REFILL_PER_SECOND = 40;
+/** Malformed frames tolerated before the socket is closed. */
+const MAX_INVALID = 20;
+const POLICY_VIOLATION = 1008;
+
+interface Client {
+  streams: Set<string>;
+  bucket: TokenBucket;
+  invalid: number;
+  alive: boolean;
+}
 
 const subscribers = new Map<string, Set<WebSocket>>();
-const clientStreams = new WeakMap<WebSocket, Set<string>>();
+const clients = new WeakMap<WebSocket, Client>();
 
-function add(ws: WebSocket, stream: string) {
+function add(ws: WebSocket, client: Client, stream: string) {
   let set = subscribers.get(stream);
   if (!set) subscribers.set(stream, (set = new Set()));
   if (set.has(ws)) return;
   set.add(ws);
-  clientStreams.get(ws)!.add(stream);
+  client.streams.add(stream);
   if (set.size === 1) binanceStream.subscribe(stream);
 }
 
-function remove(ws: WebSocket, stream: string) {
+function remove(ws: WebSocket, client: Client, stream: string) {
   const set = subscribers.get(stream);
   if (!set?.delete(ws)) return;
-  clientStreams.get(ws)?.delete(stream);
+  client.streams.delete(stream);
   if (set.size === 0) {
     subscribers.delete(stream);
     binanceStream.unsubscribe(stream);
   }
-}
-
-function toStream(msg: ClientMsg): string | null {
-  if (typeof msg.symbol !== "string" || !SYMBOL_RE.test(msg.symbol)) return null;
-  if (msg.channel === "ticker") return tickerStream(msg.symbol);
-  if (msg.channel === "depth") return depthStream(msg.symbol);
-  if (msg.channel === "trades") return tradeStream(msg.symbol);
-  if (msg.channel === "kline" && isInterval(msg.interval)) return klineStream(msg.symbol, msg.interval);
-  return null;
 }
 
 binanceStream.on("message", (msg: StreamMessage) => {
@@ -55,46 +60,66 @@ binanceStream.on("message", (msg: StreamMessage) => {
   }
 });
 
-export function attachHub(server: Server) {
-  const wss = new WebSocketServer({ server, path: "/ws" });
+export function attachHub(server: Server, opts: HubOptions) {
+  const origins = opts.allowedOrigins && new Set(opts.allowedOrigins);
+  const wss = new WebSocketServer({
+    server,
+    path: "/ws",
+    maxPayload: MAX_CLIENT_MESSAGE_BYTES,
+    verifyClient: (info, done) => {
+      if (wss.clients.size >= opts.maxClients) return done(false, 503, "Too many connections");
+      if (origins && info.origin && !origins.has(info.origin)) return done(false, 403, "Origin not allowed");
+      done(true);
+    },
+  });
 
   wss.on("connection", (ws) => {
-    clientStreams.set(ws, new Set());
+    const client: Client = { streams: new Set(), bucket: new TokenBucket(BURST, REFILL_PER_SECOND), invalid: 0, alive: true };
+    clients.set(ws, client);
 
-    ws.on("message", (buf) => {
-      let msg: ClientMsg;
-      try {
-        msg = JSON.parse(buf.toString());
-      } catch {
+    const reject = (code: "invalid_message" | "subscription_limit", error: string) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(errorFrame(code, error));
+    };
+
+    ws.on("message", (buf, isBinary) => {
+      if (!client.bucket.take()) {
+        ws.close(POLICY_VIOLATION, "Rate limit exceeded");
         return;
       }
-      const stream = toStream(msg);
-      if (!stream) return;
-      if (msg.op === "sub") add(ws, stream);
-      else if (msg.op === "unsub") remove(ws, stream);
+      const msg = isBinary ? null : parseClientMessage(buf.toString());
+      if (!msg) {
+        if (++client.invalid > MAX_INVALID) ws.close(POLICY_VIOLATION, "Too many invalid messages");
+        else reject("invalid_message", "Expected {op, channel, symbol, interval?}");
+        return;
+      }
+      const stream = streamOf(msg);
+      if (msg.op === "unsub") return remove(ws, client, stream);
+      if (!client.streams.has(stream) && client.streams.size >= opts.maxSubscriptions) {
+        return reject("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`);
+      }
+      add(ws, client, stream);
     });
 
+    // Protocol errors (oversized or malformed frames) close the socket; without a listener they would crash the process.
+    ws.on("error", () => undefined);
+    ws.on("pong", () => (client.alive = true));
     ws.on("close", () => {
-      for (const stream of [...(clientStreams.get(ws) ?? [])]) remove(ws, stream);
+      for (const stream of [...client.streams]) remove(ws, client, stream);
     });
   });
 
-  // Drop dead browser connections.
-  const alive = new WeakSet<WebSocket>();
-  wss.on("connection", (ws) => {
-    alive.add(ws);
-    ws.on("pong", () => alive.add(ws));
-  });
+  // Heartbeat: a client that missed the previous ping is dead and gets dropped.
   const timer = setInterval(() => {
     for (const ws of wss.clients) {
-      if (!alive.has(ws)) {
+      const client = clients.get(ws);
+      if (!client?.alive) {
         ws.terminate();
         continue;
       }
-      alive.delete(ws);
+      client.alive = false;
       ws.ping();
     }
-  }, 30_000);
+  }, opts.heartbeatMs ?? 30_000);
   wss.on("close", () => clearInterval(timer));
 
   return {

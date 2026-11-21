@@ -1,7 +1,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const env = process.env;
+/** process.env with empty values treated as unset, so a blank `KEY=` line in .env keeps the default. */
+const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== ""));
 
 export const PORT = Number(env.PORT ?? 4000);
 
@@ -44,3 +45,19 @@ export const GOOGLE_OAUTH =
   env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
     ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
     : undefined;
+
+// ---- Hardening ----
+
+const envInt = (v: string | undefined, def: number) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : def;
+};
+
+/** One JSON log line per HTTP request ("1" or "true"). */
+export const LOG_REQUESTS = env.LOG_REQUESTS === "1" || env.LOG_REQUESTS === "true";
+
+/** Streams one browser connection may hold at once (4 charts + watchlist + book + trades fit easily). */
+export const WS_MAX_SUBSCRIPTIONS = envInt(env.WS_MAX_SUBSCRIPTIONS, 200);
+
+/** Concurrent browser WebSocket connections the hub accepts. */
+export const WS_MAX_CLIENTS = envInt(env.WS_MAX_CLIENTS, 5000);

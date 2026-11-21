@@ -1,0 +1,140 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
+import { binanceStream } from "../binance/stream.js";
+import { attachHub, type HubOptions } from "./hub.js";
+
+// Replace the upstream connection with an inert emitter so no test touches Binance.
+vi.mock("../binance/stream.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../binance/stream.js")>();
+  const { EventEmitter } = await import("node:events");
+  return { ...actual, binanceStream: Object.assign(new EventEmitter(), { subscribe: vi.fn(), unsubscribe: vi.fn() }) };
+});
+
+const upstream = binanceStream as unknown as { subscribe: ReturnType<typeof vi.fn>; unsubscribe: ReturnType<typeof vi.fn>; emit(e: string, m: unknown): void };
+
+let server: Server;
+let hub: ReturnType<typeof attachHub>;
+let url: string;
+
+async function start(opts: Partial<HubOptions> = {}) {
+  server = createServer();
+  hub = attachHub(server, { maxSubscriptions: 10, maxClients: 100, ...opts });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws`;
+}
+
+/** An open client that records every JSON frame it receives. */
+async function connect(origin?: string, autoPong = true) {
+  const ws = new WebSocket(url, { autoPong, ...(origin ? { origin } : {}) });
+  const frames: Record<string, unknown>[] = [];
+  ws.on("message", (buf) => frames.push(JSON.parse(buf.toString())));
+  await new Promise<void>((resolve, reject) => {
+    ws.once("open", () => resolve());
+    ws.once("error", reject);
+  });
+  return { ws, frames };
+}
+
+/** Status code of a refused upgrade. */
+function refusal(origin?: string) {
+  return new Promise<number>((resolve) => {
+    const ws = new WebSocket(url, origin ? { origin } : undefined);
+    ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+    ws.on("error", () => undefined);
+  });
+}
+
+const closed = (ws: WebSocket) => new Promise<number>((resolve) => ws.once("close", (code) => resolve(code)));
+const until = async (check: () => boolean) => {
+  for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(check()).toBe(true);
+};
+const sub = (symbol: string, channel = "ticker") => JSON.stringify({ op: "sub", channel, symbol });
+
+beforeEach(() => {
+  upstream.subscribe.mockClear();
+  upstream.unsubscribe.mockClear();
+});
+
+afterEach(async () => {
+  hub.close();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+describe("ws hub", () => {
+  it("ref-counts upstream streams across clients and forwards messages", async () => {
+    await start();
+    const a = await connect();
+    const b = await connect();
+    a.ws.send(sub("BTCUSDT"));
+    b.ws.send(sub("BTCUSDT"));
+    await until(() => upstream.subscribe.mock.calls.length === 1);
+
+    upstream.emit("message", { type: "ticker", stream: "btcusdt@miniTicker", ticker: { symbol: "BTCUSDT", price: 1 } });
+    await until(() => a.frames.length === 1 && b.frames.length === 1);
+    expect(a.frames[0]).toEqual({ type: "ticker", ticker: { symbol: "BTCUSDT", price: 1 } });
+
+    a.ws.send(JSON.stringify({ op: "unsub", channel: "ticker", symbol: "BTCUSDT" }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(upstream.unsubscribe).not.toHaveBeenCalled();
+    b.ws.close();
+    await until(() => upstream.unsubscribe.mock.calls.length === 1);
+    expect(upstream.subscribe).toHaveBeenCalledTimes(1);
+    a.ws.close();
+  });
+
+  it("caps subscriptions per connection", async () => {
+    await start({ maxSubscriptions: 2 });
+    const { ws, frames } = await connect();
+    for (const s of ["AAAUSDT", "BBBUSDT", "CCCUSDT"]) ws.send(sub(s));
+    await until(() => frames.length === 1);
+    expect(frames[0]).toMatchObject({ type: "error", code: "subscription_limit" });
+    expect(upstream.subscribe).toHaveBeenCalledTimes(2);
+    // Re-subscribing to a held stream is not a new subscription.
+    ws.send(sub("AAAUSDT"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(frames).toHaveLength(1);
+    ws.close();
+  });
+
+  it("answers malformed frames and closes after too many", async () => {
+    await start();
+    const { ws, frames } = await connect();
+    ws.send("not json");
+    await until(() => frames.length === 1);
+    expect(frames[0]).toMatchObject({ type: "error", code: "invalid_message" });
+    const done = closed(ws);
+    for (let i = 0; i < 25; i++) ws.send("{}");
+    expect(await done).toBe(1008);
+  });
+
+  it("closes connections that send oversized frames", async () => {
+    await start();
+    const { ws } = await connect();
+    const done = closed(ws);
+    ws.send("x".repeat(4096));
+    expect(await done).toBe(1009);
+  });
+
+  it("refuses foreign origins when an allowlist is set", async () => {
+    await start({ allowedOrigins: ["http://app.test"] });
+    expect(await refusal("http://evil.test")).toBe(403);
+    const ok = await connect("http://app.test");
+    ok.ws.close();
+  });
+
+  it("refuses connections above the client cap", async () => {
+    await start({ maxClients: 1 });
+    const first = await connect();
+    expect(await refusal()).toBe(503);
+    first.ws.close();
+  });
+
+  it("terminates clients that stop answering pings", async () => {
+    await start({ heartbeatMs: 40 });
+    const { ws } = await connect(undefined, false);
+    expect(await closed(ws)).toBe(1006);
+  });
+});

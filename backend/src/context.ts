@@ -21,6 +21,15 @@ export interface GoogleOAuthSettings {
   clientSecret: string;
 }
 
+export interface HttpSettings {
+  /** Sends Strict-Transport-Security; only behind HTTPS. */
+  hsts: boolean;
+  /** One JSON log line per request. */
+  logRequests: boolean;
+  maxBodyBytes: number;
+  maxUrlLength: number;
+}
+
 /** Everything a router needs; built once in index.ts (or per test). */
 export interface AppContext {
   db: DatabaseSync;
@@ -33,4 +42,14 @@ export interface AppContext {
   /** Enables POST /api/billing/dev-upgrade. Never true in production. */
   devBilling: boolean;
   trustProxy?: string;
+  /** Hardening knobs; DEFAULT_HTTP_SETTINGS when absent (tests). */
+  http?: HttpSettings;
 }
+
+export const DEFAULT_HTTP_SETTINGS: HttpSettings = {
+  hsts: false,
+  logRequests: false,
+  // Largest legitimate body is a cloud-sync value (256 KB) plus its envelope.
+  maxBodyBytes: 512 * 1024,
+  maxUrlLength: 8 * 1024,
+};

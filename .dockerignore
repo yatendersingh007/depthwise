@@ -1,0 +1,17 @@
+# Keep the build context small and free of secrets and host-built artifacts.
+**/node_modules
+**/.next
+**/dist
+**/*.tsbuildinfo
+**/next-env.d.ts
+backend/data
+.env
+.env.*
+!.env.example
+.git
+.github
+.claude
+**/*.test.ts
+**/*.log
+.DS_Store
+Thumbs.db

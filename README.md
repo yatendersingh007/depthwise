@@ -76,7 +76,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/tickers?symbols=BTCUSDT,ETHUSDT` | 24h ticker snapshot |
 | `GET /api/depth?symbol=BTCUSDT&limit=20` | Order book snapshot |
 | `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent aggregate trades |
-| `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?}` |
+| `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?}`; rejected frames get `{type:"error", code, error}` (max 200 streams per connection by default) |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie |
 | `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |
@@ -117,8 +117,23 @@ stays in localStorage as before.
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
+| `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
+| `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS` | `200` streams per connection, `5000` connections |
 
-Tests: `npm test` (vitest; backend tests use an in-memory database).
+`.env.example` lists every variable. Empty values count as unset.
+
+## Quality and deployment
+
+| Command | What it does |
+| --- | --- |
+| `npm test` | Vitest, two projects: `backend` (API, auth, sync, WS hub, Binance paging with mocked fetch) and `frontend` (indicators, backtest, paper trading, drawings geometry, formatting) |
+| `npm run test:watch` | Vitest in watch mode; `npx vitest --project frontend` runs one project |
+| `npm run typecheck` | `tsc --noEmit` for both workspaces |
+| `npm run ci` | Typecheck + tests, as in `.github/workflows/ci.yml` (which also builds the app and Docker images) |
+
+`docker compose up --build` runs the production images locally (set `JWT_SECRET` in `.env` first).
+[DEPLOY.md](DEPLOY.md) covers Vercel + Fly.io / Render / VM, environment variables, scaling, SQLite
+backups and a security checklist.
 
 If binance.com is blocked in your region, use the market-data-only mirrors:
 `BINANCE_REST=https://data-api.binance.vision` and `BINANCE_WS=wss://data-stream.binance.vision/stream`.

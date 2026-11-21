@@ -1,0 +1,203 @@
+# Deploying TradeView
+
+TradeView is two processes:
+
+| Part | What it is | Where it fits |
+| --- | --- | --- |
+| `frontend/` | Next.js app; almost everything runs in the browser | Vercel (or any Node host / the Docker image) |
+| `backend/` | Express API + WebSocket hub + SQLite file | A long-running host with a persistent disk: Fly.io, Render, or a VM |
+
+The backend can't run on serverless functions: it holds one upstream Binance WebSocket and many
+browser WebSockets open for hours, and it keeps its database on local disk.
+
+```
+browser ──HTTPS──▶ Vercel (Next.js)
+browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binance.com / stream.binance.com
+                                 │
+                                 └── /data/tradeview.db (persistent volume)
+```
+
+## 1. Environment variables
+
+`.env.example` lists every variable the code reads, with defaults. The ones that matter in production:
+
+| Variable | Set on | Value |
+| --- | --- | --- |
+| `NODE_ENV` | backend | `production` (Secure cookies, HSTS, WS origin allowlist, no dev billing) |
+| `JWT_SECRET` | backend | **Required.** `openssl rand -base64 48`. Rotating it signs everyone out |
+| `FRONTEND_ORIGIN` | backend | `https://app.example.com` (comma-separate preview domains if needed) |
+| `PUBLIC_API_URL` | backend | `https://api.example.com` (Google OAuth redirect base) |
+| `TRUST_PROXY` | backend | `1` behind one proxy (Fly, Render, nginx) so rate limits see client IPs |
+| `DATA_DIR` | backend | Mount point of the persistent volume, e.g. `/data` (the Docker image's default) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | backend | Optional Google sign-in |
+| `LOG_REQUESTS` | backend | `1` for one JSON line per request |
+| `NEXT_PUBLIC_API_URL` | frontend (build time) | `https://api.example.com` |
+| `NEXT_PUBLIC_WS_URL` | frontend (build time) | Only if the socket lives elsewhere; defaults to `wss://<api>/ws` |
+
+`NEXT_PUBLIC_*` values are baked into the JavaScript bundle at build time: change them, rebuild.
+
+**Cookies across domains.** Session cookies are set by the API. Put the frontend and API on the same
+registrable domain (`app.example.com` + `api.example.com`) so the cookie is first-party. A
+`*.vercel.app` frontend talking to a `*.fly.dev` API is cross-site and browsers that block
+third-party cookies will drop the session; use custom domains for production.
+
+## 2. Frontend on Vercel
+
+1. Import the repository, set **Root Directory** to `frontend`. Vercel detects Next.js and the npm
+   workspace (install runs at the repository root).
+2. Add `NEXT_PUBLIC_API_URL` (and optionally `NEXT_PUBLIC_WS_URL`) for Production and Preview.
+3. Add the custom domain, then add that origin to the backend's `FRONTEND_ORIGIN`.
+
+Do not set `NEXT_OUTPUT`; the standalone output is only for the Docker image.
+
+## 3. Backend
+
+All options run the same image: `docker build -f backend/Dockerfile .` (build context is the
+repository root because of npm workspaces). It runs as the unprivileged `node` user, stores data in
+`/data`, exposes port 4000 and has a `/health` healthcheck (503 when the database is unavailable).
+`SIGTERM` closes sockets and the database cleanly within 5 s.
+
+### Fly.io
+
+```toml
+# fly.toml
+app = "tradeview-api"
+primary_region = "fra"
+
+[build]
+  dockerfile = "backend/Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  DATA_DIR = "/data"
+  TRUST_PROXY = "1"
+  FRONTEND_ORIGIN = "https://app.example.com"
+  PUBLIC_API_URL = "https://api.example.com"
+
+[mounts]
+  source = "tradeview_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 4000
+  force_https = true
+  auto_stop_machines = "off"   # a stopped machine drops every live WebSocket
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+```
+
+```bash
+fly volumes create tradeview_data --size 1 --region fra
+fly secrets set JWT_SECRET="$(openssl rand -base64 48)"
+fly deploy
+```
+
+Pick a region close to Binance's servers (Tokyo / Frankfurt) or to your users; Binance blocks some
+US regions, in which case set `BINANCE_REST` / `BINANCE_WS` to the `binance.vision` mirrors.
+
+### Render
+
+Create a **Web Service** from the repo with runtime *Docker*, Dockerfile path `backend/Dockerfile`,
+health check path `/health`, a **Persistent Disk** mounted at `/data`, and the env vars above
+(`JWT_SECRET` as a secret). Render's free tier sleeps idle services, which drops WebSockets; use a
+paid instance.
+
+### A plain VM
+
+```bash
+cp .env.example .env    # set JWT_SECRET, FRONTEND_ORIGIN, PUBLIC_API_URL, NEXT_PUBLIC_API_URL
+docker compose up -d --build
+```
+
+`docker-compose.yml` runs both services with the database on the `tradeview-data` volume. Put a TLS
+proxy (Caddy, nginx) in front and forward WebSocket upgrades:
+
+```nginx
+location /ws {
+  proxy_pass http://127.0.0.1:4000;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_read_timeout 120s;   # > the 30 s server ping interval
+}
+```
+
+Set `TRUST_PROXY=loopback` (or `1`) when the proxy runs on the same host.
+
+## 4. Scaling notes
+
+- **One upstream connection per instance.** Each backend process keeps a single Binance WebSocket and
+  ref-counts streams, so N browsers watching BTC cost one upstream subscription. Binance limits one
+  connection to 1024 streams and 5 control messages per second; the hub batches SUBSCRIBE /
+  UNSUBSCRIBE every 250 ms to stay under it. A busy instance approaching 1000 distinct streams needs
+  sharding (several upstream connections), which is not implemented.
+- **Vertical first.** The hub is light: forwarding JSON to a few thousand sockets fits on one small
+  machine. `WS_MAX_CLIENTS` (default 5000) caps connections per instance and `WS_MAX_SUBSCRIPTIONS`
+  (default 200) caps streams per connection.
+- **SQLite means one writer.** Run exactly one backend instance per database file. Scaling out needs
+  either a database server or splitting users across instances; do not mount one volume on two
+  machines.
+- **Sticky WebSockets.** If you do run several instances behind a load balancer, each WebSocket stays
+  on the instance it connected to (TCP-level), but enable session affinity so a client's reconnect and
+  REST calls land on the same machine, and keep instances sharing nothing but the database.
+- **Timeouts.** The server pings every 30 s and drops clients that miss a pong; proxies must allow
+  idle sockets for longer than that. HTTP requests must send headers within 15 s and complete their
+  upload within 30 s.
+- **Klines are not cached.** Deep backtests fan out to Binance's REST API (1000 candles per call,
+  weight 2 each). Binance's per-IP limit (6000 weight/min) is shared by all users of one instance.
+
+## 5. Backups (SQLite)
+
+The database is one file in WAL mode: `$DATA_DIR/tradeview.db` (plus `-wal` / `-shm` while running).
+**Don't copy the file while the server runs**; use SQLite's online backup instead:
+
+```bash
+# On the host or inside the container (sqlite3 CLI):
+sqlite3 /data/tradeview.db ".backup '/data/backup-$(date +%F).db'"
+
+# Or with Node only (no sqlite3 binary in the image):
+node -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('/data/tradeview.db').exec(\"VACUUM INTO '/data/backup-\"+new Date().toISOString().slice(0,10)+\".db'\")"
+```
+
+- Schedule it daily (cron, Fly machines `schedule`, Render cron job) and ship the copy off the machine
+  (S3, Backblaze B2). Fly volume snapshots (daily, 5 days) are a second line, not a backup plan.
+- For point-in-time recovery, run [Litestream](https://litestream.io) as a sidecar replicating to
+  object storage.
+- Test restores: stop the service, replace `tradeview.db` with a backup (delete stale `-wal`/`-shm`),
+  start it. Migrations run on start and are recorded in `schema_version`.
+- Keep `JWT_SECRET` in your secret store; without it every session is invalid (accounts survive).
+
+## 6. Security checklist
+
+- [ ] `NODE_ENV=production` and a random `JWT_SECRET` of at least 32 characters, stored as a secret.
+- [ ] HTTPS everywhere (`force_https`, HSTS is sent automatically in production); WebSocket over `wss://`.
+- [ ] `FRONTEND_ORIGIN` lists only your real frontend origins (CORS, CSRF origin check and the
+      WebSocket origin allowlist all derive from it).
+- [ ] `TRUST_PROXY` matches your proxy depth, so login/register rate limits key on real client IPs.
+- [ ] The data volume is private to the backend machine and backed up off-site; restores tested.
+- [ ] Google OAuth redirect URI registered exactly as `$PUBLIC_API_URL/api/auth/google/callback`.
+- [ ] `/api/billing/dev-upgrade` is absent (it is only mounted when `NODE_ENV` is not production).
+- [ ] Containers run as non-root (the images do) with `no-new-privileges`; the backend filesystem
+      can be read-only apart from `/data` and `/tmp` (see `docker-compose.yml`).
+- [ ] Logs: set `LOG_REQUESTS=1` if you need access logs. They contain paths, status, timing and IP,
+      never query strings, cookies or bodies; every error response carries a `requestId` that matches
+      the log line.
+- [ ] Dependency updates: `npm audit` and CI on every pull request.
+
+### What the backend already enforces
+
+- Security headers on every response: restrictive CSP, `X-Frame-Options: DENY`, `nosniff`,
+  `Referrer-Policy: no-referrer`, COOP/CORP, HSTS in production. No `X-Powered-By`.
+- Request limits: 512 KB global body cap (tighter per route), 8 KB URLs, 16 KB headers, slow-request
+  timeouts. Malformed JSON gets a clean 400; unknown routes a JSON 404; unexpected errors a generic
+  500 with the details only in the structured log.
+- WebSocket: 1 KB frame cap, strict message validation (`{type:"error"}` replies, disconnect after 20
+  bad frames), per-connection subscription cap, message rate limit, connection cap, origin allowlist in
+  production, and ping/pong heartbeat that drops dead clients.
+- Auth: bcrypt password hashes, HttpOnly SameSite cookies (Secure in production), login and register
+  rate limits, Origin check on state-changing requests.

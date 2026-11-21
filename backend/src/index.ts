@@ -10,11 +10,14 @@ import {
   GOOGLE_OAUTH,
   IS_PROD,
   JWT_SECRET,
+  LOG_REQUESTS,
   PORT,
   PUBLIC_API_URL,
   TRUST_PROXY,
+  WS_MAX_CLIENTS,
+  WS_MAX_SUBSCRIPTIONS,
 } from "./config.js";
-import type { AppContext } from "./context.js";
+import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { createRepos } from "./db/repos/index.js";
 import { attachHub } from "./ws/hub.js";
@@ -37,10 +40,19 @@ const ctx: AppContext = {
   google: GOOGLE_OAUTH,
   devBilling: !IS_PROD,
   trustProxy: TRUST_PROXY,
+  http: { ...DEFAULT_HTTP_SETTINGS, hsts: IS_PROD, logRequests: LOG_REQUESTS },
 };
 
-const server = createServer(createApp(ctx));
-const hub = attachHub(server);
+const server = createServer({ maxHeaderSize: 16 * 1024 }, createApp(ctx));
+// Slowloris guards: a request must send its headers within 15 s and finish within 30 s.
+server.headersTimeout = 15_000;
+server.requestTimeout = 30_000;
+const hub = attachHub(server, {
+  maxSubscriptions: WS_MAX_SUBSCRIPTIONS,
+  maxClients: WS_MAX_CLIENTS,
+  // Only enforced in production so dev works from any local hostname.
+  allowedOrigins: IS_PROD ? FRONTEND_ORIGINS : undefined,
+});
 
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
