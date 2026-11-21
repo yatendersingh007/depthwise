@@ -9,9 +9,10 @@ import { computeMetrics } from "@/lib/strategy/metrics";
 import type { StrategySpec } from "@/lib/strategy/spec";
 import { SPEC_TEMPLATES } from "@/lib/strategy/templates";
 import type { Candle } from "@/lib/types";
+import { tradeJumpRange } from "./markers";
 import { inUnit } from "./ResultChart";
 import { AssumptionsCard, EmptyRun, StatsGrid, TradesTable, profitFactorText } from "./Report";
-import { getLabState, openPresetInLab } from "./store";
+import { getLabState, openInStrategyLab, openPresetInLab } from "./store";
 
 const H = 3600;
 const bar = (i: number, p: number): Candle => ({ time: 1_700_000_000 + i * H, open: p, high: p + 0.5, low: p - 0.5, close: p, volume: 1 });
@@ -96,6 +97,13 @@ describe("Strategy Lab report rendering", () => {
     expect(prefs.settings.commissionPct).toBe(0.05);
     expect(openPresetInLab({ strategy: "unknown" })).toBe(false);
     expect(getLabState().prefs.spec.name).toBe("AI MACD");
+    // One-call hand-off: opens the dock tab only for a valid preset.
+    const opened: string[] = [];
+    expect(openInStrategyLab({ strategy: "unknown" }, (id) => opened.push(id))).toBe(false);
+    expect(opened).toEqual([]);
+    expect(openInStrategyLab({ strategy: "rsiReversion", params: { period: 7, oversold: 25, overbought: 75 }, direction: "long" }, (id) => opened.push(id))).toBe(true);
+    expect(opened).toEqual(["strategy-lab"]);
+    expect(getLabState().prefs.mode).toBe("rules");
   });
 
   it("converts equity to percent return for the chart toggle (strategy-19)", () => {
@@ -107,5 +115,41 @@ describe("Strategy Lab report rendering", () => {
     const [a, b] = inUnit(pts, 10_000, "percent").map((p) => p.value);
     expect(a).toBe(0);
     expect(b).toBeCloseTo(10, 10);
+  });
+
+  it("trade log has sortable headers, a column chooser and the new columns (strategy-26)", () => {
+    const { result } = runJob({ source: { kind: "rules", spec: SPEC_TEMPLATES[0].spec }, assets: [{ symbol: "X", candles: wave(600), tickSize: 0.01 }], config, intervalSec: H });
+    const base = { trades: result.trades, open: result.open, fileName: "x.csv", multi: false };
+    const out = html(createElement(TradesTable, base));
+    expect(out).toContain('aria-label="Sort by profit or loss (unrealized if open)"');
+    expect(out).toContain("Held");
+    expect(out).toContain("Cum. P&amp;L");
+    expect(out).toContain("Trade log columns");
+    expect(out).not.toContain("Sort by best move while held");
+    expect(out).not.toMatch(/NaN|Infinity/);
+    // Every column shown: excursions and fees appear; nothing reads NaN.
+    const all = html(createElement(TradesTable, { ...base, hiddenColumns: [] }));
+    expect(all).toContain("Sort by best move while held");
+    expect(all).toContain("Sort by worst move while held");
+    expect(all).toContain("Sort by commission paid");
+    expect(all).not.toMatch(/NaN|Infinity/);
+    // Hiding P&L drops its header.
+    expect(html(createElement(TradesTable, { ...base, hiddenColumns: ["pnl"] }))).not.toContain("Sort by profit or loss (unrealized if open)");
+  });
+
+  it("scrolls the price chart to a trade picked in the log, keeping the zoom (strategy-26)", () => {
+    const candles = Array.from({ length: 500 }, (_, i) => ({ time: 1_700_000_000 + i * H }));
+    const at = (i: number) => 1_700_000_000 + i * H;
+    // Fits: centred on the trade, same width.
+    const r = tradeJumpRange(candles, at(200), at(210), { from: 400, to: 500 })!;
+    expect(r.to - r.from).toBe(100);
+    expect((r.from + r.to) / 2).toBe(205);
+    // Longer than the view: the entry sits near the left edge.
+    const long = tradeJumpRange(candles, at(100), at(300), { from: 0, to: 100 })!;
+    expect(long.from).toBeLessThan(100);
+    expect(long.from).toBeGreaterThan(80);
+    // Before the loaded candles: nothing to scroll to.
+    expect(tradeJumpRange(candles, at(-5), at(3), null)).toBeNull();
+    expect(tradeJumpRange([], at(1), at(3), null)).toBeNull();
   });
 });

@@ -116,6 +116,14 @@ export interface Trade {
   pnlPct: number;
   fees: number;
   bars: number;
+  /**
+   * Best and worst price move while the position was held, in percent of the entry price
+   * (max favorable / adverse excursion; mfePct >= 0 >= maePct). Measured on bar highs and lows,
+   * bounded by the exit price on the exit bar, and following the engine's intrabar rule: on a
+   * bar that hits the stop, the stop is assumed to come first, so that bar's favorable extreme is not counted.
+   */
+  mfePct: number;
+  maePct: number;
 }
 
 /** A position still open after the last bar, marked at that bar's close. */
@@ -135,6 +143,9 @@ export interface OpenTrade {
   /** Commission paid so far (entry side only). */
   fees: number;
   bars: number;
+  /** Best and worst price move so far, as on `Trade`. */
+  mfePct: number;
+  maePct: number;
 }
 
 export interface EquityPoint {
@@ -172,6 +183,9 @@ interface Position {
   /** Highest high (long) / lowest low (short) since entry. */
   extreme: number;
   trailStop: number | null;
+  /** Most favorable and most adverse prices seen while held (for MFE / MAE). */
+  best: number;
+  worst: number;
 }
 
 interface AssetState {
@@ -224,8 +238,27 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
     return fill + dir * dist;
   };
 
+  /** Records a price the position traded through, for its excursions. */
+  const touch = (p: Position, price: number) => {
+    if (p.side === "long") {
+      p.best = Math.max(p.best, price);
+      p.worst = Math.min(p.worst, price);
+    } else {
+      p.best = Math.min(p.best, price);
+      p.worst = Math.max(p.worst, price);
+    }
+  };
+  const excursions = (p: Position) => {
+    const dir = p.side === "long" ? 1 : -1;
+    return {
+      mfePct: Math.max(0, (dir * (p.best - p.entryPrice) * 100) / p.entryPrice),
+      maePct: Math.min(0, (dir * (p.worst - p.entryPrice) * 100) / p.entryPrice),
+    };
+  };
+
   const close = (st: AssetState, rawPrice: number, time: number, index: number, reason: ExitReason, slipped: boolean, note?: string) => {
     const p = st.pos!;
+    touch(p, rawPrice);
     const buy = p.side === "short";
     const price = slipped ? slip(rawPrice, buy, st.data.tickSize) : rawPrice;
     slippage += Math.abs(price - rawPrice) * p.qty;
@@ -250,6 +283,7 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
       pnlPct: (pnl / (p.qty * p.entryPrice)) * 100,
       fees: p.entryFee + f,
       bars: index - p.entryIndex,
+      ...excursions(p),
     });
     st.pos = null;
   };
@@ -297,6 +331,8 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
       trail: o.trail ?? null,
       extreme: price,
       trailStop: null,
+      best: price,
+      worst: price,
     };
   };
 
@@ -324,9 +360,13 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
       return;
     }
     if (p.take != null && (long ? c.high >= p.take : c.low <= p.take)) {
+      // The stop was not hit, so the bar's adverse extreme happened while held.
+      touch(p, long ? c.low : c.high);
       close(st, long ? Math.max(c.open, p.take) : Math.min(c.open, p.take), c.time, index, "take", false);
       return;
     }
+    touch(p, c.high);
+    touch(p, c.low);
     if (p.trail) {
       p.extreme = long ? Math.max(p.extreme, c.high) : Math.min(p.extreme, c.low);
       const dist = p.trail.kind === "pct" ? (p.extreme * p.trail.value) / 100 : p.trail.value;
@@ -417,6 +457,7 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
       pnlPct: (pnl / (p.qty * p.entryPrice)) * 100,
       fees: p.entryFee,
       bars: n - 1 - p.entryIndex,
+      ...excursions(p),
     });
   }
   // Closed positions settle in cash; open ones are marked at the last close.

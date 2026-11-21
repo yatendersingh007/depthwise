@@ -9,8 +9,10 @@ import { parseStrategySpec, type StrategySpec } from "@/lib/strategy/spec";
 import type { Assumption } from "@/lib/strategy/assumptions";
 import { DEFAULT_SPEC, SCRIPT_TEMPLATE, parseLegacyPreset, presetToSpec, type LegacyPreset } from "@/lib/strategy/templates";
 import type { BatchRow, WalkForwardResult } from "@/lib/strategy/walkforward";
+import { DEFAULT_HIDDEN, sanitizeHidden, tradeKey, type ColumnId } from "@/lib/strategy/tradelog";
 import type { FillModel } from "@/lib/strategy/engine";
 import type { Interval } from "@/lib/types";
+import { DOCK_TAB_ID } from "./constants";
 
 /** Strategy Lab state: persisted preferences plus the latest results, shared by the dock tab, the expanded view and the chart markers. */
 
@@ -64,6 +66,8 @@ export interface LabPrefs {
   /** In-sample share of each walk-forward window, percent. */
   isPct: number;
   showMarkers: boolean;
+  /** Trade-log columns the user hid (column chooser). */
+  hiddenColumns: ColumnId[];
 }
 
 const DEFAULT_PREFS: LabPrefs = {
@@ -78,6 +82,7 @@ const DEFAULT_PREFS: LabPrefs = {
   folds: 4,
   isPct: 70,
   showMarkers: true,
+  hiddenColumns: [...DEFAULT_HIDDEN],
 };
 
 /** What a result was computed on. */
@@ -106,7 +111,7 @@ export interface TradeSelection {
 }
 
 /** Stable id of a trade (closed or open) within one run. */
-export const tradeKey = (t: { symbol: string; side: string; entryTime: number }) => `${t.symbol}:${t.side}:${t.entryTime}`;
+export { tradeKey };
 
 export type Task<T> =
   | { status: "idle" }
@@ -155,6 +160,7 @@ function readPrefs(): LabPrefs {
     minTrades: num(raw.minTrades, 0, 10_000, DEFAULT_PREFS.minTrades),
     folds: num(raw.folds, 2, 12, DEFAULT_PREFS.folds),
     isPct: num(raw.isPct, 50, 90, DEFAULT_PREFS.isPct),
+    hiddenColumns: raw.hiddenColumns === undefined ? DEFAULT_PREFS.hiddenColumns : sanitizeHidden(raw.hiddenColumns),
   };
 }
 
@@ -237,6 +243,17 @@ export function openPresetInLab(input: unknown): boolean {
     spec: parsed.spec,
     settings: preset.feePct != null && preset.feePct >= 0 && preset.feePct <= 5 ? { ...p.settings, commissionPct: preset.feePct } : p.settings,
   }));
+  return true;
+}
+
+/**
+ * One-call hand-off for other features (the AI analyst's "Open in Strategy Lab" button): loads the
+ * preset into the rule builder and opens the Lab's dock tab via `useWorkspace().openDockTab`.
+ * Returns false (and opens nothing) when the preset is not valid.
+ */
+export function openInStrategyLab(preset: unknown, openDockTab: (id: string) => void): boolean {
+  if (!openPresetInLab(preset)) return false;
+  openDockTab(DOCK_TAB_ID);
   return true;
 }
 

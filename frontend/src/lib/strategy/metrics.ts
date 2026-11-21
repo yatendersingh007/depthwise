@@ -306,6 +306,10 @@ export const CSV_COLUMNS = [
   "pnl_pct",
   "fees",
   "bars",
+  "duration_sec",
+  "mfe_pct",
+  "mae_pct",
+  "cum_pnl",
 ] as const;
 
 /** Label of the exit column for a position still open at the end. */
@@ -316,12 +320,14 @@ export const OPEN_EXIT_LABEL = "Open (marked at last close)";
  * the table shows. With `assumptions`, the file starts with one
  * "# label: value" line per assumption. Open positions follow the closed
  * trades with status "open"; their exit columns hold the last-close mark.
+ * `cum_pnl` is the running closed-trade P&L (blank for open positions).
  */
 export function tradesToCsv(trades: readonly Trade[], opts: CsvOptions = {}): string {
   const head = opts.assumptions?.length
     ? ["# Strategy Lab trade log", ...opts.assumptions.map((a) => `# ${a.label}: ${a.value.replace(/\s*\n\s*/g, " ")}`)]
     : [];
   const row = (cells: (string | number)[]) => cells.map(csvCell).join(",");
+  let cum = 0;
   const closed = trades.map((t, i) =>
     row([
       i + 1,
@@ -340,6 +346,10 @@ export function tradesToCsv(trades: readonly Trade[], opts: CsvOptions = {}): st
       t.pnlPct.toFixed(4),
       t.fees.toFixed(4),
       t.bars,
+      Math.max(0, t.exitTime - t.entryTime),
+      t.mfePct.toFixed(4),
+      t.maePct.toFixed(4),
+      (cum += t.pnl).toFixed(4),
     ]),
   );
   const open = (opts.open ?? []).map((t, i) =>
@@ -360,6 +370,10 @@ export function tradesToCsv(trades: readonly Trade[], opts: CsvOptions = {}): st
       t.pnlPct.toFixed(4),
       t.fees.toFixed(4),
       t.bars,
+      Math.max(0, t.markTime - t.entryTime),
+      t.mfePct.toFixed(4),
+      t.maePct.toFixed(4),
+      "",
     ]),
   );
   return [...head, CSV_COLUMNS.join(","), ...closed, ...open].join("\n");

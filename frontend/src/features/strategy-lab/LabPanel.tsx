@@ -219,6 +219,8 @@ function BacktestView({ view, backtest, multi, onRun }: { view: View; backtest: 
   const ctx = backtest.context;
   const fileName = `${ctx.symbols.join("-")}_${ctx.interval}_${source(prefs)}_trades.csv`;
   if (view === "trades") {
+    const { hiddenColumns } = prefs;
+    const setHiddenColumns = (next: typeof hiddenColumns) => updatePrefs({ hiddenColumns: next });
     return (
       <TradesTable
         trades={result.trades}
@@ -228,6 +230,8 @@ function BacktestView({ view, backtest, multi, onRun }: { view: View; backtest: 
         assumptions={ctx.assumptions}
         selected={selected}
         onSelect={selectTrade}
+        hiddenColumns={hiddenColumns}
+        onHiddenColumnsChange={setHiddenColumns}
       />
     );
   }
