@@ -5,4 +5,5 @@
  * side-effect import line per feature below, kept in alphabetical order.
  * See frontend/DESIGN.md, "Extension points".
  */
+import "./ai-analyst";
 export {};

@@ -1,0 +1,156 @@
+"use client";
+
+import { useEffect, useReducer, useRef, useState, type PointerEvent } from "react";
+import type { Logical } from "lightweight-charts";
+import { useChartInstance } from "@/lib/chartPluginHost";
+import { formatPct } from "@/lib/format";
+import { useWorkspace } from "@/lib/workspace";
+import { AiIcon } from "./icons";
+import { requestPrompt, selectRange, setSelecting, setSelection, useCopilotStore } from "./store";
+import styles from "./ai.module.css";
+
+export const AI_TAB_ID = "ai-copilot";
+export const EXPLAIN_PROMPT = "Explain this move.";
+export const DESCRIBE_PROMPT = "Describe the setup in the selected range and what it means for the current picture.";
+
+/** Rail button that arms the range-select tool (Alt+E; Esc cancels). */
+export function RangeTool() {
+  const { selecting } = useCopilotStore();
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selecting) setSelecting(false);
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyE") {
+        e.preventDefault();
+        setSelecting(!selecting);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting]);
+
+  return (
+    <button
+      className="rail-btn"
+      aria-pressed={selecting}
+      aria-label="Select a range for the AI analyst (Alt+E)"
+      title="Explain a range with AI (Alt+E)"
+      onClick={() => setSelecting(!selecting)}
+    >
+      <AiIcon name="range" />
+    </button>
+  );
+}
+
+/** Pixel span of bars i0..i1 including half a bar either side, or null when off-screen. */
+function bandFor(chart: ReturnType<typeof useChartInstance>, from: number, to: number) {
+  if (!chart) return null;
+  const ts = chart.chart.timeScale();
+  const half = ts.options().barSpacing / 2;
+  const candles = chart.candles();
+  const index = (time: number) => candles.findIndex((c) => c.time === time);
+  const x = (time: number) => {
+    const i = index(time);
+    return i < 0 ? null : ts.logicalToCoordinate(i as Logical);
+  };
+  const x0 = x(from);
+  const x1 = x(to);
+  if (x0 == null || x1 == null) return null;
+  return { left: Math.min(x0, x1) - half, width: Math.abs(x1 - x0) + 2 * half };
+}
+
+/**
+ * Chart overlay for the focused cell: captures a drag while the tool is armed, then shows the
+ * selected band with quick actions. The band follows scrolling and zooming.
+ */
+export function RangeSelectOverlay() {
+  const cell = useChartInstance();
+  const ws = useWorkspace();
+  const { selecting, selection } = useCopilotStore();
+  const [drag, setDrag] = useState<{ x0: number; x1: number } | null>(null);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const captureRef = useRef<HTMLDivElement>(null);
+
+  const chart = cell?.chart;
+  useEffect(() => {
+    if (!chart) return;
+    const ts = chart.timeScale();
+    ts.subscribeVisibleLogicalRangeChange(rerender);
+    return () => ts.unsubscribeVisibleLogicalRangeChange(rerender);
+  }, [chart]);
+
+  useEffect(() => {
+    if (!selecting) setDrag(null);
+  }, [selecting]);
+
+  if (!cell?.active) return null;
+  const matches = selection && selection.symbol === cell.symbol && selection.interval === cell.interval;
+
+  const localX = (e: PointerEvent) => e.clientX - (captureRef.current?.getBoundingClientRect().left ?? 0);
+  const onDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const x = localX(e);
+    setDrag({ x0: x, x1: x });
+  };
+  const onMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (drag) setDrag({ ...drag, x1: localX(e) });
+  };
+  const onUp = () => {
+    if (!drag) return;
+    const ts = cell.chart.timeScale();
+    const l0 = ts.coordinateToLogical(drag.x0);
+    const l1 = ts.coordinateToLogical(drag.x1);
+    setDrag(null);
+    if (l0 == null || l1 == null) return;
+    const picked = selectRange(cell.candles(), l0, l1, cell.symbol, cell.interval);
+    if (picked) setSelection(picked);
+    else ws.notify({ kind: "error", title: "Range too short", body: "Drag across at least two bars." });
+  };
+
+  const band = matches && !selecting ? bandFor(cell, selection.from, selection.to) : null;
+  const ask = (prompt: string) => {
+    requestPrompt(prompt);
+    ws.openSidebarTab(AI_TAB_ID);
+  };
+
+  return (
+    <>
+      {selecting && (
+        <div
+          ref={captureRef}
+          className={styles.capture}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={() => setDrag(null)}
+          aria-hidden
+        >
+          {drag && <div className={`${styles.band} ${styles.draft}`} style={{ left: Math.min(drag.x0, drag.x1), width: Math.abs(drag.x1 - drag.x0) }} />}
+        </div>
+      )}
+      {selecting && !drag && (
+        <div className="chart-hint" role="status">
+          Drag across the bars to analyze · Esc to cancel
+        </div>
+      )}
+      {band && <div className={styles.band} style={band} />}
+      {matches && !selecting && (
+        <div className={`chart-hint selection ${styles.rangeHint}`} role="group" aria-label="Selected range">
+          <span className={styles.rangeStat}>
+            <b className="num">{selection.bars}</b> bars <b className={`num ${selection.changePct >= 0 ? "up" : "down"}`}>{formatPct(selection.changePct)}</b>
+          </span>
+          <button className="hint-btn neutral" onClick={() => ask(EXPLAIN_PROMPT)}>
+            <AiIcon name="spark" size={14} /> Explain move
+          </button>
+          <button className="hint-btn neutral" onClick={() => ask(DESCRIBE_PROMPT)}>
+            Describe
+          </button>
+          <button className="hint-btn" onClick={() => setSelection(null)} aria-label="Clear selected range">
+            <AiIcon name="trash" size={14} />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
