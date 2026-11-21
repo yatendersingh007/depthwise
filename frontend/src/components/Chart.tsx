@@ -190,6 +190,8 @@ export default function Chart(props: Props) {
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const alertLines = useRef<IPriceLine[]>([]);
   const candlesRef = useRef<Candle[]>([]);
+  /** Candles a plugin shows instead of the history (bar replay), or null. */
+  const overrideRef = useRef<Candle[] | null>(null);
   const haRef = useRef<Candle[]>([]);
   const precisionRef = useRef(2);
   /** Close of the first visible bar: 0% in percent mode, else null. */
@@ -222,12 +224,15 @@ export default function Chart(props: Props) {
     theme,
     active,
     dataVersion,
-    candles: () => candlesRef.current,
+    candles: () => shown(),
     indicators,
     setIndicators: (list) => live.current.onIndicatorsChange(list),
   };
-  const plugins = useChartPluginHost(cell);
+  const plugins = useChartPluginHost(cell, (list) => replaceShown(list));
   usePublishFocusedChart(active, cell);
+
+  /** What is on screen: a plugin's replacement candles, else the loaded history. */
+  const shown = () => overrideRef.current ?? candlesRef.current;
 
   const priceAt = (y: number) => mainRef.current?.coordinateToPrice(y) ?? null;
   const roundPrice = (p: number) => Number(p.toFixed(precisionRef.current));
@@ -260,7 +265,7 @@ export default function Chart(props: Props) {
       baseRef.current = null;
       return;
     }
-    const list = candlesRef.current;
+    const list = shown();
     const range = chartRef.current?.timeScale().getVisibleLogicalRange();
     if (!range || list.length === 0) return;
     const i = Math.min(list.length - 1, Math.max(0, Math.ceil(range.from)));
@@ -280,7 +285,7 @@ export default function Chart(props: Props) {
 
   const applyData = () => {
     const main = mainRef.current;
-    const list = candlesRef.current;
+    const list = shown();
     if (!main) return;
     const type = live.current.chartType;
     haRef.current = type === "heikin" ? heikinAshi(list) : [];
@@ -290,10 +295,22 @@ export default function Chart(props: Props) {
   };
 
   const applyPrecision = () => {
-    const last = candlesRef.current[candlesRef.current.length - 1];
+    const last = shown().at(-1);
     if (!last) return;
     precisionRef.current = precisionFor(last.close);
     mainRef.current?.applyOptions({ priceFormat: priceFormat(precisionRef.current) });
+  };
+
+  /** Puts a plugin's candles on screen (null: the loaded history again). */
+  const replaceShown = (list: readonly Candle[] | null) => {
+    overrideRef.current = list ? list.slice() : null;
+    if (!chartRef.current) return;
+    applyPrecision();
+    applyData();
+    updateBase();
+    const last = shown().at(-1);
+    setLegend(last ? legendOf(last) : null);
+    setDataVersion((v) => v + 1);
   };
 
   // --- Create chart once ---------------------------------------------------
@@ -323,7 +340,7 @@ export default function Chart(props: Props) {
     const layer = new OrderLineLayer();
 
     chart.subscribeCrosshairMove((param) => {
-      const list = candlesRef.current;
+      const list = shown();
       const i = param.time != null ? findBar(list, param.time as number) : list.length - 1;
       hoveringRef.current = param.time != null;
       setLegend(list[i] ? legendOf(list[i]) : null);
@@ -454,7 +471,7 @@ export default function Chart(props: Props) {
     if (!chart) return;
     chart.applyOptions(themeOptions());
     mainRef.current?.applyOptions(seriesColors(live.current.chartType));
-    volumeRef.current?.setData(candlesRef.current.map(volumeBar));
+    volumeRef.current?.setData(shown().map(volumeBar));
     sync();
   }, [theme]);
 
@@ -479,6 +496,8 @@ export default function Chart(props: Props) {
         if (gen !== genRef.current) return;
         candlesRef.current = data;
         olderRef.current.done = data.length < 1000;
+        setLoading(false);
+        if (overrideRef.current) return; // a plugin's candles stay on screen
         applyPrecision();
         applyData();
         chartRef.current?.timeScale().scrollToRealTime();
@@ -486,7 +505,6 @@ export default function Chart(props: Props) {
         const last = data[data.length - 1];
         setLegend(last ? legendOf(last) : null);
         setDataVersion((v) => v + 1);
-        setLoading(false);
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return;
@@ -500,7 +518,7 @@ export default function Chart(props: Props) {
   loadOlderRef.current = () => {
     const state = olderRef.current;
     const list = candlesRef.current;
-    if (state.loading || state.done || list.length === 0) return;
+    if (state.loading || state.done || list.length === 0 || overrideRef.current) return;
     state.loading = true;
     setLoadingOlder(true);
     const gen = genRef.current;
@@ -530,7 +548,7 @@ export default function Chart(props: Props) {
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    const candles = candlesRef.current;
+    const candles = shown();
     const plots = indicatorPlots(candles, indicators);
     const signature = plots.map(signatureOf).join(";") + `@${precisionRef.current}`;
 
@@ -598,7 +616,7 @@ export default function Chart(props: Props) {
   // --- Backtest trade markers ----------------------------------------------------
   useEffect(() => {
     const api = markersRef.current;
-    const list = candlesRef.current;
+    const list = shown();
     if (!api) return;
     if (!trades || list.length === 0) {
       api.setMarkers([]);
@@ -640,6 +658,7 @@ export default function Chart(props: Props) {
     const replace = candle.time === last.time;
     if (replace) list[list.length - 1] = candle;
     else list.push(candle);
+    if (overrideRef.current) return; // the history keeps up; the screen shows the plugin's candles
 
     const type = live.current.chartType;
     let bar = candle;

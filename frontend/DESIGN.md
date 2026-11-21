@@ -43,6 +43,7 @@ paint by `lib/themeBoot.ts`, changed with `setTheme()` from `lib/theme.ts`, read
 | `--focus` | Focus ring color |
 | `--up` / `--down` (+ `-soft`, `-depth`) | Price direction. Never use the accent for price meaning |
 | `--warn` / `--info` (+ `-soft`) | Alerts, notices; fills/info toasts |
+| `--link-1..5` | Chart link groups (layouts' colored chain icons); always shown with the group number too |
 | `--chart-*` | Canvas colors read by `lib/theme.ts` (see §4). Keep these literal colors (no `var()`/`color-mix`) |
 
 Price direction is never conveyed by color alone: always pair with sign (`+1.2%`),
@@ -198,6 +199,8 @@ const ws = useWorkspace();
 ws.symbol; ws.interval; ws.chartType; ws.setSymbol("ETHUSDT"); ws.setInterval("4h");
 ws.indicators; ws.setIndicators(list); // the focused chart's indicator instances (lib/indicatorModel)
 ws.chart;            // ChartHandle | null: { chart: IChartApi, mainSeries(), candles(), symbol, interval }
+ws.grid;             // GridState | null (until restored): { layout, charts, focus }
+ws.setGrid({ layout, charts, focus }); ws.updateCharts((cs) => next);   // saved layouts, linked charts
 ws.theme; ws.setTheme("light");
 ws.watchlist; ws.toggleWatch(sym);
 ws.notify({ kind: "fill", title: "Saved", body: "…" });
@@ -281,6 +284,12 @@ exist; `update(ctx)` on symbol / interval / theme / active / dataVersion changes
 change), so re-attach primitives in `mount`; destroyed (and its panes removed) before
 the chart is torn down. Errors in a plugin are caught and logged; they never break the
 chart. Use `ctx.active` to limit heavy work to the focused cell.
+
+`ctx.setCandles(list | null)` shows other candles in the cell instead of its history
+(bar replay uses it): price, volume, indicators, drawings and `ctx.candles()` all follow,
+and live updates / scroll-back loading are held off screen until `null` restores the
+history (also done automatically when the plugin is destroyed). The grid index of a
+cell is on its element: `ctx.container.closest("[data-cell]")`.
 
 Chart overlay (React UI over each cell, e.g. replay controls):
 

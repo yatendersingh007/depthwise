@@ -51,6 +51,12 @@
   --warn-soft: rgba(247, 185, 85, 0.15);
   --info: #5b9dff;
   --info-soft: rgba(91, 157, 255, 0.15);
+  /* Chart link groups (layouts): derived from theme tokens, so both themes follow */
+  --link-1: var(--info);
+  --link-2: var(--up);
+  --link-3: var(--warn);
+  --link-4: var(--down);
+  --link-5: var(--accent);
 
   /* Chart canvas (read by lib/theme.ts; keep these literal colors) */
   --chart-bg: #0a0e18;
@@ -1069,6 +1075,15 @@ input[type="checkbox"] {
 }
 .layout-4 {
   grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
+}
+.layout-3 {
+  grid-template: minmax(0, 1fr) / repeat(3, minmax(0, 1fr));
+}
+.layout-6 {
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
+}
+.layout-8 {
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(4, minmax(0, 1fr));
 }
 /* Chart cells are solid: glass is for chrome, never behind candles. */
 .chart-cell {
@@ -2213,6 +2228,15 @@ input[type="checkbox"] {
   .layout-2 {
     grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr);
   }
+  .layout-3 {
+    grid-template: repeat(3, minmax(0, 1fr)) / minmax(0, 1fr);
+  }
+  .layout-6,
+  .layout-8 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
   .tester,
   .trading {
     grid-template-columns: minmax(0, 1fr);
@@ -2320,6 +2344,13 @@ input[type="checkbox"] {
   .layout-2,
   .layout-4 {
     grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr);
+  }
+  .layout-3,
+  .layout-6,
+  .layout-8 {
+    grid-template: none;
+    grid-auto-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
   .dock {
     min-height: 0;

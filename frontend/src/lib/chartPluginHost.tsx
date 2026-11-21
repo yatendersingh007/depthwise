@@ -45,9 +45,14 @@ const normalize = (r: ReturnType<ChartPlugin["mount"]>): ChartPluginInstance =>
  * Mounts every registered chart plugin on one chart cell and keeps them in
  * sync with it. Chart.tsx must call `release()` before it removes the price
  * series or the chart, so plugins tear down while their objects still exist.
+ * `onCandles` shows a plugin's replacement candles (or the history again on null).
  */
-export function useChartPluginHost(cell: ChartCellState) {
+export function useChartPluginHost(cell: ChartCellState, onCandles: (candles: readonly Candle[] | null) => void) {
   const plugins = useChartPlugins();
+  const onCandlesRef = useRef(onCandles);
+  onCandlesRef.current = onCandles;
+  /** Id of the plugin whose candles are on screen. */
+  const candleOwner = useRef<string | null>(null);
   const mounted = useRef(new Map<string, Mounted>());
   const bars = useRef(new Set<(bar: Candle) => void>());
   /** Panes owned by plugins; the indicator layout skips them. */
@@ -61,6 +66,10 @@ export function useChartPluginHost(cell: ChartCellState) {
         m.instance.destroy?.();
       } catch (err) {
         console.error(`[chart plugin] ${m.plugin.id} destroy failed`, err);
+      }
+      if (candleOwner.current === m.plugin.id) {
+        candleOwner.current = null;
+        onCandlesRef.current(null);
       }
       for (const pane of m.panes) {
         reservedPanes.delete(pane);
@@ -80,7 +89,7 @@ export function useChartPluginHost(cell: ChartCellState) {
   useEffect(() => {
     if (!chart || !mainSeries || !container) return;
     const key = `${symbol}|${interval}|${theme}|${active}|${dataVersion}`;
-    const contextFor = (panes: Set<IPaneApi<Time>>): ChartPluginContext => ({
+    const contextFor = (id: string, panes: Set<IPaneApi<Time>>): ChartPluginContext => ({
       chart,
       mainSeries,
       symbol,
@@ -96,6 +105,11 @@ export function useChartPluginHost(cell: ChartCellState) {
         return () => {
           bars.current.delete(fn);
         };
+      },
+      setCandles: (list) => {
+        if (list == null && candleOwner.current !== id) return;
+        candleOwner.current = list ? id : null;
+        onCandlesRef.current(list);
       },
       panes: {
         add(stretch = 1) {
@@ -116,7 +130,7 @@ export function useChartPluginHost(cell: ChartCellState) {
     const mount = (plugin: ChartPlugin) => {
       const panes = new Set<IPaneApi<Time>>();
       try {
-        const instance = normalize(plugin.mount(contextFor(panes)));
+        const instance = normalize(plugin.mount(contextFor(plugin.id, panes)));
         mounted.current.set(plugin.id, { plugin, chart, series: mainSeries, key, instance, panes });
       } catch (err) {
         console.error(`[chart plugin] ${plugin.id} mount failed`, err);
@@ -133,7 +147,7 @@ export function useChartPluginHost(cell: ChartCellState) {
         if (m.instance.update) {
           m.key = key;
           try {
-            m.instance.update(contextFor(m.panes));
+            m.instance.update(contextFor(plugin.id, m.panes));
           } catch (err) {
             console.error(`[chart plugin] ${plugin.id} update failed`, err);
           }

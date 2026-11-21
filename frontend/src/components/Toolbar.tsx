@@ -79,7 +79,7 @@ export default function Toolbar(p: Props) {
       <IndicatorButton />
       <div className="divider" />
       <div className="layouts" role="group" aria-label="Chart layout">
-        {LAYOUTS.map((l) => (
+        {LAYOUTS.filter((l) => l.quick || l.value === p.layout).map((l) => (
           <button
             key={l.value}
             className={`tf icon ${p.layout === l.value ? "active" : ""}`}
@@ -248,7 +248,7 @@ function IndicatorButton() {
   );
 }
 
-function LayoutIcon({ layout }: { layout: Layout }) {
+export function LayoutIcon({ layout }: { layout: Layout }) {
   const rects: [number, number, number, number][] = {
     "1": [[2, 2, 12, 12]],
     "2": [
@@ -259,11 +259,34 @@ function LayoutIcon({ layout }: { layout: Layout }) {
       [2, 2, 12, 5.5],
       [2, 8.5, 12, 5.5],
     ],
+    "3": [
+      [1.5, 2, 3.7, 12],
+      [6.15, 2, 3.7, 12],
+      [10.8, 2, 3.7, 12],
+    ],
     "4": [
       [2, 2, 5.5, 5.5],
       [8.5, 2, 5.5, 5.5],
       [2, 8.5, 5.5, 5.5],
       [8.5, 8.5, 5.5, 5.5],
+    ],
+    "6": [
+      [1.5, 2, 3.7, 5.5],
+      [6.15, 2, 3.7, 5.5],
+      [10.8, 2, 3.7, 5.5],
+      [1.5, 8.5, 3.7, 5.5],
+      [6.15, 8.5, 3.7, 5.5],
+      [10.8, 8.5, 3.7, 5.5],
+    ],
+    "8": [
+      [1, 2, 2.9, 5.5],
+      [4.7, 2, 2.9, 5.5],
+      [8.4, 2, 2.9, 5.5],
+      [12.1, 2, 2.9, 5.5],
+      [1, 8.5, 2.9, 5.5],
+      [4.7, 8.5, 2.9, 5.5],
+      [8.4, 8.5, 2.9, 5.5],
+      [12.1, 8.5, 2.9, 5.5],
     ],
   }[layout] as [number, number, number, number][];
   return (
