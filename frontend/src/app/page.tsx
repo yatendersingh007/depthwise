@@ -15,6 +15,7 @@ import MobileNav, { type MobilePane } from "@/components/shell/MobileNav";
 import OverlayHost from "@/components/shell/OverlayHost";
 import { TabPanels, TabStrip, fromRegistry, type TabItem } from "@/components/shell/Tabs";
 import ThemeToggle from "@/components/shell/ThemeToggle";
+import TopBarMore from "@/components/shell/TopBarMore";
 import type { TesterTrades } from "@/components/StrategyTester";
 import { useAlerts } from "@/hooks/useAlerts";
 import { usePaperTrading } from "@/hooks/usePaperTrading";
@@ -347,10 +348,19 @@ export default function Home() {
                 <span className="skeleton skeleton-text quote-skeleton" />
               )}
             </div>
-            {topBarActions.map(({ id, component: Action }) => (
-              <Action key={id} />
-            ))}
-            <ThemeToggle />
+            <TopBarMore>
+              {topBarActions
+                .filter((a) => a.secondary)
+                .map(({ id, component: Action }) => (
+                  <Action key={id} />
+                ))}
+              <ThemeToggle />
+            </TopBarMore>
+            {topBarActions
+              .filter((a) => !a.secondary)
+              .map(({ id, component: Action }) => (
+                <Action key={id} />
+              ))}
             <span className={`status status-${status}`} role="img" aria-label={`Live feed: ${status}`} title={`Live feed: ${status}`} />
           </div>
         </header>

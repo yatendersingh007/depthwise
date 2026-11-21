@@ -15,5 +15,5 @@ registerChartPlugin({ ...footprintPlugin, order: 210 });
 registerChartPlugin({ ...bubblesPlugin, order: 220 });
 registerChartPlugin({ ...cvdPlugin, order: 230 });
 registerChartOverlay({ id: "orderflow-status", order: 200, component: OrderflowStatus });
-registerTopBarAction({ id: "orderflow", order: 120, component: OrderflowMenu });
+registerTopBarAction({ id: "orderflow", order: 120, component: OrderflowMenu, secondary: true });
 registerSidebarTab({ id: DOM_TAB_ID, title: "DOM", order: 120, icon: <Icon name="book" />, component: DomLadder });

@@ -23,9 +23,9 @@ function ReplayBadge() {
   return s?.phase === "active" ? <span className="count accent">On</span> : null;
 }
 
-registerTopBarAction({ id: "layouts", order: 40, component: LayoutsMenu });
-registerTopBarAction({ id: "replay", order: 45, component: ReplayButton });
-registerTopBarAction({ id: "screenshot", order: 50, component: ScreenshotButton });
+registerTopBarAction({ id: "layouts", order: 40, component: LayoutsMenu, secondary: true });
+registerTopBarAction({ id: "replay", order: 45, component: ReplayButton, secondary: true });
+registerTopBarAction({ id: "screenshot", order: 50, component: ScreenshotButton, secondary: true });
 
 registerChartPlugin({ ...linkSyncPlugin, order: 40 });
 registerChartPlugin({ ...countdownPlugin, order: 45 });

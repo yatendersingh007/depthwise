@@ -42,7 +42,7 @@ export default function AccountMenu() {
         title={auth.error ? `Account server unreachable (${auth.error}). Charts work offline.` : "Sign in to sync across devices"}
       >
         <AccountIcon name="user" size={16} />
-        Sign in
+        <span className="pill-label">Sign in</span>
       </button>
     );
   }

@@ -184,7 +184,7 @@ registerChartPlugin(p: ChartPlugin): () => void
 registerChartOverlay(o: ChartOverlay): () => void
 
 interface PanelTab { id; order?; title: string; icon?: ReactNode; badge?: ComponentType; component: ComponentType; keepMounted?: boolean }
-interface TopBarAction { id; order?; component: ComponentType }
+interface TopBarAction { id; order?; component: ComponentType; secondary?: boolean }
 interface RailGroup { id; order?; label: string; component: ComponentType }
 interface Overlay { id; order?; title: string; variant?: "modal" | "sheet" | "bare"; component: ComponentType<OverlayProps> }
 interface OverlayProps { data: unknown; close(): void }
@@ -192,6 +192,11 @@ interface ChartPlugin { id; order?; mount(ctx: ChartPluginContext): ChartPluginI
 interface ChartPluginInstance { update?(ctx: ChartPluginContext): void; destroy?(): void }
 interface ChartOverlay { id; order?; component: ComponentType }
 ```
+
+Top-bar actions marked `secondary` collapse into a "More" popover below 640px, so the phone
+bar stays one row (brand, price, primary actions, account). Wrap a `.pill-btn`'s text in
+`<span className="pill-label">` and it shrinks to an icon button on phones (the label stays
+readable to screen readers). Menus inside the More popover span its full width.
 
 ### Shared state: `useWorkspace()` (`src/lib/workspace.tsx`)
 

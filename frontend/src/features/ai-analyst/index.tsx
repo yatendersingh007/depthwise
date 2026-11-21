@@ -21,7 +21,8 @@ registerTopBarAction({
     const ws = useWorkspace();
     return (
       <button className="pill-btn" onClick={() => ws.openSidebarTab(AI_TAB_ID)} title="Open the AI Copilot">
-        <AiIcon name="spark" size={15} /> Ask AI
+        <AiIcon name="spark" size={15} />
+        <span className="pill-label">Ask AI</span>
       </button>
     );
   },

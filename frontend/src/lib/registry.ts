@@ -32,6 +32,8 @@ export interface PanelTab extends Entry {
 /** A button or menu in the floating top bar (right cluster). Render an `.icon-btn` or `.pill-btn`. */
 export interface TopBarAction extends Entry {
   component: ComponentType;
+  /** Secondary action: on phones it collapses into the top bar's "More" menu. Default false. */
+  secondary?: boolean;
 }
 
 /** A group of tool buttons in the left capsule rail, below the drawing tools. Render `.rail-btn`s. */

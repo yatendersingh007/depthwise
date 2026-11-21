@@ -784,6 +784,14 @@ input[type="checkbox"] {
   margin-left: auto;
   flex: none;
 }
+/* Secondary actions: inline on wide screens, a "More" popover on phones (TopBarMore). */
+.topbar-more,
+.topbar-more-panel {
+  display: contents;
+}
+.topbar-more-btn {
+  display: none;
+}
 .quote {
   display: flex;
   align-items: center;
@@ -2358,9 +2366,96 @@ input[type="checkbox"] {
   }
   .topbar-end {
     flex: 1 1 0;
-    flex-wrap: wrap;
     justify-content: flex-end;
     min-width: 0;
+  }
+  .topbar-end .quote {
+    min-width: 0;
+    overflow: hidden;
+    padding: 0 var(--s-1);
+  }
+  .topbar-end .pill-btn:has(> .pill-label) {
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+  }
+  .topbar-end .pill-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .topbar-more {
+    display: block;
+    flex: none;
+    order: 1;
+  }
+  .topbar-end .status {
+    order: 2;
+  }
+  .topbar-more-btn {
+    display: inline-grid;
+  }
+  .topbar-more-btn[aria-expanded="true"] {
+    color: var(--text);
+    background: var(--fill-active);
+  }
+  .topbar-more-panel {
+    display: none;
+  }
+  .topbar-more-panel[data-open="true"] {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    left: 0;
+    z-index: 40;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-2);
+    padding: var(--s-2);
+    background: var(--glass-tint), var(--glass-2);
+    -webkit-backdrop-filter: blur(var(--blur-1));
+    backdrop-filter: blur(var(--blur-1));
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    box-shadow: var(--highlight), var(--shadow-2);
+    animation: pop-in var(--dur-2) var(--ease-out);
+  }
+  /* Menus inside the panel anchor to the panel, not to their (possibly edge-hugging) trigger. */
+  .topbar .topbar-more-panel > * {
+    position: static;
+  }
+  .topbar .topbar-more-panel .dropdown {
+    top: calc(100% + 8px);
+    right: 0;
+    left: 0;
+    width: auto;
+    max-width: none;
+  }
+  /* One scrollable toolbar row; its menus anchor to the top bar so the scroller cannot clip them. */
+  .topbar .toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding-block: 2px;
+  }
+  .topbar .toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .topbar .toolbar > * {
+    flex: none;
+    position: static;
+  }
+  .topbar .toolbar .dropdown {
+    top: calc(100% + 8px);
+    left: 0;
+    max-width: 100%;
   }
   .toolbar .layouts,
   .toolbar .layouts + .divider {
