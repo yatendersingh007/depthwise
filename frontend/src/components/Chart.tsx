@@ -27,32 +27,15 @@ import {
 } from "lightweight-charts";
 import { fetchKlines, fetchOlderKlines } from "@/lib/api";
 import type { Trade } from "@/lib/backtest";
-import {
-  DRAWING_COLORS,
-  DrawingLayer,
-  colorOf,
-  logicalToTime,
-  logicalToX,
-  priceOnLine,
-  timeToLogical,
-  uid,
-  xToLogical,
-  type Hit,
-  type OrderLine,
-} from "@/lib/drawings";
+import { OrderLineLayer, type OrderLine } from "@/lib/drawings";
 import { compact, formatPct, formatPrice, precisionFor } from "@/lib/format";
 import type { IndicatorInstance } from "@/lib/indicatorModel";
 import { COLORS, indicatorPlots, lineOptions, plotSignature as signatureOf, type Plot } from "@/lib/plots";
 import { findBar, heikinAshi, heikinAshiBar, isLineType } from "@/lib/series";
 import {
-  INTERVAL_SECONDS,
   intervalLabel,
-  type Anchor,
   type Candle,
   type ChartType,
-  type Drawing,
-  type DrawingTool,
-  type DrawingType,
   type Interval,
   type PriceAlert,
   type ScaleMode,
@@ -164,34 +147,6 @@ function addMainSeries(chart: IChartApi, type: ChartType): MainSeries {
   }
 }
 
-type PlacingTool = Exclude<DrawingTool, "cursor">;
-
-/** Clicks needed to place each tool. */
-const POINTS: Record<PlacingTool, number> = { trend: 2, ray: 2, rect: 2, fib: 2, measure: 2, channel: 3, hline: 1, text: 1, alert: 1 };
-
-const TOOL_HINTS: Record<PlacingTool, string[]> = {
-  trend: ["Click the start of the trend line", "Click the end of the trend line"],
-  ray: ["Click where the ray starts", "Click a second point to aim the ray"],
-  rect: ["Click the first corner of the rectangle", "Click the opposite corner"],
-  channel: ["Click the start of the channel's base line", "Click the end of the base line", "Move to set the channel width, then click"],
-  fib: ["Click the start of the move (level 1)", "Click the end of the move (level 0)"],
-  measure: ["Click the start of the range to measure", "Click the end of the range"],
-  hline: ["Click to place a horizontal line"],
-  text: ["Click where the text should go"],
-  alert: ["Click a price level to set an alert"],
-};
-
-const DRAWING_NAMES: Record<DrawingType, string> = {
-  trend: "Trend line",
-  ray: "Ray",
-  hline: "Horizontal line",
-  rect: "Rectangle",
-  channel: "Parallel channel",
-  fib: "Fib retracement",
-  text: "Text",
-  measure: "Price range",
-};
-
 interface Legend {
   o: number;
   h: number;
@@ -208,42 +163,20 @@ interface Props {
   onIndicatorsChange: (indicators: IndicatorInstance[]) => void;
   chartType: ChartType;
   scale: ScaleMode;
-  /** Drawings for this symbol (shared by every chart showing it). */
-  drawings: Drawing[];
-  onDrawingsChange: (drawings: Drawing[]) => void;
-  tool: DrawingTool;
-  onToolDone: () => void;
   /** Armed alerts for this symbol, shown as dashed price lines. */
   alerts: PriceAlert[];
-  onAddAlert: (price: number, refPrice: number) => void;
   /** Backtest trades to mark on the chart, or null for none. */
   trades: Trade[] | null;
   /** Paper-trading position, stop/target and working-order lines for this symbol. */
   orderLines: OrderLine[];
   onOrderLineMove: (id: string, price: number) => void;
   onOrderLineCancel: (id: string) => void;
-  /** The focused chart in a multi-chart layout; only it reacts to Delete/Esc. */
+  /** The focused chart in a multi-chart layout. */
   active: boolean;
 }
 
-interface Drag {
-  hit: Hit;
-  origin: Drawing;
-  draft: Drawing;
-  startLogical: number;
-  startPrice: number;
-  moved: boolean;
-}
-
-interface Editor {
-  id: string;
-  anchor: Anchor;
-  text: string;
-  isNew: boolean;
-}
-
 export default function Chart(props: Props) {
-  const { symbol, interval, indicators, chartType, scale, drawings, tool, alerts, trades, orderLines, active } = props;
+  const { symbol, interval, indicators, chartType, scale, alerts, trades, orderLines, active } = props;
   const live = useRef(props);
   live.current = props;
 
@@ -253,7 +186,7 @@ export default function Chart(props: Props) {
   const volumeRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const plotSeries = useRef<Record<string, ISeriesApi<SeriesType>>>({});
   const plotSignature = useRef("");
-  const layerRef = useRef<DrawingLayer | null>(null);
+  const layerRef = useRef<OrderLineLayer | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const alertLines = useRef<IPriceLine[]>([]);
   const candlesRef = useRef<Candle[]>([]);
@@ -269,15 +202,7 @@ export default function Chart(props: Props) {
   const olderRef = useRef({ loading: false, done: false });
   const loadOlderRef = useRef<() => void>(() => {});
 
-  // Drawing interaction state lives in refs (read by chart event handlers);
-  // `step`/`selected`/`editor` are mirrored into React state for the overlay UI.
-  const pointsRef = useRef<Anchor[]>([]);
-  const previewRef = useRef<Drawing | null>(null);
-  const selectedRef = useRef<string | null>(null);
-  const hoverRef = useRef<string | null>(null);
-  const dragRef = useRef<Drag | null>(null);
   const orderDragRef = useRef<{ id: string; price: number; moved: boolean } | null>(null);
-  const editorRef = useRef<Editor | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -285,9 +210,6 @@ export default function Chart(props: Props) {
   const [legend, setLegend] = useState<Legend | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
-  const [step, setStep] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [editor, setEditorState] = useState<Editor | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const theme = useTheme();
 
@@ -307,29 +229,7 @@ export default function Chart(props: Props) {
   const plugins = useChartPluginHost(cell);
   usePublishFocusedChart(active, cell);
 
-  // --- Helpers (read only refs, so the handlers bound once at mount stay current) ---
-  const barSeconds = () => INTERVAL_SECONDS[live.current.interval];
-
-  const toLogical = (time: number) => timeToLogical(candlesRef.current, barSeconds(), time);
-
-  const toX = (time: number) => {
-    const chart = chartRef.current;
-    const l = toLogical(time);
-    return chart && l != null ? logicalToX(chart, l) : null;
-  };
-
   const priceAt = (y: number) => mainRef.current?.coordinateToPrice(y) ?? null;
-
-  /** Chart position under (x, y) on the price pane, snapped to the nearest bar. */
-  const anchorAt = (x: number, y: number): Anchor | null => {
-    const chart = chartRef.current;
-    const l = chart && xToLogical(chart, x);
-    const price = priceAt(y);
-    if (l == null || price == null) return null;
-    const time = logicalToTime(candlesRef.current, barSeconds(), Math.round(l));
-    return time == null ? null : { time, price };
-  };
-
   const roundPrice = (p: number) => Number(p.toFixed(precisionRef.current));
 
   const pctFormatter = useRef((p: number) => {
@@ -372,78 +272,10 @@ export default function Chart(props: Props) {
   const updateBaseRef = useRef(updateBase);
   updateBaseRef.current = updateBase;
 
-  const setEditor = (e: Editor | null) => {
-    editorRef.current = e;
-    setEditorState(e);
-  };
-
   const sync = () => {
     const p = live.current;
-    const drag = dragRef.current;
     const od = orderDragRef.current;
-    layerRef.current?.setState({
-      drawings: drag ? p.drawings.map((d) => (d.id === drag.draft.id ? drag.draft : d)) : p.drawings,
-      preview: previewRef.current,
-      selected: selectedRef.current,
-      hovered: hoverRef.current,
-      interactive: p.tool === "cursor",
-      editing: editorRef.current?.id ?? null,
-      orderLines: od ? p.orderLines.map((l) => (l.id === od.id ? { ...l, price: od.price } : l)) : p.orderLines,
-    });
-  };
-
-  const select = (id: string | null) => {
-    selectedRef.current = id;
-    setSelected(id);
-  };
-
-  const resetPending = () => {
-    pointsRef.current = [];
-    previewRef.current = null;
-    setStep(0);
-  };
-
-  const commit = (next: Drawing[]) => {
-    live.current.onDrawingsChange(next);
-    live.current = { ...live.current, drawings: next }; // render the change before the new props arrive
-  };
-
-  /** A drawing of `type` from its placement points (the channel's third point sets its width). */
-  const build = (type: Exclude<PlacingTool, "hline" | "text" | "alert">, pts: Anchor[], id: string): Drawing => {
-    const [a, b] = pts;
-    if (type !== "channel") return { id, type, a, b };
-    const c = pts[2];
-    const l = c ? toLogical(c.time) : null;
-    const offset = c && l != null ? c.price - priceOnLine(candlesRef.current, barSeconds(), a, b, l) : 0;
-    return { id, type, a, b, offset };
-  };
-
-  const finishEdit = (save: boolean) => {
-    const ed = editorRef.current;
-    if (!ed) return;
-    setEditor(null);
-    const text = ed.text.trim();
-    const list = live.current.drawings;
-    if (save) {
-      if (ed.isNew) {
-        if (text) {
-          commit([...list, { id: ed.id, type: "text", a: ed.anchor, text }]);
-          select(ed.id);
-        }
-      } else if (text) {
-        commit(list.map((d) => (d.id === ed.id && d.type === "text" ? { ...d, text } : d)));
-      } else {
-        commit(list.filter((d) => d.id !== ed.id));
-        select(null);
-      }
-    }
-    sync();
-  };
-
-  const editText = (d: Drawing) => {
-    if (d.type !== "text") return;
-    setEditor({ id: d.id, anchor: d.a, text: d.text, isNew: false });
-    sync();
+    layerRef.current?.setLines(od ? p.orderLines.map((l) => (l.id === od.id ? { ...l, price: od.price } : l)) : p.orderLines);
   };
 
   const applyData = () => {
@@ -488,7 +320,7 @@ export default function Chart(props: Props) {
     });
     volume.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
 
-    const layer = new DrawingLayer({ toX, toLogical });
+    const layer = new OrderLineLayer();
 
     chart.subscribeCrosshairMove((param) => {
       const list = candlesRef.current;
@@ -504,106 +336,29 @@ export default function Chart(props: Props) {
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
 
-    /** One placement step of the active drawing tool at `anchor`. */
-    const place = (anchor: Anchor) => {
-      const p = live.current;
-      const tool = p.tool;
-      if (tool === "cursor") return;
-      const add = (d: Drawing) => {
-        commit([...p.drawings, d]);
-        select(d.id);
-        p.onToolDone();
-      };
-      switch (tool) {
-        case "hline":
-          add({ id: uid(), type: "hline", price: anchor.price });
-          break;
-        case "alert": {
-          const list = candlesRef.current;
-          const last = list[list.length - 1];
-          if (last) p.onAddAlert(anchor.price, last.close);
-          p.onToolDone();
-          break;
-        }
-        case "text":
-          setEditor({ id: uid(), anchor, text: "", isNew: true });
-          p.onToolDone();
-          break;
-        default: {
-          const pts = [...pointsRef.current, anchor];
-          if (pts.length < POINTS[tool]) {
-            pointsRef.current = pts;
-            setStep(pts.length);
-          } else {
-            resetPending();
-            add(build(tool, pts, uid()));
-          }
-        }
-      }
-      sync();
-    };
-
-    // --- Pointer handling for drawing, selecting and dragging ---
-    // The chart's own click event drops a second click that comes within
-    // 500 ms of the first (it waits for a double-click), so placement uses
-    // pointer events instead. While a gesture belongs to a drawing, the chart
-    // never sees the press, so it doesn't pan underneath.
+    // --- Order lines: drag to move, x to cancel ---
+    // Drawing tools run as a chart plugin (features/drawings) whose capture
+    // listener on the cell runs first and stops the gestures it takes.
+    // While a gesture belongs to an order line, the chart never sees the
+    // press, so it doesn't pan underneath.
     const local = (e: MouseEvent) => {
       const r = el.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
     const inPricePane = ({ x, y }: { x: number; y: number }) =>
       x >= 0 && y >= 0 && x <= chart.timeScale().width() && y <= chart.panes()[0].getHeight();
-    const DRAG_PX = 4;
-    const multiPoint = (tool: DrawingTool): tool is Exclude<PlacingTool, "hline" | "text" | "alert"> =>
-      tool !== "cursor" && POINTS[tool] > 1;
 
     let gesture = false;
-    let down: { x: number; y: number; anchor: Anchor } | null = null;
-    let lastPress: { id: string; at: number } | null = null;
 
     const onPointerDown = (e: PointerEvent) => {
       const p = live.current;
       const pt = local(e);
       if (e.button !== 0 || !inPricePane(pt)) return;
-      if (editorRef.current) return; // the input's blur commits the text first
-      if (p.tool !== "cursor") {
-        const anchor = anchorAt(pt.x, pt.y);
-        if (!anchor) return;
-        down = { ...pt, anchor };
-      } else {
-        const oh = layer.hitOrder(pt.x, pt.y);
-        const ol = oh && p.orderLines.find((l) => l.id === oh.id);
-        if (oh && ol) {
-          if (oh.part === "close") p.onOrderLineCancel(oh.id);
-          else orderDragRef.current = { id: oh.id, price: ol.price, moved: false };
-        } else {
-          const hit = layer.hit(pt.x, pt.y);
-          const origin = hit && p.drawings.find((d) => d.id === hit.id);
-          const startLogical = xToLogical(chart, pt.x);
-          const startPrice = priceAt(pt.y);
-          if (!hit || !origin || startLogical == null || startPrice == null) {
-            if (selectedRef.current) {
-              select(null);
-              sync();
-            }
-            return; // empty space: let the chart pan
-          }
-          // A second press on the same text within 400 ms edits it.
-          const now = performance.now();
-          if (origin.type === "text" && lastPress?.id === origin.id && now - lastPress.at < 400) {
-            lastPress = null;
-            select(origin.id);
-            editText(origin);
-            e.preventDefault();
-            return;
-          }
-          lastPress = { id: origin.id, at: now };
-          select(hit.id);
-          dragRef.current = { hit, origin, draft: origin, startLogical, startPrice, moved: false };
-          sync();
-        }
-      }
+      const oh = layer.hit(pt.x, pt.y);
+      const ol = oh && p.orderLines.find((l) => l.id === oh.id);
+      if (!oh || !ol) return; // empty space: let the chart pan
+      if (oh.part === "close") p.onOrderLineCancel(oh.id);
+      else orderDragRef.current = { id: oh.id, price: ol.price, moved: false };
       gesture = true;
       e.preventDefault(); // also suppresses the chart's mousedown for mouse input
     };
@@ -614,107 +369,28 @@ export default function Chart(props: Props) {
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const p = live.current;
-      const pt = local(e);
       const od = orderDragRef.current;
-      if (od) {
-        const price = priceAt(pt.y);
-        if (price == null) return;
-        od.price = roundPrice(price);
-        od.moved = true;
-        sync();
-        return;
-      }
-      const drag = dragRef.current;
-      if (drag) {
-        const l = xToLogical(chart, pt.x);
-        const price = priceAt(pt.y);
-        if (l == null || price == null) return;
-        drag.moved = true;
-        drag.draft = moveDrawing(drag, l, price);
-        sync();
-        return;
-      }
-      if (p.tool === "cursor") {
-        const id = inPricePane(pt) && !layer.hitOrder(pt.x, pt.y) ? (layer.hit(pt.x, pt.y)?.id ?? null) : null;
-        if (id !== hoverRef.current) {
-          hoverRef.current = id;
-          sync();
-        }
-        return;
-      }
-      // Rubber-band preview from the points placed so far, or from where a press-drag began.
-      if (!multiPoint(p.tool)) return;
-      const pts = pointsRef.current.length ? pointsRef.current : down && Math.hypot(pt.x - down.x, pt.y - down.y) > DRAG_PX ? [down.anchor] : [];
-      const end = pts.length && inPricePane(pt) ? anchorAt(pt.x, pt.y) : null;
-      if (end) {
-        previewRef.current = build(p.tool, [...pts, end], "preview");
-        sync();
-      }
+      if (!od) return;
+      const price = priceAt(local(e).y);
+      if (price == null) return;
+      od.price = roundPrice(price);
+      od.moved = true;
+      sync();
     };
 
-    const onPointerUp = (e: PointerEvent) => {
+    const onPointerUp = () => {
       gesture = false;
       const od = orderDragRef.current;
-      if (od) {
-        orderDragRef.current = null;
-        if (od.moved) live.current.onOrderLineMove(od.id, od.price);
-        sync();
-        return;
-      }
-      const drag = dragRef.current;
-      if (drag) {
-        dragRef.current = null;
-        if (drag.moved) commit(live.current.drawings.map((d) => (d.id === drag.draft.id ? drag.draft : d)));
-        sync();
-        return;
-      }
-      const start = down;
-      down = null;
-      if (!start) return;
-      const pt = local(e);
-      const dragged = Math.hypot(pt.x - start.x, pt.y - start.y) > DRAG_PX;
-      const anchor = dragged ? anchorAt(pt.x, pt.y) : start.anchor;
-      if (!anchor) return;
-      // Press-drag-release places the first two points in one gesture, like TradingView.
-      if (dragged && pointsRef.current.length === 0 && multiPoint(live.current.tool)) pointsRef.current = [start.anchor];
-      place(anchor);
+      if (!od) return;
+      orderDragRef.current = null;
+      if (od.moved) live.current.onOrderLineMove(od.id, od.price);
+      sync();
     };
 
     const onPointerCancel = () => {
       gesture = false;
-      down = null;
-      dragRef.current = null;
       orderDragRef.current = null;
       sync();
-    };
-
-    const moveDrawing = (drag: Drag, l: number, price: number): Drawing => {
-      const { origin, hit } = drag;
-      const list = candlesRef.current;
-      const st = barSeconds();
-      const dp = price - drag.startPrice;
-      if (origin.type === "hline") return { ...origin, price: origin.price + dp };
-      const dl = Math.round(l - drag.startLogical);
-      const shift = (a: Anchor): Anchor => {
-        const from = timeToLogical(list, st, a.time);
-        const time = dl === 0 || from == null ? a.time : logicalToTime(list, st, Math.round(from) + dl);
-        return { time: time ?? a.time, price: a.price + dp };
-      };
-      if (origin.type === "text") return hit.part === "body" ? { ...origin, a: shift(origin.a) } : origin;
-      if (hit.part === "body") return { ...origin, a: shift(origin.a), b: shift(origin.b) };
-      if (origin.type === "channel" && hit.part === "c") return { ...origin, offset: price - priceOnLine(list, st, origin.a, origin.b, l) };
-      const time = logicalToTime(list, st, Math.round(l));
-      if (time == null) return origin;
-      if (hit.part === "a") return { ...origin, a: { time, price } };
-      if (hit.part === "b") return { ...origin, b: { time, price } };
-      if (origin.type === "rect") {
-        // c is the (a.time, b.price) corner, d the (b.time, a.price) one.
-        return hit.part === "c"
-          ? { ...origin, a: { ...origin.a, time }, b: { ...origin.b, price } }
-          : { ...origin, b: { ...origin.b, time }, a: { ...origin.a, price } };
-      }
-      return origin;
     };
 
     // Capture phase on the container: runs before the chart's own listeners.
@@ -798,7 +474,6 @@ export default function Chart(props: Props) {
     setError(null);
     candlesRef.current = [];
     olderRef.current = { loading: false, done: false };
-    resetPending();
     fetchKlines(symbol, interval, { limit: 1000, signal: ctrl.signal })
       .then((data) => {
         if (gen !== genRef.current) return;
@@ -903,46 +578,11 @@ export default function Chart(props: Props) {
     chart.panes().forEach((p, i) => !reserved.has(p) && p.setStretchFactor(i === 0 ? 3 : 1));
   }, [indicators, dataVersion]);
 
-  // --- Drawings and order lines -----------------------------------------------
+  // --- Order lines -----------------------------------------------------------------
   const orderKey = orderLines.map((l) => `${l.id}:${l.price}:${l.label}:${l.color}`).join("|");
   useEffect(() => {
-    if (selectedRef.current && !drawings.some((d) => d.id === selectedRef.current)) select(null);
     sync();
-  }, [drawings, dataVersion, seriesVersion, orderKey]);
-
-  useEffect(() => {
-    resetPending();
-    hoverRef.current = null;
-    sync();
-  }, [tool]);
-
-  useEffect(() => {
-    if (active) return;
-    select(null);
-    resetPending();
-    finishEdit(true);
-    sync();
-  }, [active]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const p = live.current;
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (!p.active || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedRef.current) {
-        e.preventDefault();
-        commit(p.drawings.filter((d) => d.id !== selectedRef.current));
-        select(null);
-        sync();
-      } else if (e.key === "Escape") {
-        resetPending();
-        select(null);
-        sync();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [dataVersion, seriesVersion, orderKey]);
 
   // --- Alert levels ------------------------------------------------------------
   const alertKey = alerts.map((a) => `${a.id}:${a.price}`).join(",");
@@ -1016,20 +656,8 @@ export default function Chart(props: Props) {
     plugins.emitBar(candle);
   });
 
-  const selectedDrawing = selected ? drawings.find((d) => d.id === selected) : undefined;
-  const hints = tool !== "cursor" ? TOOL_HINTS[tool] : null;
-  const hint = active && hints && !editor ? (hints[step] ?? hints[0]) : null;
-
-  // Where the text editor sits: at its anchor on the price pane.
-  let editorPos: { left: number; top: number } | null = null;
-  if (editor) {
-    const x = toX(editor.anchor.time);
-    const y = mainRef.current?.priceToCoordinate(editor.anchor.price);
-    if (x != null && y != null) editorPos = { left: x - 5, top: y - 13 };
-  }
-
   return (
-    <div ref={wrapRef} className={`chart-wrap ${tool !== "cursor" ? "drawing" : ""}`}>
+    <div ref={wrapRef} className="chart-wrap">
       <div ref={containerRef} className="chart" />
       <ChartOverlays cell={cell} />
       {legend && (
@@ -1045,66 +673,7 @@ export default function Chart(props: Props) {
           <span>Vol <b>{compact(legend.v)}</b></span>
         </div>
       )}
-      {editor && editorPos && (
-        <input
-          className="text-editor"
-          style={editorPos}
-          autoFocus
-          value={editor.text}
-          placeholder="Type text, Enter to finish"
-          aria-label="Drawing text"
-          onChange={(e) => setEditor({ ...editor, text: e.target.value })}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") finishEdit(true);
-            else if (e.key === "Escape") finishEdit(false);
-            e.stopPropagation();
-          }}
-          onBlur={() => finishEdit(true)}
-        />
-      )}
       {loadingOlder && <div className="chart-older">Loading older bars…</div>}
-      {hint && (
-        <div className="chart-hint">
-          {hint} <kbd>Esc</kbd> to cancel
-        </div>
-      )}
-      {selectedDrawing && !hint && !editor && (
-        <div className="chart-hint selection">
-          <span>{DRAWING_NAMES[selectedDrawing.type]}</span>
-          {selectedDrawing.type !== "fib" && (
-            <span className="swatches" role="group" aria-label="Drawing color">
-              {DRAWING_COLORS.map((c) => (
-                <button
-                  key={c}
-                  className={`swatch-btn ${colorOf(selectedDrawing) === c ? "on" : ""}`}
-                  style={{ background: c }}
-                  title={`Color ${c}`}
-                  aria-label={`Color ${c}`}
-                  onClick={() => {
-                    commit(live.current.drawings.map((d) => (d.id === selectedDrawing.id ? { ...d, color: c } : d)));
-                    sync();
-                  }}
-                />
-              ))}
-            </span>
-          )}
-          {selectedDrawing.type === "text" && (
-            <button className="hint-btn neutral" onClick={() => editText(selectedDrawing)}>
-              Edit text
-            </button>
-          )}
-          <button
-            className="hint-btn"
-            onClick={() => {
-              commit(live.current.drawings.filter((d) => d.id !== selectedDrawing.id));
-              select(null);
-              sync();
-            }}
-          >
-            Delete <kbd>Del</kbd>
-          </button>
-        </div>
-      )}
       {loading && <div className="chart-overlay">Loading {symbol}…</div>}
       {error && <div className="chart-overlay error">Failed to load data: {error}</div>}
     </div>

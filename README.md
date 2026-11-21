@@ -32,12 +32,20 @@ npm run dev
   width). The picker (Indicators button or `/`) has search, categories and favorites; legend rows on the
   chart show values at the crosshair with show/hide, settings and remove; templates save and apply
   indicator sets. Settings saved before version 2 are migrated.
-- **Drawing tools** (left bar): trend line (Alt+T), ray, horizontal line (Alt+H), parallel channel,
-  rectangle (Alt+Shift+R), Fib retracement (Alt+F), text and price range / measure (Alt+M).
-  Click-click or press-drag to draw (a channel takes a third click for its width); drag a drawing or its
-  handles to move it; a selected drawing can be recolored; double-click a text to edit it; Delete removes
-  the selected one; Esc cancels. Ctrl+Z / Ctrl+Y (or the arrows in the bar) undo and redo. Drawings are
-  saved per symbol and stay in place across timeframes.
+- **Drawing tools** (left rail, 31 tools in six groups; the small arrow, right-click or → opens a group's
+  menu): lines (trend Alt+T, ray Alt+R, extended Alt+X, info Alt+I, arrow, horizontal line Alt+H,
+  horizontal ray Alt+J, vertical line Alt+V, cross line Alt+C), parallel channel (Alt+Shift+P) and Andrews'
+  pitchfork, Fib retracement (Alt+F), trend-based Fib extension, Fib channel, Fib time zones, Gann fan,
+  rectangle (Alt+Shift+R), ellipse (Alt+E), triangle, path, brush (Alt+B), highlighter, text (Alt+Shift+T),
+  callout, price label, anchored note (Alt+N), price range, date range, date and price range (Alt+M), and
+  long / short position tools (Alt+L / Alt+S) with draggable entry, target, stop and width, R:R, P&L for a
+  quantity and whether the target or stop was hit. Click-click or press-drag to draw (3-point tools take a
+  third click; a path ends with Enter or a double-click). A selected drawing gets a style bar (color, width,
+  dash, fill opacity, label or text, lock, hide, clone, delete). Magnet (Alt+G, or hold Ctrl) snaps to the
+  bar's open/high/low/close. Arrow keys nudge the selection (Shift: ×10), Ctrl+D clones, Delete removes,
+  Esc cancels, Ctrl+Z / Ctrl+Y undo and redo. The rail can also lock or hide every drawing; the Drawings
+  sidebar tab lists them with show/hide, lock and delete. Drawings are saved per symbol, stay in place
+  across timeframes and sync to your account when signed in.
 - **Price alerts:** bell tool (Alt+A) and click a price, or use the Alerts tab. A hit shows a toast,
   plays a chime and sends a browser notification if allowed. Alerts are checked only while the page is open.
 - **Order book & trades** (sidebar): top bid/ask levels with depth bars and the spread, plus a live
@@ -70,7 +78,9 @@ Order book and trade streams are coalesced by the backend and forwarded at most 
 Indicators are computed client-side: pure math in `frontend/src/lib/indicators/` (unit-tested), the
 library of definitions in `lib/indicatorCatalog.ts`, per-chart instances in `lib/indicatorModel.ts`, and
 series built by `lib/plots.ts`; the picker, legend, anchoring and volume profile are `src/features/indicators/`.
-Drawings and paper-trading lines are a Lightweight Charts series primitive (`lib/drawings.ts`); the
+Drawing tools are a feature module (`frontend/src/features/drawings`: a chart plugin that paints through a
+series primitive and owns the pointer/keyboard interaction, plus rail tools, a per-chart style bar and a
+sidebar tab); paper-trading lines are a series primitive in `lib/drawings.ts`; the
 backtest engine is `lib/backtest.ts`; the paper-trading engine is pure functions in `lib/paper.ts`.
 
 The UI uses a glass design system with dark and light themes (tokens in `frontend/src/app/globals.css`,

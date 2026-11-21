@@ -97,32 +97,6 @@ export const LAYOUTS = [
 
 export type Layout = (typeof LAYOUTS)[number]["value"];
 
-export type DrawingTool = "cursor" | "trend" | "ray" | "hline" | "rect" | "channel" | "fib" | "text" | "measure" | "alert";
-
-/** A chart location: bar open time (unix seconds) and price. */
-export interface Anchor {
-  time: number;
-  price: number;
-}
-
-interface DrawingBase {
-  id: string;
-  /** Overrides the tool's default color. */
-  color?: string;
-}
-
-/** Two-point drawings: a segment, a ray from a through b, a box, a Fib range or a measured range. */
-export type TwoPointDrawing = DrawingBase & { type: "trend" | "ray" | "rect" | "fib" | "measure"; a: Anchor; b: Anchor };
-
-export type Drawing =
-  | TwoPointDrawing
-  /** A trend line a-b plus a parallel copy shifted by `offset` in price. */
-  | (DrawingBase & { type: "channel"; a: Anchor; b: Anchor; offset: number })
-  | (DrawingBase & { type: "hline"; price: number })
-  | (DrawingBase & { type: "text"; a: Anchor; text: string });
-
-export type DrawingType = Drawing["type"];
-
 export interface PriceAlert {
   id: string;
   symbol: string;
