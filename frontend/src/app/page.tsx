@@ -28,6 +28,7 @@ import type { OrderLine } from "@/lib/drawings";
 import { rewindOwnsCell, useReplay } from "@/features/layouts-replay/replay/store";
 import { cellsFor } from "@/features/layouts-replay/layouts/model";
 import { useDockTabs, useRailGroups, useSidebarTabs, useTopBarActions } from "@/lib/registry";
+import { getCanvasModes, indicatorsEditable, shownOrderLines, useCanvasModes } from "@/lib/canvasModes";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { loadJson, saveJson } from "@/lib/storage";
 import { setTheme, useTheme } from "@/lib/theme";
@@ -127,6 +128,7 @@ export default function Home() {
   const toasts = useToasts();
   const alerts = useAlerts(toasts.push);
   const rewind = useReplay();
+  const canvasModes = useCanvasModes();
 
   const count = LAYOUTS.find((l) => l.value === layout)!.count;
   const focus = Math.min(active, count - 1);
@@ -175,6 +177,17 @@ export default function Home() {
     [],
   );
   const setFocusedSymbol = useCallback((s: string) => updateChart(focus, { symbol: s }), [focus, updateChart]);
+  /** Indicator edits from any panel or chart; refused while Canvas controls lock indicators. */
+  const setIndicatorsAt = useCallback(
+    (i: number, list: ChartConfig["indicators"]) => {
+      if (!indicatorsEditable(getCanvasModes())) {
+        toasts.push({ kind: "error", title: "Indicators are locked", body: "Unlock them in Canvas controls on the left rail to make changes." });
+        return;
+      }
+      updateChart(i, { indicators: list });
+    },
+    [updateChart, toasts.push],
+  );
 
   const toggleWatch = useCallback(
     (s: string) => setWatchlist((w) => (w.includes(s) ? w.filter((x) => x !== s) : [...w, s])),
@@ -252,7 +265,7 @@ export default function Home() {
       setSymbol: setFocusedSymbol,
       setInterval: (v) => updateChart(focus, { interval: v }),
       indicators,
-      setIndicators: (list) => updateChart(focus, { indicators: list }),
+      setIndicators: (list) => setIndicatorsAt(focus, list),
       chart: chartHandle,
       grid: hydrated ? { layout, charts, focus } : null,
       setGrid: (g) => {
@@ -281,7 +294,7 @@ export default function Home() {
       openOverlay: (id, data) => setOverlay({ id, data }),
       closeOverlay,
     }),
-    [symbol, interval, indicators, chartType, setFocusedSymbol, updateChart, focus, chartHandle, hydrated, layout, charts, theme, watchlist, toggleWatch, toasts.push, alerts, trading, pickPrice, closeOverlay],
+    [symbol, interval, indicators, chartType, setFocusedSymbol, updateChart, focus, chartHandle, hydrated, layout, charts, theme, watchlist, toggleWatch, toasts.push, alerts, trading, pickPrice, closeOverlay, setIndicatorsAt],
   );
 
   return (
@@ -368,11 +381,11 @@ export default function Home() {
                     symbol={c.symbol}
                     interval={c.interval}
                     indicators={c.indicators}
-                    onIndicatorsChange={(list) => updateChart(i, { indicators: list })}
+                    onIndicatorsChange={(list) => setIndicatorsAt(i, list)}
                     chartType={c.chartType}
                     scale={c.scale}
                     alerts={rewound ? NO_ALERTS : alerts.alerts.filter((a) => a.symbol === c.symbol && !a.triggeredAt)}
-                    orderLines={rewound ? NO_LINES : chartLines(trading.account, c.symbol, trading.prices[c.symbol])}
+                    orderLines={rewound ? NO_LINES : shownOrderLines(chartLines(trading.account, c.symbol, trading.prices[c.symbol]), canvasModes)}
                     onOrderLineMove={rewound ? ignoreLineEdit : trading.moveLine}
                     onOrderLineCancel={rewound ? ignoreLineEdit : trading.cancelLine}
                     active={i === focus}

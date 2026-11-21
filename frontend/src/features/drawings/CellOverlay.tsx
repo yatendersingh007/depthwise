@@ -1,15 +1,18 @@
 "use client";
 
 import { useEffect, useState, type InputHTMLAttributes } from "react";
+import { useReplay } from "@/features/layouts-replay/replay/store";
+import { useCanvasModes } from "@/lib/canvasModes";
 import { useChartInstance, type ChartInstance } from "@/lib/chartPluginHost";
+import { formatQty } from "@/lib/format";
 import { INTERVAL_SECONDS } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { cellFor, useCellUi, type Cell, type Editing } from "./cell";
+import { cellFor, cellRewound, useCellUi, type Cell, type Editing } from "./cell";
 import { logicalToX } from "./coords";
-import { shiftAnchors, timeToLogical } from "./geometry";
+import { riskQty, shiftAnchors, timeToLogical } from "./geometry";
 import { ToolIcon, UiIcon } from "./icons";
-import type { Anchor, Drawing, LineDash } from "./model";
-import { cloneDrawing, removeDrawing, updateDrawing, useDrawings } from "./store";
+import type { Anchor, Drawing, LineDash, PositionSizing } from "./model";
+import { cloneDrawing, getDrawingsState, removeDrawing, setPrefs, updateDrawing, useDrawings } from "./store";
 import { CLONE_BARS, DRAWING_COLORS, drawingName, styleOf, toolDef } from "./tools";
 import styles from "./drawings.module.css";
 
@@ -28,6 +31,8 @@ export default function CellOverlay() {
   const cell = inst ? cellFor(inst.chart) : null;
   const ui = useCellUi(cell);
   const { tool, prefs, present } = useDrawings();
+  const modes = useCanvasModes();
+  const replay = useReplay();
   const symbol = inst?.symbol ?? "";
   const addAlert = ws.alerts.add;
 
@@ -43,7 +48,8 @@ export default function CellOverlay() {
   if (ui.editing) return <TextEditor inst={inst} cell={cell} editing={ui.editing} />;
 
   if (tool !== "cursor") {
-    const hints = tool === "alert" ? ["Click a price level to set an alert"] : toolDef(tool).hints;
+    const rewound = tool === "alert" && cellRewound(replay, inst.chart.chartElement(), symbol);
+    const hints = tool === "alert" ? [rewound ? "Alerts are off on a rewound chart. Exit Rewind to set one" : "Click a price level to set an alert"] : toolDef(tool).hints;
     const freehand = tool !== "alert" && toolDef(tool).placement.kind === "freehand";
     return (
       <div className={`chart-hint ${styles.hint}`} role="status" aria-live="polite">
@@ -61,7 +67,7 @@ export default function CellOverlay() {
   }
 
   const selected = ui.selected ? (present[symbol] ?? []).find((d) => d.id === ui.selected) : undefined;
-  return selected ? <StyleBar key={selected.id} inst={inst} d={selected} cell={cell} allLocked={prefs.allLocked} /> : null;
+  return selected ? <StyleBar key={selected.id} inst={inst} d={selected} cell={cell} allLocked={modes.locked.drawings} /> : null;
 }
 
 function TextEditor({ inst, cell, editing }: { inst: ChartInstance; cell: Cell; editing: Editing }) {
@@ -209,29 +215,12 @@ function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawin
           <UiIcon name="edit" size={14} /> Edit text
         </button>
       )}
-      {isPosition && (
-        <label className={styles.fill}>
-          Qty
-          <DeferredInput
-            className={styles.qtyInput}
-            type="number"
-            min={0}
-            step="any"
-            inputMode="decimal"
-            value={String(d.qty ?? 1)}
-            aria-label="Quantity"
-            onCommit={(v) => {
-              const n = Number(v);
-              if (Number.isFinite(n) && n > 0) set({ qty: n });
-            }}
-          />
-        </label>
-      )}
+      {isPosition && <PlannerSizing d={d} set={set} />}
       <span className={styles.divider} />
       <button
         className="icon-btn ghost small"
         aria-label={d.locked ? "Unlock" : "Lock"}
-        title={allLocked ? "All drawings are locked (rail)" : d.locked ? "Unlock" : "Lock in place"}
+        title={allLocked ? "Drawings are locked from Canvas controls" : d.locked ? "Unlock" : "Lock in place"}
         aria-pressed={!!d.locked}
         onClick={() => set({ locked: d.locked ? undefined : true })}
       >
@@ -263,5 +252,106 @@ function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawin
         Delete <kbd>Del</kbd>
       </button>
     </div>
+  );
+}
+
+const positiveNumber = (v: string) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/**
+ * Trade planner size: a fixed qty, or qty worked out from account size and
+ * risk (% of the account or an amount). The last sizing is remembered for the
+ * next planner.
+ */
+function PlannerSizing({ d, set }: { d: Drawing; set: (patch: Partial<Drawing>) => void }) {
+  const sizing = d.sizing;
+  const [entry, , stop] = d.points;
+  const qty = sizing && entry && stop ? riskQty(sizing.account, sizing.risk, sizing.mode, entry.price, stop.price) : (d.qty ?? 1);
+  const apply = (next: PositionSizing | undefined) => {
+    set({ sizing: next });
+    if (next) setPrefs({ sizing: next });
+  };
+  const fallback: PositionSizing = getDrawingsState().prefs.sizing ?? { account: 10_000, risk: 1, mode: "pct" };
+
+  return (
+    <>
+      <span className={styles.divider} />
+      <button
+        type="button"
+        className={`hint-btn neutral ${sizing ? "on" : ""}`}
+        aria-pressed={!!sizing}
+        title={sizing ? "Use a fixed quantity" : "Work out the quantity from account size and risk"}
+        onClick={() => apply(sizing ? undefined : fallback)}
+      >
+        Size by risk
+      </button>
+      {sizing ? (
+        <>
+          <label className={styles.fill}>
+            Account
+            <DeferredInput
+              className={styles.qtyInput}
+              type="number"
+              min={0}
+              step="any"
+              inputMode="decimal"
+              value={String(sizing.account)}
+              aria-label="Account size"
+              onCommit={(v) => {
+                const n = positiveNumber(v);
+                if (n != null) apply({ ...sizing, account: n });
+              }}
+            />
+          </label>
+          <label className={styles.fill}>
+            Risk
+            <DeferredInput
+              className={styles.qtyInput}
+              type="number"
+              min={0}
+              max={sizing.mode === "pct" ? 100 : undefined}
+              step="any"
+              inputMode="decimal"
+              value={String(sizing.risk)}
+              aria-label={sizing.mode === "pct" ? "Risk, percent of account" : "Risk amount"}
+              onCommit={(v) => {
+                const n = positiveNumber(v);
+                if (n != null && (sizing.mode === "amount" || n <= 100)) apply({ ...sizing, risk: n });
+              }}
+            />
+          </label>
+          <div className={`seg ${styles.miniSeg}`} role="group" aria-label="Risk unit">
+            <button className={sizing.mode === "pct" ? "on" : ""} aria-pressed={sizing.mode === "pct"} title="Percent of account" onClick={() => apply({ ...sizing, mode: "pct", risk: Math.min(sizing.risk, 100) })}>
+              %
+            </button>
+            <button className={sizing.mode === "amount" ? "on" : ""} aria-pressed={sizing.mode === "amount"} title="Fixed amount" onClick={() => apply({ ...sizing, mode: "amount" })}>
+              Amt
+            </button>
+          </div>
+          <span className={`${styles.fill} num`} aria-live="polite">
+            Qty {formatQty(qty)}
+          </span>
+        </>
+      ) : (
+        <label className={styles.fill}>
+          Qty
+          <DeferredInput
+            className={styles.qtyInput}
+            type="number"
+            min={0}
+            step="any"
+            inputMode="decimal"
+            value={String(d.qty ?? 1)}
+            aria-label="Quantity"
+            onCommit={(v) => {
+              const n = positiveNumber(v);
+              if (n != null) set({ qty: n });
+            }}
+          />
+        </label>
+      )}
+    </>
   );
 }

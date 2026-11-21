@@ -95,6 +95,13 @@ export const ALERT_KEY = { code: "KeyA" };
 /** Toggles the magnet. */
 export const MAGNET_KEY = { code: "KeyG" };
 
+/** Hides or shows everything on the canvas (Canvas controls, "objects off"). */
+export const HIDE_ALL_KEY = { code: "KeyO", shift: true };
+
+/** True for the hide-everything shortcut. */
+export const isHideAllKey = (e: { altKey: boolean; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; code: string }) =>
+  e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === HIDE_ALL_KEY.code;
+
 export const shortcutLabel = (key: { code: string; shift?: boolean } | undefined) =>
   key ? `Alt+${key.shift ? "Shift+" : ""}${key.code.replace(/^Key/, "")}` : "";
 

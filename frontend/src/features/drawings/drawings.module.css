@@ -234,3 +234,59 @@
   margin: 4px 8px;
   border-radius: var(--r-md);
 }
+
+/* ---------- Canvas controls popover (hide / lock scopes) ---------- */
+.canvasPop:global(.dropdown) {
+  width: 300px;
+  padding-bottom: var(--s-2);
+}
+.canvasHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 4px;
+}
+.scopeSection {
+  padding: 4px 10px 6px;
+}
+.scopeTitle {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.scopeChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.scopeChip {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--fill-hover);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out);
+}
+.scopeChip:hover {
+  color: var(--text);
+}
+.scopeChip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.scopeOn {
+  background: var(--fill-active);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.scopeHint {
+  margin: 6px 0 0;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}

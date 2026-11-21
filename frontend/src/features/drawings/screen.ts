@@ -24,6 +24,8 @@ export interface View {
   /** Seconds per bar. */
   step: number;
   palette: ChartPalette;
+  /** Smallest price step on this chart's axis, for tick distances. */
+  tick: number;
   /** Text boxes recorded while painting (text, notes, callouts, labels), used by hit testing. */
   boxes: Map<string, Rect>;
 }

@@ -1,3 +1,5 @@
+import { precisionFor } from "./format";
+
 /**
  * Market ids. A symbol string is the venue-qualified id the backend uses:
  * plain for Binance spot ("BTCUSDT"), otherwise "EXCHANGE:SYMBOL" with a ".P"
@@ -209,3 +211,15 @@ export function isIndexLikeTicker(id: string): boolean {
 
 /** Tooltip for the token label on index-like tickers. */
 export const INDEX_LIKE_NOTE = "Crypto token. Not the stock index or fund with a similar name.";
+
+// ---- Price step ----------------------------------------------------------------------
+
+/**
+ * Smallest price step shown for a market at `price`: the chart's own `minMove`
+ * (10^-precision from lib/format), so tick counts match the price axis. Venues
+ * publish finer or coarser steps per symbol; until those rules reach the
+ * client this is the step every chart in the app uses.
+ */
+export function tickSizeFor(_symbol: string, price: number): number {
+  return 10 ** -precisionFor(price);
+}

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Icon } from "@/components/shell/Icon";
+import { useCanvasModes } from "@/lib/canvasModes";
 import { indicatorDef, indicatorTitle } from "@/lib/indicatorCatalog";
 import { removeInstance, updateInstance, type IndicatorInstance } from "@/lib/indicatorModel";
 import { useWorkspace } from "@/lib/workspace";
@@ -14,6 +15,7 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
   const ws = useWorkspace();
   const list = ws.indicators;
   const [open, setOpen] = useState<string | null>(null);
+  const locked = useCanvasModes().locked.indicators;
 
   if (list.length === 0) {
     return (
@@ -36,6 +38,11 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
 
   return (
     <div className="ix-active">
+      {locked && (
+        <p className="ix-legend-note" role="status">
+          Indicators are locked. Unlock them in Canvas controls on the left rail to edit.
+        </p>
+      )}
       <ul className="ix-active-list" aria-label="Indicators on this chart">
         {list.map((inst, i) => {
           const def = indicatorDef(inst.type);
@@ -56,13 +63,13 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                   {def && <span className="ix-active-cat">{def.name}</span>}
                 </button>
                 <div className="ix-active-tools">
-                  <button type="button" className="icon-btn ghost small" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move ${title} up`} title="Move up">
+                  <button type="button" className="icon-btn ghost small" disabled={locked || i === 0} onClick={() => move(i, -1)} aria-label={`Move ${title} up`} title="Move up">
                     <Icon name="chevronUp" />
                   </button>
                   <button
                     type="button"
                     className="icon-btn ghost small"
-                    disabled={i === list.length - 1}
+                    disabled={locked || i === list.length - 1}
                     onClick={() => move(i, 1)}
                     aria-label={`Move ${title} down`}
                     title="Move down"
@@ -73,13 +80,21 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                     type="button"
                     className="icon-btn ghost small"
                     aria-pressed={!inst.visible}
+                    disabled={locked}
                     onClick={() => set(updateInstance(list, inst.id, { visible: !inst.visible }))}
                     aria-label={inst.visible ? `Hide ${title}` : `Show ${title}`}
                     title={inst.visible ? "Hide" : "Show"}
                   >
                     <Glyph name={inst.visible ? "eye" : "eyeOff"} />
                   </button>
-                  <button type="button" className="icon-btn ghost small" onClick={() => set(removeInstance(list, inst.id))} aria-label={`Remove ${title}`} title="Remove">
+                  <button
+                    type="button"
+                    className="icon-btn ghost small"
+                    disabled={locked}
+                    onClick={() => set(removeInstance(list, inst.id))}
+                    aria-label={`Remove ${title}`}
+                    title={locked ? "Indicators are locked (Canvas controls)" : "Remove"}
+                  >
                     <Icon name="close" />
                   </button>
                 </div>
@@ -106,6 +121,7 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
         <button
           type="button"
           className="btn small ix-danger"
+          disabled={locked}
           onClick={() => {
             if (window.confirm(`Remove all ${list.length} indicators from this chart?`)) set([]);
           }}

@@ -261,6 +261,64 @@ export function positionStats(side: Side, entry: number, target: number, stop: n
   };
 }
 
+/** Distance in ticks (whole steps of `tick`), rounded to the nearest tick; null without a usable tick. */
+export function ticksBetween(a: number, b: number, tick: number): number | null {
+  if (!(tick > 0) || !Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.round(Math.abs(a - b) / tick);
+}
+
+/** Money put at risk: `risk` % of the account, or `risk` itself as an amount. */
+export function riskAmount(account: number, risk: number, mode: "pct" | "amount"): number {
+  return mode === "pct" ? (account * risk) / 100 : risk;
+}
+
+/**
+ * Quantity that loses exactly the risk amount at the stop, floored to
+ * `decimals` places so the real risk never exceeds it. Zero when the stop
+ * sits on the entry or the inputs are unusable.
+ */
+export function riskQty(account: number, risk: number, mode: "pct" | "amount", entry: number, stop: number, decimals = 4): number {
+  const amount = riskAmount(account, risk, mode);
+  const perUnit = Math.abs(entry - stop);
+  if (!(amount > 0) || !(perUnit > 0) || !Number.isFinite(amount / perUnit)) return 0;
+  const f = 10 ** decimals;
+  // The epsilon keeps 100 / 5 = 19.999999… from flooring to 19.9999.
+  return Math.floor((amount / perUnit) * f + 1e-7) / f;
+}
+
+export interface PlannerFigures extends PositionStats {
+  qty: number;
+  /** True when qty came from account and risk. */
+  sized: boolean;
+  /** Money lost at the stop / made at the target for `qty` (both positive). */
+  riskMoney: number;
+  rewardMoney: number;
+  rewardTicks: number | null;
+  riskTicks: number | null;
+}
+
+/** Everything the trade planner card shows, from its three prices, its sizing and the chart's tick. */
+export function plannerFigures(
+  side: Side,
+  entry: number,
+  target: number,
+  stop: number,
+  opts: { qty?: number; sizing?: { account: number; risk: number; mode: "pct" | "amount" }; tick: number },
+): PlannerFigures {
+  const sized = opts.sizing != null;
+  const qty = opts.sizing ? riskQty(opts.sizing.account, opts.sizing.risk, opts.sizing.mode, entry, stop) : (opts.qty ?? 1);
+  const st = positionStats(side, entry, target, stop, qty);
+  return {
+    ...st,
+    qty,
+    sized,
+    riskMoney: Math.abs(st.stopPnl),
+    rewardMoney: Math.abs(st.targetPnl),
+    rewardTicks: ticksBetween(target, entry, opts.tick),
+    riskTicks: ticksBetween(stop, entry, opts.tick),
+  };
+}
+
 export interface PositionOutcome {
   status: "pending" | "open" | "target" | "stop";
   /** Bar time of the hit, or of the last bar checked. */

@@ -67,10 +67,19 @@ export interface Drawing {
   fill?: number;
   /** Text of text tools, or an optional label on lines and shapes. */
   text?: string;
-  /** Position tools: quantity used for the P&L figures. */
+  /** Position tools: quantity used for the P&L figures (ignored while `sizing` is set). */
   qty?: number;
+  /** Position tools: size the quantity from account and risk instead of a fixed qty. */
+  sizing?: PositionSizing;
   locked?: boolean;
   hidden?: boolean;
+}
+
+/** Risk-based sizing of a trade planner: risk is a % of the account or a fixed amount. */
+export interface PositionSizing {
+  account: number;
+  risk: number;
+  mode: "pct" | "amount";
 }
 
 /** Drawings per symbol, the shape persisted under `tradeview:drawings`. */
@@ -81,6 +90,14 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 const isAnchor = (v: unknown): v is Anchor => isObj(v) && isNum(v.time) && isNum(v.price);
 const isType = (v: unknown): v is DrawingType => typeof v === "string" && (DRAWING_TYPES as readonly string[]).includes(v);
 const DASHES: readonly LineDash[] = ["solid", "dashed", "dotted"];
+
+/** Validates stored sizing; null when unusable. */
+export function normalizeSizing(raw: unknown): PositionSizing | null {
+  if (!isObj(raw) || !isNum(raw.account) || !isNum(raw.risk) || raw.account <= 0 || raw.risk <= 0) return null;
+  const mode = raw.mode === "amount" ? "amount" : "pct";
+  if (mode === "pct" && raw.risk > 100) return null;
+  return { account: raw.account, risk: raw.risk, mode };
+}
 
 /** Converts the v1 shapes ({a, b}, {price}, channel {offset}) to points. */
 function legacyPoints(r: Record<string, unknown>): Anchor[] | null {
@@ -103,6 +120,8 @@ export function normalizeDrawing(raw: unknown): Drawing | null {
   if (isNum(raw.fill)) d.fill = Math.min(1, Math.max(0, raw.fill));
   if (typeof raw.text === "string") d.text = raw.text.slice(0, 500);
   if (isNum(raw.qty) && raw.qty > 0) d.qty = raw.qty;
+  const sizing = normalizeSizing(raw.sizing);
+  if (sizing) d.sizing = sizing;
   if (raw.locked === true) d.locked = true;
   if (raw.hidden === true) d.hidden = true;
   return d;

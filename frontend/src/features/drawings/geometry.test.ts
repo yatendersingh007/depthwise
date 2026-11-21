@@ -9,15 +9,19 @@ import {
   gannPoints,
   logicalToTime,
   pitchfork,
+  plannerFigures,
   pointInPolygon,
   polylineDist,
   positionOutcome,
   positionStats,
   priceOnLine,
+  riskAmount,
+  riskQty,
   segmentDist,
   shiftAnchors,
   simplifyPath,
   snapToOhlc,
+  ticksBetween,
   timeToLogical,
 } from "./geometry";
 import { dragHandle } from "./hit";
@@ -199,6 +203,52 @@ describe("position tool", () => {
   it("counts a bar touching both levels as the stop", () => {
     const candles = bars([100, 120, 80, 100]);
     expect(positionOutcome(candles, "long", 3600, 3600, 110, 90).status).toBe("stop");
+  });
+});
+
+describe("trade planner sizing", () => {
+  it("sizes the spec case: 10,000 account, 1% risk, long 100 / SL 95 / TP 110", () => {
+    const f = plannerFigures("long", 100, 110, 95, { sizing: { account: 10_000, risk: 1, mode: "pct" }, tick: 0.01 });
+    expect(f.qty).toBe(20);
+    expect(f.riskMoney).toBe(100);
+    expect(f.rewardMoney).toBe(200);
+    expect(f.rr?.toFixed(2)).toBe("2.00");
+    expect(f.sized).toBe(true);
+    expect(f.rewardTicks).toBe(1000);
+    expect(f.riskTicks).toBe(500);
+  });
+
+  it("sizes a short from a fixed amount", () => {
+    expect(riskQty(10_000, 50, "amount", 100, 104)).toBe(12.5);
+    const f = plannerFigures("short", 100, 92, 104, { sizing: { account: 10_000, risk: 50, mode: "amount" }, tick: 0.5 });
+    expect(f.riskMoney).toBe(50);
+    expect(f.rewardMoney).toBe(100);
+    expect(f.riskTicks).toBe(8);
+  });
+
+  it("keeps the manual qty when there is no sizing", () => {
+    const f = plannerFigures("long", 100, 110, 95, { qty: 3, tick: 0.01 });
+    expect(f).toMatchObject({ qty: 3, sized: false, riskMoney: 15, rewardMoney: 30 });
+  });
+
+  it("floors qty so the real risk never exceeds the budget", () => {
+    const q = riskQty(1000, 1, "pct", 3, 0); // 10 / 3
+    expect(q).toBe(3.3333);
+    expect(q * 3).toBeLessThanOrEqual(10);
+    expect(riskQty(1000, 1, "pct", 3, 0, 0)).toBe(3);
+  });
+
+  it("returns zero qty for a stop on the entry or a zero budget", () => {
+    expect(riskQty(10_000, 1, "pct", 100, 100)).toBe(0);
+    expect(riskQty(0, 1, "pct", 100, 95)).toBe(0);
+    expect(riskAmount(10_000, 2, "pct")).toBe(200);
+    expect(riskAmount(10_000, 75, "amount")).toBe(75);
+  });
+
+  it("counts ticks and rejects an unusable tick", () => {
+    expect(ticksBetween(100, 95, 0.25)).toBe(20);
+    expect(ticksBetween(0.3, 0.1, 0.1)).toBe(2); // float noise rounds away
+    expect(ticksBetween(100, 95, 0)).toBeNull();
   });
 });
 

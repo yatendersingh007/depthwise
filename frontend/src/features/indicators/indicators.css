@@ -536,3 +536,10 @@
     flex-wrap: wrap;
   }
 }
+
+/* Canvas controls state (indicators hidden or locked). */
+.ix-legend-note {
+  margin: 2px 0 4px;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}

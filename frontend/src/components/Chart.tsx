@@ -28,6 +28,7 @@ import {
 import { fetchKlines, fetchOlderKlines } from "@/lib/api";
 import { ChartFeed } from "@/lib/chartFeed";
 import type { Trade } from "@/lib/backtest";
+import { drawnIndicators, getCanvasModes, useCanvasModes } from "@/lib/canvasModes";
 import { OrderLineLayer, type OrderLine } from "@/lib/drawings";
 import { compact, formatPct, formatPrice, precisionFor } from "@/lib/format";
 import type { IndicatorInstance } from "@/lib/indicatorModel";
@@ -221,6 +222,8 @@ export default function Chart(props: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const legendRef = useRef<HTMLDivElement>(null);
   const theme = useTheme();
+  /** Canvas controls can hide every indicator series; the stored list (and its legend) stays as is. */
+  const indicatorsHidden = useCanvasModes().hidden.indicators;
 
   const cell: ChartCellState = {
     chart: chartRef.current,
@@ -564,7 +567,7 @@ export default function Chart(props: Props) {
     const chart = chartRef.current;
     if (!chart) return;
     const candles = shown();
-    const plots = indicatorPlots(candles, indicators);
+    const plots = indicatorPlots(candles, drawnIndicators(indicators, indicatorsHidden));
     const signature = plots.map(signatureOf).join(";") + `@${precisionRef.current}`;
 
     // Same set of series (e.g. older bars were prepended): just refresh their data.
@@ -610,7 +613,7 @@ export default function Chart(props: Props) {
     // Main pane gets most of the height; indicator panes share the rest.
     chart.panes().forEach((p, i) => !reserved.has(p) && p.setStretchFactor(i === 0 ? 3 : 1));
     setPaneCount(chart.panes().length);
-  }, [indicators, dataVersion]);
+  }, [indicators, dataVersion, indicatorsHidden]);
 
   // --- Order lines -----------------------------------------------------------------
   const orderKey = orderLines.map((l) => `${l.id}:${l.price}:${l.label}:${l.color}`).join("|");
@@ -683,7 +686,7 @@ export default function Chart(props: Props) {
     }
     mainRef.current?.update(mainPoint(bar, type));
     volumeRef.current?.update(volumeBar(candle));
-    updatePlotsTail(list, live.current.indicators, plotSeries.current);
+    updatePlotsTail(list, drawnIndicators(live.current.indicators, getCanvasModes().hidden.indicators), plotSeries.current);
     if (!hoveringRef.current) setLegend(legendOf(candle));
     plugins.emitBar(candle);
   });

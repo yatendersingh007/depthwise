@@ -188,6 +188,14 @@ const UI_PATHS = {
       <path d="M8 11V8a4 4 0 0 1 7.5-2" />
     </>
   ),
+  canvas: (
+    <>
+      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="9" cy="17" r="2" />
+      <path d="M4 12h16" strokeDasharray="2 3" />
+    </>
+  ),
   eye: (
     <>
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />

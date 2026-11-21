@@ -1,5 +1,6 @@
 "use client";
 
+import { toggleHidden, useCanvasModes } from "@/lib/canvasModes";
 import { useWorkspace } from "@/lib/workspace";
 import { cellFor, useCellUi } from "./cell";
 import { ToolIcon, UiIcon } from "./icons";
@@ -17,7 +18,8 @@ export function DrawingsBadge() {
 
 /** Object list of the focused symbol's drawings: select, show/hide, lock, delete. */
 export default function DrawingsPanel() {
-  const { ready, dropped, present, prefs } = useDrawings();
+  const { ready, dropped, present } = useDrawings();
+  const modes = useCanvasModes();
   const ws = useWorkspace();
   const cell = ws.chart ? cellFor(ws.chart.chart) : null;
   const { selected } = useCellUi(cell);
@@ -42,9 +44,12 @@ export default function DrawingsPanel() {
           {dropped} saved drawing{dropped === 1 ? "" : "s"} could not be read and {dropped === 1 ? "was" : "were"} skipped.
         </p>
       )}
-      {prefs.allHidden && list.length > 0 && (
+      {modes.hidden.drawings && list.length > 0 && (
         <p className={styles.notice} role="status">
-          All drawings are hidden. Use the eye in the left rail to show them.
+          Drawings are hidden on every chart.{" "}
+          <button className="btn small" onClick={() => toggleHidden("drawings")}>
+            Show drawings
+          </button>
         </p>
       )}
       {!ready ? (

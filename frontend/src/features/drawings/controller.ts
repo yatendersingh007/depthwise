@@ -1,7 +1,9 @@
+import { drawingMovable, getCanvasModes, subscribeCanvasModes } from "@/lib/canvasModes";
 import { uid } from "@/lib/drawings";
 import type { ChartPluginContext, ChartPluginInstance } from "@/lib/registry";
 import { INTERVAL_SECONDS } from "@/lib/types";
-import { cellFor } from "./cell";
+import { getReplay } from "@/features/layouts-replay/replay/store";
+import { cellFor, cellRewound } from "./cell";
 import { isTyping, logicalToX, xToLogical } from "./coords";
 import { dist, logicalToTime, shiftAnchors, simplifyPath, snapToOhlc, timeToLogical, type Pt } from "./geometry";
 import { dragHandle, type Part } from "./hit";
@@ -48,6 +50,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   series.attachPrimitive(layer);
 
   const list = () => drawingsFor(ctx.symbol);
+  const rewound = () => cellRewound(getReplay(), el, ctx.symbol);
   const priceAt = (y: number) => series.coordinateToPrice(y);
 
   // Placement and gesture state.
@@ -72,7 +75,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       hovered: hover,
       interactive: st.tool === "cursor",
       editing: ed && !ed.isNew ? ed.draft.id : null,
-      allHidden: st.prefs.allHidden,
+      allHidden: getCanvasModes().hidden.drawings,
     });
     el.classList.toggle("drawing", st.tool !== "cursor");
   };
@@ -99,7 +102,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     return { time, price: c ? snapToOhlc(c, price) : price };
   };
 
-  /** A new long/short with the stop 40px away and the target at 2R, 24 bars wide. */
+  /** A new long/short with the stop 40px away and the target at 2R, 24 bars wide, sized like the last one. */
   const position = (type: "long" | "short", e: Anchor, id: string): Drawing => {
     const y = series.priceToCoordinate(e.price) ?? 0;
     const dir = type === "long" ? 1 : -1;
@@ -107,7 +110,8 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     const target = e.price + 2 * (e.price - stop);
     const l = toLogical(e.time) ?? 0;
     const end = logicalToTime(candles(), step(), Math.round(l) + POSITION_BARS) ?? e.time;
-    return { id, type, points: [e, { time: end, price: target }, { time: end, price: stop }] };
+    const sizing = getDrawingsState().prefs.sizing;
+    return { id, type, points: [e, { time: end, price: target }, { time: end, price: stop }], ...(sizing ? { sizing } : {}) };
   };
 
   const build = (type: DrawingType, pts: Anchor[], id: string): Drawing =>
@@ -146,8 +150,9 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     const tool = getDrawingsState().tool;
     if (tool === "cursor") return;
     if (tool === "alert") {
+      // A rewound chart shows old prices: a level set from them would be checked against the live feed.
       const last = candles()[candles().length - 1];
-      if (last) cell.addAlert?.(anchor.price, last.close);
+      if (last && !rewound()) cell.addAlert?.(anchor.price, last.close);
       setTool("cursor");
       return;
     }
@@ -223,7 +228,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       if (again && toolDef(origin.type).text === "content") {
         lastPress = null;
         cell.startEdit(origin, false);
-      } else if (!origin.locked && !st.prefs.allLocked) {
+      } else if (drawingMovable(origin, getCanvasModes())) {
         drag = { part: hit.part, origin, draft: origin, startLogical, startPrice, moved: false };
       }
       sync();
@@ -328,7 +333,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       return;
     }
     if (!sel) return;
-    const movable = !sel.locked && !getDrawingsState().prefs.allLocked;
+    const movable = drawingMovable(sel, getCanvasModes());
     const mod = e.ctrlKey || e.metaKey;
     if ((e.key === "Delete" || e.key === "Backspace") && !mod) {
       e.preventDefault();
@@ -361,6 +366,14 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     sync();
   });
   const offCell = cell.subscribe(sync);
+  const offModes = subscribeCanvasModes(() => {
+    // Hidden drawings can't stay selected or hovered.
+    if (getCanvasModes().hidden.drawings) {
+      hover = null;
+      if (cell.ui.selected) cell.select(null);
+    }
+    sync();
+  });
 
   el.addEventListener("pointerdown", onPointerDown, true);
   el.addEventListener("mousedown", swallow, true);
@@ -385,6 +398,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     destroy() {
       offStore();
       offCell();
+      offModes();
       el.removeEventListener("pointerdown", onPointerDown, true);
       el.removeEventListener("mousedown", swallow, true);
       el.removeEventListener("touchstart", swallow, true);

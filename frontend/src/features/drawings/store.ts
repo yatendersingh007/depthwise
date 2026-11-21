@@ -2,12 +2,12 @@ import { useSyncExternalStore } from "react";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { uid } from "@/lib/drawings";
 import { loadJson, saveJson } from "@/lib/storage";
-import { normalizeMap, type Drawing, type DrawingMap, type DrawingType } from "./model";
+import { normalizeMap, normalizeSizing, type Drawing, type DrawingMap, type DrawingType, type PositionSizing } from "./model";
 import { GROUPS, TOOLS, toolDef, type GroupId, type Tool } from "./tools";
 
 /**
  * App-wide drawing state: drawings per symbol with undo/redo, the armed tool
- * and rail preferences. A tiny external store so the rail, every chart cell
+ * and rail preferences. Canvas-wide hide/lock live in lib/canvasModes. A tiny external store so the rail, every chart cell
  * and the sidebar panel share it without touching page.tsx. Both keys are
  * `tradeview:*`, so cloud sync mirrors them automatically.
  */
@@ -19,9 +19,8 @@ const UNDO_LIMIT = 100;
 export interface Prefs {
   /** Snap anchors to the nearest open/high/low/close (Ctrl inverts it while drawing). */
   magnet: boolean;
-  allHidden: boolean;
-  /** Nothing can be moved while set. */
-  allLocked: boolean;
+  /** Account and risk last used on a trade planner; new ones start from it. */
+  sizing: PositionSizing | null;
   /** Last tool used in each rail group (what the group button arms). */
   groupTool: Record<GroupId, DrawingType>;
 }
@@ -39,7 +38,7 @@ export interface DrawingsState {
 }
 
 const DEFAULT_GROUP_TOOL = Object.fromEntries(GROUPS.map((g) => [g.id, TOOLS.find((t) => t.group === g.id)!.id])) as Record<GroupId, DrawingType>;
-const DEFAULT_PREFS: Prefs = { magnet: false, allHidden: false, allLocked: false, groupTool: DEFAULT_GROUP_TOOL };
+const DEFAULT_PREFS: Prefs = { magnet: false, sizing: null, groupTool: DEFAULT_GROUP_TOOL };
 const INITIAL: DrawingsState = { ready: false, dropped: 0, present: {}, past: [], future: [], tool: "cursor", prefs: DEFAULT_PREFS };
 
 let state = INITIAL;
@@ -58,7 +57,7 @@ function readPrefs(): Prefs {
     const id = raw.groupTool?.[g.id];
     if (id && TOOLS.some((t) => t.id === id && t.group === g.id)) groupTool[g.id] = id;
   }
-  return { magnet: raw.magnet === true, allHidden: raw.allHidden === true, allLocked: raw.allLocked === true, groupTool };
+  return { magnet: raw.magnet === true, sizing: normalizeSizing(raw.sizing), groupTool };
 }
 
 function readDrawings() {

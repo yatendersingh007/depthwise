@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { IChartApi } from "lightweight-charts";
+import { rewindOwnsCell, type ReplaySession } from "@/features/layouts-replay/replay/store";
 import type { Drawing } from "./model";
 import { commitDrawings, drawingsFor, removeDrawing, updateDrawing } from "./store";
 
@@ -95,3 +96,13 @@ const noop = () => () => {};
 export function useCellUi(cell: Cell | null): CellUi {
   return useSyncExternalStore(cell?.subscribe ?? noop, cell?.getUi ?? (() => NO_UI), () => NO_UI);
 }
+
+/** Index of the grid cell holding a chart element (`data-cell` on page.tsx's wrapper), or -1. */
+export function cellIndexOf(el: Element | null | undefined): number {
+  const raw = el?.closest<HTMLElement>("[data-cell]")?.dataset.cell;
+  const n = raw == null ? NaN : Number(raw);
+  return Number.isInteger(n) ? n : -1;
+}
+
+/** True while Rewind owns the chart in `el`: the price alert tool stays off there. */
+export const cellRewound = (s: ReplaySession | null, el: Element | null | undefined, symbol: string) => rewindOwnsCell(s, cellIndexOf(el), symbol);

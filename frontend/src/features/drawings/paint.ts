@@ -1,5 +1,5 @@
 import { arrowHead, line, polyline, roundRect, withAlpha } from "@/lib/canvas";
-import { compact } from "@/lib/format";
+import { compact, formatMoney, formatQty } from "@/lib/format";
 import {
   FIB_CHANNEL,
   FIB_EXTENSION,
@@ -11,12 +11,15 @@ import {
   fibTimeZones,
   formatDuration,
   gannPoints,
+  plannerFigures,
   positionOutcome,
-  positionStats,
+  type PlannerFigures,
+  type PositionOutcome,
   type Pt,
+  type Side,
 } from "./geometry";
 import { fibExtSpan, handlesOf, xAtLogical } from "./hit";
-import type { Drawing } from "./model";
+import type { Drawing, PositionSizing } from "./model";
 import { boxOf, channelLine, pitchforkLines, positionGeom, screenPts, type Rect, type View } from "./screen";
 import { DASH_PATTERNS, FIB_COLORS, styleOf } from "./tools";
 
@@ -226,6 +229,34 @@ function paintRange(ctx: Ctx, d: Drawing, v: View, pts: Pt[], mode: "price" | "d
   chip(ctx, lines, c.x, above ? r.y - h - 6 : r.y + r.h + 6, color, v.palette.onColor, v);
 }
 
+const tickText = (n: number | null) => (n == null ? "" : ` · ${n.toLocaleString("en-US")} ${n === 1 ? "tick" : "ticks"}`);
+const signedMoney = (n: number) => `${sign(n)}${formatMoney(Math.abs(n))}`;
+
+/**
+ * The trade planner's text: target and stop rows with distance in price, %
+ * and ticks plus the money at stake, and a centre row with side, qty, R:R
+ * and status. Side and direction are always spelled out, never colour only.
+ */
+export function plannerText(
+  side: Side,
+  p: { entry: number; target: number; stop: number },
+  f: PlannerFigures,
+  outcome: PositionOutcome,
+  format: (price: number) => string,
+  sizing?: PositionSizing,
+): { target: string[]; stop: string[]; center: string[] } {
+  const dist = (n: number) => `${sign(n)}${format(Math.abs(n))}`;
+  const pct = (n: number) => `${sign(n)}${Math.abs(n).toFixed(2)}%`;
+  const target = [`Target ${format(p.target)}  ${dist(f.reward)} (${pct(f.rewardPct)})${tickText(f.rewardTicks)}`, `Reward ${signedMoney(f.rewardMoney)}`];
+  const stop = [`Stop ${format(p.stop)}  ${dist(-f.risk)} (${pct(-f.riskPct)})${tickText(f.riskTicks)}`, `Risk ${signedMoney(-f.riskMoney)}`];
+  const open = outcome.price != null ? (outcome.price - p.entry) * (side === "long" ? 1 : -1) * f.qty : 0;
+  const status =
+    outcome.status === "target" ? "Target hit" : outcome.status === "stop" ? "Stop hit" : outcome.status === "open" ? `Open ${signedMoney(open)}` : "Not started";
+  const basis = sizing ? (sizing.mode === "pct" ? ` (${sizing.risk}% of ${formatMoney(sizing.account)})` : ` (risking ${formatMoney(sizing.risk)})`) : "";
+  const center = [`${side === "long" ? "Long" : "Short"} ${format(p.entry)} · Qty ${formatQty(f.qty)}${basis}`, `R:R ${f.rr == null ? "—" : f.rr.toFixed(2)} · ${status}`];
+  return { target, stop, center };
+}
+
 function paintPosition(ctx: Ctx, d: Drawing, v: View, s: PaintState) {
   const g = positionGeom(d, v);
   if (!g || d.points.length < 3) return;
@@ -265,20 +296,14 @@ function paintPosition(ctx: Ctx, d: Drawing, v: View, s: PaintState) {
   line(ctx, g.left, g.yStop, g.right, g.yStop);
   ctx.restore();
 
-  const qty = d.qty ?? 1;
-  const st = positionStats(side, e.price, t.price, sl.price, qty);
+  const f = plannerFigures(side, e.price, t.price, sl.price, { qty: d.qty, sizing: d.sizing, tick: v.tick });
+  const text = plannerText(side, { entry: e.price, target: t.price, stop: sl.price }, f, outcome, v.format, d.sizing);
   const cx = g.left + width / 2;
   const targetAbove = g.yTarget < g.yStop;
-  const pnl = (n: number) => `${sign(n)}${v.format(Math.abs(n))}`;
-  const tLines = [`Target ${v.format(t.price)}  ${pnl(st.reward)} (${sign(st.rewardPct)}${Math.abs(st.rewardPct).toFixed(2)}%)`, `P&L ${pnl(st.targetPnl)}`];
-  const sLines = [`Stop ${v.format(sl.price)}  ${pnl(-st.risk)} (${sign(-st.riskPct)}${Math.abs(st.riskPct).toFixed(2)}%)`, `P&L ${pnl(st.stopPnl)}`];
   const h = 2 * 14 + 8;
-  chip(ctx, tLines, cx, targetAbove ? g.yTarget - h - 4 : g.yTarget + 4, up, onColor, v);
-  chip(ctx, sLines, cx, targetAbove ? g.yStop + 4 : g.yStop - h - 4, down, onColor, v);
-
-  const status =
-    outcome.status === "target" ? "Target hit" : outcome.status === "stop" ? "Stop hit" : outcome.status === "open" ? `Open ${pnl((outcome.price! - e.price) * (side === "long" ? 1 : -1) * qty)}` : "Not started";
-  const center = [`${side === "long" ? "Long" : "Short"} ${v.format(e.price)} · Qty ${qty}`, `R:R ${st.rr == null ? "—" : st.rr.toFixed(2)} · ${status}`];
+  chip(ctx, text.target, cx, targetAbove ? g.yTarget - h - 4 : g.yTarget + 4, up, onColor, v);
+  chip(ctx, text.stop, cx, targetAbove ? g.yStop + 4 : g.yStop - h - 4, down, onColor, v);
+  const center = text.center;
   const box = chip(ctx, center, cx, g.yEntry - 19, withAlpha(v.palette.bg, 0.92), v.palette.text, v);
   v.boxes.set(d.id, box);
 }

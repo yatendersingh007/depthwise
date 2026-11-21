@@ -3,6 +3,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { MouseEventParams, Time } from "lightweight-charts";
 import { Icon } from "@/components/shell/Icon";
+import { useCanvasModes } from "@/lib/canvasModes";
 import { useChartInstance } from "@/lib/chartPluginHost";
 import { compact, formatPrice } from "@/lib/format";
 import { indicatorDef, indicatorTitle } from "@/lib/indicatorCatalog";
@@ -23,6 +24,8 @@ function formatValue(v: number, precision: number | undefined) {
   return precision == null ? formatPrice(v) : v.toFixed(precision);
 }
 
+const LOCKED_TIP = "Indicators are locked (Canvas controls)";
+
 const isTyping = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
   return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
@@ -41,6 +44,9 @@ export default function IndicatorLegend() {
   const [editing, setEditing] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const modes = useCanvasModes();
+  const hiddenAll = modes.hidden.indicators;
+  const locked = modes.locked.indicators;
 
   const chart = cell?.chart;
   const active = cell?.active ?? false;
@@ -113,16 +119,22 @@ export default function IndicatorLegend() {
         </span>
         <span className="sr-only">indicators</span>
       </button>
+      {!collapsed && (hiddenAll || locked) && (
+        <p className="ix-legend-note" role="status">
+          {hiddenAll && locked ? "Indicators hidden and locked" : hiddenAll ? "Indicators hidden" : "Indicators locked"} from Canvas controls
+        </p>
+      )}
       {!collapsed && (
         <ul className="ix-legend-rows" aria-label="Indicators">
           {list.map((inst) => {
             const def = indicatorDef(inst.type);
             if (!def) return null;
             const title = indicatorTitle(def, inst.params);
-            const result = inst.visible ? computeInstance(candles, inst) : null;
+            const shown = inst.visible && !hiddenAll;
+            const result = shown ? computeInstance(candles, inst) : null;
             const needsAnchor = def.params.some((p) => p.kind === "anchor") && !(Number(inst.params.anchor) > 0);
             return (
-              <li key={inst.id} className={`ix-legend-row ${inst.visible ? "" : "is-hidden"}`}>
+              <li key={inst.id} className={`ix-legend-row ${shown ? "" : "is-hidden"}`}>
                 <span className="ix-dot" style={{ background: inst.color }} aria-hidden />
                 <button
                   type="button"
@@ -158,9 +170,10 @@ export default function IndicatorLegend() {
                     type="button"
                     className="ix-tool"
                     aria-pressed={!inst.visible}
+                    disabled={locked}
                     onClick={() => set(updateInstance(list, inst.id, { visible: !inst.visible }))}
                     aria-label={inst.visible ? `Hide ${title}` : `Show ${title}`}
-                    title={inst.visible ? "Hide" : "Show"}
+                    title={locked ? LOCKED_TIP : inst.visible ? "Hide" : "Show"}
                   >
                     <Glyph name={inst.visible ? "eye" : "eyeOff"} size={14} />
                   </button>
@@ -177,7 +190,14 @@ export default function IndicatorLegend() {
                   >
                     <Glyph name="gear" size={14} />
                   </button>
-                  <button type="button" className="ix-tool" onClick={() => set(removeInstance(list, inst.id))} aria-label={`Remove ${title}`} title="Remove">
+                  <button
+                    type="button"
+                    className="ix-tool"
+                    disabled={locked}
+                    onClick={() => set(removeInstance(list, inst.id))}
+                    aria-label={`Remove ${title}`}
+                    title={locked ? LOCKED_TIP : "Remove"}
+                  >
                     <Icon name="close" size={14} />
                   </button>
                 </span>

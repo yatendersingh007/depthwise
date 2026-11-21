@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { rewindOwnsCell, useReplay } from "@/features/layouts-replay/replay/store";
 import { useWorkspace } from "@/lib/workspace";
 import { isTyping } from "./coords";
+import CanvasControls from "./CanvasControls";
 import { ToolIcon, UiIcon } from "./icons";
 import { commitDrawings, getDrawingsState, redo, setPrefs, setTool, undo, useDrawings } from "./store";
 import { ALERT_KEY, GROUPS, MAGNET_KEY, TOOLS, shortcutLabel, toolDef, toolsIn, type GroupId } from "./tools";
@@ -12,7 +14,7 @@ import styles from "./drawings.module.css";
 const titled = (label: string, key?: { code: string; shift?: boolean }) => (key ? `${label} (${shortcutLabel(key)})` : label);
 
 /** Global drawing shortcuts: Alt+key arms a tool, Esc disarms, Ctrl+Z / Ctrl+Y undo and redo, Alt+G magnet. */
-function useShortcuts() {
+function useShortcuts(alertOff: () => boolean) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target)) return;
@@ -33,14 +35,17 @@ function useShortcuts() {
       if (!e.altKey || mod) return;
       const match = TOOLS.find((t) => t.key && t.key.code === e.code && !!t.key.shift === e.shiftKey);
       if (match) setTool(tool === match.id ? "cursor" : match.id);
-      else if (e.code === ALERT_KEY.code && !e.shiftKey) setTool(tool === "alert" ? "cursor" : "alert");
+      else if (e.code === ALERT_KEY.code && !e.shiftKey) {
+        if (tool !== "alert" && alertOff()) return;
+        setTool(tool === "alert" ? "cursor" : "alert");
+      }
       else if (e.code === MAGNET_KEY.code && !e.shiftKey) setPrefs({ magnet: !prefs.magnet });
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [alertOff]);
 }
 
 /** The drawing tools in the capsule rail: cursor, six tool groups with flyouts, alert, toggles, history. */
@@ -48,7 +53,12 @@ export default function RailTools() {
   const { tool, prefs, present, past, future } = useDrawings();
   const ws = useWorkspace();
   const [open, setOpen] = useState<GroupId | null>(null);
-  useShortcuts();
+  // The bell stays off on a rewound chart: its prices are history, alerts run on the live feed.
+  const alertOff = rewindOwnsCell(useReplay(), ws.grid?.focus ?? 0, ws.symbol);
+  const alertOffRef = useRef(alertOff);
+  alertOffRef.current = alertOff;
+  const isAlertOff = useCallback(() => alertOffRef.current, []);
+  useShortcuts(isAlertOff);
 
   const symbolDrawings = present[ws.symbol] ?? [];
   const clear = () => {
@@ -72,9 +82,10 @@ export default function RailTools() {
       ))}
       <button
         className={`rail-btn ${tool === "alert" ? "active" : ""}`}
-        title={titled("Price alert: click a price level", ALERT_KEY)}
+        title={alertOff ? "Price alerts are off while this chart is rewound" : titled("Price alert: click a price level", ALERT_KEY)}
         aria-label="Price alert"
         aria-pressed={tool === "alert"}
+        disabled={alertOff && tool !== "alert"}
         onClick={() => setTool(tool === "alert" ? "cursor" : "alert")}
       >
         <UiIcon name="alert" />
@@ -89,24 +100,7 @@ export default function RailTools() {
       >
         <UiIcon name="magnet" />
       </button>
-      <button
-        className="rail-btn"
-        title={prefs.allLocked ? "Unlock all drawings" : "Lock all drawings"}
-        aria-label="Lock all drawings"
-        aria-pressed={prefs.allLocked}
-        onClick={() => setPrefs({ allLocked: !prefs.allLocked })}
-      >
-        <UiIcon name={prefs.allLocked ? "lock" : "unlock"} />
-      </button>
-      <button
-        className="rail-btn"
-        title={prefs.allHidden ? "Show all drawings" : "Hide all drawings"}
-        aria-label="Hide all drawings"
-        aria-pressed={prefs.allHidden}
-        onClick={() => setPrefs({ allHidden: !prefs.allHidden })}
-      >
-        <UiIcon name={prefs.allHidden ? "eyeOff" : "eye"} />
-      </button>
+      <CanvasControls />
       <div className="draw-sep" />
       <button className="rail-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={past.length === 0} onClick={undo}>
         <UiIcon name="undo" />

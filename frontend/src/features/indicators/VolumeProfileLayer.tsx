@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useCanvasModes } from "@/lib/canvasModes";
 import { useChartInstance } from "@/lib/chartPluginHost";
 import { volumeProfile } from "@/lib/indicators";
 import { chartPalette } from "@/lib/theme";
@@ -21,7 +22,8 @@ export default function VolumeProfileLayer() {
 
   const chart = cell?.chart;
   const series = cell?.mainSeries;
-  const profiles = (cell?.indicators ?? []).filter((i) => i.type === "vp" && i.visible);
+  const hiddenAll = useCanvasModes().hidden.indicators;
+  const profiles = hiddenAll ? [] : (cell?.indicators ?? []).filter((i) => i.type === "vp" && i.visible);
   // A stable key so the effect re-runs only when a profile's settings change.
   const key = JSON.stringify(profiles.map((i) => [i.id, i.params, i.color]));
   const theme = cell?.theme;

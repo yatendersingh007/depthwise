@@ -8,6 +8,7 @@ import type {
   Time,
 } from "lightweight-charts";
 import { formatTime } from "@/lib/format";
+import { tickSizeFor } from "@/lib/markets";
 import { chartPalette } from "@/lib/theme";
 import type { Candle } from "@/lib/types";
 import { hitDrawing, type Part } from "./hit";
@@ -118,8 +119,17 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
       candles: this.h.candles(),
       step: this.h.step(),
       palette: chartPalette(),
+      tick: this.tick(),
       boxes: this.boxes,
     };
+  }
+
+  /** The price axis step (its minMove), else the app-wide step for the last close. */
+  private tick(): number {
+    const pf = this.param?.series.options().priceFormat as { minMove?: number } | undefined;
+    if (pf?.minMove && pf.minMove > 0) return pf.minMove;
+    const c = this.h.candles();
+    return tickSizeFor("", c[c.length - 1]?.close ?? 1);
   }
 
   hit(x: number, y: number): DrawingHit | null {
