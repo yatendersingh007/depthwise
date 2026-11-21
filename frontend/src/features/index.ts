@@ -6,6 +6,7 @@
  * See frontend/DESIGN.md, "Extension points".
  */
 import "./account-ui";
+import "./ai-analyst";
 import "./drawings";
 import "./indicators";
 import "./layouts-replay";

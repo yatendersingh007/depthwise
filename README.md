@@ -125,6 +125,14 @@ npm run dev
   account when signed in). Click a row (or Enter) to load the pair on the focused chart; ☆ or W adds it to
   the watchlist. The backend computes everything in the background within a Binance request-weight budget
   and serves the cached result instantly.
+- **AI Copilot** (sidebar "AI" tab, needs an account and `ANTHROPIC_API_KEY` on the backend): ask about
+  the chart in plain language. Pick a range with the rail's range tool (Alt+E, drag across bars) or
+  "Visible range" and ask "Explain this move", or "Describe this setup". Answers stream as Markdown and
+  are grounded in tool calls on our own data (candles, indicators with the chart's formulas, order book,
+  perp funding and open interest, Strategy Tester backtests), never invented numbers. "Alert me when…"
+  and "build a strategy that…" come back as cards you confirm (alerts go to the Alerts panel; strategies
+  can be backtested on the current chart, saved or copied as StrategySpec JSON). One credit per question
+  from the plan's monthly allowance. Analysis, not financial advice.
 
 Settings, drawings, device alerts, the paper account and tester settings are saved in the browser's localStorage.
 
@@ -193,6 +201,8 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/state` | All synced state for the signed-in user |
 | `PUT /api/state/:key` | `{ value, version }`; optimistic concurrency (409 with `current` on mismatch), 256 KB per key |
 | `DELETE /api/state/:key[?version=n]` | Removes a key |
+| `GET /api/ai/status` | `{ enabled, model, signedIn, credits }` for the AI Copilot |
+| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range? } }` → `text/event-stream` (`meta`, `text`, `tool`, `proposal`, `notice`, `done` / `error`); signed in, 1 credit, per-user rate limit (402 when credits run out, 503 when not configured) |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
 | `GET /api/alerts` | Server alerts with `usage: { active, limit }` and the channels `available` to the user |
 | `POST /api/alerts` / `PUT /api/alerts/:id` | Create / replace an alert (`symbol`, `interval`, `conditions[]`, `evaluateOn`, `triggerMode`, `cooldownSec`, `channels[]`, `message`, `expiresAt`, `active`); editing re-arms it |
@@ -213,6 +223,15 @@ On the frontend, `lib/auth.ts` wraps the auth API, `hooks/useAuth.ts` exports `A
 signed in (server wins unless the local edit is newer; offline edits retry). Signed out, everything
 stays in localStorage as before.
 
+### AI analyst
+
+`backend/src/ai/` runs the Copilot on the Anthropic SDK: a streamed tool loop (`chat.ts`) with adaptive
+thinking, server-side refusal fallback, and prompt caching on the frozen system prompt + tool definitions
+(`prompt.ts`, `tools.ts`). Tools read Binance through `marketData.ts` and compute with `quant/`, ports of the
+frontend indicator and backtest math so quoted numbers match the chart. Alert and strategy proposals are
+validated with zod (`schemas.ts`) and sent to the browser as cards. Credits per user and month live in
+`ai_usage` (migration 005). The panel, range tool and chart overlay are in `frontend/src/features/ai-analyst/`.
+
 ## Configuration
 
 | Variable | Default |
@@ -230,6 +249,11 @@ stays in localStorage as before.
 | `JWT_SECRET` | required in production; in development one is generated in `$DATA_DIR/.jwt-secret` |
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
+| `ANTHROPIC_API_KEY` | unset (AI Copilot off, with a clear message in the panel) |
+| `AI_MODEL` | `claude-opus-5-5` |
+| `AI_EFFORT` | `medium` (`low` … `max`) |
+| `AI_RATE_PER_MINUTE` | `6` chat requests per user per minute |
+| `BINANCE_FAPI` | `https://fapi.binance.com` (perp funding / open interest for the AI tools) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
 | `ORDERFLOW_HEATMAP_BUCKET_MS` / `ORDERFLOW_HEATMAP_RETENTION_MIN` | `5000` / `240` (heatmap column width and history kept per symbol) |
 | `ORDERFLOW_HEATMAP_STEP_BPS` / `ORDERFLOW_HEATMAP_MAX_ROWS` | `1` / `400` (price bucket in basis points, rows per column) |

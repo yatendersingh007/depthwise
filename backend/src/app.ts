@@ -1,6 +1,7 @@
 import cors from "cors";
 import express from "express";
 import { accountRouter } from "./account/routes.js";
+import { aiRouter } from "./ai/routes.js";
 import { alertsRouter } from "./alerts/routes.js";
 import { authRouter } from "./auth/routes.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
@@ -43,6 +44,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/alerts", alertsRouter(ctx));
   app.use("/api/plans", plansRouter());
   app.use("/api/screener", screenerRouter());
+  app.use("/api/ai", aiRouter(ctx));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   app.use("/api/markets", marketsRouter());
   app.use("/api/orderflow", orderflowRouter());
