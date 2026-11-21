@@ -166,7 +166,7 @@ interface Props {
   /** Armed alerts for this symbol, shown as dashed price lines. */
   alerts: PriceAlert[];
   /** Backtest trades to mark on the chart, or null for none. */
-  trades: Trade[] | null;
+  trades?: Trade[] | null;
   /** Paper-trading position, stop/target and working-order lines for this symbol. */
   orderLines: OrderLine[];
   onOrderLineMove: (id: string, price: number) => void;
@@ -213,6 +213,7 @@ export default function Chart(props: Props) {
   const [dataVersion, setDataVersion] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const legendRef = useRef<HTMLDivElement>(null);
   const theme = useTheme();
 
   const cell: ChartCellState = {
@@ -675,12 +676,25 @@ export default function Chart(props: Props) {
     plugins.emitBar(candle);
   });
 
+  // Expose the OHLC legend's height so overlays stacked below it (indicator legend) never overlap when it wraps.
+  const hasLegend = legend !== null;
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const el = legendRef.current;
+    if (!wrap || !el) return;
+    const apply = () => wrap.style.setProperty("--legend-h", `${el.offsetHeight}px`);
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasLegend]);
+
   return (
     <div ref={wrapRef} className="chart-wrap">
       <div ref={containerRef} className="chart" />
       <ChartOverlays cell={cell} />
       {legend && (
-        <div className="legend">
+        <div ref={legendRef} className="legend">
           <span className="legend-sym">
             {symbol} · {intervalLabel(interval)}
           </span>

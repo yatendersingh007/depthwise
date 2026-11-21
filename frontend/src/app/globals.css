@@ -1147,10 +1147,15 @@ input[type="checkbox"] {
 }
 .legend {
   position: absolute;
-  top: 10px;
-  left: 14px;
-  right: 80px;
+  top: 8px;
+  left: 10px;
+  max-width: calc(100% - 96px);
   z-index: 5;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--chart-bg) 78%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;

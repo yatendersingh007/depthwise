@@ -16,13 +16,11 @@ import OverlayHost from "@/components/shell/OverlayHost";
 import { TabPanels, TabStrip, fromRegistry, type TabItem } from "@/components/shell/Tabs";
 import ThemeToggle from "@/components/shell/ThemeToggle";
 import TopBarMore from "@/components/shell/TopBarMore";
-import type { TesterTrades } from "@/components/StrategyTester";
 import { useAlerts } from "@/hooks/useAlerts";
 import { usePaperTrading } from "@/hooks/usePaperTrading";
 import { useToasts } from "@/hooks/useToasts";
 import { useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
 import { fetchTickers } from "@/lib/api";
-import { DEFAULT_BACKTEST, HISTORY_OPTIONS, type BacktestSettings } from "@/lib/backtest";
 import { formatPct, formatPrice } from "@/lib/format";
 import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
@@ -45,7 +43,6 @@ import {
 
 // Lightweight Charts touches `window`, so render it client-side only.
 const Chart = dynamic(() => import("@/components/Chart"), { ssr: false });
-const StrategyTester = dynamic(() => import("@/components/StrategyTester"), { ssr: false });
 const PaperTrading = dynamic(() => import("@/components/PaperTrading"), { ssr: false });
 
 const DEFAULT_WATCHLIST = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT"];
@@ -58,7 +55,6 @@ const DEFAULT_CHARTS: ChartConfig[] = CHART_SYMBOLS.slice(0, MAX_CHARTS).map((sy
   scale: "normal",
 }));
 const STORAGE_KEY = "tradeview:v1";
-const BACKTEST_KEY = "tradeview:backtest";
 
 /** Sidebar/dock tab ids: built-ins plus any registered feature tab. */
 type SideTab = string;
@@ -107,10 +103,8 @@ export default function Home() {
   const [layout, setLayout] = useState<Layout>("1");
   const [active, setActive] = useState(0);
   const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
-  const [backtest, setBacktest] = useState<BacktestSettings>(DEFAULT_BACKTEST);
   const [sideTab, setSideTab] = useState<SideTab>("watchlist");
   const [bottom, setBottom] = useState<BottomPanel>(null);
-  const [testerTrades, setTesterTrades] = useState<TesterTrades | null>(null);
   const [picked, setPicked] = useState<{ symbol: string; price: number } | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [ticker, setTicker] = useState<Ticker | null>(null);
@@ -141,28 +135,18 @@ export default function Home() {
       setActive(typeof s.active === "number" ? s.active : 0);
       setWatchlist(Array.isArray(s.watchlist) ? s.watchlist : DEFAULT_WATCHLIST);
       setSideTab(typeof s.sideTab === "string" ? s.sideTab : "watchlist");
-      setBottom(typeof s.bottom === "string" ? s.bottom : s.bottom === undefined && s.testerOpen ? "tester" : null);
-    };
-    const restoreBacktest = () => {
-      const bt = { ...DEFAULT_BACKTEST, ...loadJson<Partial<BacktestSettings>>(BACKTEST_KEY, {}) };
-      if (!HISTORY_OPTIONS.includes(bt.bars)) bt.bars = DEFAULT_BACKTEST.bars;
-      setBacktest(bt);
+      setBottom(typeof s.bottom === "string" ? s.bottom : s.bottom === undefined && s.testerOpen ? "strategy-lab" : null);
     };
     restoreWorkspace();
-    restoreBacktest();
     setHydrated(true);
     return onRemoteStateApplied((keys) => {
       if (keys.includes(STORAGE_KEY)) restoreWorkspace();
-      if (keys.includes(BACKTEST_KEY)) restoreBacktest();
     });
   }, []);
 
   useEffect(() => {
     if (hydrated) saveJson(STORAGE_KEY, { charts, layout, active, watchlist, sideTab, bottom });
   }, [hydrated, charts, layout, active, watchlist, sideTab, bottom]);
-  useEffect(() => {
-    if (hydrated) saveJson(BACKTEST_KEY, backtest);
-  }, [hydrated, backtest]);
 
   // Header quote for the focused chart: REST snapshot, then live mini-ticker.
   useEffect(() => {
@@ -240,12 +224,6 @@ export default function Home() {
     ...fromRegistry(extraSideTabs),
   ];
   const dockItems: TabItem[] = [
-    {
-      id: "tester",
-      title: "Strategy Tester",
-      icon: <Icon name="flask" />,
-      render: () => <StrategyTester symbol={symbol} interval={interval} settings={backtest} onSettings={setBacktest} onTrades={setTesterTrades} />,
-    },
     {
       id: "trading",
       title: "Paper Trading",
@@ -382,11 +360,6 @@ export default function Home() {
                   chartType={c.chartType}
                   scale={c.scale}
                   alerts={alerts.alerts.filter((a) => a.symbol === c.symbol && !a.triggeredAt)}
-                  trades={
-                    i === focus && testerTrades && testerTrades.symbol === c.symbol && testerTrades.interval === c.interval
-                      ? testerTrades.trades
-                      : null
-                  }
                   orderLines={chartLines(trading.account, c.symbol, trading.prices[c.symbol])}
                   onOrderLineMove={trading.moveLine}
                   onOrderLineCancel={trading.cancelLine}
