@@ -1,10 +1,10 @@
-import type { Server } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { binanceStream } from "../binance/stream.js";
 import { getAdapter } from "../exchanges/index.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.js";
 import type { Channel, ExchangeId, MarketType, StreamMessage, TopicSource, UpstreamStatus } from "../exchanges/types.js";
-import { errorFrame, MAX_CLIENT_MESSAGE_BYTES, parseClientMessage, parseFeatureMessage, type ClientMsg, type FeatureMsg } from "./protocol.js";
+import { errorFrame, MAX_CLIENT_MESSAGE_BYTES, parseClientMessage, parseFeatureMessage, parseSocketChannelMessage, type ClientMsg, type FeatureMsg } from "./protocol.js";
 import { TokenBucket } from "./tokenBucket.js";
 
 export interface HubOptions {
@@ -41,6 +41,8 @@ interface Client {
   keys: Set<string>;
   /** Feature-channel streams this socket is subscribed to. */
   features: Set<string>;
+  /** Socket channels (see registerHubChannel) this socket has joined. */
+  sockets: Set<string>;
   bucket: TokenBucket;
   invalid: number;
   alive: boolean;
@@ -160,6 +162,21 @@ function removeFeature(ws: WebSocket, client: Client, stream: string) {
   }
 }
 
+/** A channel that manages whole sockets itself, e.g. per-user execution updates authenticated by session cookie. */
+export interface HubChannel {
+  /** `req` is the upgrade request (cookies, origin) for authenticating the socket. */
+  subscribe(ws: WebSocket, req: IncomingMessage): void;
+  unsubscribe(ws: WebSocket): void;
+}
+
+const socketChannels = new Map<string, HubChannel>();
+
+/** Routes `{ op, channel: name }` frames (no symbol) to `channel`. Returns an unregister function. */
+export function registerHubChannel(name: string, channel: HubChannel): () => void {
+  socketChannels.set(name, channel);
+  return () => socketChannels.delete(name);
+}
+
 interface Resolved {
   key: string;
   entry: Omit<Entry, "clients">;
@@ -219,8 +236,8 @@ export function attachHub(server: Server, opts: HubOptions) {
     },
   });
 
-  wss.on("connection", (ws) => {
-    const client: Client = { keys: new Set(), features: new Set(), bucket: new TokenBucket(BURST, REFILL_PER_SECOND), invalid: 0, alive: true };
+  wss.on("connection", (ws, req) => {
+    const client: Client = { keys: new Set(), features: new Set(), sockets: new Set(), bucket: new TokenBucket(BURST, REFILL_PER_SECOND), invalid: 0, alive: true };
     clients.set(ws, client);
     // Messages resolve asynchronously (OKX looks up instruments); keep each socket's order.
     let queue = Promise.resolve();
@@ -247,6 +264,17 @@ export function attachHub(server: Server, opts: HubOptions) {
         return;
       }
       const text = isBinary ? null : buf.toString();
+      const joined = text === null ? null : parseSocketChannelMessage(text, socketChannels);
+      if (joined) {
+        const channel = socketChannels.get(joined.channel)!;
+        queue = queue.then(() => {
+          if (joined.op === "sub") {
+            client.sockets.add(joined.channel);
+            channel.subscribe(ws, req);
+          } else if (client.sockets.delete(joined.channel)) channel.unsubscribe(ws);
+        });
+        return;
+      }
       const feature = text === null ? null : parseFeatureMessage(text, featureChannels);
       if (feature) {
         queue = queue.then(() => handleFeature(feature));
@@ -289,6 +317,8 @@ export function attachHub(server: Server, opts: HubOptions) {
       queue = queue.then(() => {
         for (const key of [...client.keys]) remove(ws, client, key);
         for (const stream of [...client.features]) removeFeature(ws, client, stream);
+        for (const name of client.sockets) socketChannels.get(name)?.unsubscribe(ws);
+        client.sockets.clear();
       });
     });
   });

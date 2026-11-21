@@ -1,0 +1,315 @@
+/* Live execution (features/execution). Tokens only; see frontend/DESIGN.md. */
+
+/* Environment tags: TESTNET is info-blue, LIVE is the down color so it can never be missed. */
+.exec-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font: 700 var(--fs-2xs) / 1.5 var(--font-sans-stack);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.exec-tag.testnet {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.exec-tag.live {
+  background: var(--down-soft);
+  color: var(--down);
+}
+.exec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.exec-tag.live .exec-dot,
+.exec-badge.live .exec-dot {
+  animation: exec-pulse 1.6s var(--ease-out) infinite;
+}
+@keyframes exec-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+
+/* Top-bar badge */
+.exec-badge {
+  gap: 8px;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.exec-badge.testnet {
+  color: var(--info);
+  border-color: var(--info-soft);
+}
+.exec-badge.live {
+  color: var(--on-color);
+  background: var(--down);
+  border-color: transparent;
+  box-shadow: 0 0 0 3px var(--down-soft);
+}
+.exec-badge.live:hover {
+  background: var(--down);
+  filter: brightness(1.08);
+}
+.exec-badge .exec-sub {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  opacity: 0.8;
+}
+
+/* Panel */
+.exec-panel {
+  flex: 1;
+  min-height: 0;
+}
+.exec-state {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 160px;
+  padding: var(--s-4);
+}
+.exec-state .empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+  max-width: 420px;
+}
+.exec-state .empty-state b {
+  color: var(--text);
+  font-size: var(--fs-md);
+}
+.exec-skeleton {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: var(--s-3);
+  height: 100%;
+  padding: var(--s-3);
+}
+.exec-skeleton > .skeleton {
+  border-radius: var(--r-md);
+}
+.exec-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.exec-banner.live {
+  background: var(--down-soft);
+  color: var(--down);
+}
+.exec-banner.testnet {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.exec-banner.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.exec-banner.error {
+  background: var(--down-soft);
+  color: var(--down);
+}
+.exec-hints {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  font: 500 var(--fs-2xs) / 1.5 var(--font-mono-stack);
+  color: var(--text-3);
+}
+.exec-stream {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.exec-stream .exec-dot {
+  width: 6px;
+  height: 6px;
+}
+.exec-stream.live {
+  color: var(--up);
+}
+.exec-stream.polling,
+.exec-stream.connecting {
+  color: var(--warn);
+}
+.exec-stream.offline {
+  color: var(--down);
+}
+.btn.exec-kill {
+  color: var(--down);
+  border-color: var(--down-soft);
+}
+.btn.exec-kill:hover:not(:disabled) {
+  background: var(--down-soft);
+  border-color: var(--down);
+}
+.exec-table-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 12px;
+}
+.exec-table-skeleton .skeleton-text {
+  width: 100%;
+}
+.exec-filled {
+  color: var(--text-3);
+}
+.exec-row-busy {
+  opacity: 0.55;
+}
+
+/* Connected exchanges sheet */
+.exec-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+.exec-sheet > .skeleton {
+  height: 64px;
+  border-radius: var(--r-md);
+}
+.exec-sheet > .skeleton.tall {
+  height: 180px;
+}
+.exec-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.exec-section > h3 {
+  margin: 0;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.exec-section p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+.exec-card {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--fill-sunken);
+  border: 1px solid var(--border);
+}
+.exec-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.exec-card-main b {
+  font-size: var(--fs-md);
+}
+.exec-card-main small {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.exec-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.exec-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.exec-form .input {
+  width: 100%;
+  min-height: 36px;
+  font-family: var(--font-mono-stack);
+}
+.exec-form .seg {
+  align-self: flex-start;
+}
+.exec-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+}
+.btn.danger {
+  background: var(--down);
+  border-color: transparent;
+  color: var(--on-color);
+}
+.btn.danger:hover:not(:disabled) {
+  background: var(--down);
+  filter: brightness(1.08);
+}
+
+/* Confirmation dialog */
+.exec-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.exec-confirm h3 {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+.exec-confirm dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--fill-sunken);
+}
+.exec-confirm dl > div {
+  display: contents;
+}
+.exec-confirm dt {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.exec-confirm dd {
+  margin: 0;
+  text-align: right;
+  font: 600 var(--fs-sm) / 1.5 var(--font-mono-stack);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .exec-skeleton {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .exec-tag.live .exec-dot,
+  .exec-badge.live .exec-dot {
+    animation: none;
+  }
+}

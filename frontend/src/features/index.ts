@@ -8,6 +8,7 @@
 import "./account-ui";
 import "./ai-analyst";
 import "./drawings";
+import "./execution";
 import "./indicators";
 import "./layouts-replay";
 import "./markets";

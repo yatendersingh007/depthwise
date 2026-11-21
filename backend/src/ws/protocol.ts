@@ -22,6 +22,8 @@ import type { Channel } from "../exchanges/types.js";
  * `symbol` in replies is the qualified id (plain for Binance spot, and for mark/liquidations).
  * Server modules add more channels with registerChannel() in hub.ts (see orderflow/service.ts);
  * their frames are { op, channel, symbol } and their replies are whatever the module publishes.
+ * Modules that own whole sockets (per-user, cookie-authenticated) use registerHubChannel();
+ * their frames are { op, channel } (see execution/stream.ts).
  */
 export interface ClientMsg {
   op: "sub" | "unsub";
@@ -89,6 +91,21 @@ export function parseFeatureMessage(raw: string, channels: ReadonlySet<string>):
   if (typeof channel !== "string" || !channels.has(channel)) return null;
   if (typeof symbol !== "string" || !SYMBOL_ID_RE.test(symbol)) return null;
   return { op, channel, symbol };
+}
+
+/** Validates `{ op, channel }` for one of `channels` (socket channels, which take no symbol); null otherwise. */
+export function parseSocketChannelMessage(raw: string, channels: ReadonlyMap<string, unknown>): { op: "sub" | "unsub"; channel: string } | null {
+  let msg: unknown;
+  try {
+    msg = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return null;
+  const { op, channel } = msg as Record<string, unknown>;
+  if (op !== "sub" && op !== "unsub") return null;
+  if (typeof channel !== "string" || !channels.has(channel)) return null;
+  return { op, channel };
 }
 
 export const errorFrame = (code: ErrorCode, error: string, extra?: { channel: string; symbol: string }) =>

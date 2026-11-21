@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseClientMessage } from "./protocol.js";
+import { parseClientMessage, parseSocketChannelMessage } from "./protocol.js";
 import { TokenBucket } from "./tokenBucket.js";
 
 describe("parseClientMessage", () => {
@@ -42,6 +42,20 @@ describe("parseClientMessage", () => {
     ["a non-string exchange", '{"op":"sub","channel":"ticker","symbol":"BTCUSDT","exchange":1}'],
     ["a prototype key as channel", '{"op":"sub","channel":"__proto__","symbol":"BTCUSDT"}'],
   ])("rejects %s", (_label, raw) => expect(parseClientMessage(raw)).toBeNull());
+});
+
+describe("parseSocketChannelMessage", () => {
+  const channels = new Map([["execution", null]]);
+  it("accepts op + a registered channel without a symbol", () => {
+    expect(parseSocketChannelMessage('{"op":"sub","channel":"execution"}', channels)).toEqual({ op: "sub", channel: "execution" });
+    expect(parseSocketChannelMessage('{"op":"unsub","channel":"execution"}', channels)).toEqual({ op: "unsub", channel: "execution" });
+  });
+  it("rejects unknown channels, bad ops and malformed JSON", () => {
+    expect(parseSocketChannelMessage('{"op":"sub","channel":"kline","symbol":"BTCUSDT"}', channels)).toBeNull();
+    expect(parseSocketChannelMessage('{"op":"join","channel":"execution"}', channels)).toBeNull();
+    expect(parseSocketChannelMessage("[]", channels)).toBeNull();
+    expect(parseSocketChannelMessage("{", channels)).toBeNull();
+  });
 });
 
 describe("TokenBucket", () => {

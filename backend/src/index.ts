@@ -21,7 +21,8 @@ import {
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { createRepos } from "./db/repos/index.js";
-import { attachHub } from "./ws/hub.js";
+import { executionChannel } from "./execution/index.js";
+import { attachHub, registerHubChannel } from "./ws/hub.js";
 
 const db = openDatabase(DB_PATH);
 
@@ -43,6 +44,8 @@ const ctx: AppContext = {
   trustProxy: TRUST_PROXY,
   http: { ...DEFAULT_HTTP_SETTINGS, hsts: IS_PROD, logRequests: LOG_REQUESTS },
 };
+
+registerHubChannel("execution", executionChannel(ctx));
 
 const server = createServer({ maxHeaderSize: 16 * 1024 }, createApp(ctx));
 // Slowloris guards: a request must send its headers within 15 s and finish within 30 s.

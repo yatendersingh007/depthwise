@@ -6,6 +6,7 @@ import { alertsRouter } from "./alerts/routes.js";
 import { authRouter } from "./auth/routes.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
+import { executionRouter } from "./execution/index.js";
 import { errorHandler, notFound } from "./http/errors.js";
 import { limitRequestSize } from "./http/limits.js";
 import { requireAllowedOrigin } from "./http/origin.js";
@@ -45,6 +46,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/plans", plansRouter());
   app.use("/api/screener", screenerRouter());
   app.use("/api/ai", aiRouter(ctx));
+  app.use("/api/execution", executionRouter(ctx));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   app.use("/api/markets", marketsRouter());
   app.use("/api/orderflow", orderflowRouter());
