@@ -74,7 +74,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
 
   return (
     <div className="symbol-search" ref={rootRef}>
-      <button className="symbol-btn" onClick={() => setOpen((o) => !o)} title="Search symbol (Ctrl+K)">
+      <button className="symbol-btn" onClick={() => setOpen((o) => !o)} title="Search symbol (Ctrl+K)" aria-haspopup="dialog" aria-expanded={open}>
         <SearchIcon />
         <span>{symbol}</span>
       </button>
@@ -83,7 +83,10 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
           <input
             ref={inputRef}
             className="search-input"
-            placeholder="Search e.g. BTC, ETHUSDT"
+            placeholder="Search e.g. BTC, ETHUSDT…"
+            aria-label="Search symbols"
+            autoComplete="off"
+            spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -117,6 +120,8 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                   <button
                     className={`star ${watched ? "on" : ""}`}
                     title={watched ? "Remove from watchlist" : "Add to watchlist"}
+                    aria-label={`${watched ? "Remove" : "Add"} ${s.symbol} ${watched ? "from" : "to"} watchlist`}
+                    aria-pressed={watched}
                     onClick={(e) => {
                       e.stopPropagation();
                       onToggleWatch(s.symbol);

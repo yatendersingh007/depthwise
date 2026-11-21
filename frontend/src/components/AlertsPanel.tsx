@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { formatPrice } from "@/lib/format";
 import type { PriceAlert } from "@/lib/types";
+import { activateOnKey } from "@/lib/a11y";
+import { Icon } from "./shell/Icon";
 
 interface Props {
   /** Symbol of the focused chart; new alerts are created for it. */
@@ -51,7 +53,7 @@ export default function AlertsPanel(p: Props) {
         </div>
         <div className="alert-form-row">
           <input
-            className="alert-input"
+            className="input num alert-input"
             type="number"
             step="any"
             min="0"
@@ -79,7 +81,7 @@ export default function AlertsPanel(p: Props) {
       </form>
 
       <div className="alert-list">
-        {p.alerts.length === 0 && <div className="wl-empty">No alerts yet.</div>}
+        {p.alerts.length === 0 && <div className="empty-state">No alerts yet. Set a level above or use the bell tool on the chart.</div>}
         {armed.map((a) => (
           <AlertRow key={a.id} alert={a} onRemove={p.onRemove} onSelect={p.onSelect} />
         ))}
@@ -113,7 +115,14 @@ export default function AlertsPanel(p: Props) {
 function AlertRow({ alert: a, onRemove, onSelect }: { alert: PriceAlert; onRemove: (id: string) => void; onSelect: (s: string) => void }) {
   const fired = a.triggeredAt != null;
   return (
-    <div className={`alert-row ${fired ? "fired" : ""}`} onClick={() => onSelect(a.symbol)} title="Show on chart">
+    <div
+      className={`alert-row ${fired ? "fired" : ""}`}
+      role="button"
+      tabIndex={0}
+      onClick={() => onSelect(a.symbol)}
+      onKeyDown={activateOnKey(() => onSelect(a.symbol))}
+      title="Show on chart"
+    >
       <span className="alert-icon" aria-hidden>
         {fired ? "✓" : a.direction === "above" ? "↑" : "↓"}
       </span>
@@ -134,8 +143,9 @@ function AlertRow({ alert: a, onRemove, onSelect }: { alert: PriceAlert; onRemov
           e.stopPropagation();
           onRemove(a.id);
         }}
+        onKeyDown={(e) => e.stopPropagation()}
       >
-        ×
+        <Icon name="close" size={14} />
       </button>
     </div>
   );

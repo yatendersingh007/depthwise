@@ -5,6 +5,8 @@ import { fetchTickers } from "@/lib/api";
 import { formatPrice } from "@/lib/format";
 import type { Ticker } from "@/lib/types";
 import { useTickerStream } from "@/hooks/useMarketSocket";
+import { activateOnKey } from "@/lib/a11y";
+import { Icon } from "./shell/Icon";
 
 interface Props {
   symbols: string[];
@@ -50,29 +52,40 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
         <span>24h %</span>
       </div>
       <div className="wl-body">
-        {symbols.length === 0 && <div className="wl-empty">Use ☆ in symbol search to add pairs.</div>}
+        {symbols.length === 0 && <div className="empty-state">Your watchlist is empty. Star a pair in symbol search (Ctrl+K) to add it.</div>}
         {symbols.map((s) => {
           const t = tickers[s];
           const dir = t ? (t.changePct >= 0 ? "up" : "down") : "";
           return (
-            <div key={s} className={`wl-row ${s === active ? "active" : ""}`} onClick={() => onSelect(s)}>
+            <div
+              key={s}
+              className={`wl-row ${s === active ? "active" : ""}`}
+              role="button"
+              tabIndex={0}
+              aria-current={s === active ? "true" : undefined}
+              aria-label={`Show ${s}`}
+              onClick={() => onSelect(s)}
+              onKeyDown={activateOnKey(() => onSelect(s))}
+            >
               <span className="wl-sym">
                 {s.replace(/USDT$/, "")}
                 <small>/USDT</small>
               </span>
-              <span className={`wl-price ${flash[s] ? `flash-${flash[s]}` : ""}`}>{t ? formatPrice(t.price) : "—"}</span>
-              <span className={`wl-chg ${dir}`}>
+              <span className={`wl-price num ${flash[s] ? `flash-${flash[s]}` : ""}`}>{t ? formatPrice(t.price) : "—"}</span>
+              <span className={`wl-chg num ${dir}`}>
                 {t ? `${t.changePct >= 0 ? "+" : ""}${t.changePct.toFixed(2)}%` : "—"}
               </span>
               <button
                 className="wl-remove"
                 title="Remove"
+                aria-label={`Remove ${s} from watchlist`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onRemove(s);
                 }}
+                onKeyDown={(e) => e.stopPropagation()}
               >
-                ×
+                <Icon name="close" size={14} />
               </button>
             </div>
           );

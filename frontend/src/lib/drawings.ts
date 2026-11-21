@@ -9,14 +9,13 @@ import type {
   SeriesAttachedParameter,
   Time,
 } from "lightweight-charts";
+import { chartPalette } from "./theme";
 import type { Anchor, Candle, Drawing, DrawingType, TwoPointDrawing } from "./types";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const FIB_COLORS = ["#8b93a7", "#f23645", "#ff9800", "#4caf50", "#089981", "#00bcd4", "#8b93a7"];
-const BG = "#0b0e14";
-const FONT = "Inter, ui-sans-serif, system-ui, sans-serif";
 const HIT_TOLERANCE = 6;
 const MEASURE_UP = "#3b9eff";
 const MEASURE_DOWN = "#ef4444";
@@ -381,14 +380,14 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       .map((d) => ({
         coordinate: () => this.y(d.price) ?? -100,
         text: () => this.format(d.price),
-        textColor: () => BG,
+        textColor: () => chartPalette().bg,
         backColor: () => colorOf(d),
       }));
     for (const l of orderLines) {
       views.push({
         coordinate: () => this.y(l.price) ?? -100,
         text: () => this.format(l.price),
-        textColor: () => "#ffffff",
+        textColor: () => chartPalette().onColor,
         backColor: () => l.color,
       });
     }
@@ -419,7 +418,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
 
   private drawOrderLines(ctx: CanvasRenderingContext2D, width: number) {
     this.orderBoxes.clear();
-    ctx.font = `600 11px ${FONT}`;
+    ctx.font = `600 11px ${chartPalette().fontFamily}`;
     ctx.textBaseline = "middle";
     for (const l of this.state.orderLines) {
       const y = this.y(l.price);
@@ -438,12 +437,12 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       ctx.fillStyle = l.color;
       roundRect(ctx, boxX, top, boxW, ORDER_BOX_H, 3);
       ctx.fill();
-      ctx.fillStyle = "#ffffff";
+      ctx.fillStyle = chartPalette().onColor;
       ctx.fillText(l.label, boxX + 7, y + 0.5);
       let closeX: number | null = null;
       if (l.cancellable) {
         closeX = boxX + boxW;
-        ctx.fillStyle = BG;
+        ctx.fillStyle = chartPalette().bg;
         ctx.fillRect(closeX, top, CLOSE_W, ORDER_BOX_H);
         ctx.strokeStyle = l.color;
         ctx.strokeRect(closeX + 0.5, top + 0.5, CLOSE_W - 1, ORDER_BOX_H - 1);
@@ -472,13 +471,13 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     if (d.type === "text") {
       const a = this.pt(d.a);
       if (!a) return;
-      ctx.font = `500 13px ${FONT}`;
+      ctx.font = `500 13px ${chartPalette().fontFamily}`;
       ctx.textBaseline = "middle";
       ctx.lineJoin = "round";
       const w = ctx.measureText(d.text).width;
       this.textWidths.set(d.id, w);
       ctx.lineWidth = 3;
-      ctx.strokeStyle = BG;
+      ctx.strokeStyle = chartPalette().bg;
       ctx.strokeText(d.text, a.x, a.y);
       ctx.fillStyle = color;
       ctx.fillText(d.text, a.x, a.y);
@@ -586,7 +585,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       `${dp >= 0 ? "+" : "−"}${this.format(Math.abs(dp))} (${pct >= 0 ? "+" : "−"}${Math.abs(pct).toFixed(2)}%)`,
       `${bars} bars, ${formatDuration(d.b.time - d.a.time)}`,
     ];
-    ctx.font = `600 11px ${FONT}`;
+    ctx.font = `600 11px ${chartPalette().fontFamily}`;
     ctx.textBaseline = "middle";
     const tw = Math.max(...lines.map((t) => ctx.measureText(t).width));
     const boxW = tw + 16;
@@ -596,7 +595,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     ctx.fillStyle = color;
     roundRect(ctx, bx, by, boxW, boxH, 4);
     ctx.fill();
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = chartPalette().onColor;
     ctx.textAlign = "center";
     ctx.fillText(lines[0], mx, by + 11);
     ctx.fillText(lines[1], mx, by + 25);
@@ -616,7 +615,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       ctx.fillRect(left, Math.min(y, next), right - left, Math.abs(next - y));
       ctx.globalAlpha /= 0.1;
     });
-    ctx.font = `11px ${FONT}`;
+    ctx.font = `11px ${chartPalette().fontFamily}`;
     ctx.textBaseline = "bottom";
     ctx.lineJoin = "round";
     ys.forEach((y, i) => {
@@ -627,7 +626,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       // Dark outline keeps the label readable over candles.
       const label = `${FIB_LEVELS[i]} (${this.format(fibPrice(d, FIB_LEVELS[i]))})`;
       ctx.lineWidth = 3;
-      ctx.strokeStyle = BG;
+      ctx.strokeStyle = chartPalette().bg;
       ctx.strokeText(label, left + 4, y - 2);
       ctx.fillStyle = FIB_COLORS[i];
       ctx.fillText(label, left + 4, y - 2);
@@ -676,7 +675,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 function handle(ctx: CanvasRenderingContext2D, p: Pt, color: string) {
   ctx.beginPath();
   ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-  ctx.fillStyle = BG;
+  ctx.fillStyle = chartPalette().bg;
   ctx.fill();
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = color;

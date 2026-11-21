@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import dynamic from "next/dynamic";
+import "@/features";
 import Toolbar from "@/components/Toolbar";
 import Watchlist from "@/components/Watchlist";
 import AlertsPanel from "@/components/AlertsPanel";
@@ -9,6 +10,12 @@ import OrderBook from "@/components/OrderBook";
 import DrawingToolbar from "@/components/DrawingToolbar";
 import Toasts from "@/components/Toasts";
 import Attribution from "@/components/Attribution";
+import BrandMark from "@/components/shell/BrandMark";
+import { Icon } from "@/components/shell/Icon";
+import MobileNav, { type MobilePane } from "@/components/shell/MobileNav";
+import OverlayHost from "@/components/shell/OverlayHost";
+import { TabPanels, TabStrip, fromRegistry, type TabItem } from "@/components/shell/Tabs";
+import ThemeToggle from "@/components/shell/ThemeToggle";
 import type { TesterTrades } from "@/components/StrategyTester";
 import { useAlerts } from "@/hooks/useAlerts";
 import { usePaperTrading } from "@/hooks/usePaperTrading";
@@ -18,7 +25,10 @@ import { fetchTickers } from "@/lib/api";
 import { DEFAULT_BACKTEST, HISTORY_OPTIONS, type BacktestSettings } from "@/lib/backtest";
 import { formatPct, formatPrice } from "@/lib/format";
 import { chartLines } from "@/lib/paper";
+import { useDockTabs, useRailGroups, useSidebarTabs, useTopBarActions } from "@/lib/registry";
 import { loadJson, saveJson } from "@/lib/storage";
+import { setTheme, useTheme } from "@/lib/theme";
+import { WorkspaceProvider, type ChartHandle, type Workspace } from "@/lib/workspace";
 import {
   CHART_TYPES,
   DEFAULT_INDICATORS,
@@ -54,8 +64,9 @@ const BACKTEST_KEY = "tradeview:backtest";
 const NO_DRAWINGS: Drawing[] = [];
 const UNDO_LIMIT = 100;
 
-type SideTab = "watchlist" | "alerts" | "book";
-type BottomPanel = "tester" | "trading" | null;
+/** Sidebar/dock tab ids: built-ins plus any registered feature tab. */
+type SideTab = string;
+type BottomPanel = string | null;
 
 interface Saved {
   charts: ChartConfig[];
@@ -133,6 +144,14 @@ export default function Home() {
   const [picked, setPicked] = useState<{ symbol: string; price: number } | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [ticker, setTicker] = useState<Ticker | null>(null);
+  const [chartHandle, setChartHandle] = useState<ChartHandle | null>(null);
+  const [overlay, setOverlay] = useState<{ id: string; data: unknown } | null>(null);
+  const [mobilePane, setMobilePane] = useState<MobilePane>("chart");
+  const theme = useTheme();
+  const extraSideTabs = useSidebarTabs();
+  const extraDockTabs = useDockTabs();
+  const topBarActions = useTopBarActions();
+  const railGroups = useRailGroups();
   const status = useSocketStatus();
   const toasts = useToasts();
   const alerts = useAlerts(toasts.push);
@@ -150,8 +169,8 @@ export default function Home() {
     if (LAYOUTS.some((l) => l.value === s.layout)) setLayout(s.layout!);
     if (typeof s.active === "number") setActive(s.active);
     if (Array.isArray(s.watchlist)) setWatchlist(s.watchlist);
-    if (s.sideTab === "alerts" || s.sideTab === "book") setSideTab(s.sideTab);
-    if (s.bottom === "tester" || s.bottom === "trading") setBottom(s.bottom);
+    if (typeof s.sideTab === "string") setSideTab(s.sideTab);
+    if (typeof s.bottom === "string") setBottom(s.bottom);
     else if (s.bottom === undefined && s.testerOpen) setBottom("tester");
     dispatchDraw({ type: "load", value: loadJson<DrawingMap>(DRAWINGS_KEY, {}) });
     const bt = { ...DEFAULT_BACKTEST, ...loadJson<Partial<BacktestSettings>>(BACKTEST_KEY, {}) };
@@ -229,57 +248,166 @@ export default function Home() {
   );
   const clearPicked = useCallback(() => setPicked(null), []);
 
-  const toggleBottom = (panel: Exclude<BottomPanel, null>) => setBottom((b) => (b === panel ? null : panel));
+  const closeOverlay = useCallback(() => setOverlay(null), []);
+
+  const sideItems: TabItem[] = [
+    {
+      id: "watchlist",
+      title: "Watchlist",
+      icon: <Icon name="list" />,
+      badge: <span className="count">{watchlist.length}</span>,
+      // Watchlist and alerts stay mounted so prices keep streaming; the book only streams while shown.
+      keepMounted: true,
+      render: () => (
+        <Watchlist symbols={watchlist} active={symbol} onSelect={setFocusedSymbol} onRemove={(s) => setWatchlist((w) => w.filter((x) => x !== s))} />
+      ),
+    },
+    {
+      id: "alerts",
+      title: "Alerts",
+      icon: <Icon name="bell" />,
+      badge: <span className="count">{armedCount}</span>,
+      keepMounted: true,
+      render: () => (
+        <AlertsPanel
+          symbol={symbol}
+          price={quote?.price ?? null}
+          alerts={alerts.alerts}
+          permission={alerts.permission}
+          onAdd={alerts.add}
+          onRemove={alerts.remove}
+          onClearTriggered={alerts.clearTriggered}
+          onEnableNotifications={alerts.enableNotifications}
+          onSelect={setFocusedSymbol}
+        />
+      ),
+    },
+    { id: "book", title: "Order book", icon: <Icon name="book" />, render: () => <OrderBook symbol={symbol} onPickPrice={pickPrice} /> },
+    ...fromRegistry(extraSideTabs),
+  ];
+  const dockItems: TabItem[] = [
+    {
+      id: "tester",
+      title: "Strategy Tester",
+      icon: <Icon name="flask" />,
+      render: () => <StrategyTester symbol={symbol} interval={interval} settings={backtest} onSettings={setBacktest} onTrades={setTesterTrades} />,
+    },
+    {
+      id: "trading",
+      title: "Paper Trading",
+      icon: <Icon name="wallet" />,
+      badge: positionCount > 0 ? <span className="count accent">{positionCount}</span> : undefined,
+      render: () => <PaperTrading symbol={symbol} trading={trading} picked={picked} onPickedUsed={clearPicked} onSelectSymbol={setFocusedSymbol} />,
+    },
+    ...fromRegistry(extraDockTabs),
+  ];
+  const sideSel = sideItems.some((t) => t.id === sideTab) ? sideTab : "watchlist";
+  const dockSel = hydrated && dockItems.some((t) => t.id === bottom) ? bottom : null;
+
+  const workspace = useMemo<Workspace>(
+    () => ({
+      symbol,
+      interval,
+      chartType,
+      setSymbol: setFocusedSymbol,
+      setInterval: (v) => updateChart(focus, { interval: v }),
+      chart: chartHandle,
+      theme,
+      setTheme,
+      watchlist,
+      toggleWatch,
+      notify: toasts.push,
+      alerts,
+      trading,
+      openSidebarTab: (id) => {
+        setSideTab(id);
+        setMobilePane("side");
+      },
+      openDockTab: (id) => {
+        setBottom(id);
+        setMobilePane("dock");
+      },
+      closeDock: () => setBottom(null),
+      openOverlay: (id, data) => setOverlay({ id, data }),
+      closeOverlay,
+    }),
+    [symbol, interval, chartType, setFocusedSymbol, updateChart, focus, chartHandle, theme, watchlist, toggleWatch, toasts.push, alerts, trading, closeOverlay],
+  );
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="logo">◆</span> TradeView
+    <WorkspaceProvider value={workspace} onChartHandle={setChartHandle}>
+      <div className="app" data-pane={mobilePane} data-dock={dockSel ? "open" : "closed"}>
+        <div className="aurora" aria-hidden>
+          <span />
+          <span />
+          <span />
         </div>
-        <Toolbar
-          symbol={symbol}
-          interval={interval}
-          indicators={indicators}
-          chartType={chartType}
-          scale={scale}
-          watchlist={watchlist}
-          layout={layout}
-          onSymbol={setFocusedSymbol}
-          onInterval={(v) => updateChart(focus, { interval: v })}
-          onIndicators={(v) => updateChart(focus, { indicators: v })}
-          onChartType={(v) => updateChart(focus, { chartType: v })}
-          onScale={(v) => updateChart(focus, { scale: v })}
-          onToggleWatch={toggleWatch}
-          onLayout={setLayout}
-        />
-        <div className="quote">
-          {quote && (
-            <>
-              <span className="quote-price">{formatPrice(quote.price)}</span>
-              <span className={quote.changePct >= 0 ? "up" : "down"}>{formatPct(quote.changePct)}</span>
-            </>
-          )}
-          <span className={`status status-${status}`} title={`Live feed: ${status}`} />
-        </div>
-      </header>
+        <a className="skip-link" href="#charts">
+          Skip to chart
+        </a>
 
-      <main className="main">
-        <DrawingToolbar
-          tool={tool}
-          onTool={setTool}
-          drawingCount={focusedDrawings.length}
-          onClearDrawings={() => {
-            if (window.confirm(`Remove all ${focusedDrawings.length} drawings on ${symbol}?`)) setDrawingsFor(symbol, []);
-          }}
-          canUndo={draw.past.length > 0}
-          canRedo={draw.future.length > 0}
-          onUndo={() => dispatchDraw({ type: "undo" })}
-          onRedo={() => dispatchDraw({ type: "redo" })}
-        />
+        <aside className="rail glass" aria-label="Tools">
+          <BrandMark />
+          <DrawingToolbar
+            tool={tool}
+            onTool={setTool}
+            drawingCount={focusedDrawings.length}
+            onClearDrawings={() => {
+              if (window.confirm(`Remove all ${focusedDrawings.length} drawings on ${symbol}?`)) setDrawingsFor(symbol, []);
+            }}
+            canUndo={draw.past.length > 0}
+            canRedo={draw.future.length > 0}
+            onUndo={() => dispatchDraw({ type: "undo" })}
+            onRedo={() => dispatchDraw({ type: "redo" })}
+          />
+          {railGroups.map(({ id, label, component: Group }) => (
+            <div key={id} className="rail-group" role="group" aria-label={label}>
+              <Group />
+            </div>
+          ))}
+        </aside>
 
-        <section className={`chart-grid layout-${layout}`}>
-          {hydrated &&
+        <header className="topbar glass">
+          <span className="topbar-brand">
+            <BrandMark />
+          </span>
+          <Toolbar
+            symbol={symbol}
+            interval={interval}
+            indicators={indicators}
+            chartType={chartType}
+            scale={scale}
+            watchlist={watchlist}
+            layout={layout}
+            onSymbol={setFocusedSymbol}
+            onInterval={(v) => updateChart(focus, { interval: v })}
+            onIndicators={(v) => updateChart(focus, { indicators: v })}
+            onChartType={(v) => updateChart(focus, { chartType: v })}
+            onScale={(v) => updateChart(focus, { scale: v })}
+            onToggleWatch={toggleWatch}
+            onLayout={setLayout}
+          />
+          <div className="topbar-end">
+            <div className="quote">
+              {quote ? (
+                <>
+                  <span className="quote-price num">{formatPrice(quote.price)}</span>
+                  <span className={`badge ${quote.changePct >= 0 ? "badge-up" : "badge-down"}`}>{formatPct(quote.changePct)}</span>
+                </>
+              ) : (
+                <span className="skeleton skeleton-text quote-skeleton" />
+              )}
+            </div>
+            {topBarActions.map(({ id, component: Action }) => (
+              <Action key={id} />
+            ))}
+            <ThemeToggle />
+            <span className={`status status-${status}`} role="img" aria-label={`Live feed: ${status}`} title={`Live feed: ${status}`} />
+          </div>
+        </header>
+
+        <section id="charts" tabIndex={-1} aria-label="Charts" className={`chart-grid layout-${layout}`}>
+          {hydrated ? (
             charts.slice(0, count).map((c, i) => (
               <div
                 key={i}
@@ -309,66 +437,44 @@ export default function Home() {
                   active={i === focus}
                 />
               </div>
-            ))}
+            ))
+          ) : (
+            <div className="chart-cell skeleton" />
+          )}
         </section>
 
-        <aside className="sidebar">
-          <div className="side-tabs" role="tablist">
-            <button role="tab" aria-selected={sideTab === "watchlist"} className={sideTab === "watchlist" ? "active" : ""} onClick={() => setSideTab("watchlist")}>
-              Watchlist <span className="count">{watchlist.length}</span>
-            </button>
-            <button role="tab" aria-selected={sideTab === "alerts"} className={sideTab === "alerts" ? "active" : ""} onClick={() => setSideTab("alerts")}>
-              Alerts <span className="count">{armedCount}</span>
-            </button>
-            <button role="tab" aria-selected={sideTab === "book"} className={sideTab === "book" ? "active" : ""} onClick={() => setSideTab("book")}>
-              Order book
-            </button>
-          </div>
-          {/* Watchlist and alerts stay mounted so prices keep streaming; the book only streams while shown. */}
-          <div className="side-panel" hidden={sideTab !== "watchlist"}>
-            <Watchlist
-              symbols={watchlist}
-              active={symbol}
-              onSelect={setFocusedSymbol}
-              onRemove={(s) => setWatchlist((w) => w.filter((x) => x !== s))}
-            />
-          </div>
-          <div className="side-panel" hidden={sideTab !== "alerts"}>
-            <AlertsPanel
-              symbol={symbol}
-              price={quote?.price ?? null}
-              alerts={alerts.alerts}
-              permission={alerts.permission}
-              onAdd={alerts.add}
-              onRemove={alerts.remove}
-              onClearTriggered={alerts.clearTriggered}
-              onEnableNotifications={alerts.enableNotifications}
-              onSelect={setFocusedSymbol}
-            />
-          </div>
-          {sideTab === "book" && (
-            <div className="side-panel">
-              <OrderBook symbol={symbol} onPickPrice={pickPrice} />
+        <aside className="sidebar glass" aria-label="Markets">
+          <TabStrip scope="side" label="Sidebar" items={sideItems} selected={sideSel} onSelect={(id) => id && setSideTab(id)} />
+          <TabPanels scope="side" items={sideItems} selected={sideSel} className="side-panel" />
+        </aside>
+
+        <section className="dock glass" aria-label="Trading and testing panels">
+          {dockSel && (
+            <div className="dock-panel">
+              <TabPanels scope="dock" items={dockItems} selected={dockSel} className="dock-body" />
             </div>
           )}
-        </aside>
-      </main>
+          <div className="dock-bar">
+            <TabStrip scope="dock" label="Bottom panels" items={dockItems} selected={dockSel} onSelect={setBottom} toggle />
+            {dockSel && (
+              <button className="icon-btn ghost small" onClick={() => setBottom(null)} aria-label="Collapse panel" title="Collapse panel">
+                <Icon name="chevronDown" />
+              </button>
+            )}
+            <Attribution />
+          </div>
+        </section>
 
-      {hydrated && bottom === "tester" && (
-        <StrategyTester symbol={symbol} interval={interval} settings={backtest} onSettings={setBacktest} onTrades={setTesterTrades} />
-      )}
-      {hydrated && bottom === "trading" && <PaperTrading symbol={symbol} trading={trading} picked={picked} onPickedUsed={clearPicked} onSelectSymbol={setFocusedSymbol} />}
-      <div className="bottom-bar">
-        <button className={`bottom-tab ${bottom === "tester" ? "active" : ""}`} aria-expanded={bottom === "tester"} onClick={() => toggleBottom("tester")}>
-          Strategy Tester {bottom === "tester" ? "▾" : "▴"}
-        </button>
-        <button className={`bottom-tab ${bottom === "trading" ? "active" : ""}`} aria-expanded={bottom === "trading"} onClick={() => toggleBottom("trading")}>
-          Paper Trading{positionCount > 0 && <span className="count">{positionCount}</span>} {bottom === "trading" ? "▾" : "▴"}
-        </button>
+        <MobileNav
+          pane={mobilePane}
+          onPane={(p) => {
+            setMobilePane(p);
+            if (p === "dock" && !dockSel) setBottom("trading");
+          }}
+        />
+        <OverlayHost open={overlay} onClose={closeOverlay} />
+        <Toasts toasts={toasts.toasts} onDismiss={toasts.dismiss} />
       </div>
-
-      <Attribution />
-      <Toasts toasts={toasts.toasts} onDismiss={toasts.dismiss} />
-    </div>
+    </WorkspaceProvider>
   );
 }

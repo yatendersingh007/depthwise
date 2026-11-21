@@ -62,6 +62,11 @@ Indicators are computed client-side (`frontend/src/lib/indicators.ts`, plotted v
 Drawings and paper-trading lines are a Lightweight Charts series primitive (`lib/drawings.ts`); the
 backtest engine is `lib/backtest.ts`; the paper-trading engine is pure functions in `lib/paper.ts`.
 
+The UI uses a glass design system with dark and light themes (tokens in `frontend/src/app/globals.css`,
+documented in `frontend/DESIGN.md`). New features plug into the shell through `frontend/src/lib/registry.ts`
+(sidebar/dock tabs, top-bar actions, rail tools, overlays, chart plugins) and register from
+`frontend/src/features/`, so `page.tsx` and `Chart.tsx` stay untouched.
+
 ### Backend API
 
 | Endpoint | Description |

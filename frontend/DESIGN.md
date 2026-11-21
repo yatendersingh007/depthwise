@@ -1,0 +1,274 @@
+# TradeView design system: "Glass"
+
+A dark, premium trading terminal. Translucent glass chrome floats over a deep ink
+background with soft aurora color fields. The chart canvas itself stays solid and
+crisp: **glass is for chrome, never behind candles.** A light theme ships with the
+same tokens.
+
+Visual language comes from the user's reference kit (capsule pill rail, 20–36px radii,
+Plus Jakarta Sans, layered soft shadows, glass cards with `blur(30px) saturate(180%)`,
+pink-orange accent gradient, small SVG micro-animations), adapted to a data-dense dark
+trading UI.
+
+Everything lives in `src/app/globals.css`. **Components use tokens and the recipes
+below; never hard-code a color, radius, shadow, or duration.** If you need a new
+color, add a token to both theme blocks in `globals.css` and document it here.
+
+---
+
+## 1. Tokens
+
+Themes are switched with `data-theme="dark" | "light"` on `<html>` (set before first
+paint by `lib/themeBoot.ts`, changed with `setTheme()` from `lib/theme.ts`, read with
+`useTheme()` or `useWorkspace().theme`).
+
+### Color
+
+| Token | Use |
+|---|---|
+| `--bg` | Page background (ink navy / cool grey) |
+| `--aurora-1..3` | The three blurred color fields behind the glass (`.aurora`) |
+| `--glass-1` | Shell panels (rail, top bar, sidebar, dock), always with blur |
+| `--glass-2` | Floating, near-opaque surfaces: dropdowns, toasts, modals, chart hints, sticky table heads |
+| `--glass-tint` | Top-down sheen gradient layered over glass |
+| `--fill-hover` / `--fill-active` | Hover fill; selected pill/tab/row fill |
+| `--fill-sunken` | Inputs, tab tracks, stat tiles, inset wells |
+| `--border` / `--border-strong` | Hairlines; hover/floating borders |
+| `--highlight` | Inner top highlight (`box-shadow`) on glass |
+| `--scrim` | Modal backdrop |
+| `--text` / `--text-2` / `--text-3` | Primary, secondary, tertiary text (all meet 4.5:1 on glass for their sizes except `--text-3`, which is for labels ≥ 11px bold/uppercase and hints) |
+| `--on-color` | Text on saturated fills (buy/sell buttons, accent gradient) |
+| `--accent-from` / `--accent-to` / `--accent-gradient` | Brand pink→orange. Use the gradient **sparingly**: brand mark, primary button, active count badge |
+| `--accent` / `--accent-soft` / `--accent-glow` | Solid accent for active icons, links, focus border; soft fill; glow shadow under gradient elements |
+| `--focus` | Focus ring color |
+| `--up` / `--down` (+ `-soft`, `-depth`) | Price direction. Never use the accent for price meaning |
+| `--warn` / `--info` (+ `-soft`) | Alerts, notices; fills/info toasts |
+| `--chart-*` | Canvas colors read by `lib/theme.ts` (see §4). Keep these literal colors (no `var()`/`color-mix`) |
+
+Price direction is never conveyed by color alone: always pair with sign (`+1.2%`),
+arrow, or side label.
+
+### Shape, space, elevation, blur
+
+| Token | Value | Use |
+|---|---|---|
+| `--r-xs` `--r-sm` `--r-md` `--r-lg` `--r-xl` | 6 / 10 / 14 / 20 / 28px | chips & kbd / inputs / rows & buttons / cards & chart cells / modals |
+| `--r-capsule` | 36px | Capsule rail, phone nav |
+| `--r-pill` | 999px | Pills, tabs, badges, segmented controls |
+| `--s-1..6` | 4 / 8 / 12 / 16 / 20 / 24px | Spacing scale (dense: prefer 4–12 inside panels) |
+| `--gap-shell` | 10px (8px on phones) | Gap between shell panels and chart cells |
+| `--shadow-1` / `--shadow-2` | resting / floating | Panels and selected pills / dropdowns, toasts, modals |
+| `--blur-1` / `--blur-2` | 14px / 28px | Floating surfaces / shell glass (`--glass-filter` = blur-2 + saturate 170%) |
+
+### Typography
+
+- UI: **Plus Jakarta Sans** (`--font-sans`, via `next/font` in `app/layout.tsx`), weights 500–800.
+- Numbers: **JetBrains Mono** (`--font-mono`) with tabular numerals. Put the class
+  `.num` on any price, quantity, percent, or P&L so digits never jitter.
+- Scale: `--fs-2xs` 10, `--fs-xs` 11, `--fs-sm` 12, `--fs-md` 13 (body), `--fs-lg` 15,
+  `--fs-xl` 18, `--fs-2xl` 22. Section labels: `--fs-2xs`, 700, uppercase, `0.08em` tracking, `--text-3`.
+
+### Motion
+
+| Token | Value | Use |
+|---|---|---|
+| `--dur-1` | 120ms | Hover/press color changes |
+| `--dur-2` | 200ms | Tabs, dropdown pop-in, small moves |
+| `--dur-3` | 320ms | Panels, toasts, modals |
+| `--ease-out` | `cubic-bezier(.22,1,.36,1)` | Default |
+| `--ease-spring` | `cubic-bezier(.34,1.56,.64,1)` | Playful micro-feedback (icon buttons, stars, toasts) |
+
+Animate only `transform`, `opacity`, colors. Never `transition: all`. Everything is
+neutralized under `prefers-reduced-motion: reduce` (aurora and live pulse stop).
+Micro-animations in the shell: brand candles "breathe" on hover, theme icon spins in,
+live-feed dot pulses, watchlist price flashes on tick, toasts spring in.
+
+---
+
+## 2. Layout
+
+Desktop grid (`.app`): `rail | top top` / `rail | charts | side` / `rail | dock dock`.
+
+- **Capsule rail** (`.rail`, left, 60px): brand mark, drawing tools, registered rail groups.
+- **Floating top bar** (`.topbar`): symbol search, timeframes, chart type, scale,
+  indicators, layouts; right cluster (`.topbar-end`): quote, registered actions, theme toggle, live-feed dot.
+- **Charts** (`.chart-grid` → `.chart-cell`): solid `--chart-bg`, `--r-lg`, accent ring on the focused cell.
+- **Right sidebar** (`.sidebar`): pill tabs + panels.
+- **Bottom dock** (`.dock`): collapsible panel above a bar of pill tabs; holds the
+  Lightweight Charts attribution (`<Attribution />`, keep it).
+
+Breakpoints: ≤1280 sidebar 290px · ≤1100 toolbar wraps to a 2nd row · ≤900 single
+column, page scrolls, sidebar and dock stack under the chart · ≤640 phone: one
+section at a time, chosen by the glass bottom nav (`.mobile-nav`: Chart / Markets /
+Trade & test); the rail becomes a horizontal pill strip above the chart.
+
+---
+
+## 3. Component recipes
+
+Use these class names; they are already themed.
+
+| Component | Markup |
+|---|---|
+| Glass panel | `<section class="glass" style="border-radius: var(--r-lg)">` |
+| Pill tabs | `components/shell/Tabs.tsx` `<TabStrip>` + `<TabPanels>` (ARIA tabs, arrow keys). Plain CSS: `.pill-tabs > button.pill-tab.active` |
+| Icon button | `<button class="icon-btn" aria-label="…"><Icon name="bell"/></button>`; variants `.ghost`, `.small` |
+| Rail button | `<button class="rail-btn" aria-pressed aria-label title>` (40px squircle) |
+| Pill button | `.pill-btn` (top-bar text action) |
+| Button | `.btn`, `.btn.primary` (gradient), `.btn.small`, `.btn.place.buy/.sell` |
+| Segmented control | `<div class="seg" role="group"><button class="on" aria-pressed>…` |
+| Input | `<input class="input">` (also styles `.field input/select`, `.check input[type=number]`) |
+| Select | `.field select` (custom caret); label with `.field` row: `<label class="field">Label <select/></label>` |
+| Table | wrap in `.trades`; `th`/`td`, numeric columns `.num-col` |
+| Badge / count | `.badge` (+ `-up` `-down` `-warn` `-accent`); `.count` (+ `.accent`) |
+| Toast | `useWorkspace().notify({ kind: "alert" \| "fill" \| "error", title, body })` |
+| Modal / sheet | register an overlay (§5) and `openOverlay(id)`; chrome is `.overlay-card` |
+| Dropdown / menu | container `position: relative`, popup `.dropdown` (+ `role="menu"`, rows `.menu-row`); close on outside press and Esc (see `useDismiss` in `Toolbar.tsx`) |
+| Tooltip | native `title` for icon buttons (plus `aria-label`); rich hints use `.chart-hint` |
+| Empty state | `<div class="empty-state">What is missing. What to do next.</div>` |
+| Skeleton | `<span class="skeleton skeleton-text" style="width: 80px">` or `.skeleton` on any block |
+| Section label | `.search-section` / `.ind-group` style (uppercase 10px) |
+| Icons | `components/shell/Icon.tsx` (24px grid, 1.7 stroke, round caps). No emoji as icons |
+
+Interaction rules (from the web interface guidelines): every interactive element is a
+`<button>`/`<a>` or has `role` + `tabIndex` + Enter/Space handling (`lib/a11y.ts`
+`activateOnKey`); icon-only buttons need `aria-label`; visible `:focus-visible` ring is
+global, never remove it; async messages use `aria-live="polite"`; hit targets ≥ 36px
+(≥ 44px on touch where space allows); hover-only affordances must also appear on
+`:focus-within` and on `(hover: none)` devices.
+
+---
+
+## 4. Chart theming
+
+- Canvas colors come from the `--chart-*`, `--up`, `--down`, `--warn`, `--text-3`,
+  `--on-color` tokens via `chartPalette()` in `lib/theme.ts` (a canvas cannot read CSS
+  variables). Never hard-code chart colors; read `chartPalette()` at draw/apply time.
+- On theme change `Chart.tsx` re-applies layout/grid/crosshair/scale colors, recolors
+  the price series and volume, and redraws alert lines, markers, and drawings. Chart
+  plugins receive the new `theme`/`palette` through `update(ctx)` (or are remounted).
+- Up/down: `--up`/`--down`; volume uses `--chart-up-vol`/`--chart-down-vol`.
+- Indicator line colors (`lib/plots.ts`) and drawing colors (`lib/drawings.ts`) are a
+  data palette, readable on both themes; reuse them for new series.
+- Keep `attributionLogo: true` and the footer `<Attribution />`.
+
+---
+
+## 5. Extension points
+
+Features never edit `app/page.tsx` or `components/Chart.tsx`. Each feature lives in
+`src/features/<name>/` and registers UI from its own `index.ts`; the **only shared
+line** it adds is one import in `src/features/index.ts`:
+
+```ts
+// src/features/index.ts
+import "./heatmap";
+import "./replay";
+export {};
+```
+
+All APIs are in `src/lib/registry.ts`. Every `register*` returns an unregister function.
+Entries sort by `order` (default 100; built-ins come first). Ids must be unique.
+
+```ts
+registerSidebarTab(tab: PanelTab): () => void   // right sidebar, after Watchlist/Alerts/Order book
+registerDockTab(tab: PanelTab): () => void      // bottom dock, after Strategy Tester/Paper Trading
+registerTopBarAction(a: TopBarAction): () => void
+registerRailGroup(g: RailGroup): () => void
+registerOverlay(o: Overlay): () => void
+registerChartPlugin(p: ChartPlugin): () => void
+registerChartOverlay(o: ChartOverlay): () => void
+
+interface PanelTab { id; order?; title: string; icon?: ReactNode; badge?: ComponentType; component: ComponentType; keepMounted?: boolean }
+interface TopBarAction { id; order?; component: ComponentType }
+interface RailGroup { id; order?; label: string; component: ComponentType }
+interface Overlay { id; order?; title: string; variant?: "modal" | "sheet" | "bare"; component: ComponentType<OverlayProps> }
+interface OverlayProps { data: unknown; close(): void }
+interface ChartPlugin { id; order?; mount(ctx: ChartPluginContext): ChartPluginInstance | (() => void) | void }
+interface ChartPluginInstance { update?(ctx: ChartPluginContext): void; destroy?(): void }
+interface ChartOverlay { id; order?; component: ComponentType }
+```
+
+### Shared state: `useWorkspace()` (`src/lib/workspace.tsx`)
+
+Any panel, action, overlay, or chart overlay can read the focused chart and app services:
+
+```ts
+const ws = useWorkspace();
+ws.symbol; ws.interval; ws.chartType; ws.setSymbol("ETHUSDT"); ws.setInterval("4h");
+ws.chart;            // ChartHandle | null: { chart: IChartApi, mainSeries(), candles(), symbol, interval }
+ws.theme; ws.setTheme("light");
+ws.watchlist; ws.toggleWatch(sym);
+ws.notify({ kind: "fill", title: "Saved", body: "…" });
+ws.alerts; ws.trading;                 // the existing alert and paper-trading hooks
+ws.openSidebarTab(id); ws.openDockTab(id); ws.closeDock();
+ws.openOverlay(id, data); ws.closeOverlay();
+```
+
+### Examples
+
+Sidebar tab with a live badge:
+
+```tsx
+// src/features/news/index.tsx
+import { registerSidebarTab } from "@/lib/registry";
+import { Icon } from "@/components/shell/Icon";
+import NewsPanel, { NewsBadge } from "./NewsPanel";
+
+registerSidebarTab({ id: "news", title: "News", order: 110, icon: <Icon name="list" />, badge: NewsBadge, component: NewsPanel });
+```
+
+Top-bar action that opens a modal:
+
+```tsx
+registerOverlay({ id: "account", title: "Account", component: AccountForm });
+registerTopBarAction({
+  id: "account",
+  component: function AccountButton() {
+    const ws = useWorkspace();
+    return <button className="pill-btn" onClick={() => ws.openOverlay("account")}>Sign in</button>;
+  },
+});
+```
+
+Chart plugin with its own pane (heatmap, replay, volume profile…):
+
+```ts
+registerChartPlugin({
+  id: "heatmap",
+  mount(ctx) {
+    const pane = ctx.panes.add(1);                       // never reused by indicators
+    const series = ctx.chart.addSeries(HistogramSeries, { color: ctx.palette.line }, pane.paneIndex());
+    const draw = () => series.setData(buildHeatmap(ctx.candles()));
+    draw();
+    const off = ctx.onBar(() => draw());
+    return {
+      update(next) { ctx = next; draw(); series.applyOptions({ color: next.palette.line }); },
+      destroy() { off(); ctx.chart.removeSeries(series); },  // the pane is removed for you
+    };
+  },
+});
+```
+
+Plugin lifecycle: mounted once per chart cell when the chart and its price series
+exist; `update(ctx)` on symbol / interval / theme / active / dataVersion changes (no
+`update` ⇒ remount); **remounted** when the price series is replaced (chart-type
+change), so re-attach primitives in `mount`; destroyed (and its panes removed) before
+the chart is torn down. Errors in a plugin are caught and logged; they never break the
+chart. Use `ctx.active` to limit heavy work to the focused cell.
+
+Chart overlay (React UI over each cell, e.g. replay controls):
+
+```tsx
+registerChartOverlay({ id: "replay-controls", component: ReplayControls });
+function ReplayControls() {
+  const cell = useChartInstance();     // from "@/lib/chartPluginHost": { chart, mainSeries, symbol, interval, active, theme, dataVersion, candles }
+  if (!cell?.active) return null;
+  return <div className="chart-hint selection" style={{ bottom: 12 }}>…</div>;
+}
+```
+
+Rules for feature UI: use the recipes above; panels fill their container (`flex: 1;
+min-height: 0`) and scroll internally; provide loading (skeleton), empty
+(`.empty-state`) and error states; everything keyboard reachable; persist your own
+state under a `tradeview:<feature>` localStorage key via `lib/storage.ts`.

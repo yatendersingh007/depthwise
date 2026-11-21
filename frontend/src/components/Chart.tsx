@@ -13,6 +13,8 @@ import {
   PriceScaleMode,
   createChart,
   createSeriesMarkers,
+  type ChartOptions,
+  type DeepPartial,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
@@ -56,19 +58,29 @@ import {
   type ScaleMode,
 } from "@/lib/types";
 import { useKlineStream } from "@/hooks/useMarketSocket";
+import { ChartOverlays, useChartPluginHost, type ChartCellState } from "@/lib/chartPluginHost";
+import { chartPalette, useTheme } from "@/lib/theme";
+import { useChartHost } from "@/lib/workspace";
 
-const C = {
-  bg: "#0b0e14",
-  text: "#8b93a7",
-  grid: "#161b26",
-  border: "#232a38",
-  up: "#22c55e",
-  down: "#ef4444",
-  line: "#3b9eff",
-  upVol: "rgba(34,197,94,0.35)",
-  downVol: "rgba(239,68,68,0.35)",
-  alert: "#f59e0b",
-};
+/** Theme-dependent colors and fonts of the chart canvas. */
+function themeOptions(): DeepPartial<ChartOptions> {
+  const C = chartPalette();
+  return {
+    layout: {
+      background: { type: ColorType.Solid, color: C.bg },
+      textColor: C.text,
+      fontFamily: C.fontFamily,
+      panes: { separatorColor: C.border, separatorHoverColor: C.separatorHover },
+    },
+    grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
+    crosshair: {
+      vertLine: { color: C.crosshair, labelBackgroundColor: C.crosshairLabel },
+      horzLine: { color: C.crosshair, labelBackgroundColor: C.crosshairLabel },
+    },
+    rightPriceScale: { borderColor: C.border },
+    timeScale: { borderColor: C.border },
+  };
+}
 
 /** Bars fetched per scroll-back step. */
 const OLDER_PAGE = 1000;
@@ -92,7 +104,7 @@ const legendOf = (c: Candle): Legend => ({
 const volumeBar = (c: Candle) => ({
   time: t(c.time),
   value: c.volume,
-  color: c.close >= c.open ? C.upVol : C.downVol,
+  color: c.close >= c.open ? chartPalette().upVol : chartPalette().downVol,
 });
 
 const mainPoint = (c: Candle, type: ChartType) =>
@@ -117,19 +129,38 @@ const SCALE_MODES: Record<ScaleMode, PriceScaleMode> = {
   percent: PriceScaleMode.Normal,
 };
 
-function addMainSeries(chart: IChartApi, type: ChartType): MainSeries {
-  const candle = { upColor: C.up, downColor: C.down, borderUpColor: C.up, borderDownColor: C.down, wickUpColor: C.up, wickDownColor: C.down };
+/** Colors of the price series for the current theme. */
+function seriesColors(type: ChartType) {
+  const C = chartPalette();
   switch (type) {
     case "bars":
-      return chart.addSeries(BarSeries, { upColor: C.up, downColor: C.down, thinBars: false });
+      return { upColor: C.up, downColor: C.down };
     case "line":
-      return chart.addSeries(LineSeries, { color: C.line, lineWidth: 2 });
+      return { color: C.line };
     case "area":
-      return chart.addSeries(AreaSeries, { lineColor: C.line, topColor: "rgba(59,158,255,0.28)", bottomColor: "rgba(59,158,255,0.02)", lineWidth: 2 });
-    case "hollow":
-      return chart.addSeries(CandlestickSeries, { ...candle, upColor: "rgba(0,0,0,0)" });
+      return { lineColor: C.line, topColor: C.areaTop, bottomColor: C.areaBottom };
     default:
-      return chart.addSeries(CandlestickSeries, candle);
+      return {
+        upColor: type === "hollow" ? "rgba(0,0,0,0)" : C.up,
+        downColor: C.down,
+        borderUpColor: C.up,
+        borderDownColor: C.down,
+        wickUpColor: C.up,
+        wickDownColor: C.down,
+      };
+  }
+}
+
+function addMainSeries(chart: IChartApi, type: ChartType): MainSeries {
+  switch (type) {
+    case "bars":
+      return chart.addSeries(BarSeries, { ...seriesColors(type), thinBars: false });
+    case "line":
+      return chart.addSeries(LineSeries, { ...seriesColors(type), lineWidth: 2 });
+    case "area":
+      return chart.addSeries(AreaSeries, { ...seriesColors(type), lineWidth: 2 });
+    default:
+      return chart.addSeries(CandlestickSeries, seriesColors(type));
   }
 }
 
@@ -256,6 +287,22 @@ export default function Chart(props: Props) {
   const [step, setStep] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [editor, setEditorState] = useState<Editor | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const theme = useTheme();
+
+  const cell: ChartCellState = {
+    chart: chartRef.current,
+    mainSeries: mainRef.current,
+    container: wrapRef.current,
+    symbol,
+    interval,
+    theme,
+    active,
+    dataVersion,
+    candles: () => candlesRef.current,
+  };
+  const plugins = useChartPluginHost(cell);
+  usePublishFocusedChart(active, cell);
 
   // --- Helpers (read only refs, so the handlers bound once at mount stay current) ---
   const barSeconds = () => INTERVAL_SECONDS[live.current.interval];
@@ -420,18 +467,15 @@ export default function Chart(props: Props) {
     const chart = createChart(el, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: C.bg },
-        textColor: C.text,
-        fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
         fontSize: 11,
         attributionLogo: true, // TradingView attribution logo (links to tradingview.com)
-        panes: { separatorColor: C.border, separatorHoverColor: "#2f3850", enableResize: true },
+        panes: { enableResize: true },
       },
-      grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: C.border, scaleMargins: { top: 0.08, bottom: 0.25 } },
-      timeScale: { borderColor: C.border, timeVisible: true, secondsVisible: false, rightOffset: 6 },
+      rightPriceScale: { scaleMargins: { top: 0.08, bottom: 0.25 } },
+      timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6 },
     });
+    chart.applyOptions(themeOptions());
 
     const volume = chart.addSeries(HistogramSeries, {
       priceScaleId: "volume",
@@ -689,6 +733,7 @@ export default function Chart(props: Props) {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+      plugins.release();
       chart.remove();
       chartRef.current = null;
       mainRef.current = null;
@@ -709,6 +754,7 @@ export default function Chart(props: Props) {
     if (!chart || !layer) return;
     const old = mainRef.current;
     if (old) {
+      plugins.release();
       old.detachPrimitive(layer);
       markersRef.current?.detach();
       chart.removeSeries(old); // also drops its alert price lines
@@ -722,6 +768,16 @@ export default function Chart(props: Props) {
     applyData();
     setSeriesVersion((v) => v + 1);
   }, [chartType]);
+
+  // --- Theme: recolor the canvas in place -------------------------------------
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.applyOptions(themeOptions());
+    mainRef.current?.applyOptions(seriesColors(live.current.chartType));
+    volumeRef.current?.setData(candlesRef.current.map(volumeBar));
+    sync();
+  }, [theme]);
 
   useEffect(() => {
     chartRef.current?.priceScale("right").applyOptions({ mode: SCALE_MODES[scale] });
@@ -812,8 +868,14 @@ export default function Chart(props: Props) {
     plotSignature.current = signature;
 
     const panes = new Map<string, number>(); // indicator group -> pane index
+    const reserved = plugins.reservedPanes;
+    let nextPane = 1;
+    const freePane = () => {
+      while (reserved.has(chart.panes()[nextPane])) nextPane++;
+      return nextPane++;
+    };
     for (const p of plots) {
-      if (p.pane !== "main" && !panes.has(p.pane)) panes.set(p.pane, panes.size + 1);
+      if (p.pane !== "main" && !panes.has(p.pane)) panes.set(p.pane, freePane());
       const pane = p.pane === "main" ? 0 : panes.get(p.pane)!;
       const precision = p.precision ?? precisionRef.current;
       const common = {
@@ -835,7 +897,7 @@ export default function Chart(props: Props) {
     }
 
     // Main pane gets most of the height; indicator panes share the rest.
-    chart.panes().forEach((p, i) => p.setStretchFactor(i === 0 ? 3 : 1));
+    chart.panes().forEach((p, i) => !reserved.has(p) && p.setStretchFactor(i === 0 ? 3 : 1));
   }, [indicators, dataVersion]);
 
   // --- Drawings and order lines -----------------------------------------------
@@ -886,9 +948,9 @@ export default function Chart(props: Props) {
     if (!series) return;
     alertLines.current.forEach((l) => series.removePriceLine(l));
     alertLines.current = live.current.alerts.map((a) =>
-      series.createPriceLine({ price: a.price, color: C.alert, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "Alert" }),
+      series.createPriceLine({ price: a.price, color: chartPalette().alert, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "Alert" }),
     );
-  }, [alertKey, seriesVersion]);
+  }, [alertKey, seriesVersion, theme]);
 
   // --- Backtest trade markers ----------------------------------------------------
   useEffect(() => {
@@ -900,6 +962,7 @@ export default function Chart(props: Props) {
       return;
     }
     const first = list[0].time;
+    const C = chartPalette();
     const out: SeriesMarker<Time>[] = [];
     for (const tr of trades) {
       const long = tr.side === "long";
@@ -923,7 +986,7 @@ export default function Chart(props: Props) {
       }
     }
     api.setMarkers(out.sort((a, b) => (a.time as number) - (b.time as number)));
-  }, [trades, dataVersion, seriesVersion]);
+  }, [trades, dataVersion, seriesVersion, theme]);
 
   // --- Live updates ----------------------------------------------------------
   useKlineStream(symbol, interval, (candle) => {
@@ -947,6 +1010,7 @@ export default function Chart(props: Props) {
     volumeRef.current?.update(volumeBar(candle));
     updatePlotsTail(list, live.current.indicators, plotSeries.current);
     if (!hoveringRef.current) setLegend(legendOf(candle));
+    plugins.emitBar(candle);
   });
 
   const selectedDrawing = selected ? drawings.find((d) => d.id === selected) : undefined;
@@ -962,8 +1026,9 @@ export default function Chart(props: Props) {
   }
 
   return (
-    <div className={`chart-wrap ${tool !== "cursor" ? "drawing" : ""}`}>
+    <div ref={wrapRef} className={`chart-wrap ${tool !== "cursor" ? "drawing" : ""}`}>
       <div ref={containerRef} className="chart" />
+      <ChartOverlays cell={cell} />
       {legend && (
         <div className="legend">
           <span className="legend-sym">
@@ -1051,4 +1116,17 @@ function updatePlotsTail(candles: Candle[], settings: IndicatorSettings, series:
     const s = series[p.id];
     if (s && p.values[i] != null) s.update(plotPoint(p, time, i));
   }
+}
+
+/** While this chart is the focused one, share its handle with the workspace (panels, top-bar actions). */
+function usePublishFocusedChart(active: boolean, cell: ChartCellState) {
+  const publish = useChartHost();
+  const { chart, symbol, interval } = cell;
+  const live = useRef(cell);
+  live.current = cell;
+  useEffect(() => {
+    if (!publish || !active || !chart) return;
+    publish({ chart, symbol, interval, mainSeries: () => live.current.mainSeries, candles: () => live.current.candles() });
+    return () => publish(null);
+  }, [publish, active, chart, symbol, interval]);
 }

@@ -99,7 +99,8 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
         <span>Amount ({base})</span>
         <span>Total</span>
       </div>
-      {error && !current && <div className="wl-empty">Couldn&apos;t load the order book: {error}</div>}
+      {error && !current && <div className="empty-state">Couldn&apos;t load the order book: {error}</div>}
+      {!error && !current && <div className="empty-state">Loading order book…</div>}
       <div className="ob-asks" ref={sideRef}>
         {[...asks].reverse().map((r) => level(r, "ask"))}
       </div>
@@ -127,7 +128,7 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
             <span className="muted">{formatClock(t.time)}</span>
           </button>
         ))}
-        {tradeList.length === 0 && <div className="wl-empty">Waiting for trades…</div>}
+        {tradeList.length === 0 && <div className="empty-state">Waiting for trades…</div>}
       </div>
     </div>
   );

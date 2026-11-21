@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AreaSeries, ColorType, LineSeries, createChart, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { chartPalette, useTheme } from "@/lib/theme";
 import { fetchHistory } from "@/lib/api";
 import { HISTORY_OPTIONS, MAX_HISTORY_BARS, STRATEGIES, downsample, runBacktest, type BacktestResult, type BacktestSettings, type Trade } from "@/lib/backtest";
 import { formatMoney, formatPct, formatPrice, formatTime } from "@/lib/format";
@@ -226,27 +227,20 @@ function EquityChart({ result }: { result: BacktestResult }) {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const series = useRef<{ equity: ISeriesApi<"Area">; hold: ISeriesApi<"Line"> } | null>(null);
+  const theme = useTheme();
 
   useEffect(() => {
     const chart = createChart(ref.current!, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "#10141c" }, textColor: "#8b93a7", fontSize: 11, attributionLogo: true },
-      grid: { vertLines: { visible: false }, horzLines: { color: "#161b26" } },
-      rightPriceScale: { borderColor: "#232a38" },
+      layout: { fontSize: 11, attributionLogo: true },
+      grid: { vertLines: { visible: false } },
       // Small minimum spacing so fitContent can show the whole run, however long.
-      timeScale: { borderColor: "#232a38", timeVisible: true, secondsVisible: false, minBarSpacing: 0.05 },
+      timeScale: { timeVisible: true, secondsVisible: false, minBarSpacing: 0.05 },
       handleScroll: false,
       handleScale: false,
     });
-    const hold = chart.addSeries(LineSeries, { color: "#5b6478", lineWidth: 1, title: "Buy & hold", priceLineVisible: false, crosshairMarkerVisible: false });
-    const equity = chart.addSeries(AreaSeries, {
-      lineColor: "#3b9eff",
-      topColor: "rgba(59,158,255,0.28)",
-      bottomColor: "rgba(59,158,255,0.02)",
-      lineWidth: 2,
-      title: "Strategy",
-      priceLineVisible: false,
-    });
+    const hold = chart.addSeries(LineSeries, { lineWidth: 1, title: "Buy & hold", priceLineVisible: false, crosshairMarkerVisible: false });
+    const equity = chart.addSeries(AreaSeries, { lineWidth: 2, title: "Strategy", priceLineVisible: false });
     chartRef.current = chart;
     series.current = { equity, hold };
     return () => {
@@ -255,6 +249,18 @@ function EquityChart({ result }: { result: BacktestResult }) {
       series.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const C = chartPalette();
+    chartRef.current?.applyOptions({
+      layout: { background: { type: ColorType.Solid, color: C.bg }, textColor: C.text, fontFamily: C.fontFamily },
+      grid: { horzLines: { color: C.grid } },
+      rightPriceScale: { borderColor: C.border },
+      timeScale: { borderColor: C.border },
+    });
+    series.current?.hold.applyOptions({ color: C.muted });
+    series.current?.equity.applyOptions({ lineColor: C.line, topColor: C.areaTop, bottomColor: C.areaBottom });
+  }, [theme]);
 
   useEffect(() => {
     const s = series.current;
