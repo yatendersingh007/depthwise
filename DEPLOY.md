@@ -31,6 +31,8 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `DATA_DIR` | backend | Mount point of the persistent volume, e.g. `/data` (the Docker image's default) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | backend | Optional Google sign-in |
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
+| `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
+| `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused |
 | `NEXT_PUBLIC_API_URL` | frontend (build time) | `https://api.example.com` |
 | `NEXT_PUBLIC_WS_URL` | frontend (build time) | Only if the socket lives elsewhere; defaults to `wss://<api>/ws` |
 
@@ -149,8 +151,12 @@ Set `TRUST_PROXY=loopback` (or `1`) when the proxy runs on the same host.
 - **Timeouts.** The server pings every 30 s and drops clients that miss a pong; proxies must allow
   idle sockets for longer than that. HTTP requests must send headers within 15 s and complete their
   upload within 30 s.
-- **Klines are not cached.** Deep backtests fan out to Binance's REST API (1000 candles per call,
-  weight 2 each). Binance's per-IP limit (6000 weight/min) is shared by all users of one instance.
+- **Closed klines are cached in SQLite.** `/api/klines` and the alert/AI candle reads go through a
+  candle cache (migration `007_candles.sql`): a closed range is fetched from the venue once, then
+  served from the database with `Cache-Control: immutable`; the open bar and tickers are always
+  fetched live (`max-age=2`). Cold, deep backtests still fan out to Binance's REST API (1000 candles
+  per call, weight 2 each), and Binance's per-IP limit (6000 weight/min) is shared by all users of one
+  instance. The cache tables grow with use; they are safe to empty while the server is stopped.
 
 ## 5. Backups (SQLite)
 
