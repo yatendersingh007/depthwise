@@ -2173,6 +2173,8 @@ input[type="checkbox"] {
   inset: 0;
   z-index: 80;
   display: grid;
+  /* A bounded track: an implicit auto column would grow to the card's min-content width. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: var(--s-4);
   background: var(--scrim);
@@ -2188,6 +2190,8 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   width: min(560px, 100%);
+  min-width: 0;
+  max-width: 100%;
   max-height: min(86dvh, 820px);
   border-radius: var(--r-xl);
   background: var(--glass-tint), var(--glass-2);

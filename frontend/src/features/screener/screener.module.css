@@ -400,15 +400,22 @@
   }
 }
 
+/* Stacked: results first with a guaranteed height; screens + conditions scroll below. */
 @media (max-width: 900px) {
   .root,
   .expanded {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(240px, 2fr) minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "side";
+  }
+  .main {
+    grid-area: main;
   }
   .side {
-    max-height: 42%;
+    grid-area: side;
     border-right: 0;
-    border-bottom: 1px solid var(--border);
+    border-top: 1px solid var(--border);
   }
 }

@@ -518,6 +518,9 @@
 }
 
 @media (max-width: 640px) {
+  .overlay-card:has(.ix-picker) {
+    width: 100%;
+  }
   .ix-legend {
     top: 30px;
     max-width: calc(100% - 64px);
