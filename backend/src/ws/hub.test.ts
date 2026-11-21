@@ -194,7 +194,7 @@ describe("ws hub", () => {
     expect(await closed(ws)).toBe(1006);
   });
   it("serves channels registered by server modules, ref-counted and cleaned up on close", async () => {
-    const onStart = vi.fn();
+    const onStart = vi.fn(() => true);
     const stop = vi.fn();
     registerChannel("testfeed", { key: (m) => (m.symbol === "BAD" ? null : `test:${m.symbol}`), start: onStart, stop });
     await start();
@@ -219,5 +219,26 @@ describe("ws hub", () => {
     b.ws.close();
     await until(() => stop.mock.calls.length === 1);
     expect(stop).toHaveBeenCalledWith("test:BTCUSDT");
+  });
+
+  it("reports a channel subscription its source refuses, and retries it on the next sub", async () => {
+    let full = true;
+    const stop = vi.fn();
+    registerChannel("fullfeed", { key: (m) => `full:${m.symbol}`, start: () => !full, stop });
+    await start();
+    const a = await connect();
+    a.ws.send(sub("BTCUSDT", "fullfeed"));
+    await until(() => a.frames.some((f) => f.type === "error"));
+    expect(a.frames[0]).toMatchObject({ type: "error", code: "subscription_limit", channel: "fullfeed", symbol: "BTCUSDT" });
+
+    publish("full:BTCUSDT", { type: "fullfeed", symbol: "BTCUSDT" });
+    full = false;
+    a.ws.send(sub("BTCUSDT", "fullfeed"));
+    await new Promise((r) => setTimeout(r, 30));
+    publish("full:BTCUSDT", { type: "fullfeed", symbol: "BTCUSDT", n: 2 });
+    await until(() => a.frames.some((f) => f.n === 2));
+    expect(a.frames.filter((f) => f.type === "fullfeed")).toHaveLength(1);
+    a.ws.close();
+    await until(() => stop.mock.calls.length === 1);
   });
 });

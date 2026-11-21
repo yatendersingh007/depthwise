@@ -17,6 +17,27 @@ export interface FeatureSub {
 type Sub = StreamSub | FeatureSub;
 type Listener = (msg: ServerMessage) => void;
 
+/** A refused feature subscription, e.g. the server's order-flow capacity is full. */
+export interface ChannelError {
+  type: "error";
+  code: string;
+  error: string;
+  channel: string;
+  symbol: string;
+}
+
+const STREAM_CHANNELS = new Set(["kline", "ticker", "depth", "trades", "mark", "liquidations"]);
+
+const featureError = (m: unknown): ChannelError | null => {
+  if (typeof m !== "object" || m === null) return null;
+  const e = m as Partial<ChannelError>;
+  return e.type === "error" && typeof e.channel === "string" && typeof e.symbol === "string" && !STREAM_CHANNELS.has(e.channel)
+    ? (e as ChannelError)
+    : null;
+};
+
+export const isChannelError = (m: unknown): m is ChannelError => featureError(m) !== null;
+
 const keyOf = (s: Sub) => ("interval" in s ? `kline:${s.symbol}:${s.interval}` : `${s.channel}:${s.symbol}`);
 
 const messageKey = (m: ServerMessage) => {
@@ -64,7 +85,10 @@ class MarketSocket {
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data) as ServerMessage;
-      this.listeners.get(messageKey(msg))?.fns.forEach((fn) => fn(msg));
+      // Feature channels get their own refusals; stream listeners only ever see their message types.
+      const err = featureError(msg);
+      const key = err ? `${err.channel}:${err.symbol}` : messageKey(msg);
+      this.listeners.get(key)?.fns.forEach((fn) => fn(msg));
     };
     ws.onclose = () => {
       this.ws = null;
@@ -106,7 +130,8 @@ export const subscribeStream = (sub: StreamSub, fn: Listener) => getSocket().sub
 
 /**
  * Imperative subscription for non-React code (chart plugins, feature stores).
- * The caller validates the message shape. Returns an unsubscribe.
+ * The caller validates the message shape; a refused subscription arrives as a ChannelError
+ * (see isChannelError). Returns an unsubscribe.
  */
 export function subscribeChannel(sub: FeatureSub, onMessage: (msg: unknown) => void): () => void {
   return getSocket().subscribe(sub, onMessage);

@@ -10,7 +10,7 @@ import { FootprintTracker, HeatmapTracker, type StreamRouter } from "./trackers.
  * channels (registered on import):
  *   → { op: "sub" | "unsub", channel: "heatmap" | "footprint", symbol }
  *   ← { type: "heatmap", symbol, step, bucketMs, column }          one closed column per bucket
- *   ← { type: "footprint", symbol, tick, threshold, bars, large }  changed 1m bars, every 500 ms
+ *   ← { type: "footprint", symbol, tick, threshold, coverageStart, bars, large }  changed 1m bars, every 500 ms
  */
 
 const handlers = new Map<string, (msg: StreamMessage) => void>();
@@ -46,6 +46,7 @@ export const footprints = new TrackerPool((symbol) => {
       symbol,
       tick: tracker.book.tick,
       threshold: tracker.book.largeThreshold,
+      coverageStart: tracker.book.coverageStart,
       bars,
       large,
     }),
@@ -60,7 +61,9 @@ function poolChannel<T extends Disposable>(name: string, pool: TrackerPool<T>, k
   registerChannel(name, {
     key: (msg) => (SYMBOL_RE.test(msg.symbol) ? key(msg.symbol) : null),
     start(stream) {
-      if (pool.acquire(stream.slice(prefix.length))) held.add(stream);
+      if (!pool.acquire(stream.slice(prefix.length))) return false;
+      held.add(stream);
+      return true;
     },
     stop(stream) {
       if (held.delete(stream)) pool.release(stream.slice(prefix.length));

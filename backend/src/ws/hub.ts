@@ -138,8 +138,8 @@ export function subscribeStream(stream: string, listener: StreamListener): () =>
 export interface ChannelProvider {
   /** Stream key for a valid request (unique across channels), or null to reject it. */
   key(msg: FeatureMsg): string | null;
-  /** First browser subscribed to `stream`. */
-  start(stream: string): void;
+  /** First browser subscribed to `stream`. Returns false when the source is at capacity (the subscription is refused). */
+  start(stream: string): boolean;
   /** Last browser left `stream`. */
   stop(stream: string): void;
 }
@@ -162,13 +162,17 @@ export function publish(stream: string, payload: object) {
   for (const ws of entry.clients) send(ws, data);
 }
 
-function addFeature(ws: WebSocket, client: Client, stream: string, provider: ChannelProvider) {
-  let entry = featureSubs.get(stream);
-  if (!entry) featureSubs.set(stream, (entry = { provider, clients: new Set() }));
-  if (entry.clients.has(ws)) return;
-  entry.clients.add(ws);
+/** Returns false when the provider refused to start the stream (nothing is recorded then). */
+function addFeature(ws: WebSocket, client: Client, stream: string, provider: ChannelProvider): boolean {
+  const entry = featureSubs.get(stream);
+  if (entry) {
+    entry.clients.add(ws);
+  } else {
+    if (!provider.start(stream)) return false;
+    featureSubs.set(stream, { provider, clients: new Set([ws]) });
+  }
   client.features.add(stream);
-  if (entry.clients.size === 1) provider.start(stream);
+  return true;
 }
 
 function removeFeature(ws: WebSocket, client: Client, stream: string) {
@@ -284,7 +288,9 @@ export function attachHub(server: Server, opts: HubOptions) {
       if (!client.features.has(stream) && subscriptionCount() >= opts.maxSubscriptions) {
         return send(ws, errorFrame("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`, where));
       }
-      addFeature(ws, client, stream, provider);
+      if (!addFeature(ws, client, stream, provider)) {
+        send(ws, errorFrame("subscription_limit", "The server is at its live-stream capacity; try again later", where));
+      }
     };
 
     ws.on("message", (buf, isBinary) => {

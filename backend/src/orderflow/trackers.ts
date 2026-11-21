@@ -62,6 +62,8 @@ export class HeatmapTracker implements Disposable {
 
 const PAGE = 1000;
 const PARALLEL = 4;
+/** A live gap longer than this many pages is given up on (coverage restarts after it). */
+const MAX_GAP_PAGES = 30;
 
 /** Live footprint bars and large trades for one symbol, with a one-off aggTrades backfill. */
 export class FootprintTracker implements Disposable {
@@ -73,6 +75,7 @@ export class FootprintTracker implements Disposable {
   private readonly stream: string;
   private readonly timer: NodeJS.Timeout;
   private backfilling: Promise<void> | null = null;
+  private fillingGaps = false;
   private disposed = false;
 
   constructor(
@@ -82,7 +85,9 @@ export class FootprintTracker implements Disposable {
   ) {
     this.stream = tradeStream(symbol);
     router.attach(this.stream, (msg) => {
-      if (msg.type === "trades") this.book.ingestLive(msg.trades);
+      if (msg.type !== "trades") return;
+      this.book.ingestLive(msg.trades);
+      if (this.book.nextGap()) void this.fillGaps();
     });
     this.timer = setInterval(() => {
       const u = this.book.takeUpdates();
@@ -124,6 +129,29 @@ export class FootprintTracker implements Disposable {
       if (this.disposed || !page || page.length === 0) return;
       this.book.ingestBackfill(page);
       if (page[0].time < cutoff) return;
+    }
+  }
+
+  /** Fetches trades missed by the live stream (e.g. while the upstream reconnected) by id. */
+  private async fillGaps() {
+    if (this.fillingGaps) return;
+    this.fillingGaps = true;
+    try {
+      for (let gap = this.book.nextGap(); gap && !this.disposed; gap = this.book.nextGap()) {
+        if (gap.to - gap.from > PAGE * MAX_GAP_PAGES) {
+          this.book.abandonGap();
+          continue;
+        }
+        const page = await getTrades(this.symbol, Math.min(PAGE, gap.to - gap.from), gap.from);
+        if (this.disposed) return;
+        if (this.book.nextGap()?.from !== gap.from) continue; // pruned meanwhile
+        if (this.book.fillGap(page) === 0) this.book.abandonGap();
+      }
+    } catch (err) {
+      console.warn(`[orderflow] ${this.symbol} trade gap fill failed:`, err instanceof Error ? err.message : err);
+      this.book.abandonGap();
+    } finally {
+      this.fillingGaps = false;
     }
   }
 

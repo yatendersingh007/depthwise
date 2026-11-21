@@ -1,4 +1,4 @@
-import { onSocketOpen, subscribeChannel } from "@/hooks/useMarketSocket";
+import { isChannelError, onSocketOpen, subscribeChannel } from "@/hooks/useMarketSocket";
 import { errorText, fetchFootprint, fetchHeatmap, isFootprintMessage, isHeatmapMessage } from "./api";
 import { mergeColumns } from "./heatmapModel";
 import type { FootprintBar, HeatmapColumn, LargeTrade } from "./types";
@@ -18,6 +18,9 @@ abstract class Feed {
   version = 0;
   private listeners = new Set<() => void>();
   private offs: (() => void)[] = [];
+  private offChannel: (() => void) | null = null;
+  /** The server refused the live channel; reload() subscribes again. */
+  private liveRefused = false;
   private frame = 0;
   private loading = false;
   protected ctrl = new AbortController();
@@ -29,16 +32,27 @@ abstract class Feed {
   protected abstract onMessage(msg: unknown): void;
 
   start() {
-    this.offs.push(
-      subscribeChannel({ channel: this.channel, symbol: this.symbol }, (msg) => this.onMessage(msg)),
-      // After a reconnect, fill what was missed while the socket was down.
-      onSocketOpen(() => void this.reload()),
-    );
+    this.subscribeLive();
+    // After a reconnect, fill what was missed while the socket was down (the socket re-subscribes itself).
+    this.offs.push(onSocketOpen(() => void this.reload()));
     void this.reload();
+  }
+
+  private subscribeLive() {
+    this.offChannel?.();
+    this.liveRefused = false;
+    this.offChannel = subscribeChannel({ channel: this.channel, symbol: this.symbol }, (msg) => {
+      if (!isChannelError(msg)) return this.onMessage(msg);
+      this.liveRefused = true;
+      this.status = "error";
+      this.error = `live updates unavailable (${msg.error})`;
+      this.changed();
+    });
   }
 
   stop() {
     this.ctrl.abort();
+    this.offChannel?.();
     this.offs.forEach((off) => off());
     cancelAnimationFrame(this.frame);
     this.listeners.clear();
@@ -48,8 +62,10 @@ abstract class Feed {
   async reload() {
     if (this.loading) return;
     this.loading = true;
+    if (this.liveRefused) this.subscribeLive();
     try {
       await this.load();
+      if (this.liveRefused) return; // refused again while loading; keep showing the error
       this.status = "ready";
       this.error = null;
     } catch (e) {
@@ -144,11 +160,13 @@ export class FootprintFeed extends Feed {
     this.tick = msg.tick;
     this.threshold = msg.threshold;
     for (const bar of msg.bars) this.upsert(bar);
+    this.coverageStart = msg.coverageStart;
     if (msg.large.length) {
       this.large.push(...msg.large);
+      // Trades recovered after a server-side gap can be older than the newest one shown.
+      this.large.sort((a, b) => a.t - b.t);
       if (this.large.length > MAX_LARGE) this.large.splice(0, this.large.length - MAX_LARGE);
     }
-    this.coverageStart ??= msg.bars[0] ? msg.bars[0].t * 1000 : null;
     this.changed();
   }
 

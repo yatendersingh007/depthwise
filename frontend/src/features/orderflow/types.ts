@@ -65,6 +65,8 @@ export interface FootprintMessage {
   symbol: string;
   tick: number;
   threshold: number | null;
+  /** ms from which bars are complete; moves forward when the server lost trades it could not recover. */
+  coverageStart: number | null;
   bars: FootprintBar[];
   large: LargeTrade[];
 }

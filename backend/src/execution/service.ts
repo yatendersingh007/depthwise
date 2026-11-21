@@ -300,11 +300,10 @@ export class ExecutionService {
       const order = await step.send();
       this.repo.touchKey(userId, EXCHANGE, env);
       return finish("done", { httpStatus: 200, body: { order, sent: step.sent } });
-    } catch (err) {
-      if (!(err instanceof ExchangeError)) {
-        this.repo.releaseOrderRequest(userId, clientOrderId);
-        throw err;
-      }
+    } catch (thrown) {
+      // Anything unclassified may have happened after the exchange accepted the order.
+      const err = thrown instanceof ExchangeError ? thrown : new ExchangeError("unknown", "The order status is unknown; check your open orders");
+      if (!(thrown instanceof ExchangeError)) console.error("[execution] order send failed:", thrown);
       if (err.kind === "auth" || err.kind === "rate_limit") {
         // Refused before reaching the matching engine: the same id may be retried.
         this.repo.releaseOrderRequest(userId, clientOrderId);

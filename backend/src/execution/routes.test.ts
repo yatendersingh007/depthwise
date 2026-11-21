@@ -28,7 +28,7 @@ const SYMBOL = {
 function fakeBinance() {
   const orders = new Map<string, Record<string, unknown>>();
   const calls: { method: string; path: string; params: URLSearchParams }[] = [];
-  let failNextOrder: "timeout" | "insufficient" | null = null;
+  let failNextOrder: "timeout" | "cut_off" | "insufficient" | null = null;
   let nextId = 1;
 
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -74,6 +74,10 @@ function fakeBinance() {
         if (fail === "insufficient") return json(400, { code: -2010, msg: "Account has insufficient balance for requested action." });
         orders.set(id, order);
         if (fail === "timeout") throw new TypeError("fetch failed");
+        if (fail === "cut_off") {
+          const body = new ReadableStream({ start: (ctl) => ctl.error(new DOMException("timed out", "TimeoutError")) });
+          return new Response(body, { status: 200 });
+        }
         return json(200, order);
       }
       case "GET /api/v3/order": {
@@ -89,7 +93,7 @@ function fakeBinance() {
     impl,
     calls,
     orders,
-    failNext: (mode: "timeout" | "insufficient") => void (failNextOrder = mode),
+    failNext: (mode: "timeout" | "cut_off" | "insufficient") => void (failNextOrder = mode),
     ordersSent: () => calls.filter((c) => c.method === "POST" && c.path === "/api/v3/order").length,
   };
 }
@@ -204,6 +208,17 @@ describe("execution API", () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ recovered: true, order: { clientOrderId: "slow-1" } });
     await order("slow-1");
+    expect(binance.ordersSent()).toBe(1);
+  });
+
+  it("keeps the id claimed when the response body is cut off after the order was accepted", async () => {
+    await mount();
+    await connect();
+    binance.failNext("cut_off");
+    const res = await order("cut-1", { kind: "market", price: undefined });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ recovered: true, order: { clientOrderId: "cut-1" } });
+    expect((await order("cut-1", { kind: "market", price: undefined })).body).toMatchObject({ replayed: true });
     expect(binance.ordersSent()).toBe(1);
   });
 

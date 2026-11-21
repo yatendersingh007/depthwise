@@ -128,7 +128,13 @@ export class SpotClient {
     } catch {
       throw new ExchangeError("unknown", "Could not reach the exchange");
     }
-    const text = await res.text();
+    let text: string;
+    try {
+      // The body read shares the timeout; the request may already have been executed.
+      text = await res.text();
+    } catch {
+      throw new ExchangeError("unknown", "The exchange response was cut off");
+    }
     let body: unknown;
     try {
       body = text ? JSON.parse(text) : undefined;

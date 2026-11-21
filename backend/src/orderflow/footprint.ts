@@ -79,6 +79,13 @@ export interface FootprintOptions {
   maxLarge?: number;
 }
 
+/** Missing live trade ids [from, to); `endTime` is the time of trade `to`, the first one after the hole. */
+interface Gap {
+  from: number;
+  to: number;
+  endTime: number;
+}
+
 interface BarAcc {
   levels: Map<number, [bid: number, ask: number]>;
   buy: number;
@@ -91,6 +98,9 @@ const MINUTE = 60_000;
  * Aggregates aggregate trades into 1-minute footprint bars and flags large
  * trades. Trade ids make ingestion idempotent: live trades extend the covered
  * id range upwards, backfill pages (newest page first) extend it downwards.
+ * Aggregate trade ids are contiguous, so a jump in live ids (an upstream
+ * reconnect) is recorded as a gap; coverage starts after the newest unfilled
+ * gap until fillGap() closes it.
  */
 export class FootprintBook {
   tick = 0;
@@ -99,6 +109,9 @@ export class FootprintBook {
   private highId: number | null = null;
   private lowTime: number | null = null;
   private highTime = 0;
+  private gaps: Gap[] = [];
+  /** Coverage starts no earlier than this after a gap was given up on. */
+  private coverageFloor: number | null = null;
   private sizes = new SizeDistribution();
   private threshold: number | null = null;
   private sinceRecalc = 0;
@@ -123,6 +136,7 @@ export class FootprintBook {
     let n = 0;
     for (const t of trades) {
       if (this.highId != null && t.id <= this.highId) continue;
+      if (this.highId != null && t.id > this.highId + 1) this.gaps.push({ from: this.highId + 1, to: t.id, endTime: t.time });
       if (this.lowId == null) {
         this.lowId = t.id;
         this.lowTime = t.time;
@@ -133,6 +147,46 @@ export class FootprintBook {
     }
     if (n) this.prune();
     return n;
+  }
+
+  /** The oldest unfilled gap in live trades (ids [from, to)), or null. */
+  nextGap(): { from: number; to: number } | null {
+    const g = this.gaps[0];
+    return g ? { from: g.from, to: g.to } : null;
+  }
+
+  /**
+   * Trades fetched by id (oldest first) to fill the oldest gap; ids outside it are ignored.
+   * Returns how many were added. The gap closes once its last id has arrived.
+   */
+  fillGap(page: readonly Trade[]): number {
+    const gap = this.gaps[0];
+    if (!gap) return 0;
+    let n = 0;
+    for (const t of page) {
+      if (t.id < gap.from || t.id >= gap.to) continue;
+      this.add(t, true);
+      gap.from = t.id + 1;
+      n++;
+    }
+    if (gap.from >= gap.to) this.gaps.shift();
+    if (n) {
+      this.large.sort((a, b) => a.t - b.t);
+      this.prune();
+    }
+    return n;
+  }
+
+  /** Stops filling the oldest gap: coverage then starts after it for good. */
+  abandonGap() {
+    const gap = this.gaps.shift();
+    if (gap) this.coverageFloor = Math.max(this.coverageFloor ?? 0, gap.endTime);
+  }
+
+  /** ms from which bars are known to be complete, or null when nothing is recorded yet. */
+  get coverageStart(): number | null {
+    if (this.lowTime == null) return null;
+    return Math.max(this.lowTime, this.coverageFloor ?? 0, ...this.gaps.map((g) => g.endTime));
   }
 
   /** One backfill page (oldest first, older than everything ingested so far). Returns how many were added. */
@@ -199,6 +253,8 @@ export class FootprintBook {
       }
     }
     if (this.lowTime != null && this.lowTime < cutMinute) this.lowTime = cutMinute;
+    // A hole that ended before the retention window no longer matters.
+    this.gaps = this.gaps.filter((g) => g.endTime >= cutoff);
     let drop = 0;
     while (drop < this.large.length && this.large[drop].t < cutoff) drop++;
     if (drop) this.large.splice(0, drop);
@@ -217,7 +273,7 @@ export class FootprintBook {
       .map(([m, acc]) => this.toBar(m, acc));
     return {
       tick: this.tick,
-      coverageStart: this.lowTime,
+      coverageStart: this.coverageStart,
       threshold: this.threshold,
       bars,
       large: this.large.filter((t) => t.t >= since),
