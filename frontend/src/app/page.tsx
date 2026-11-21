@@ -8,7 +8,7 @@ import Watchlist from "@/components/Watchlist";
 import AlertsPanel from "@/components/AlertsPanel";
 import OrderBook from "@/components/OrderBook";
 import Toasts from "@/components/Toasts";
-import Attribution from "@/components/Attribution";
+import Attribution, { PaneCredit } from "@/components/Attribution";
 import { FeedBadge } from "@/components/MarketBadges";
 import BrandMark from "@/components/shell/BrandMark";
 import { Icon } from "@/components/shell/Icon";
@@ -475,6 +475,8 @@ export default function Home() {
             <Attribution />
           </div>
         </section>
+
+        <PaneCredit />
 
         <MobileNav
           pane={mobilePane}

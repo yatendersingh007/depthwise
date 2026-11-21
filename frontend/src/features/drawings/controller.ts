@@ -3,13 +3,15 @@ import { uid } from "@/lib/drawings";
 import type { ChartPluginContext, ChartPluginInstance } from "@/lib/registry";
 import { INTERVAL_SECONDS } from "@/lib/types";
 import { alertLevel } from "@/features/server-alerts/level";
-import { cellFor, type ChartMenu } from "./cell";
+import { getReplay, subscribeReplay } from "@/features/layouts-replay/replay/store";
+import { cellFor, cellIndexOf, type ChartMenu } from "./cell";
 import { chartKeysBlocked, logicalToX, xToLogical } from "./coords";
 import { dist, logicalToTime, shiftAnchors, simplifyPath, snapPrice, timeToLogical, type Pt } from "./geometry";
 import { dragHandle, type Part } from "./hit";
 import { DrawingsLayer } from "./layer";
 import type { Anchor, Drawing, DrawingType } from "./model";
 import { actionFor, isDrawingAction, resolveKeymap, type DrawingKeyAction } from "./shortcuts";
+import { drawingsBefore, replayCutoff } from "./replayCut";
 import { cloneDrawing, commitDrawings, drawingsFor, getDrawingsState, nextSnap, removeDrawing, setPrefs, setTool, subscribeDrawings, type SnapMode } from "./store";
 import { CLONE_BARS, isAlertKey, isMenuKey, isPlanner, toolDef } from "./tools";
 
@@ -53,6 +55,13 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   series.attachPrimitive(layer);
 
   const list = () => drawingsFor(ctx.symbol);
+  /** Replay cursor time on this cell (null when live): drawings anchored after it stay hidden. */
+  const cutoff = () => {
+    const s = getReplay();
+    return s ? replayCutoff(s, cellIndexOf(el), ctx.symbol) : null;
+  };
+  /** The drawings this cell paints and lets you pick; `list()` stays the full set for saving. */
+  const shown = () => drawingsBefore(list(), cutoff());
   const priceAt = (y: number) => series.coordinateToPrice(y);
 
   // Placement and gesture state.
@@ -70,7 +79,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
 
   const sync = () => {
     const st = getDrawingsState();
-    const ds = list();
+    const ds = shown();
     const ed = cell.ui.editing;
     layer.setState({
       drawings: drag ? ds.map((d) => (d.id === drag!.draft.id ? drag!.draft : d)) : ds,
@@ -80,7 +89,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       interactive: st.tool === "cursor",
       editing: ed && !ed.isNew ? ed.draft.id : null,
       allHidden: getCanvasModes().hidden.drawings,
-      ghosts: st.ghost && st.ghost.symbol === ctx.symbol && !getCanvasModes().hidden.drawings ? st.ghost.drawings : [],
+      ghosts: st.ghost && st.ghost.symbol === ctx.symbol && !getCanvasModes().hidden.drawings ? drawingsBefore(st.ghost.drawings, cutoff()) : [],
     });
     el.classList.toggle("drawing", st.tool !== "cursor");
   };
@@ -264,7 +273,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       else down = { ...pt, anchor };
     } else {
       const hit = layer.hit(pt.x, pt.y);
-      const origin = hit && list().find((d) => d.id === hit.id);
+      const origin = hit && shown().find((d) => d.id === hit.id);
       const startLogical = xToLogical(chart, pt.x);
       const startPrice = priceAt(pt.y);
       if (!hit || !origin || startLogical == null || startPrice == null) {
@@ -390,7 +399,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   const onKey = (e: KeyboardEvent) => {
     // Keys typed into a field, or pressed in a dock/sidebar panel, dialog or menu, belong there.
     if (!ctx.active || e.defaultPrevented || chartKeysBlocked(e.target) || cell.ui.editing) return;
-    const sel = list().find((d) => d.id === cell.ui.selected);
+    const sel = shown().find((d) => d.id === cell.ui.selected);
     if (e.key === "Escape") {
       closeMenu();
       resetPending();
@@ -461,7 +470,13 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       resetPending();
       hover = null;
     }
-    if (cell.ui.selected && !list().some((d) => d.id === cell.ui.selected)) cell.select(null);
+    if (cell.ui.selected && !shown().some((d) => d.id === cell.ui.selected)) cell.select(null);
+    sync();
+  });
+  // Rewind moves the cursor: drawings past it drop out (and can't stay selected or hovered).
+  const offReplay = subscribeReplay(() => {
+    if (cell.ui.selected && !shown().some((d) => d.id === cell.ui.selected)) cell.select(null);
+    if (hover && !shown().some((d) => d.id === hover)) hover = null;
     sync();
   });
   const offCell = cell.subscribe(sync);
@@ -500,6 +515,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       offStore();
       offCell();
       offModes();
+      offReplay();
       el.removeEventListener("pointerdown", onPointerDown, true);
       el.removeEventListener("contextmenu", onContextMenu, true);
       el.removeEventListener("mousedown", swallow, true);

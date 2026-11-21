@@ -4,8 +4,9 @@
 .group {
   position: relative;
   flex: none;
+  -webkit-touch-callout: none;
 }
-/* 24px tap target (WCAG 2.5.8), drawn over the button's corner. */
+/* 24px pointer target (WCAG 2.5.8), drawn over the button's corner; touch sizing below. */
 .caret {
   position: absolute;
   right: -6px;
@@ -42,12 +43,17 @@
     opacity: 1;
   }
 }
+/*
+ * Touch: the arrow keeps to the corner, mostly outside the button, so a tap on the face's centre
+ * always arms the tool. A long press (or right-click) on the face opens the same list, which is
+ * the full-size alternative to this smaller target.
+ */
 @media (pointer: coarse) {
   .caret {
-    width: 28px;
-    height: 28px;
-    right: -8px;
-    bottom: -8px;
+    width: 18px;
+    height: 18px;
+    right: -9px;
+    bottom: -9px;
   }
 }
 

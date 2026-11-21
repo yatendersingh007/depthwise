@@ -1825,6 +1825,18 @@ input[type="checkbox"] {
 .sep {
   color: var(--border-strong);
 }
+/* Phone-only credit under the chart and market panes; see the 640px rules. */
+.pane-credit {
+  display: none;
+  grid-area: credit;
+  margin: 0;
+  padding: 0 var(--s-2);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+.pane-credit a {
+  color: var(--text-2);
+}
 
 /* Strategy tester & paper trading share this two-column layout */
 .tester,
@@ -2406,12 +2418,16 @@ input[type="checkbox"] {
     min-height: 0;
     padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
-    grid-template-areas: "top" "rail" "charts";
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "top" "rail" "charts" "credit";
   }
   .app[data-pane="side"] {
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas: "top" "side";
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "top" "side" "credit";
+  }
+  /* The dock pane shows the full footer instead. */
+  .app:not([data-pane="dock"]) .pane-credit {
+    display: block;
   }
   .app[data-pane="dock"] {
     grid-template-rows: auto minmax(0, 1fr);

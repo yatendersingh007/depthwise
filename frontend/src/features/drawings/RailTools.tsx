@@ -101,6 +101,9 @@ export default function RailTools() {
   );
 }
 
+/** Hold a rail group's face this long on touch to open all its tools. */
+const LONG_PRESS_MS = 450;
+
 function ToolGroup({ group, label, keymap, open, onOpen }: { group: GroupId; label: string; keymap: ResolvedKeymap; open: boolean; onOpen: (open: boolean) => void }) {
   const { tool, prefs } = useDrawings();
   const armed = tool !== "cursor" && tool !== "alert" && toolDef(tool).group === group ? toolDef(tool) : null;
@@ -110,18 +113,44 @@ function ToolGroup({ group, label, keymap, open, onOpen }: { group: GroupId; lab
   const key = shortcutLabel(keymap[isPlanner(next.id) ? "long" : next.id]);
   const mainRef = useRef<HTMLButtonElement>(null);
   const caretRef = useRef<HTMLButtonElement>(null);
+  // Touch long-press on the face opens the group too (iOS fires no contextmenu); the tap that ends it arms nothing.
+  const press = useRef<{ timer: number; fired: boolean } | null>(null);
+  const endPress = () => {
+    if (press.current) window.clearTimeout(press.current.timer);
+  };
 
   return (
     <div className={styles.group}>
       <button
         ref={mainRef}
         className={`rail-btn ${active ? "active" : ""}`}
-        title={`${label}: ${active ? `${next.label} is armed, click to stop` : `click for ${next.label}`}${key ? ` (${key})` : ""}. The arrow opens all ${label.toLowerCase()}`}
+        title={`${label}: ${active ? `${next.label} is armed, click to stop` : `click for ${next.label}`}${key ? ` (${key})` : ""}. The arrow, a right-click or a long press opens all ${label.toLowerCase()}`}
         aria-label={`${label}: ${next.label}`}
         aria-pressed={active}
-        onClick={() => setTool(active ? "cursor" : next.id)}
+        onClick={() => {
+          const longPress = press.current?.fired;
+          press.current = null;
+          if (!longPress) setTool(active ? "cursor" : next.id);
+        }}
+        onPointerDown={(e) => {
+          endPress();
+          press.current = null;
+          if (e.pointerType !== "touch") return;
+          const p = { timer: 0, fired: false };
+          p.timer = window.setTimeout(() => {
+            p.fired = true;
+            onOpen(true);
+          }, LONG_PRESS_MS);
+          press.current = p;
+        }}
+        onPointerUp={endPress}
+        onPointerCancel={endPress}
+        onPointerLeave={endPress}
         onContextMenu={(e) => {
           e.preventDefault();
+          if (press.current?.fired) return; // the long-press timer already opened it
+          endPress();
+          if (press.current) press.current.fired = true; // swallow the tap that ends the hold
           onOpen(true);
         }}
         onKeyDown={(e) => {
