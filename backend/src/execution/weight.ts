@@ -1,4 +1,4 @@
-import { WeightBudget } from "../screener/budget.js";
+import { WeightBudget } from "../providers/budget.js";
 import { ExchangeError } from "./errors.js";
 
 /**

@@ -7,7 +7,7 @@ import type { AppContext } from "../context.js";
 import { validationError } from "../http/validation.js";
 import { limitsFor } from "../plans.js";
 import { describeError, runChat, type ChatClient, type ChatEvent } from "./chat.js";
-import { binanceMarketData, type MarketData } from "./marketData.js";
+import { marketDataFor, type MarketData } from "./marketData.js";
 import { contextBlock } from "./prompt.js";
 import { slidingWindow } from "./rateLimit.js";
 import { chatBodySchema, type ChatBody } from "./schemas.js";
@@ -66,7 +66,7 @@ const sse = (res: Response, event: string, data: unknown) => res.write(`event: $
 export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   const settings = deps.settings ?? aiSettingsFromEnv();
   const client: ChatClient | null = deps.client ?? (settings.apiKey ? new Anthropic({ apiKey: settings.apiKey }) : null);
-  const market = deps.market ?? binanceMarketData;
+  const market = deps.market ?? marketDataFor(ctx.db);
   const usage = aiUsageRepo(ctx.db);
   const limiter = slidingWindow(60_000, settings.perMinute);
   const { optionalAuth, requireAuth } = createAuthMiddleware(ctx);

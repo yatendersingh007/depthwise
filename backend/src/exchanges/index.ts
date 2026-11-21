@@ -1,4 +1,4 @@
-import { noncommercialVenuesEnabled } from "../config.js";
+import { disabledSources, noncommercialVenuesEnabled } from "../config.js";
 import { binanceSpot } from "./binance.js";
 import { binanceFutures } from "./binanceFutures.js";
 import { bybitPerp, bybitSpot } from "./bybit.js";
@@ -43,8 +43,12 @@ export const ALL_ADAPTERS: readonly ExchangeAdapter[] = [binanceSpot, binanceFut
 
 const byKey = new Map(ALL_ADAPTERS.map((a) => [refKey(a.exchange, a.market), a]));
 
-/** Whether this server may serve a venue's data (non-commercial venues need ENABLE_NONCOMMERCIAL_VENUES). */
-export const isVenueEnabled = (exchange: ExchangeId): boolean => PROVIDERS[exchange].commercialUse || noncommercialVenuesEnabled();
+/**
+ * Whether this server may serve a venue's data: non-commercial venues need
+ * ENABLE_NONCOMMERCIAL_VENUES, and any venue listed in DISABLED_SOURCES (the kill switch) is off.
+ */
+export const isVenueEnabled = (exchange: ExchangeId): boolean =>
+  !disabledSources().has(exchange) && (PROVIDERS[exchange].commercialUse || noncommercialVenuesEnabled());
 
 /** Venues this server serves, in display order. */
 export const enabledExchanges = (): ExchangeId[] => EXCHANGES.filter(isVenueEnabled);

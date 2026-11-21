@@ -77,6 +77,20 @@ export function parseSymbol(id: string): MarketRef {
   return { exchange: isExchange(ex) ? ex : "binance", market: m[3] ? "perp" : "spot", symbol: m[2] };
 }
 
+/**
+ * True for a symbol we have no feed of our own for: an "EXCHANGE:" prefix that is not one of our
+ * venues (e.g. "NSE:NIFTY", "NASDAQ:AAPL"). Such symbols may only ever appear inside third-party
+ * widgets, never in paper trading, alerts or the AI analyst (data-lic-11). Mirrors the backend's
+ * isWidgetOnly (backend/src/exchanges/symbols.ts).
+ */
+export function isWidgetOnly(id: string): boolean {
+  const m = /^([A-Za-z_]+):/.exec(id.trim());
+  return !!m && !isExchange(m[1].toLowerCase());
+}
+
+/** Why a widget-only symbol is refused. */
+export const WIDGET_ONLY_NOTE = "This symbol is shown through a third-party widget only, so paper trading and alerts are not available for it.";
+
 export function qualify(ref: MarketRef): string {
   if (ref.exchange === "binance" && ref.market === "spot") return ref.symbol;
   return `${ref.exchange.toUpperCase()}:${ref.symbol}${ref.market === "perp" ? ".P" : ""}`;

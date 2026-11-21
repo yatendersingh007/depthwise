@@ -1,5 +1,11 @@
-import { getDepth, getKlines, type Candle, type Depth, type KlineQuery } from "../binance/rest.js";
+import type { DatabaseSync } from "node:sqlite";
+import type { Candle, Depth, KlineQuery } from "../binance/rest.js";
 import type { Interval } from "../config.js";
+import { openInterest, premiumIndex } from "../exchanges/binanceFutures.js";
+import { UpstreamError } from "../exchanges/http.js";
+import { getAdapter } from "../exchanges/index.js";
+import { assertOwnData } from "../exchanges/symbols.js";
+import { cachedKlines } from "../providers/candleCache.js";
 
 export interface FundingOi {
   markPrice: number;
@@ -20,33 +26,45 @@ export interface MarketData {
   fundingOi(symbol: string): Promise<FundingOi | null>;
 }
 
-const FAPI = process.env.BINANCE_FAPI ?? "https://fapi.binance.com";
-
-async function fapi<T>(path: string): Promise<T | null> {
-  const res = await fetch(`${FAPI}${path}`);
-  // Binance answers 400 "Invalid symbol" for pairs without a perpetual.
-  if (res.status === 400) return null;
-  if (!res.ok) throw new Error(`Binance futures ${res.status}`);
-  return res.json() as Promise<T>;
+/**
+ * The AI tools' market data, read the same way the charts read it: candles through the venue
+ * adapter (and the SQLite candle cache when a database is given), the book through the adapter,
+ * funding and open interest through the Binance USD-M adapter. Every call goes through
+ * exchanges/http.ts, so the AI shares each venue's breaker and weight guard with the charts and
+ * never hammers a venue that is throttling the server. Symbols shown only through a third-party
+ * widget are refused (they have no feed of ours to analyse).
+ */
+export function marketDataFor(db?: DatabaseSync): MarketData {
+  const spot = () => getAdapter("binance", "spot");
+  return {
+    async klines(symbol, interval, q) {
+      assertOwnData(symbol);
+      if (!db) return spot().klines(symbol, interval, q);
+      return (await cachedKlines(db, spot(), symbol, interval, q)).candles;
+    },
+    depth(symbol, limit) {
+      assertOwnData(symbol);
+      return spot().depth(symbol, limit);
+    },
+    async fundingOi(symbol) {
+      assertOwnData(symbol);
+      try {
+        const [premium, oi] = await Promise.all([premiumIndex(symbol), openInterest(symbol)]);
+        return {
+          markPrice: premium.markPrice,
+          indexPrice: premium.indexPrice,
+          fundingRate: premium.fundingRate,
+          nextFundingTime: premium.nextFundingTime,
+          openInterest: oi.openInterest,
+        };
+      } catch (err) {
+        // Binance answers 400 "Invalid symbol" for pairs without a perpetual.
+        if (err instanceof UpstreamError && err.status === 400) return null;
+        throw err;
+      }
+    },
+  };
 }
 
-export const binanceMarketData: MarketData = {
-  klines: getKlines,
-  depth: getDepth,
-  async fundingOi(symbol) {
-    const [premium, oi] = await Promise.all([
-      fapi<{ markPrice: string; indexPrice: string; lastFundingRate: string; nextFundingTime: number }>(
-        `/fapi/v1/premiumIndex?symbol=${symbol}`,
-      ),
-      fapi<{ openInterest: string }>(`/fapi/v1/openInterest?symbol=${symbol}`),
-    ]);
-    if (!premium || !oi) return null;
-    return {
-      markPrice: +premium.markPrice,
-      indexPrice: +premium.indexPrice,
-      fundingRate: +premium.lastFundingRate,
-      nextFundingTime: premium.nextFundingTime,
-      openInterest: +oi.openInterest,
-    };
-  },
-};
+/** Without the candle cache (kept for callers that have no database). */
+export const binanceMarketData: MarketData = marketDataFor();

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { INTERVALS, SYMBOL_RE } from "../config.js";
+import { isWidgetOnly } from "../exchanges/symbols.js";
 
 /**
  * Alert definitions as stored and exchanged with the frontend (mirrored in
@@ -58,7 +59,11 @@ export const MAX_CONDITIONS = 5;
 
 export const alertInputSchema = z.object({
   name: z.string().trim().max(80).default(""),
-  symbol: z.string().regex(SYMBOL_RE, "Invalid symbol"),
+  symbol: z.string().superRefine((v, ctx) => {
+    // Alerts run on our own live feeds only; a widget-only symbol has none (data-lic-11).
+    if (isWidgetOnly(v)) ctx.addIssue({ code: "custom", message: "Alerts are not available for symbols shown only in third-party widgets" });
+    else if (!SYMBOL_RE.test(v)) ctx.addIssue({ code: "custom", message: "Invalid symbol" });
+  }),
   interval: z.enum(INTERVALS),
   conditions: z.array(conditionSchema).min(1, "Add at least one condition").max(MAX_CONDITIONS),
   evaluateOn: z.enum(["tick", "close"]).default("tick"),

@@ -1,12 +1,19 @@
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { binanceStream } from "../binance/stream.js";
-import { feedStamp, getAdapter } from "../exchanges/index.js";
+import { feedStamp, getAdapter, isVenueEnabled } from "../exchanges/index.js";
 import { isKnownSymbol } from "../exchanges/known.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.js";
 import type { Channel, ExchangeId, MarketType, StreamMessage, TopicSource, UpstreamStatus } from "../exchanges/types.js";
 import { errorFrame, MAX_CLIENT_MESSAGE_BYTES, parseClientMessage, parseFeatureMessage, parseSocketChannelMessage, type ClientMsg, type FeatureMsg } from "./protocol.js";
+import { entitled, type Capability } from "../plans.js";
 import { TokenBucket } from "./tokenBucket.js";
+
+/** Who opened a socket, read from the upgrade request's session cookie (data-arch-9). */
+export interface HubIdentity {
+  userId: string;
+  plan: string;
+}
 
 export interface HubOptions {
   /** Streams one connection may hold at once; further subs get a `subscription_limit` error. */
@@ -20,6 +27,15 @@ export interface HubOptions {
   /** When set, browser upgrades from other origins are refused with 403 (no Origin header passes). */
   allowedOrigins?: string[];
   heartbeatMs?: number;
+  /**
+   * Reads the signed-in user from the upgrade request (session cookie). Sockets without one are
+   * anonymous and get the free plan's entitlements.
+   */
+  authenticate?: (req: IncomingMessage) => HubIdentity | null;
+  /** Refuse upgrades that carry no valid session (401). Off by default: charts work signed out. */
+  requireAuth?: boolean;
+  /** How often subscriptions on a venue switched off at runtime (DISABLED_SOURCES) are dropped. */
+  killSwitchMs?: number;
 }
 
 /** Messages a client may send in a burst, then per second; a reconnect re-sends every sub at once. */
@@ -31,6 +47,16 @@ const POLICY_VIOLATION = 1008;
 const DEFAULT_MAX_CLIENTS_PER_IP = 20;
 
 const DERIV_CHANNELS = new Set<Channel>(["mark", "liquidations"]);
+
+/** The plan capability each market channel needs (see plans.ts). */
+const CHANNEL_CAPABILITY: Readonly<Record<Channel, Capability>> = {
+  kline: "candles",
+  ticker: "tickers",
+  trades: "trades",
+  depth: "depth",
+  mark: "derivatives",
+  liquidations: "liquidations",
+};
 
 interface Entry {
   source: TopicSource;
@@ -52,6 +78,8 @@ interface Client {
   bucket: TokenBucket;
   invalid: number;
   alive: boolean;
+  /** The signed-in user, or null for an anonymous socket. */
+  identity: HubIdentity | null;
 }
 
 const entries = new Map<string, Entry>();
@@ -120,20 +148,35 @@ function attach(source: TopicSource) {
   });
 }
 
-/** Subscribes a server-side listener to a Binance spot stream (ref-counted with browser clients). Returns an unsubscribe. */
-export function subscribeStream(stream: string, listener: StreamListener): () => void {
-  const key = keyOf(binanceStream, stream);
+/**
+ * Subscribes a server-side listener (alert engine, order-flow trackers) to an upstream topic,
+ * ref-counted together with browser clients, so each topic is opened upstream once whoever asks.
+ * `source` defaults to the Binance spot connection. Returns an unsubscribe.
+ */
+export function subscribeStream(stream: string, listener: StreamListener, source: TopicSource = binanceStream): () => void {
+  const key = keyOf(source, stream);
   let set = listeners.get(key);
   if (!set) listeners.set(key, (set = new Set()));
   if (set.has(listener)) return () => {};
-  attach(binanceStream);
+  attach(source);
   set.add(listener);
-  if (refCount(key) === 1) openTopic(binanceStream, stream);
+  if (refCount(key) === 1) openTopic(source, stream);
   return () => {
     if (!set.delete(listener)) return;
     if (set.size === 0) listeners.delete(key);
-    if (refCount(key) === 0) closeTopic(binanceStream, stream);
+    if (refCount(key) === 0) closeTopic(source, stream);
   };
+}
+
+/** Upstream topics currently open through the hub, per source name (diagnostics and tests). */
+export function hubTopics(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const key of new Set([...entries.keys(), ...listeners.keys()])) {
+    if (refCount(key) === 0) continue;
+    const at = key.indexOf("|");
+    (out[key.slice(0, at)] ??= []).push(key.slice(at + 1));
+  }
+  return out;
 }
 
 /** Backs one feature channel: maps a request to a stream key and starts/stops its source. */
@@ -146,6 +189,9 @@ export interface ChannelProvider {
   start(stream: string): boolean;
   /** Last browser left `stream`. */
   stop(stream: string): void;
+  /** The data source this channel reads (default "binance") and the plan capability it needs. */
+  source?: string;
+  capability?: Capability;
 }
 
 const providers = new Map<string, ChannelProvider>();
@@ -209,6 +255,28 @@ interface Resolved {
   entry: Omit<Entry, "clients">;
 }
 
+/** A refusal frame when the socket's plan does not cover `capability` on `source`, else null. */
+function notEntitled(client: Client, source: string, capability: Capability, where: { channel: string; symbol: string }) {
+  if (entitled(client.identity?.plan, source, capability)) return null;
+  const who = client.identity ? "Your plan" : "Signed-out access";
+  return errorFrame("not_entitled", `${who} does not include ${capability} data from ${source}`, where);
+}
+
+/**
+ * Kill switch: drops every browser subscription on a venue that has been switched off since it
+ * was opened (DISABLED_SOURCES), and tells each socket why. Server-side listeners keep their topics.
+ */
+export function enforceKillSwitch() {
+  for (const [key, entry] of [...entries]) {
+    if (isVenueEnabled(entry.exchange)) continue;
+    for (const ws of [...entry.clients]) {
+      const client = clients.get(ws);
+      if (client) remove(ws, client, key);
+      send(ws, { type: "upstream", exchange: entry.exchange, market: entry.market, ok: false, blocked: true, error: "This data source has been switched off on this server" });
+    }
+  }
+}
+
 /** Maps a client message to its upstream topic (null for an unknown market); throws a user-facing message when it can't. */
 async function resolve(msg: ClientMsg): Promise<Resolved | null> {
   const { channel } = msg;
@@ -267,14 +335,38 @@ export function attachHub(server: Server, opts: HubOptions) {
       if (wss.clients.size >= opts.maxClients) return done(false, 503, "Too many connections");
       if (origins && info.origin && !origins.has(info.origin)) return done(false, 403, "Origin not allowed");
       if ((perIp.get(ipOf(info.req)) ?? 0) >= maxPerIp) return done(false, 429, "Too many connections from this address");
+      if (opts.requireAuth && !identify(info.req)) return done(false, 401, "Sign in required");
       done(true);
     },
   });
 
+  /** The upgrade's identity, read once per request. */
+  const identities = new WeakMap<IncomingMessage, HubIdentity | null>();
+  function identify(req: IncomingMessage): HubIdentity | null {
+    if (!identities.has(req)) {
+      let id: HubIdentity | null = null;
+      try {
+        id = opts.authenticate?.(req) ?? null;
+      } catch (err) {
+        console.error("[hub] authenticate failed:", err);
+      }
+      identities.set(req, id);
+    }
+    return identities.get(req) ?? null;
+  }
+
   wss.on("connection", (ws, req) => {
     const ip = ipOf(req);
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
-    const client: Client = { keys: new Set(), features: new Set(), sockets: new Set(), bucket: new TokenBucket(BURST, REFILL_PER_SECOND), invalid: 0, alive: true };
+    const client: Client = {
+      keys: new Set(),
+      features: new Set(),
+      sockets: new Set(),
+      bucket: new TokenBucket(BURST, REFILL_PER_SECOND),
+      invalid: 0,
+      alive: true,
+      identity: identify(req),
+    };
     clients.set(ws, client);
     // Messages resolve asynchronously (OKX looks up instruments); keep each socket's order.
     let queue = Promise.resolve();
@@ -289,6 +381,8 @@ export function attachHub(server: Server, opts: HubOptions) {
       const unknown = () => send(ws, errorFrame("invalid_message", "Unknown market", where));
       if (!stream) return unknown();
       if (msg.op === "unsub") return removeFeature(ws, client, stream);
+      const refused = provider.capability && notEntitled(client, provider.source ?? "binance", provider.capability, where);
+      if (refused) return send(ws, refused);
       if (!client.features.has(stream) && !featureSubs.has(stream) && provider.accept && !(await provider.accept(msg).catch(() => false))) return unknown();
       if (ws.readyState !== WebSocket.OPEN) return;
       if (!client.features.has(stream) && subscriptionCount() >= opts.maxSubscriptions) {
@@ -340,6 +434,8 @@ export function attachHub(server: Server, opts: HubOptions) {
           const r = await resolve(msg);
           if (ws.readyState !== WebSocket.OPEN) return;
           if (!r) return send(ws, errorFrame("invalid_message", "Unknown market", where));
+          const refused = notEntitled(client, r.entry.exchange, CHANNEL_CAPABILITY[msg.channel], where);
+          if (refused) return send(ws, refused);
           if (!client.keys.has(r.key) && subscriptionCount() >= opts.maxSubscriptions) {
             return send(ws, errorFrame("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`, where));
           }
@@ -381,7 +477,12 @@ export function attachHub(server: Server, opts: HubOptions) {
       ws.ping();
     }
   }, opts.heartbeatMs ?? 30_000);
-  wss.on("close", () => clearInterval(timer));
+  const killSwitch = setInterval(enforceKillSwitch, opts.killSwitchMs ?? 30_000);
+  killSwitch.unref?.();
+  wss.on("close", () => {
+    clearInterval(timer);
+    clearInterval(killSwitch);
+  });
 
   return {
     /** Disconnects every browser and stops accepting new sockets (graceful shutdown). */

@@ -34,7 +34,7 @@ export interface ClientMsg {
   market?: string;
 }
 
-export type ErrorCode = "invalid_message" | "subscription_limit" | "subscription_failed";
+export type ErrorCode = "invalid_message" | "subscription_limit" | "subscription_failed" | "not_entitled";
 
 /** A sub/unsub frame is well under 200 bytes; anything larger is closed by ws with 1009. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;

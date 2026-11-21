@@ -1,8 +1,7 @@
-import { binanceStream, type StreamMessage } from "../binance/stream.js";
 import { SYMBOL_RE } from "../config.js";
 import { getAdapter } from "../exchanges/index.js";
 import { isKnownSymbol } from "../exchanges/known.js";
-import { publish, registerChannel } from "../ws/hub.js";
+import { publish, registerChannel, subscribeStream } from "../ws/hub.js";
 import { ORDERFLOW } from "./config.js";
 import { TrackerPool, type Disposable } from "./pool.js";
 import { FootprintTracker, HeatmapTracker, type StreamRouter } from "./trackers.js";
@@ -15,16 +14,20 @@ import { FootprintTracker, HeatmapTracker, type StreamRouter } from "./trackers.
  *   ← { type: "footprint", symbol, tick, threshold, coverageStart, bars, large }  changed 1m bars, every 500 ms
  */
 
-const handlers = new Map<string, (msg: StreamMessage) => void>();
-binanceStream.on("message", (msg: StreamMessage) => handlers.get(msg.stream)?.(msg));
+/**
+ * Trackers read their streams through the hub, so a depth or trade topic a browser already has open
+ * is shared (one upstream subscription) and the hub's per-source topic count stays right.
+ */
+const releases = new Map<string, () => void>();
 
-const router: StreamRouter = {
+export const streamRouter: StreamRouter = {
   attach(stream, onMessage) {
-    handlers.set(stream, onMessage);
-    binanceStream.subscribe(stream);
+    releases.get(stream)?.();
+    releases.set(stream, subscribeStream(stream, onMessage));
   },
   detach(stream) {
-    if (handlers.delete(stream)) binanceStream.unsubscribe(stream);
+    releases.get(stream)?.();
+    releases.delete(stream);
   },
 };
 
@@ -35,14 +38,14 @@ const poolOptions = { max: ORDERFLOW.maxSymbols, idleMs: ORDERFLOW.idleMs, evict
 
 export const heatmaps = new TrackerPool(
   (symbol) =>
-    new HeatmapTracker(symbol, router, (column, step) =>
+    new HeatmapTracker(symbol, streamRouter, (column, step) =>
       publish(heatmapKey(symbol), { type: "heatmap", symbol, step, bucketMs: ORDERFLOW.heatmapBucketMs, column }),
     ),
   poolOptions,
 );
 
 export const footprints = new TrackerPool((symbol) => {
-  const tracker: FootprintTracker = new FootprintTracker(symbol, router, ({ bars, large }) =>
+  const tracker: FootprintTracker = new FootprintTracker(symbol, streamRouter, ({ bars, large }) =>
     publish(footprintKey(symbol), {
       type: "footprint",
       symbol,
@@ -61,6 +64,8 @@ function poolChannel<T extends Disposable>(name: string, pool: TrackerPool<T>, k
   const held = new Set<string>();
   const prefix = key("");
   registerChannel(name, {
+    source: "binance",
+    capability: "orderflow",
     key: (msg) => (SYMBOL_RE.test(msg.symbol) ? key(msg.symbol) : null),
     // Made-up symbols must not take a tracker slot (same rule as the REST routes).
     accept: (msg) => isKnownSymbol(getAdapter("binance", "spot"), msg.symbol),

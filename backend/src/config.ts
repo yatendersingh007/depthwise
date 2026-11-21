@@ -81,6 +81,9 @@ export const WS_MAX_CLIENTS = envInt(env.WS_MAX_CLIENTS, 5000);
 /** Concurrent WebSocket connections from one client address (one browser opens a single socket). */
 export const WS_MAX_CLIENTS_PER_IP = envInt(env.WS_MAX_CLIENTS_PER_IP, 20);
 
+/** Refuse WebSocket upgrades without a signed-in session ("1"/"true"). Off by default: charts work signed out. */
+export const WS_REQUIRE_AUTH = env.WS_REQUIRE_AUTH === "1" || env.WS_REQUIRE_AUTH === "true";
+
 /** Per-IP requests per minute to the public market-data and order-flow proxies (kline pages count separately). */
 export const MARKET_RATE_LIMIT_PER_MIN = envInt(env.MARKET_RATE_LIMIT_PER_MIN, 600);
 
@@ -100,3 +103,17 @@ export const noncommercialVenuesEnabled = (): boolean => truthy(process.env.ENAB
  * (SHOW_PLAN_PRICES=1 turns it on); development backends always list them.
  */
 export const showPlanPrices = (): boolean => process.env.NODE_ENV !== "production" || truthy(process.env.SHOW_PLAN_PRICES);
+
+/**
+ * Kill switch: data sources this server must stop serving at once (comma-separated
+ * DISABLED_SOURCES, e.g. "binance"), for when a licence is withdrawn or a provider asks us to stop.
+ * Read on every call, so a hot config reload or a test can flip it; the hub also drops live
+ * subscriptions on a switched-off source within 30 s.
+ */
+export const disabledSources = (): Set<string> =>
+  new Set(
+    (process.env.DISABLED_SOURCES ?? "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );

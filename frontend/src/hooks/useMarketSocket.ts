@@ -156,18 +156,18 @@ export function useSocketStatus(): Status {
   );
 }
 
-/** Live candle updates for one symbol/interval. */
+/** Live candle updates for one symbol/interval. `meta` is the message's freshness stamp (null from an older server). */
 export function useKlineStream(
   symbol: string,
   interval: Interval,
-  onCandle: (candle: Candle, closed: boolean) => void,
+  onCandle: (candle: Candle, closed: boolean, meta: FeedMeta | null) => void,
 ) {
   const cb = useRef(onCandle);
   cb.current = onCandle;
   useEffect(
     () =>
       getSocket().subscribe({ channel: "kline", symbol, interval }, (msg) => {
-        if (msg.type === "kline") cb.current(msg.candle, msg.closed);
+        if (msg.type === "kline") cb.current(msg.candle, msg.closed, feedMetaOf(msg));
       }),
     [symbol, interval],
   );

@@ -8,7 +8,7 @@
  */
 import type { OrderLine } from "./drawings";
 import { formatPrice, formatQty, formatSignedMoney } from "./format";
-import { baseOf } from "./markets";
+import { baseOf, isWidgetOnly, WIDGET_ONLY_NOTE } from "./markets";
 
 export type Side = "buy" | "sell";
 export type OrderType = "market" | "limit" | "stop";
@@ -208,6 +208,7 @@ function fillEvent(f: PaperFill): PaperEvent {
  */
 export function placeOrder(acc: PaperAccount, req: OrderRequest, last: number | undefined, now: number): Result {
   const reject = (error: string): Result => ({ account: acc, events: [], error });
+  if (isWidgetOnly(req.symbol)) return reject(WIDGET_ONLY_NOTE);
   if (!(req.qty > 0) || !Number.isFinite(req.qty)) return reject("Enter a quantity above 0");
   if (last == null || !(last > 0)) return reject("Waiting for a live price");
   const buy = req.side === "buy";

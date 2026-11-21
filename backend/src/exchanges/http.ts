@@ -1,3 +1,4 @@
+import { BudgetExhaustedError, type Priority, type RateBudget } from "../providers/budget.js";
 import { breakerFor } from "./breaker.js";
 
 /**
@@ -35,17 +36,32 @@ export function regionMessage(venue: string, status: number) {
 const throttled = (venue: string, waitMs: number) =>
   new UpstreamError(venue, 503, `${venue} is rate-limiting this server; try again in ${Math.ceil(waitMs / 1000)} s`, false, waitMs);
 
+export interface GetJsonOptions {
+  /** A provider budget this call spends from (see providers/budget.ts); a spent budget throws BudgetExhaustedError. */
+  budget?: RateBudget;
+  /** Priority class of the call (default "interactive"). */
+  priority?: Priority;
+  /** Budget weight of the call (default 1). */
+  weight?: number;
+  /** Extra request headers (e.g. a provider API key). */
+  headers?: Record<string, string>;
+}
+
+export { BudgetExhaustedError };
+
 /**
- * GET JSON from a public venue endpoint, with a timeout and one retry on 5xx. A 429/418 is never
- * retried: it opens the venue's shared breaker, and every call fails fast with a 503 until it closes.
+ * GET JSON from a public venue or provider endpoint, with a timeout and one retry on 5xx. A 429/418
+ * is never retried: it opens the venue's shared breaker (and pauses its budget), and every call
+ * fails fast with a 503 until it closes.
  */
-export async function getJson<T>(venue: string, url: string, attempt = 0): Promise<T> {
+export async function getJson<T>(venue: string, url: string, opts: GetJsonOptions = {}, attempt = 0): Promise<T> {
   const breaker = breakerFor(venue);
   const wait = breaker.blockedFor();
   if (wait > 0) throw throttled(venue, wait);
+  if (attempt === 0) opts.budget?.take(opts.weight ?? 1, opts.priority ?? "interactive");
   let res: Response;
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" } });
+    res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json", ...opts.headers } });
   } catch (err) {
     const reason = err instanceof Error && err.name === "TimeoutError" ? "timed out" : "is unreachable";
     throw new UpstreamError(venue, 504, `${venue} ${reason}`);
@@ -53,10 +69,14 @@ export async function getJson<T>(venue: string, url: string, attempt = 0): Promi
   breaker.record(res.status, res.headers);
   if (res.ok) return res.json() as Promise<T>;
   const body = await res.text().catch(() => "");
-  if (res.status === 429 || res.status === 418) throw throttled(venue, breaker.blockedFor());
+  if (res.status === 429 || res.status === 418) {
+    const blocked = breaker.blockedFor();
+    opts.budget?.pause(Date.now() + blocked);
+    throw throttled(venue, blocked);
+  }
   if (res.status >= 500 && attempt === 0) {
     await new Promise((r) => setTimeout(r, 400));
-    return getJson<T>(venue, url, 1);
+    return getJson<T>(venue, url, opts, 1);
   }
   if (isRegionBlock(res.status, body)) throw new UpstreamError(venue, res.status, regionMessage(venue, res.status), true);
   throw new UpstreamError(venue, res.status, `${venue} ${res.status}: ${body.slice(0, 200)}`);

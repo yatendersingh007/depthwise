@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import { exchangeInfo, feedBadge, INDEX_LIKE_NOTE, isIndexLikeTicker, parseSymbol, type FeedMeta } from "@/lib/markets";
 import styles from "./MarketBadges.module.css";
 
@@ -11,6 +14,8 @@ interface Props {
   now?: number;
   /** Dense rows (watchlist): a live feed shows as a small dot; anything not live keeps its text badge. */
   compact?: boolean;
+  /** Only the freshness badge (the header quote and chart legend already name the market). */
+  feedOnly?: boolean;
 }
 
 /**
@@ -18,10 +23,11 @@ interface Props {
  * for perpetuals, TOKEN for tickers named like a stock index or fund, and an optional freshness
  * badge (LIVE / DELAYED / EOD / DAILY REF / CLOSED).
  */
-export default function MarketBadges({ symbol, always = false, feed, now, compact = false }: Props) {
-  const { exchange, market } = parseSymbol(symbol);
-  const showExchange = always || exchange !== "binance" || market !== "spot";
-  const token = isIndexLikeTicker(symbol);
+export default function MarketBadges({ symbol, always = false, feed, now, compact = false, feedOnly = false }: Props) {
+  const { exchange, market: kind } = parseSymbol(symbol);
+  const market = feedOnly ? "spot" : kind;
+  const showExchange = !feedOnly && (always || exchange !== "binance" || kind !== "spot");
+  const token = !feedOnly && isIndexLikeTicker(symbol);
   const fresh = feed ? feedBadge(feed, now ?? feed.asOf) : null;
   if (!showExchange && market === "spot" && !token && !fresh) return null;
   return (
@@ -45,4 +51,21 @@ export default function MarketBadges({ symbol, always = false, feed, now, compac
       )}
     </span>
   );
+}
+
+/** Re-checks freshness this often so a stalled feed stops reading LIVE. */
+const FRESHNESS_TICK_MS = 15_000;
+
+/**
+ * Just the freshness badge for one value (header quote, chart legend), with its own clock so a
+ * feed that stops updating flips from LIVE to DELAYED without re-rendering the parent.
+ */
+export function FeedBadge({ symbol, feed }: { symbol: string; feed: FeedMeta | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), FRESHNESS_TICK_MS);
+    return () => clearInterval(id);
+  }, []);
+  if (!feed) return null;
+  return <MarketBadges symbol={symbol} feed={feed} now={Math.max(now, feed.asOf)} feedOnly />;
 }

@@ -9,6 +9,7 @@ import AlertsPanel from "@/components/AlertsPanel";
 import OrderBook from "@/components/OrderBook";
 import Toasts from "@/components/Toasts";
 import Attribution from "@/components/Attribution";
+import { FeedBadge } from "@/components/MarketBadges";
 import BrandMark from "@/components/shell/BrandMark";
 import { Icon } from "@/components/shell/Icon";
 import MobileNav, { type MobilePane } from "@/components/shell/MobileNav";
@@ -22,6 +23,7 @@ import { useToasts } from "@/hooks/useToasts";
 import { useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
 import { fetchTickers } from "@/lib/api";
 import { formatPct, formatPrice } from "@/lib/format";
+import { feedMetaOf, type FeedMeta } from "@/lib/markets";
 import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
 import type { OrderLine } from "@/lib/drawings";
@@ -118,6 +120,8 @@ export default function Home() {
   const [picked, setPicked] = useState<{ symbol: string; price: number } | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [ticker, setTicker] = useState<Ticker | null>(null);
+  /** Freshness of the header quote (LIVE / DELAYED…), timed from when this browser received it. */
+  const [quoteFeed, setQuoteFeed] = useState<{ symbol: string; meta: FeedMeta } | null>(null);
   const [chartHandle, setChartHandle] = useState<ChartHandle | null>(null);
   const [overlay, setOverlay] = useState<{ id: string; data: unknown } | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("chart");
@@ -174,16 +178,25 @@ export default function Home() {
   // Header quote for the focused chart: REST snapshot, then live mini-ticker.
   useEffect(() => {
     setTicker(null);
+    setQuoteFeed(null);
     document.title = `${symbol} · TradeView`;
     let cancelled = false;
     fetchTickers([symbol])
-      .then(([t]) => !cancelled && t && setTicker((cur) => cur ?? t))
+      .then(([t]) => {
+        if (cancelled || !t) return;
+        setTicker((cur) => cur ?? t);
+        const meta = feedMetaOf(t);
+        if (meta) setQuoteFeed((cur) => cur ?? { symbol: t.symbol, meta: { ...meta, asOf: Date.now() } });
+      })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [symbol]);
-  useTickerStream([symbol], setTicker);
+  useTickerStream([symbol], (t, meta) => {
+    setTicker(t);
+    if (meta) setQuoteFeed({ symbol: t.symbol, meta: { ...meta, asOf: Date.now() } });
+  });
 
   const updateChart = useCallback(
     (i: number, patch: Partial<ChartConfig>) => setCharts((cs) => cs.map((c, j) => (j === i ? { ...c, ...patch } : c))),
@@ -379,6 +392,7 @@ export default function Home() {
                 <>
                   <span className="quote-price num">{formatPrice(quote.price)}</span>
                   <span className={`badge ${quote.changePct >= 0 ? "badge-up" : "badge-down"}`}>{formatPct(quote.changePct)}</span>
+                  <FeedBadge symbol={symbol} feed={quoteFeed?.symbol === symbol ? quoteFeed.meta : null} />
                 </>
               ) : (
                 <span className="skeleton skeleton-text quote-skeleton" />

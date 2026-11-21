@@ -1,6 +1,8 @@
-import { getKlines } from "../binance/rest.js";
 import { klineStream } from "../binance/stream.js";
+import type { Interval } from "../config.js";
 import type { AppContext } from "../context.js";
+import { getAdapter } from "../exchanges/index.js";
+import { cachedKlines } from "../providers/candleCache.js";
 import { subscribeStream } from "../ws/hub.js";
 import { alertSettingsFromEnv, type AlertChannelSettings } from "./config.js";
 import type { Mailer } from "./delivery/email.js";
@@ -36,17 +38,25 @@ export function alertService(ctx: AppContext, options: AlertServiceOptions = {})
     const repo = alertsRepo(ctx.db);
     const settings = options.settings ?? alertSettingsFromEnv();
     const notifier = createNotifier({ repo, users: ctx.repos.users, settings, webhook: options.webhook, mailer: options.mailer });
-    const engine = new AlertEngine({
-      repo,
-      notifier,
-      subscribe: subscribeStream,
-      loadHistory: (symbol, interval, limit) => getKlines(symbol, interval, { limit }),
-      streamName: klineStream,
-    });
+    const engine = new AlertEngine({ repo, notifier, ...alertMarket(ctx) });
     s = { repo, notifier, engine, settings };
     services.set(ctx, s);
   }
   return s;
+}
+
+/**
+ * Where the alert engine reads market data: live candles through the WebSocket hub (one upstream
+ * subscription shared with every browser on that stream), history through the venue adapter and
+ * the SQLite candle cache, so reconnect gap-fills cost one tail request and share the venue breaker.
+ */
+export function alertMarket(ctx: AppContext) {
+  return {
+    subscribe: subscribeStream,
+    loadHistory: async (symbol: string, interval: Interval, limit: number) =>
+      (await cachedKlines(ctx.db, getAdapter("binance", "spot"), symbol, interval, { limit })).candles,
+    streamName: klineStream,
+  };
 }
 
 /** Starts evaluating stored alerts against live data. Returns a stop function for shutdown. */

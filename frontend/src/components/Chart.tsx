@@ -44,6 +44,8 @@ import {
   type ScaleMode,
 } from "@/lib/types";
 import { useKlineStream } from "@/hooks/useMarketSocket";
+import { FeedBadge } from "@/components/MarketBadges";
+import type { FeedMeta } from "@/lib/markets";
 import { ChartOverlays, useChartPluginHost, type ChartCellState, type PaneSlot } from "@/lib/chartPluginHost";
 import { chartPalette, useTheme } from "@/lib/theme";
 import { useChartHost } from "@/lib/workspace";
@@ -216,6 +218,9 @@ export default function Chart(props: Props) {
   const [seriesVersion, setSeriesVersion] = useState(0);
   /** A plugin's candles are on screen: the cell is cut off from the live feed. */
   const [overridden, setOverridden] = useState(false);
+  /** Freshness of the live candles (LIVE / DELAYED…) for the legend badge, timed from receipt. */
+  const [liveFeed, setLiveFeed] = useState<FeedMeta | null>(null);
+  const liveFeedRef = useRef<FeedMeta | null>(null);
   /** Bumped to fetch the live history again (it failed while a plugin's candles were showing). */
   const [historyReload, setHistoryReload] = useState(0);
   /** Panes on the chart, so overlays can make room above the time axis when sub-panes exist. */
@@ -767,7 +772,20 @@ export default function Chart(props: Props) {
   }, [trades, dataVersion, seriesVersion, theme]);
 
   // --- Live updates ----------------------------------------------------------
-  useKlineStream(symbol, interval, (candle) => {
+  useEffect(() => {
+    liveFeedRef.current = null;
+    setLiveFeed(null);
+  }, [symbol, interval]);
+  useKlineStream(symbol, interval, (candle, _closed, meta) => {
+    // The legend's freshness badge: refreshed when the feed kind changes, else every 10 s at most.
+    if (meta) {
+      const prev = liveFeedRef.current;
+      const at = Date.now();
+      if (!prev || prev.feed !== meta.feed || prev.delaySec !== meta.delaySec || at - prev.asOf > 10_000) {
+        liveFeedRef.current = { ...meta, asOf: at };
+        setLiveFeed(liveFeedRef.current);
+      }
+    }
     // The history always keeps up; with a plugin's candles on screen nothing else changes.
     const update = feed.pushLive(candle);
     if (!update) return;
@@ -842,6 +860,8 @@ export default function Chart(props: Props) {
           <span className="legend-sym">
             {symbol} · {intervalLabel(interval)}
           </span>
+          {/* Replayed or plugin candles are not the live feed, so they never carry a LIVE badge. */}
+          {!overridden && <FeedBadge symbol={symbol} feed={liveFeed} />}
           <span>O <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.o)}</b></span>
           <span>H <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.h)}</b></span>
           <span>L <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.l)}</b></span>

@@ -40,3 +40,29 @@ export function splitSymbol(symbol: string): { base: string; quote: string } | n
   for (const q of QUOTES) if (symbol.length > q.length && symbol.endsWith(q)) return { base: symbol.slice(0, -q.length), quote: q };
   return null;
 }
+
+// ---- Widget-only symbols (data-t0-turnoff / data-lic-11) ----
+
+/**
+ * True for a symbol whose data this server has no feed for: a prefix that is not one of our venues,
+ * e.g. "NSE:NIFTY" or "NASDAQ:AAPL". Such symbols may appear only inside third-party widgets
+ * (delayed, branded, licensed by the widget vendor), never in paper trading, alerts or the AI
+ * analyst, which would otherwise present a value we may not redistribute as if it were ours.
+ */
+export function isWidgetOnly(raw: string): boolean {
+  const m = /^([A-Za-z_]+):/.exec(raw.trim());
+  return !!m && !isExchange(m[1].toLowerCase());
+}
+
+export class WidgetOnlyError extends Error {
+  readonly code = "widget_only";
+  constructor(readonly symbol: string) {
+    super(`${symbol} is shown through a third-party widget only; its data is not available for this`);
+    this.name = "WidgetOnlyError";
+  }
+}
+
+/** Throws WidgetOnlyError for a widget-only symbol. */
+export function assertOwnData(symbol: string): void {
+  if (isWidgetOnly(symbol)) throw new WidgetOnlyError(symbol);
+}

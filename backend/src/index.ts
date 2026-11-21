@@ -1,7 +1,9 @@
 import { createServer } from "node:http";
+import type { Request } from "express";
 import { startAlertEngine } from "./alerts/service.js";
 import { createApp } from "./app.js";
 import { resolveJwtSecret } from "./auth/secret.js";
+import { readSession } from "./auth/session.js";
 import {
   BINANCE_REST,
   BINANCE_WS,
@@ -19,6 +21,7 @@ import {
   WS_MAX_CLIENTS,
   WS_MAX_CLIENTS_PER_IP,
   WS_MAX_SUBSCRIPTIONS,
+  WS_REQUIRE_AUTH,
 } from "./config.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { openDatabase } from "./db/index.js";
@@ -67,6 +70,16 @@ const hub = attachHub(server, {
   clientIp: clientIpResolver(app),
   // Only enforced in production so dev works from any local hostname.
   allowedOrigins: IS_PROD ? FRONTEND_ORIGINS : undefined,
+  // The session cookie identifies the socket's plan for per-source entitlements. Only the Cookie
+  // header is read, so the upgrade request stands in for an Express request; a cross-origin
+  // upgrade is treated as signed out (the cookie is not trusted from other sites).
+  authenticate: (req) => {
+    const origin = req.headers.origin;
+    if (origin && !FRONTEND_ORIGINS.includes(origin)) return null;
+    const s = readSession(ctx, req as unknown as Request);
+    return s ? { userId: s.user.id, plan: s.user.plan } : null;
+  },
+  requireAuth: WS_REQUIRE_AUTH,
 });
 const stopAlerts = startAlertEngine(ctx);
 
