@@ -9,6 +9,8 @@ import {
   freshnessOf,
   MAX_RETRY_MS,
   POLL_MS,
+  SERVER_REFRESH_MS,
+  STALE_AFTER_MS,
   redoScreens,
   retryDelay,
   undoScreens,
@@ -117,10 +119,16 @@ describe("screener poller backoff", () => {
 
 describe("freshness badge", () => {
   const now = 10_000_000;
-  it("is fresh up to 2 × POLL_MS, then Stale", () => {
+  it("is fresh up to STALE_AFTER_MS, then Stale", () => {
     expect(freshnessOf({ data: snapshot(now - 4_000), error: null, nextAt: null }, now)).toEqual({ kind: "fresh", ageSec: 4 });
-    expect(freshnessOf({ data: snapshot(now - 2 * POLL_MS), error: null, nextAt: null }, now).kind).toBe("fresh");
-    expect(freshnessOf({ data: snapshot(now - 2 * POLL_MS - 1_000), error: null, nextAt: null }, now)).toEqual({ kind: "stale", ageSec: 61 });
+    expect(freshnessOf({ data: snapshot(now - STALE_AFTER_MS), error: null, nextAt: null }, now).kind).toBe("fresh");
+    expect(freshnessOf({ data: snapshot(now - STALE_AFTER_MS - 1_000), error: null, nextAt: null }, now)).toEqual({ kind: "stale", ageSec: 91 });
+  });
+
+  it("stays fresh through a normal poll cycle that lands just after the server's refresh", () => {
+    // Server refreshed at t=0; the client fetched at 29.9 s (got updatedAt=0) and its next fetch ends at ~60.5 s.
+    expect(freshnessOf({ data: snapshot(now - 60_500), error: null, nextAt: null }, now).kind).toBe("fresh");
+    expect(freshnessOf({ data: snapshot(now - (SERVER_REFRESH_MS + POLL_MS + 5_000)), error: null, nextAt: null }, now).kind).toBe("fresh");
   });
 
   it("reports offline with the retry countdown when the last fetch failed", () => {

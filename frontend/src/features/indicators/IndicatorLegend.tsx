@@ -16,7 +16,7 @@ import {
   paneGroups,
   removeInstance,
   resolvePanes,
-  restoreInstance,
+  restoreEditSession,
   updateInstance,
   type IndicatorInstance,
 } from "@/lib/indicatorModel";
@@ -68,6 +68,8 @@ export default function IndicatorLegend() {
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   /** The instance as it was when its settings opened: Cancel / Esc restore it exactly. */
   const snapshot = useRef<IndicatorInstance | null>(null);
+  /** The whole list when the settings opened, so Cancel also undoes a pane reorder. */
+  const listSnapshot = useRef<IndicatorInstance[] | null>(null);
   const live = useRef(cell);
   live.current = cell;
   const modes = useCanvasModes();
@@ -117,8 +119,9 @@ export default function IndicatorLegend() {
   /** Ends the settings session: "cancel" restores the snapshot, "apply" keeps the live preview. */
   const endEdit = (how: "cancel" | "apply", refocus = true) => {
     const c = live.current;
-    if (how === "cancel" && c && snapshot.current) c.setIndicators(restoreInstance(c.indicators, snapshot.current));
+    if (how === "cancel" && c && snapshot.current) c.setIndicators(restoreEditSession(c.indicators, listSnapshot.current ?? c.indicators, snapshot.current));
     snapshot.current = null;
+    listSnapshot.current = null;
     setEditing(null);
     if (refocus) returnFocus.current?.focus();
   };
@@ -179,6 +182,7 @@ export default function IndicatorLegend() {
     if (editing) endEdit("apply", false);
     returnFocus.current = trigger;
     snapshot.current = { ...inst, params: { ...inst.params } };
+    listSnapshot.current = [...list];
     setMenuFor(null);
     setEditing(inst.id);
   };
@@ -389,16 +393,22 @@ export default function IndicatorLegend() {
           <InstanceEditor
             instance={editingInst}
             all={list}
-            dirty={!!snapshot.current && JSON.stringify(snapshot.current) !== JSON.stringify(editingInst)}
+            dirty={
+              !!snapshot.current &&
+              (JSON.stringify(snapshot.current) !== JSON.stringify(editingInst) ||
+                listSnapshot.current?.map((i) => i.id).join() !== list.map((i) => i.id).join())
+            }
             onChange={(patch) => set(updateInstance(list, editingInst.id, patch))}
             onRemove={() => {
               set(removeInstance(list, editingInst.id));
               snapshot.current = null;
+              listSnapshot.current = null;
               setEditing(null);
             }}
             onPickAnchor={() => {
               requestAnchor(editingInst.id);
               snapshot.current = null;
+              listSnapshot.current = null;
               setEditing(null);
             }}
             onCancel={() => endEdit("cancel")}

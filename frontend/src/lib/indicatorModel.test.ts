@@ -12,6 +12,9 @@ import {
   removeInstance,
   resolvePanes,
   restoreInstance,
+  restoreEditSession,
+  movePane,
+  paneGroups,
   sanitizeInstances,
   updateInstance,
   withOutputStyle,
@@ -132,6 +135,20 @@ describe("indicator instances", () => {
     expect(moveInstance([sma, rsi], sma.id, -1).map((i) => i.id)).toEqual([sma.id, rsi.id]);
     const edited = updateInstance([sma, rsi], rsi.id, { color: "#123456", params: { period: 3, source: "close" } });
     expect(restoreInstance(edited, rsi)).toEqual([sma, rsi]);
+  });
+
+  it("cancelling a settings session also undoes a pane reorder made from it", () => {
+    const sma = createInstance("sma");
+    const rsi = createInstance("rsi");
+    const macd = createInstance("macd");
+    const before = [sma, rsi, macd];
+    const rsiGroup = paneGroups(before).find((g) => g.ids.includes(rsi.id))!.group;
+    const moved = updateInstance(movePane(before, rsiGroup, 1), rsi.id, { color: "#123456" });
+    expect(moved.map((i) => i.id)).toEqual([sma.id, macd.id, rsi.id]);
+    expect(restoreEditSession(moved, before, rsi)).toEqual(before);
+    // Removed meanwhile stays removed; added meanwhile is kept.
+    const extra = createInstance("ema");
+    expect(restoreEditSession([...moved.filter((i) => i.id !== sma.id), extra], before, rsi).map((i) => i.id)).toEqual([rsi.id, macd.id, extra.id]);
   });
 
   it("merges output style patches and drops empty entries", () => {

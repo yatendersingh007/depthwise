@@ -251,6 +251,18 @@ export function restoreInstance(list: readonly IndicatorInstance[], snapshot: In
   return list.map((i) => (i.id === snapshot.id ? snapshot : i));
 }
 
+/**
+ * Undoes a settings session: the edited instance goes back to its snapshot and every instance
+ * returns to its slot in `before` (so a pane reorder made from the settings is undone too).
+ * Instances removed meanwhile stay removed; ones added meanwhile keep their place at the end.
+ */
+export function restoreEditSession(list: readonly IndicatorInstance[], before: readonly IndicatorInstance[], snapshot: IndicatorInstance): IndicatorInstance[] {
+  const now = new Map(list.map((i) => [i.id, i]));
+  const was = new Set(before.map((i) => i.id));
+  const kept = before.filter((i) => now.has(i.id)).map((i) => (i.id === snapshot.id ? snapshot : now.get(i.id)!));
+  return [...kept, ...list.filter((i) => !was.has(i.id))];
+}
+
 /** Removes an instance and unlinks any instance that shared its pane. */
 export function removeInstance(list: readonly IndicatorInstance[], id: string): IndicatorInstance[] {
   return list.filter((i) => i.id !== id).map((i) => (i.pane === `with:${id}` ? { ...i, pane: undefined } : i));

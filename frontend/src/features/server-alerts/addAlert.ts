@@ -51,6 +51,31 @@ export async function liveRefPrice(livePrice: AddAlertDeps["livePrice"], symbol:
   return fallback;
 }
 
+/** How long a price seen on the ticker stream counts as the live price. */
+export const STREAM_PRICE_MAX_AGE_MS = 10_000;
+
+/** A price the ticker stream delivered, and when. */
+export interface StreamedPrice {
+  price: number;
+  at: number;
+}
+
+/**
+ * The streamed price for `symbol` while it is still live: the stream still follows the symbol and
+ * the price arrived within STREAM_PRICE_MAX_AGE_MS. Anything older (say, left over from an alert
+ * that fired hours ago and closed the stream) returns null so the caller fetches a fresh quote.
+ */
+export function freshStreamedPrice(
+  cache: ReadonlyMap<string, StreamedPrice>,
+  followed: ReadonlySet<string>,
+  symbol: string,
+  now: number,
+): number | null {
+  const hit = cache.get(symbol);
+  if (!hit || !followed.has(symbol) || now - hit.at > STREAM_PRICE_MAX_AGE_MS) return null;
+  return hit.price;
+}
+
 /** The server alert a quick price alert becomes. */
 export function priceAlertInput(symbol: string, price: number, direction: "above" | "below", interval: Interval = "1m"): AlertInput {
   const up = direction === "above";

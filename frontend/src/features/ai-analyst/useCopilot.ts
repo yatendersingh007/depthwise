@@ -98,6 +98,28 @@ export function buildContext(symbol: string, interval: Interval, range: RangeSel
   return { context, used };
 }
 
+/**
+ * What a Retry sends: the first attempt's range and visible window while the chart still shows
+ * that symbol and timeframe; otherwise the current selection or the current visible bars, never
+ * the old chart's window (its times mean nothing on another symbol or timeframe).
+ */
+export function retryRequest(
+  failed: Pick<ChatMessage, "used">,
+  question: Pick<ChatMessage, "range">,
+  symbol: string,
+  interval: Interval,
+  range: RangeSelection | null,
+  currentVisible?: { from: number; to: number },
+): { range: RangeSelection | null; extras: SendExtras } {
+  const sameChart = failed.used?.symbol === symbol && failed.used?.interval === interval;
+  const indicators = failed.used?.indicators;
+  if (!sameChart) return { range, extras: { indicators, visible: failed.used?.visible && !range ? currentVisible : undefined } };
+  const original: RangeSelection | null = question.range
+    ? { symbol, interval, from: question.range.from, to: question.range.to, bars: question.range.bars, changePct: 0, high: 0, low: 0 }
+    : range;
+  return { range: original, extras: { indicators, visible: failed.used?.visible } };
+}
+
 /** Conversation state, streaming and persistence for the AI analyst panel. */
 export function useCopilot(symbol: string, interval: Interval) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -231,23 +253,17 @@ export function useCopilot(symbol: string, interval: Interval) {
    * exchange is replaced only once the new request can start, so nothing is lost if it can't.
    */
   const retry = useCallback(
-    (assistantId: string, range: RangeSelection | null) => {
+    (assistantId: string, range: RangeSelection | null, currentVisible?: { from: number; to: number }) => {
       if (abortRef.current) return;
       const list = messagesRef.current;
       const i = list.findIndex((m) => m.id === assistantId);
       const question = questionFor(assistantId);
       if (!question) return;
-      const failed = list[i];
-      // The same range as the first attempt, while the chart still shows that symbol and timeframe.
-      const sameChart = failed.used?.symbol === symbol && failed.used?.interval === interval;
-      const original: RangeSelection | null =
-        question.range && sameChart
-          ? { symbol, interval, from: question.range.from, to: question.range.to, bars: question.range.bars, changePct: 0, high: 0, low: 0 }
-          : range;
+      const req = retryRequest(list[i], question, symbol, interval, range, currentVisible);
       const remaining = list.filter((m) => m.id !== question.id && m.id !== assistantId);
       messagesRef.current = remaining;
       setMessages(remaining);
-      void send(question.content, original, { visible: failed.used?.visible, indicators: failed.used?.indicators });
+      void send(question.content, req.range, req.extras);
     },
     [send, questionFor, symbol, interval],
   );

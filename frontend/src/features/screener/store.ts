@@ -160,10 +160,18 @@ export function useScreenerData() {
 
 // --- Freshness --------------------------------------------------------------------------
 
+/** How often the server refreshes its ticker snapshot (TICKER_MS in backend/src/screener/service.ts). */
+export const SERVER_REFRESH_MS = 30_000;
+/**
+ * Age past which data counts as stale. In a normal cycle the age reaches the server cadence plus
+ * the client poll plus fetch time (about 60 s), so the margin keeps the badge from flickering.
+ */
+export const STALE_AFTER_MS = SERVER_REFRESH_MS + POLL_MS + 30_000;
+
 export type Freshness =
-  /** Updated within 2 × POLL_MS. */
+  /** Updated within STALE_AFTER_MS. */
   | { kind: "fresh"; ageSec: number }
-  /** Older than 2 × POLL_MS with no error reported (e.g. the tab slept). */
+  /** Older than STALE_AFTER_MS with no error reported (e.g. the tab slept). */
   | { kind: "stale"; ageSec: number }
   /** The last fetch failed: the table shows the last good data. */
   | { kind: "offline"; ageSec: number | null; retryInSec: number | null }
@@ -175,7 +183,7 @@ export function freshnessOf(s: Pick<DataState, "data" | "error" | "nextAt">, now
   const ageSec = updatedAt != null ? Math.max(0, Math.round((now - updatedAt) / 1000)) : null;
   if (s.error && s.data) return { kind: "offline", ageSec, retryInSec: s.nextAt != null ? Math.max(0, Math.ceil((s.nextAt - now) / 1000)) : null };
   if (ageSec == null) return { kind: "none" };
-  return ageSec * 1000 > 2 * POLL_MS ? { kind: "stale", ageSec } : { kind: "fresh", ageSec };
+  return ageSec * 1000 > STALE_AFTER_MS ? { kind: "stale", ageSec } : { kind: "fresh", ageSec };
 }
 
 /** "8s ago", "3m ago", "2h ago" (seconds below a minute, so the badge never claims "just now"). */

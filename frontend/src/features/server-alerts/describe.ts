@@ -73,6 +73,18 @@ export function fireModeFields(
   }
 }
 
+/**
+ * The fields to patch when the user picks `mode` in the editor. Picking the mode the alert already
+ * shows changes nothing, so an older stored pair (e.g. every_time + close, shown as "On candle
+ * close") keeps its edge detection and cooldown unless the user really switches modes.
+ */
+export function fireModePatch(
+  mode: FireMode,
+  a: Pick<AlertInput, "triggerMode" | "evaluateOn" | "conditions" | "cooldownSec">,
+): Partial<Pick<AlertInput, "triggerMode" | "evaluateOn" | "cooldownSec">> {
+  return fireModeOf(a) === mode ? {} : fireModeFields(mode, a);
+}
+
 /** Where an alert stands, in words (shown next to the on/off switch). */
 export type AlertStatus = "active" | "paused" | "triggered" | "expired";
 

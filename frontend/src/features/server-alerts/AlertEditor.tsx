@@ -14,6 +14,7 @@ import {
   FIRE_LABEL,
   FIRE_MODES,
   fireModeFields,
+  fireModePatch,
   fireModeOf,
   insertToken,
   MESSAGE_TOKENS,
@@ -200,7 +201,7 @@ export default function AlertEditor({ data, close }: OverlayProps) {
         <legend>Fires</legend>
         <div className={`seg ${s.segWrap}`} role="group" aria-label="Fires">
           {FIRE_MODES.map((m) => (
-            <button key={m} type="button" className={mode === m ? "on" : ""} aria-pressed={mode === m} onClick={() => patch(fireModeFields(m, form))}>
+            <button key={m} type="button" className={mode === m ? "on" : ""} aria-pressed={mode === m} onClick={() => patch(fireModePatch(m, form))}>
               {FIRE_LABEL[m]}
             </button>
           ))}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addPriceAlert, liveRefPrice, type AddAlertDeps, type LocalAlert } from "@/features/server-alerts/addAlert";
+import { addPriceAlert, freshStreamedPrice, liveRefPrice, STREAM_PRICE_MAX_AGE_MS, type AddAlertDeps, type LocalAlert, type StreamedPrice } from "@/features/server-alerts/addAlert";
 import type { AlertInput } from "@/features/server-alerts/types";
 
 /**
@@ -97,5 +97,30 @@ describe("useAlerts add: reference price", () => {
     const { d, created } = deps({ signedIn: true });
     await addPriceAlert(d, "ETHUSDT", 3_000, 2_900);
     expect(created[0].interval).toBe("1m");
+  });
+});
+
+describe("useAlerts add: streamed price cache", () => {
+  const cache = new Map<string, StreamedPrice>([["BTCUSDT", { price: 60_000, at: 1_000 }]]);
+
+  it("uses a streamed price while the stream follows the symbol and the price is recent", () => {
+    expect(freshStreamedPrice(cache, new Set(["BTCUSDT"]), "BTCUSDT", 1_000 + STREAM_PRICE_MAX_AGE_MS)).toBe(60_000);
+  });
+
+  it("ignores a price left over after the symbol's last alert fired and its stream closed", () => {
+    // The old 60,000 would set a 65,000 alert as "above" while BTC trades at 70,000.
+    expect(freshStreamedPrice(cache, new Set(), "BTCUSDT", 2_000)).toBeNull();
+  });
+
+  it("ignores a streamed price that is too old, even while followed", () => {
+    expect(freshStreamedPrice(cache, new Set(["BTCUSDT"]), "BTCUSDT", 1_001 + STREAM_PRICE_MAX_AGE_MS)).toBeNull();
+  });
+
+  it("falls through to the fresh quote, so the direction comes from the current price", async () => {
+    const { d, saved } = deps({
+      livePrice: (s) => freshStreamedPrice(cache, new Set(), s, 3_600_000) ?? 70_000,
+    });
+    await addPriceAlert(d, "BTCUSDT", 65_000, 65_000);
+    expect(saved[0].direction).toBe("below");
   });
 });

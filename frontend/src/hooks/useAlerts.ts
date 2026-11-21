@@ -10,7 +10,7 @@ import { chime } from "@/lib/sound";
 import { loadJson, saveJson } from "@/lib/storage";
 import { fetchTickers } from "@/lib/api";
 import type { PriceAlert } from "@/lib/types";
-import { addPriceAlert, type AddAlertOptions, type AddedTo, type LocalAlert } from "@/features/server-alerts/addAlert";
+import { addPriceAlert, freshStreamedPrice, type AddAlertOptions, type AddedTo, type LocalAlert, type StreamedPrice } from "@/features/server-alerts/addAlert";
 import { noteFirings } from "@/features/server-alerts/unseen";
 import { useSession } from "@/features/server-alerts/session";
 import {
@@ -63,8 +63,10 @@ export function useAlerts(notify: Notify) {
   const [permission, setPermission] = useState<Permission>("default");
   const localRef = useRef(local);
   localRef.current = local;
-  /** Last live price per symbol seen on the ticker stream (never a rewound chart's candles). */
-  const livePrices = useRef(new Map<string, number>());
+  /** Last live price per symbol seen on the ticker stream (never a rewound chart's candles), with when it arrived. */
+  const livePrices = useRef(new Map<string, StreamedPrice>());
+  /** Symbols the ticker stream currently follows; a cached price counts only while its symbol is in here. */
+  const followed = useRef<ReadonlySet<string>>(new Set());
 
   const session = useSession();
   const signedIn = session.status === "authenticated";
@@ -105,9 +107,12 @@ export function useAlerts(notify: Notify) {
   }, [userId, notify]);
 
   const armedSymbols = [...new Set(local.filter((a) => !a.triggeredAt).map((a) => a.symbol))].sort();
+  followed.current = new Set(armedSymbols);
+  // A symbol the stream stops following keeps no price: it would go stale with nothing to refresh it.
+  for (const symbol of livePrices.current.keys()) if (!followed.current.has(symbol)) livePrices.current.delete(symbol);
 
   useTickerStream(armedSymbols, (t) => {
-    livePrices.current.set(t.symbol, t.price);
+    livePrices.current.set(t.symbol, { price: t.price, at: Date.now() });
     const hits = localRef.current.filter(
       (a) => !a.triggeredAt && a.symbol === t.symbol && (a.direction === "above" ? t.price >= a.price : t.price <= a.price),
     );
@@ -141,7 +146,7 @@ export function useAlerts(notify: Notify) {
 
   /** The live last price: from the ticker stream when this hook already follows the symbol, else one REST quote. */
   const livePrice = useCallback(async (symbol: string): Promise<number | null> => {
-    const streamed = livePrices.current.get(symbol);
+    const streamed = freshStreamedPrice(livePrices.current, followed.current, symbol, Date.now());
     if (streamed != null) return streamed;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<null>((resolve) => {

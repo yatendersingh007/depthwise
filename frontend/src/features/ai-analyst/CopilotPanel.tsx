@@ -222,7 +222,7 @@ export default function AnalystPanel() {
             <Message
               key={m.id}
               m={m}
-              onRetry={() => copilot.retry(m.id, range)}
+              onRetry={() => copilot.retry(m.id, range, visibleBars())}
               onEdit={() => {
                 const q = copilot.questionFor(m.id);
                 if (q) prefill(q.content);

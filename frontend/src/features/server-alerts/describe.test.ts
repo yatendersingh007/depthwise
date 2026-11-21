@@ -6,6 +6,7 @@ import {
   FIRE_LABEL,
   FIRE_MODES,
   fireModeFields,
+  fireModePatch,
   fireModeOf,
   insertToken,
   localStatus,
@@ -72,6 +73,14 @@ describe("fire modes", () => {
   it("shows older stored combinations sensibly", () => {
     expect(fireModeOf({ triggerMode: "every_time", evaluateOn: "close" })).toBe("candle_close");
     expect(fireModeOf({ triggerMode: "once", evaluateOn: "close" })).toBe("once");
+  });
+
+  it("keeps a legacy every_time + close alert's edge detection and cooldown when its shown mode is picked again", () => {
+    const legacy = { triggerMode: "every_time" as const, evaluateOn: "close" as const, conditions: [rsi], cooldownSec: 600 };
+    const patched = { ...legacy, ...fireModePatch("candle_close", legacy) };
+    expect(patched).toMatchObject({ triggerMode: "every_time", evaluateOn: "close", cooldownSec: 600 });
+    // Switching to a different mode still applies that mode's fields.
+    expect(fireModePatch("each_candle", legacy)).toEqual({ triggerMode: "every_bar", evaluateOn: "tick", cooldownSec: 0 });
   });
 });
 
