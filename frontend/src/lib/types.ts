@@ -1,3 +1,5 @@
+import type { IndicatorInstance } from "./indicatorModel";
+
 /** Every Binance interval. `favorite` ones get a button; the rest live in the dropdown. */
 export const TIMEFRAMES = [
   { label: "1m", value: "1m", group: "Minutes", favorite: true },
@@ -45,30 +47,6 @@ export interface Ticker {
   quoteVolume: number;
 }
 
-export type IndicatorKey = "sma" | "ema" | "bb" | "vwap" | "rsi" | "stochRsi" | "macd" | "atr";
-
-export interface IndicatorSettings {
-  sma: { enabled: boolean; period: number };
-  ema: { enabled: boolean; period: number };
-  bb: { enabled: boolean; period: number; mult: number };
-  vwap: { enabled: boolean };
-  rsi: { enabled: boolean; period: number };
-  stochRsi: { enabled: boolean; rsiPeriod: number; stochPeriod: number; k: number; d: number };
-  macd: { enabled: boolean; fast: number; slow: number; signal: number };
-  atr: { enabled: boolean; period: number };
-}
-
-export const DEFAULT_INDICATORS: IndicatorSettings = {
-  sma: { enabled: true, period: 20 },
-  ema: { enabled: true, period: 50 },
-  bb: { enabled: false, period: 20, mult: 2 },
-  vwap: { enabled: false },
-  rsi: { enabled: true, period: 14 },
-  stochRsi: { enabled: false, rsiPeriod: 14, stochPeriod: 14, k: 3, d: 3 },
-  macd: { enabled: false, fast: 12, slow: 26, signal: 9 },
-  atr: { enabled: false, period: 14 },
-};
-
 /** Seconds per bar, used to place drawings beyond the last candle (a month is approximated as 30 days). */
 export const INTERVAL_SECONDS: Record<Interval, number> = {
   "1m": 60,
@@ -105,7 +83,7 @@ export type ScaleMode = "normal" | "log" | "percent";
 export interface ChartConfig {
   symbol: string;
   interval: Interval;
-  indicators: IndicatorSettings;
+  indicators: IndicatorInstance[];
   chartType: ChartType;
   scale: ScaleMode;
 }
