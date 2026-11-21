@@ -30,14 +30,22 @@ self.addEventListener("push", (event) => {
   );
 });
 
+// A click opens the chart on the alert's symbol: an open tab is focused and told which one,
+// otherwise a new tab opens /?symbol=XYZ (page.tsx reads it once and drops it from the URL).
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const raw = event.notification.data && event.notification.data.symbol;
+  const symbol = typeof raw === "string" && /^[A-Z0-9]{2,20}$/.test(raw) ? raw : null;
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const existing = windows.find((c) => new URL(c.url).origin === self.location.origin);
-      if (existing) return existing.focus();
-      return self.clients.openWindow("/");
+      if (existing) {
+        const focused = await existing.focus();
+        if (symbol) (focused || existing).postMessage({ type: "open-symbol", symbol });
+        return focused;
+      }
+      return self.clients.openWindow(symbol ? `/?symbol=${encodeURIComponent(symbol)}` : "/");
     })(),
   );
 });

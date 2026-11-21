@@ -8,19 +8,29 @@ import { isTyping } from "./coords";
 import CanvasControls from "./CanvasControls";
 import { ToolIcon, UiIcon } from "./icons";
 import { commitDrawings, getDrawingsState, redo, setPrefs, setTool, undo, useDrawings } from "./store";
+import { SHORTCUTS_KEY, SHORTCUTS_OVERLAY_ID } from "./shortcuts";
 import { ALERT_KEY, GROUPS, MAGNET_KEY, TOOLS, shortcutLabel, toolDef, toolsIn, type GroupId } from "./tools";
 import styles from "./drawings.module.css";
 
 const titled = (label: string, key?: { code: string; shift?: boolean }) => (key ? `${label} (${shortcutLabel(key)})` : label);
 
-/** Global drawing shortcuts: Alt+key arms a tool, Esc disarms, Ctrl+Z / Ctrl+Y undo and redo, Alt+G magnet. */
-function useShortcuts(alertOff: () => boolean) {
+/**
+ * Global drawing shortcuts: Alt+key arms a tool, Esc disarms, Ctrl+Z / Ctrl+Y undo and redo, Alt+G magnet,
+ * ? opens the shortcuts sheet. The alert shortcut is handled by the focused chart (controller.ts), which
+ * knows the crosshair price.
+ */
+function useShortcuts(openSheet: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target)) return;
       const { tool, prefs } = getDrawingsState();
       if (e.key === "Escape") {
         if (tool !== "cursor") setTool("cursor");
+        return;
+      }
+      if (e.key === SHORTCUTS_KEY && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof Element && e.target.closest('[role="dialog"]'))) {
+        e.preventDefault();
+        openSheet();
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
@@ -35,17 +45,13 @@ function useShortcuts(alertOff: () => boolean) {
       if (!e.altKey || mod) return;
       const match = TOOLS.find((t) => t.key && t.key.code === e.code && !!t.key.shift === e.shiftKey);
       if (match) setTool(tool === match.id ? "cursor" : match.id);
-      else if (e.code === ALERT_KEY.code && !e.shiftKey) {
-        if (tool !== "alert" && alertOff()) return;
-        setTool(tool === "alert" ? "cursor" : "alert");
-      }
       else if (e.code === MAGNET_KEY.code && !e.shiftKey) setPrefs({ magnet: !prefs.magnet });
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [alertOff]);
+  }, [openSheet]);
 }
 
 /** The drawing tools in the capsule rail: cursor, six tool groups with flyouts, alert, toggles, history. */
@@ -55,10 +61,11 @@ export default function RailTools() {
   const [open, setOpen] = useState<GroupId | null>(null);
   // The bell stays off on a rewound chart: its prices are history, alerts run on the live feed.
   const alertOff = rewindOwnsCell(useReplay(), ws.grid?.focus ?? 0, ws.symbol);
-  const alertOffRef = useRef(alertOff);
-  alertOffRef.current = alertOff;
-  const isAlertOff = useCallback(() => alertOffRef.current, []);
-  useShortcuts(isAlertOff);
+  const openOverlay = ws.openOverlay;
+  const openRef = useRef(openOverlay);
+  openRef.current = openOverlay;
+  const openSheet = useCallback(() => openRef.current(SHORTCUTS_OVERLAY_ID), []);
+  useShortcuts(openSheet);
 
   const symbolDrawings = present[ws.symbol] ?? [];
   const clear = () => {
@@ -82,7 +89,7 @@ export default function RailTools() {
       ))}
       <button
         className={`rail-btn ${tool === "alert" ? "active" : ""}`}
-        title={alertOff ? "Price alerts are off while this chart is rewound" : titled("Price alert: click a price level", ALERT_KEY)}
+        title={alertOff ? "Price alerts are off while this chart is rewound" : `Price alert: click a price level. Over the chart, ${shortcutLabel(ALERT_KEY)} starts one at the crosshair price`}
         aria-label="Price alert"
         aria-pressed={tool === "alert"}
         disabled={alertOff && tool !== "alert"}

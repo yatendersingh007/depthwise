@@ -26,6 +26,8 @@ import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
 import type { OrderLine } from "@/lib/drawings";
 import { rewindOwnsCell, useReplay } from "@/features/layouts-replay/replay/store";
+import { searchWithoutSymbol, symbolFromSearch } from "@/features/server-alerts/level";
+import { unseenLabel, useUnseen } from "@/features/server-alerts/unseen";
 import { cellsFor } from "@/features/layouts-replay/layouts/model";
 import { useDockTabs, useRailGroups, useSidebarTabs, useTopBarActions } from "@/lib/registry";
 import { getCanvasModes, indicatorsEditable, shownOrderLines, useCanvasModes } from "@/lib/canvasModes";
@@ -127,6 +129,7 @@ export default function Home() {
   const status = useSocketStatus();
   const toasts = useToasts();
   const alerts = useAlerts(toasts.push);
+  const unseenFirings = useUnseen();
   const rewind = useReplay();
   const canvasModes = useCanvasModes();
 
@@ -140,14 +143,24 @@ export default function Home() {
   useEffect(() => {
     const restoreWorkspace = () => {
       const s = loadJson<Partial<Saved>>(STORAGE_KEY, {});
+      const savedLayout = LAYOUTS.some((l) => l.value === s.layout) ? s.layout! : "1";
+      const savedActive = typeof s.active === "number" ? s.active : 0;
       setCharts(restoreCharts(s));
-      setLayout(LAYOUTS.some((l) => l.value === s.layout) ? s.layout! : "1");
-      setActive(typeof s.active === "number" ? s.active : 0);
+      setLayout(savedLayout);
+      setActive(savedActive);
       setWatchlist(Array.isArray(s.watchlist) ? s.watchlist : DEFAULT_WATCHLIST);
       setSideTab(typeof s.sideTab === "string" ? s.sideTab : "watchlist");
       setBottom(typeof s.bottom === "string" ? s.bottom : s.bottom === undefined && s.testerOpen ? "strategy-lab" : null);
+      return Math.max(0, Math.min(savedActive, LAYOUTS.find((l) => l.value === savedLayout)!.count - 1));
     };
-    restoreWorkspace();
+    const focused = restoreWorkspace();
+    // An alert notification opens /?symbol=XYZ: show that symbol on the focused chart, then drop the param.
+    const linked = symbolFromSearch(window.location.search);
+    if (linked) {
+      setCharts((cs) => cs.map((c, i) => (i === focused ? { ...c, symbol: linked } : c)));
+      const { pathname, search, hash } = window.location;
+      window.history.replaceState(window.history.state, "", `${pathname}${searchWithoutSymbol(search)}${hash}`);
+    }
     setHydrated(true);
     return onRemoteStateApplied((keys) => {
       if (keys.includes(STORAGE_KEY)) restoreWorkspace();
@@ -177,6 +190,20 @@ export default function Home() {
     [],
   );
   const setFocusedSymbol = useCallback((s: string) => updateChart(focus, { symbol: s }), [focus, updateChart]);
+
+  // A click on an alert notification while this tab is open: the service worker focuses it and says which symbol.
+  useEffect(() => {
+    const sw = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
+    if (!sw) return;
+    const onMessage = (e: MessageEvent) => {
+      const msg = e.data as { type?: string; symbol?: unknown } | null;
+      if (msg?.type !== "open-symbol" || typeof msg.symbol !== "string") return;
+      const linked = symbolFromSearch(`?symbol=${encodeURIComponent(msg.symbol)}`);
+      if (linked) setFocusedSymbol(linked);
+    };
+    sw.addEventListener("message", onMessage);
+    return () => sw.removeEventListener("message", onMessage);
+  }, [setFocusedSymbol]);
   /** Indicator edits from any panel or chart; refused while Canvas controls lock indicators. */
   const setIndicatorsAt = useCallback(
     (i: number, list: ChartConfig["indicators"]) => {
@@ -225,7 +252,16 @@ export default function Home() {
       id: "alerts",
       title: "Alerts",
       icon: <Icon name="bell" />,
-      badge: <span className="count">{armedCount}</span>,
+      // New firings outrank the armed count until the History view has been seen.
+      badge:
+        unseenFirings > 0 ? (
+          <span className="count accent" title={`${unseenFirings} new alert firing${unseenFirings === 1 ? "" : "s"}: open History to clear`}>
+            <span aria-hidden>{unseenLabel(unseenFirings)}</span>
+            <span className="sr-only">{`${unseenFirings} new firing${unseenFirings === 1 ? "" : "s"}`}</span>
+          </span>
+        ) : (
+          <span className="count">{armedCount}</span>
+        ),
       keepMounted: true,
       render: () => (
         <AlertsPanel
@@ -238,6 +274,7 @@ export default function Home() {
           onClearTriggered={alerts.clearTriggered}
           onEnableNotifications={alerts.enableNotifications}
           onSelect={setFocusedSymbol}
+          shown={sideTab === "alerts"}
         />
       ),
     },

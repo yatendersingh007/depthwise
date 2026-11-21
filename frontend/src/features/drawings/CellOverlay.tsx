@@ -1,19 +1,20 @@
 "use client";
 
-import { useEffect, useState, type InputHTMLAttributes } from "react";
-import { useReplay } from "@/features/layouts-replay/replay/store";
+import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
+import { getReplay, useReplay } from "@/features/layouts-replay/replay/store";
+import { PRICE_ALERT_SHEET_ID, type PriceAlertDraft } from "@/features/server-alerts/level";
 import { useCanvasModes } from "@/lib/canvasModes";
 import { useChartInstance, type ChartInstance } from "@/lib/chartPluginHost";
-import { formatQty } from "@/lib/format";
+import { formatPrice, formatQty } from "@/lib/format";
 import { INTERVAL_SECONDS } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { cellFor, cellRewound, useCellUi, type Cell, type Editing } from "./cell";
+import { cellFor, cellRewound, useCellUi, type Cell, type ChartMenu, type Editing } from "./cell";
 import { logicalToX } from "./coords";
 import { riskQty, shiftAnchors, timeToLogical } from "./geometry";
 import { ToolIcon, UiIcon } from "./icons";
 import type { Anchor, Drawing, LineDash, PositionSizing } from "./model";
 import { cloneDrawing, getDrawingsState, removeDrawing, setPrefs, updateDrawing, useDrawings } from "./store";
-import { CLONE_BARS, DRAWING_COLORS, drawingName, styleOf, toolDef } from "./tools";
+import { ALERT_KEY, CLONE_BARS, DRAWING_COLORS, drawingName, shortcutLabel, styleOf, toolDef } from "./tools";
 import styles from "./drawings.module.css";
 
 /** Screen position of an anchor in a chart cell. */
@@ -34,22 +35,40 @@ export default function CellOverlay() {
   const modes = useCanvasModes();
   const replay = useReplay();
   const symbol = inst?.symbol ?? "";
-  const addAlert = ws.alerts.add;
+  // Read at call time, so the handler below needn't be re-installed on every workspace change.
+  const latest = useRef({ ws, inst });
+  latest.current = { ws, inst };
 
   useEffect(() => {
     if (!cell) return;
-    cell.addAlert = (price, refPrice) => addAlert(symbol, price, refPrice);
-    return () => {
-      cell.addAlert = null;
+    cell.openAlert = (price) => {
+      const { ws: w, inst: i } = latest.current;
+      if (!i) return;
+      // A rewound chart shows old prices: a level set from them would be checked against the live feed.
+      if (cellRewound(getReplay(), i.chart.chartElement(), i.symbol)) {
+        w.notify({ kind: "error", title: "Alerts are off on a rewound chart", body: "Exit Rewind to set an alert against live prices." });
+        return;
+      }
+      const bars = i.candles();
+      const last = bars[bars.length - 1]?.close ?? null;
+      const level = price ?? last;
+      if (level == null) return;
+      w.openOverlay(PRICE_ALERT_SHEET_ID, { symbol: i.symbol, interval: i.interval, price: level, refPrice: last ?? level } satisfies PriceAlertDraft);
     };
-  }, [cell, symbol, addAlert]);
+    return () => {
+      cell.openAlert = null;
+    };
+  }, [cell]);
 
-  if (!inst || !cell || !inst.active) return null;
+  if (!inst || !cell) return null;
+  if (ui.menu) return <ChartMenuView cell={cell} menu={ui.menu} rewound={cellRewound(replay, inst.chart.chartElement(), symbol)} />;
+  if (!inst.active) return null;
   if (ui.editing) return <TextEditor inst={inst} cell={cell} editing={ui.editing} />;
 
   if (tool !== "cursor") {
     const rewound = tool === "alert" && cellRewound(replay, inst.chart.chartElement(), symbol);
-    const hints = tool === "alert" ? [rewound ? "Alerts are off on a rewound chart. Exit Rewind to set one" : "Click a price level to set an alert"] : toolDef(tool).hints;
+    const hints =
+      tool === "alert" ? [rewound ? "Alerts are off on a rewound chart. Exit Rewind to set one" : "Click a price level for a new alert, or press Enter to use the last price"] : toolDef(tool).hints;
     const freehand = tool !== "alert" && toolDef(tool).placement.kind === "freehand";
     return (
       <div className={`chart-hint ${styles.hint}`} role="status" aria-live="polite">
@@ -68,6 +87,77 @@ export default function CellOverlay() {
 
   const selected = ui.selected ? (present[symbol] ?? []).find((d) => d.id === ui.selected) : undefined;
   return selected ? <StyleBar key={selected.id} inst={inst} d={selected} cell={cell} allLocked={modes.locked.drawings} /> : null;
+}
+
+/** Our chart menu: one action, "Alert at <price>", for the price pane and its price scale. */
+function ChartMenuView({ cell, menu, rewound }: { cell: Cell; menu: ChartMenu; rewound: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    back.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) cell.set({ menu: null });
+    };
+    const onScroll = () => cell.set({ menu: null });
+    document.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [cell, menu]);
+
+  const close = (refocus: boolean) => {
+    cell.set({ menu: null });
+    if (refocus && menu.fromKeyboard) back.current?.focus();
+  };
+
+  const style = {
+    left: menu.flipX ? undefined : menu.x,
+    right: menu.flipX ? `calc(100% - ${menu.x}px)` : undefined,
+    top: menu.flipY ? undefined : menu.y,
+    bottom: menu.flipY ? `calc(100% - ${menu.y}px)` : undefined,
+  };
+
+  return (
+    <div
+      ref={ref}
+      data-chart-menu
+      className={`dropdown ${styles.chartMenu}`}
+      style={style}
+      role="menu"
+      aria-label={menu.area === "scale" ? "Price scale actions" : "Chart actions"}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape" || e.key === "Tab") {
+          e.preventDefault();
+          close(true);
+        }
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className="menu-row"
+        disabled={rewound}
+        title={rewound ? "Alerts are off while this chart is rewound" : undefined}
+        onClick={() => {
+          close(false);
+          cell.openAlert?.(menu.price);
+        }}
+      >
+        <UiIcon name="alert" size={16} />
+        <span>
+          Alert at <span className="num">{formatPrice(menu.price)}</span>
+        </span>
+        <kbd className={styles.menuKey}>{shortcutLabel(ALERT_KEY)}</kbd>
+      </button>
+      {rewound && <p className={styles.menuNote}>Exit Rewind to set alerts on live prices.</p>}
+    </div>
+  );
 }
 
 function TextEditor({ inst, cell, editing }: { inst: ChartInstance; cell: Cell; editing: Editing }) {

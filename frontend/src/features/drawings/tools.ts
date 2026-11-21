@@ -90,8 +90,17 @@ export const toolsIn = (group: GroupId) => TOOLS.filter((t) => t.group === group
 /** A clone lands this many bars to the right of the original. */
 export const CLONE_BARS = 3;
 
-/** Shortcut of the price-alert tool (it is not a drawing). */
-export const ALERT_KEY = { code: "KeyA" };
+/** Opens a new price alert at the crosshair price of the focused chart (else its last price). */
+export const ALERT_KEY = { code: "KeyK" };
+
+type Chord = { altKey: boolean; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; code: string };
+
+/** True for the alert-at-crosshair shortcut. */
+export const isAlertKey = (e: Chord) => e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === ALERT_KEY.code;
+
+/** True for the keys that open the chart's context menu from the keyboard (Menu key, Shift+F10). */
+export const isMenuKey = (e: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean }) =>
+  !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
 /** Toggles the magnet. */
 export const MAGNET_KEY = { code: "KeyG" };
 

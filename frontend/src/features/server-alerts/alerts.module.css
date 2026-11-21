@@ -529,3 +529,36 @@
   padding: 0;
   list-style: none;
 }
+
+/* Unseen-firings count on the History tab. */
+.tabCount {
+  margin-left: 6px;
+}
+
+/* ---------- New price alert sheet (from the chart) ---------- */
+.sheetHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.sheetSymbol {
+  font-weight: 700;
+}
+.levelRow {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+}
+.levelRow input {
+  flex: 1;
+  min-width: 0;
+}
+.notice {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  background: var(--fill-sunken);
+  border: 1px solid var(--border);
+}

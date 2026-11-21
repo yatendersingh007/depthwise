@@ -12,11 +12,27 @@ export interface Editing {
   text: string;
 }
 
+/** The chart's own context menu (right-click on the price pane or its price scale, or Shift+F10). */
+export interface ChartMenu {
+  /** Where it opens, in px from the chart cell's top-left corner. */
+  x: number;
+  y: number;
+  /** Open leftwards / upwards so it stays inside the cell. */
+  flipX: boolean;
+  flipY: boolean;
+  /** Price under the pointer (or crosshair / last price from the keyboard), tick-rounded. */
+  price: number;
+  area: "chart" | "scale";
+  /** Opened from the keyboard: focus moves into the menu and returns to the chart on close. */
+  fromKeyboard: boolean;
+}
+
 export interface CellUi {
   selected: string | null;
   editing: Editing | null;
   /** Placement step of the armed tool (0 before the first click), for the hint. */
   step: number;
+  menu: ChartMenu | null;
 }
 
 /**
@@ -25,10 +41,13 @@ export interface CellUi {
  * price series, so a chart-type change keeps the selection.
  */
 export class Cell {
-  ui: CellUi = { selected: null, editing: null, step: 0 };
+  ui: CellUi = { selected: null, editing: null, step: 0, menu: null };
   symbol = "";
-  /** Adds a price alert; provided by the chart overlay, which can reach the workspace. */
-  addAlert: ((price: number, refPrice: number) => void) | null = null;
+  /**
+   * Opens the new-alert sheet at a tick-rounded `price` (the chart's last price when null);
+   * provided by the chart overlay, which can reach the workspace.
+   */
+  openAlert: ((price: number | null) => void) | null = null;
   private listeners = new Set<() => void>();
 
   subscribe = (fn: () => void) => {
@@ -89,7 +108,7 @@ export function cellFor(chart: IChartApi): Cell {
   return cell;
 }
 
-const NO_UI: CellUi = { selected: null, editing: null, step: 0 };
+const NO_UI: CellUi = { selected: null, editing: null, step: 0, menu: null };
 const noop = () => () => {};
 
 /** The cell's UI state in React (or an idle state without a chart). */

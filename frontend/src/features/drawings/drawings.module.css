@@ -290,3 +290,58 @@
   font-size: var(--fs-2xs);
   color: var(--text-3);
 }
+
+/* ---------- Chart context menu ("Alert at <price>") ---------- */
+.chartMenu:global(.dropdown) {
+  top: auto;
+  left: auto;
+  z-index: 30;
+  min-width: 200px;
+  max-width: calc(100% - 16px);
+  padding: 6px;
+}
+.menuKey {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+.menuNote {
+  margin: 4px 10px 6px;
+  max-width: 220px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.chartMenu :global(.menu-row):disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
+/* ---------- Keyboard shortcuts sheet ---------- */
+.keysSheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.keysIntro {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.keysList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+.keysRow {
+  display: grid;
+  grid-template-columns: minmax(92px, auto) 1fr;
+  gap: var(--s-2);
+  align-items: baseline;
+  padding: 4px 10px;
+}
+.keysRow dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text);
+}

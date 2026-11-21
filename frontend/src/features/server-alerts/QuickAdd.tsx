@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { ALERT_KEY, shortcutLabel } from "@/features/drawings/tools";
+import { SHORTCUTS_OVERLAY_ID } from "@/features/drawings/shortcuts";
 import { formatPrice } from "@/lib/format";
+import { useWorkspace } from "@/lib/workspace";
 
 const NUDGES = [-5, -1, 1, 5];
 
@@ -20,6 +23,7 @@ export default function QuickAdd({
   serverSide: boolean;
   onAdd: (symbol: string, level: number, refPrice: number) => void;
 }) {
+  const ws = useWorkspace();
   const inputId = useId();
   const [text, setText] = useState("");
   useEffect(() => setText(""), [symbol]);
@@ -69,7 +73,10 @@ export default function QuickAdd({
       </div>
       <p className="alert-tip">
         {serverSide ? "Runs on the server, even with this tab closed. " : "Checked while this page is open. "}
-        Or pick the bell tool (<kbd>Alt+A</kbd>) and click a price on the chart.
+        On the chart, press <kbd>{shortcutLabel(ALERT_KEY)}</kbd> for the crosshair price or right-click a price.{" "}
+        <button type="button" className="link-btn" onClick={() => ws.openOverlay(SHORTCUTS_OVERLAY_ID)}>
+          All shortcuts
+        </button>
       </p>
     </form>
   );

@@ -28,7 +28,7 @@ export default function AlertsView({ p, signedIn }: { p: ManagerProps; signedIn:
 
   return (
     <div className={s.view}>
-      <QuickAdd symbol={p.symbol} price={p.price} serverSide={signedIn} onAdd={p.onAdd} />
+      <QuickAdd symbol={p.symbol} price={p.price} serverSide={signedIn} onAdd={(sym, level, ref) => p.onAdd(sym, level, ref, { interval: ws.interval })} />
 
       {signedIn ? (
         <>

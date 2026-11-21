@@ -2,15 +2,15 @@ import { drawingMovable, getCanvasModes, subscribeCanvasModes } from "@/lib/canv
 import { uid } from "@/lib/drawings";
 import type { ChartPluginContext, ChartPluginInstance } from "@/lib/registry";
 import { INTERVAL_SECONDS } from "@/lib/types";
-import { getReplay } from "@/features/layouts-replay/replay/store";
-import { cellFor, cellRewound } from "./cell";
+import { alertLevel } from "@/features/server-alerts/level";
+import { cellFor, type ChartMenu } from "./cell";
 import { isTyping, logicalToX, xToLogical } from "./coords";
 import { dist, logicalToTime, shiftAnchors, simplifyPath, snapToOhlc, timeToLogical, type Pt } from "./geometry";
 import { dragHandle, type Part } from "./hit";
 import { DrawingsLayer } from "./layer";
 import type { Anchor, Drawing, DrawingType } from "./model";
 import { cloneDrawing, commitDrawings, drawingsFor, getDrawingsState, removeDrawing, setTool, subscribeDrawings } from "./store";
-import { CLONE_BARS, toolDef } from "./tools";
+import { CLONE_BARS, isAlertKey, isMenuKey, toolDef } from "./tools";
 
 interface Drag {
   part: Part;
@@ -50,7 +50,6 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   series.attachPrimitive(layer);
 
   const list = () => drawingsFor(ctx.symbol);
-  const rewound = () => cellRewound(getReplay(), el, ctx.symbol);
   const priceAt = (y: number) => series.coordinateToPrice(y);
 
   // Placement and gesture state.
@@ -63,6 +62,8 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   let gesture = false;
   let lastPress: { id: string; at: number } | null = null;
   let lastClick: (Pt & { at: number }) | null = null;
+  /** Pointer position over the price pane (the crosshair), for the alert shortcut and the keyboard menu. */
+  let hoverAt: Pt | null = null;
 
   const sync = () => {
     const st = getDrawingsState();
@@ -145,15 +146,35 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     sync();
   };
 
+  // --- Price alerts: bell click, shortcut and context menu all open the prefilled sheet ---------
+  const lastClose = () => candles()[candles().length - 1]?.close ?? null;
+  /** Tick-rounded price at `y` in the price pane, or the last price without a position. */
+  const alertPriceAt = (y: number | null): number | null => {
+    const p = y == null ? lastClose() : priceAt(y);
+    return p == null || !Number.isFinite(p) || p <= 0 ? null : alertLevel(ctx.symbol, p);
+  };
+  const openAlertAt = (y: number | null) => {
+    const p = alertPriceAt(y);
+    if (p != null) cell.openAlert?.(p);
+  };
+  const openMenu = (at: Pt, area: ChartMenu["area"], fromKeyboard: boolean) => {
+    const price = alertPriceAt(at.y);
+    if (price == null) return;
+    cell.set({
+      menu: { x: at.x, y: at.y, flipX: at.x > el.clientWidth - 240, flipY: at.y > el.clientHeight - 90, price, area, fromKeyboard },
+    });
+  };
+  const closeMenu = () => {
+    if (cell.ui.menu) cell.set({ menu: null });
+  };
+
   /** One placement click of the armed tool. */
   const place = (anchor: Anchor, at: Pt) => {
     const tool = getDrawingsState().tool;
     if (tool === "cursor") return;
     if (tool === "alert") {
-      // A rewound chart shows old prices: a level set from them would be checked against the live feed.
-      const last = candles()[candles().length - 1];
-      if (last && !rewound()) cell.addAlert?.(anchor.price, last.close);
       setTool("cursor");
+      openAlertAt(at.y);
       return;
     }
     const placement = toolDef(tool).placement;
@@ -202,6 +223,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   const inPricePane = ({ x, y }: Pt) => x >= 0 && y >= 0 && x <= chart.timeScale().width() && y <= (chart.panes()[0]?.getHeight() ?? 0);
 
   const onPointerDown = (e: PointerEvent) => {
+    if (e.button === 0 && cell.ui.menu && !(e.target instanceof Element && e.target.closest("[data-chart-menu]"))) closeMenu();
     if (e.button !== 0 || !onCanvas(e)) return;
     const pt = local(e);
     if (!inPricePane(pt) || cell.ui.editing) return; // an open editor commits on blur first
@@ -244,6 +266,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
 
   const onPointerMove = (e: PointerEvent) => {
     const pt = local(e);
+    hoverAt = e.pointerType !== "touch" && onCanvas(e) && inPricePane(pt) ? pt : null;
     if (drag) {
       drag.draft = moveDrag(drag, pt, e);
       drag.moved = true;
@@ -316,14 +339,43 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     sync();
   };
 
+  /** Right-click on the price pane or its price scale: our menu with "Alert at <price>". */
+  const onContextMenu = (e: MouseEvent) => {
+    if (!onCanvas(e) || cell.ui.editing) return;
+    const pt = local(e);
+    const paneH = chart.panes()[0]?.getHeight() ?? 0;
+    if (pt.x < 0 || pt.y < 0 || pt.y > paneH) return; // other panes keep the browser menu
+    e.preventDefault();
+    openMenu(pt, pt.x > chart.timeScale().width() ? "scale" : "chart", false);
+  };
+
   // --- Keyboard (focused chart only) -------------------------------------------------
   const onKey = (e: KeyboardEvent) => {
     if (!ctx.active || isTyping(e.target) || cell.ui.editing) return;
     const sel = list().find((d) => d.id === cell.ui.selected);
     if (e.key === "Escape") {
+      closeMenu();
       resetPending();
       cell.select(null);
       sync();
+      return;
+    }
+    if (isAlertKey(e)) {
+      e.preventDefault();
+      openAlertAt(hoverAt?.y ?? null);
+      return;
+    }
+    if (isMenuKey(e)) {
+      e.preventDefault();
+      const last = lastClose();
+      const y = hoverAt?.y ?? (last == null ? null : series.priceToCoordinate(last));
+      if (y != null) openMenu({ x: hoverAt?.x ?? Math.max(0, chart.timeScale().width() - 200), y }, "chart", true);
+      return;
+    }
+    if (e.key === "Enter" && getDrawingsState().tool === "alert") {
+      e.preventDefault();
+      setTool("cursor");
+      openAlertAt(null);
       return;
     }
     if (e.key === "Enter" && getDrawingsState().tool === "path") {
@@ -376,6 +428,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   });
 
   el.addEventListener("pointerdown", onPointerDown, true);
+  el.addEventListener("contextmenu", onContextMenu, true);
   el.addEventListener("mousedown", swallow, true);
   el.addEventListener("touchstart", swallow, true);
   window.addEventListener("pointermove", onPointerMove);
@@ -390,6 +443,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
         cell.finishEdit(true); // saves to the symbol it was typed on
         resetPending();
         cell.select(null);
+        closeMenu();
       }
       ctx = next;
       cell.symbol = next.symbol;
@@ -400,6 +454,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       offCell();
       offModes();
       el.removeEventListener("pointerdown", onPointerDown, true);
+      el.removeEventListener("contextmenu", onContextMenu, true);
       el.removeEventListener("mousedown", swallow, true);
       el.removeEventListener("touchstart", swallow, true);
       window.removeEventListener("pointermove", onPointerMove);
