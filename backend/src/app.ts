@@ -11,6 +11,7 @@ import { requireAllowedOrigin } from "./http/origin.js";
 import { requestContext } from "./http/requestLog.js";
 import { securityHeaders } from "./http/security.js";
 import { marketsRouter } from "./exchanges/routes.js";
+import { orderflowRouter } from "./orderflow/routes.js";
 import { market } from "./routes/market.js";
 import { devBillingRouter, plansRouter } from "./routes/plans.js";
 import { screenerRouter } from "./screener/routes.js";
@@ -44,6 +45,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/screener", screenerRouter());
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   app.use("/api/markets", marketsRouter());
+  app.use("/api/orderflow", orderflowRouter());
   app.use("/api", market);
 
   app.use(notFound);

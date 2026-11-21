@@ -77,6 +77,13 @@ npm run dev
   webhook (Pro) or email, and every firing is kept in the History view with its delivery results.
 - **Order book & trades** (sidebar): top bid/ask levels with depth bars and the spread, plus a live
   recent-trades feed. Click a price to load it into the paper-trading ticket.
+- **Order flow** ("Order flow" in the top bar): a depth **heatmap** of resting liquidity behind the candles
+  (recorded by the backend from the live book, with an intensity slider), **footprint** cells (bid × ask
+  volume per price, volume bars, 3:1 diagonal imbalances, point of control and bar delta; "Auto" shows them
+  when zoomed in, "Chart" switches to a footprint chart), a **CVD** pane (cumulative taker buy − sell volume)
+  and **large-trade bubbles** (top 0.5% of trades by notional). The **DOM** sidebar tab is a price ladder with
+  bid/ask size and traded volume per price; click a price to load it into the order ticket. Heatmap and
+  footprint history start when a symbol is first viewed (footprints also backfill ~30,000 recent trades).
 - **Paper trading** (bottom bar): a simulated 10,000 USDT account on live prices. Market, limit and stop
   orders, long or short (1x: exposure can't exceed equity), 0.1% commission, optional take profit / stop
   loss. Positions, stops, targets and working orders appear as lines on the chart; drag a line to move it,
@@ -135,6 +142,9 @@ endpoints) with ref-counted topics: the first browser subscriber triggers a subs
 an unsubscribe. Bybit and OKX books are kept locally from snapshot + deltas. Order book, trade, ticker and
 liquidation streams are coalesced and forwarded at most every 250 ms. Region blocks (HTTP 451/403) are
 reported as `451 { code: "region_blocked" }` on REST and an `upstream` message on the socket.
+Server modules can share Binance spot streams too (topics are ref-counted) and add their own socket
+channels with `registerChannel()` in `ws/hub.ts`: the order-flow trackers (`backend/src/orderflow`) keep
+a bounded rolling heatmap and 1-minute footprint bars per watched symbol.
 Indicators are computed client-side: pure math in `frontend/src/lib/indicators/` (unit-tested), the
 library of definitions in `lib/indicatorCatalog.ts`, per-chart instances in `lib/indicatorModel.ts`, and
 series built by `lib/plots.ts`; the picker, legend, anchoring and volume profile are `src/features/indicators/`.
@@ -158,7 +168,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/tickers?symbols=BTCUSDT,BYBIT:ETHUSDT.P` | 24h ticker snapshot (any mix of venues) |
 | `GET /api/depth?symbol=BTCUSDT&limit=20` | Order book snapshot (base-asset sizes on every venue) |
 | `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent trades, oldest first |
-| `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?, exchange?, market?}`; Binance USD-M only: `channel:"mark"` (mark/index/funding, 1s) and `channel:"liquidations"` (`symbol` or `"ALL"`). rejected frames get `{type:"error", code, error}` (max 200 streams per connection by default). See `backend/src/ws/protocol.ts` |
+| `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?, exchange?, market?}`; order flow (Binance spot): `channel:"heatmap"\|"footprint"`; Binance USD-M only: `channel:"mark"` (mark/index/funding, 1s) and `channel:"liquidations"` (`symbol` or `"ALL"`). rejected frames get `{type:"error", code, error}` (max 200 streams per connection by default). See `backend/src/ws/protocol.ts` |
 | `GET /api/markets/exchanges` | Supported venues, markets and their intervals |
 | `GET /api/markets/derivs/summary?symbol=BTCUSDT` | Binance USD-M mark/index price, funding (current + next time), open interest (+24h change), long/short ratios |
 | `GET /api/markets/derivs/funding?symbol=BTCUSDT&limit=100` | Settled funding rates, oldest first (`startTime`/`endTime` optional) |
@@ -169,6 +179,9 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/markets/aggregate/volume?base=BTC&quote=USDT` | 24h quote volume per venue and market with shares |
 | `GET /api/markets/aggregate/depth?base=BTC&quote=USDT&market=spot&levels=20[&step=5]` | Order books of all three venues merged into price buckets |
 | `GET /api/screener` | Screener metrics for all USDT spot pairs from the background cache, with `updatedAt`, warm-up `coverage` and the request `budget`. The refresher starts on the first request, stops after 10 idle minutes, and spends at most `SCREENER_WEIGHT_PER_MIN` (default 900) Binance weight per minute |
+| `GET /api/orderflow/heatmap?symbol=BTCUSDT[&since=ms]` | Depth-heatmap columns `{ step, bucketMs, retentionMs, columns: [{ t, lo, q[] }] }` (average size per price bucket); live columns on the `heatmap` channel |
+| `GET /api/orderflow/footprint?symbol=BTCUSDT[&since=ms]` | 1-minute footprint bars `{ tick, coverageStart, threshold, bars: [{ t, lv: [[idx, bid, ask]], b, s }], large }`; live updates on the `footprint` channel |
+| `GET /api/orderflow/delta?symbol=BTCUSDT&interval=1h&limit=500[&startTime=ms][&endTime=ms]` | Taker buy / sell volume per candle `[{ t, b, s }]` (for CVD) |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie |
 | `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |
@@ -218,6 +231,12 @@ stays in localStorage as before.
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
+| `ORDERFLOW_HEATMAP_BUCKET_MS` / `ORDERFLOW_HEATMAP_RETENTION_MIN` | `5000` / `240` (heatmap column width and history kept per symbol) |
+| `ORDERFLOW_HEATMAP_STEP_BPS` / `ORDERFLOW_HEATMAP_MAX_ROWS` | `1` / `400` (price bucket in basis points, rows per column) |
+| `ORDERFLOW_HEATMAP_SNAPSHOT_MS` / `ORDERFLOW_HEATMAP_DEPTH_LIMIT` | `15000` / `1000` (wide REST book snapshot beyond the streamed top 20 levels) |
+| `ORDERFLOW_FOOTPRINT_RETENTION_MIN` / `ORDERFLOW_FOOTPRINT_TICK_BPS` | `720` / `0.5` |
+| `ORDERFLOW_BACKFILL_PAGES` / `ORDERFLOW_LARGE_QUANTILE` | `30` (×1000 aggTrades) / `0.995` |
+| `ORDERFLOW_MAX_SYMBOLS` / `ORDERFLOW_IDLE_MIN` | `8` / `10` (symbols tracked at once; an unwatched symbol is dropped after this many minutes) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 | `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
 | `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS` | `200` streams per connection, `5000` connections |

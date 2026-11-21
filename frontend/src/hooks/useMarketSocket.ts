@@ -9,9 +9,15 @@ type Status = "connecting" | "open" | "closed";
 export type StreamSub =
   | { channel: "kline"; symbol: string; interval: Interval }
   | { channel: "ticker" | "depth" | "trades" | "mark" | "liquidations"; symbol: string };
+/** A channel added by a backend feature (e.g. order flow); its messages carry `type: channel` and `symbol`. */
+export interface FeatureSub {
+  channel: string;
+  symbol: string;
+}
+type Sub = StreamSub | FeatureSub;
 type Listener = (msg: ServerMessage) => void;
 
-const keyOf = (s: StreamSub) => (s.channel === "kline" ? `kline:${s.symbol}:${s.interval}` : `${s.channel}:${s.symbol}`);
+const keyOf = (s: Sub) => ("interval" in s ? `kline:${s.symbol}:${s.interval}` : `${s.channel}:${s.symbol}`);
 
 const messageKey = (m: ServerMessage) => {
   switch (m.type) {
@@ -31,7 +37,7 @@ const messageKey = (m: ServerMessage) => {
  */
 class MarketSocket {
   private ws: WebSocket | null = null;
-  private listeners = new Map<string, { sub: StreamSub; fns: Set<Listener> }>();
+  private listeners = new Map<string, { sub: Sub; fns: Set<Listener> }>();
   private statusListeners = new Set<() => void>();
   private retry = 1000;
   status: Status = "connecting";
@@ -68,11 +74,11 @@ class MarketSocket {
     };
   }
 
-  private send(op: "sub" | "unsub", sub: StreamSub) {
+  private send(op: "sub" | "unsub", sub: Sub) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ op, ...sub }));
   }
 
-  subscribe(sub: StreamSub, fn: Listener) {
+  subscribe(sub: Sub, fn: Listener) {
     this.connect();
     const key = keyOf(sub);
     let entry = this.listeners.get(key);
@@ -97,6 +103,24 @@ const getSocket = () => (socket ??= new MarketSocket());
 
 /** Subscribes to any stream on the shared socket. Returns an unsubscribe. */
 export const subscribeStream = (sub: StreamSub, fn: Listener) => getSocket().subscribe(sub, fn);
+
+/**
+ * Imperative subscription for non-React code (chart plugins, feature stores).
+ * The caller validates the message shape. Returns an unsubscribe.
+ */
+export function subscribeChannel(sub: FeatureSub, onMessage: (msg: unknown) => void): () => void {
+  return getSocket().subscribe(sub, onMessage);
+}
+
+/** Calls `fn` whenever the shared socket (re)opens, e.g. to refetch what was missed. Returns an unsubscribe. */
+export function onSocketOpen(fn: () => void): () => void {
+  const socket = getSocket();
+  let last = socket.status;
+  return socket.onStatus(() => {
+    if (socket.status === "open" && last !== "open") fn();
+    last = socket.status;
+  });
+}
 
 export function useSocketStatus(): Status {
   return useSyncExternalStore(

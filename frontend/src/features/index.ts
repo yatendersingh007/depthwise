@@ -10,6 +10,7 @@ import "./drawings";
 import "./indicators";
 import "./layouts-replay";
 import "./markets";
+import "./orderflow";
 import "./screener";
 import "./server-alerts";
 import "./strategy-lab";

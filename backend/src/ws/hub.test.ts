@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { binanceStream } from "../binance/stream.js";
-import { attachHub, type HubOptions } from "./hub.js";
+import { attachHub, publish, registerChannel, type HubOptions } from "./hub.js";
 
 // Replace the upstream connection with an inert emitter so no test touches Binance.
 vi.mock("../binance/stream.js", async (importOriginal) => {
@@ -136,5 +136,32 @@ describe("ws hub", () => {
     await start({ heartbeatMs: 40 });
     const { ws } = await connect(undefined, false);
     expect(await closed(ws)).toBe(1006);
+  });
+  it("serves channels registered by server modules, ref-counted and cleaned up on close", async () => {
+    const onStart = vi.fn();
+    const stop = vi.fn();
+    registerChannel("testfeed", { key: (m) => (m.symbol === "BAD" ? null : `test:${m.symbol}`), start: onStart, stop });
+    await start();
+    const a = await connect();
+    const b = await connect();
+    a.ws.send(sub("BTCUSDT", "testfeed"));
+    b.ws.send(sub("BTCUSDT", "testfeed"));
+    await until(() => onStart.mock.calls.length === 1);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(onStart).toHaveBeenCalledTimes(1);
+
+    publish("test:BTCUSDT", { type: "testfeed", symbol: "BTCUSDT", n: 1 });
+    await until(() => a.frames.length === 1 && b.frames.length === 1);
+    expect(a.frames[0]).toEqual({ type: "testfeed", symbol: "BTCUSDT", n: 1 });
+
+    a.ws.send(sub("BAD", "testfeed"));
+    await until(() => a.frames.some((f) => f.type === "error"));
+
+    a.ws.close();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stop).not.toHaveBeenCalled();
+    b.ws.close();
+    await until(() => stop.mock.calls.length === 1);
+    expect(stop).toHaveBeenCalledWith("test:BTCUSDT");
   });
 });

@@ -34,7 +34,7 @@ function setup(perMinute = 10_000) {
     return Array.from({ length: limit }, (_, i): RawKline => {
       const t = lastOpen - (limit - 1 - i) * step;
       const p = String(90 - (lastOpen - t) / step / 10); // rising towards 90; the live ticker price (100+) tops it
-      return [t, p, p, p, p, "10"];
+      return [t, p, p, p, p, "10", t + step - 1, "0", 0, "0"];
     }) as T;
   };
   const budget = new WeightBudget(perMinute, () => now);

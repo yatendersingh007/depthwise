@@ -20,6 +20,8 @@ import type { Channel } from "../exchanges/types.js";
  *   ← { type: "upstream", exchange, market, ok, error? }           an exchange connection went down / recovered
  *
  * `symbol` in replies is the qualified id (plain for Binance spot, and for mark/liquidations).
+ * Server modules add more channels with registerChannel() in hub.ts (see orderflow/service.ts);
+ * their frames are { op, channel, symbol } and their replies are whatever the module publishes.
  */
 export interface ClientMsg {
   op: "sub" | "unsub";
@@ -64,6 +66,29 @@ export function parseClientMessage(raw: string): ClientMsg | null {
   if (exchange !== undefined) out.exchange = exchange as string;
   if (market !== undefined) out.market = market as string;
   return out;
+}
+
+/** A sub/unsub frame for a channel registered by a server module. */
+export interface FeatureMsg {
+  op: "sub" | "unsub";
+  channel: string;
+  symbol: string;
+}
+
+/** Validates a frame for one of `channels` (the registered feature channels); null otherwise. */
+export function parseFeatureMessage(raw: string, channels: ReadonlySet<string>): FeatureMsg | null {
+  let msg: unknown;
+  try {
+    msg = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return null;
+  const { op, channel, symbol } = msg as Record<string, unknown>;
+  if (op !== "sub" && op !== "unsub") return null;
+  if (typeof channel !== "string" || !channels.has(channel)) return null;
+  if (typeof symbol !== "string" || !SYMBOL_ID_RE.test(symbol)) return null;
+  return { op, channel, symbol };
 }
 
 export const errorFrame = (code: ErrorCode, error: string, extra?: { channel: string; symbol: string }) =>

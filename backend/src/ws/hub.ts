@@ -4,7 +4,7 @@ import { binanceStream } from "../binance/stream.js";
 import { getAdapter } from "../exchanges/index.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.js";
 import type { Channel, ExchangeId, MarketType, StreamMessage, TopicSource, UpstreamStatus } from "../exchanges/types.js";
-import { errorFrame, MAX_CLIENT_MESSAGE_BYTES, parseClientMessage, type ClientMsg } from "./protocol.js";
+import { errorFrame, MAX_CLIENT_MESSAGE_BYTES, parseClientMessage, parseFeatureMessage, type ClientMsg, type FeatureMsg } from "./protocol.js";
 import { TokenBucket } from "./tokenBucket.js";
 
 export interface HubOptions {
@@ -39,6 +39,8 @@ interface Entry {
 interface Client {
   /** Keys of the entries this socket is subscribed to. */
   keys: Set<string>;
+  /** Feature-channel streams this socket is subscribed to. */
+  features: Set<string>;
   bucket: TokenBucket;
   invalid: number;
   alive: boolean;
@@ -111,6 +113,53 @@ export function subscribeStream(stream: string, listener: StreamListener): () =>
   };
 }
 
+/** Backs one feature channel: maps a request to a stream key and starts/stops its source. */
+export interface ChannelProvider {
+  /** Stream key for a valid request (unique across channels), or null to reject it. */
+  key(msg: FeatureMsg): string | null;
+  /** First browser subscribed to `stream`. */
+  start(stream: string): void;
+  /** Last browser left `stream`. */
+  stop(stream: string): void;
+}
+
+const providers = new Map<string, ChannelProvider>();
+const featureChannels = new Set<string>();
+const featureSubs = new Map<string, { provider: ChannelProvider; clients: Set<WebSocket> }>();
+
+/** Adds a channel served by a server module; it delivers payloads with publish(stream, payload). */
+export function registerChannel(channel: string, provider: ChannelProvider) {
+  providers.set(channel, provider);
+  featureChannels.add(channel);
+}
+
+/** Sends `payload` to every browser subscribed to the feature stream `stream`. */
+export function publish(stream: string, payload: object) {
+  const entry = featureSubs.get(stream);
+  if (!entry) return;
+  const data = JSON.stringify(payload);
+  for (const ws of entry.clients) send(ws, data);
+}
+
+function addFeature(ws: WebSocket, client: Client, stream: string, provider: ChannelProvider) {
+  let entry = featureSubs.get(stream);
+  if (!entry) featureSubs.set(stream, (entry = { provider, clients: new Set() }));
+  if (entry.clients.has(ws)) return;
+  entry.clients.add(ws);
+  client.features.add(stream);
+  if (entry.clients.size === 1) provider.start(stream);
+}
+
+function removeFeature(ws: WebSocket, client: Client, stream: string) {
+  const entry = featureSubs.get(stream);
+  if (!entry?.clients.delete(ws)) return;
+  client.features.delete(stream);
+  if (entry.clients.size === 0) {
+    featureSubs.delete(stream);
+    entry.provider.stop(stream);
+  }
+}
+
 interface Resolved {
   key: string;
   entry: Omit<Entry, "clients">;
@@ -171,19 +220,39 @@ export function attachHub(server: Server, opts: HubOptions) {
   });
 
   wss.on("connection", (ws) => {
-    const client: Client = { keys: new Set(), bucket: new TokenBucket(BURST, REFILL_PER_SECOND), invalid: 0, alive: true };
+    const client: Client = { keys: new Set(), features: new Set(), bucket: new TokenBucket(BURST, REFILL_PER_SECOND), invalid: 0, alive: true };
     clients.set(ws, client);
     // Messages resolve asynchronously (OKX looks up instruments); keep each socket's order.
     let queue = Promise.resolve();
     /** What each subscribe message resolved to, so unsubscribing never needs the venue. */
     const resolved = new Map<string, string>();
+    const subscriptionCount = () => client.keys.size + client.features.size;
+
+    const handleFeature = (msg: FeatureMsg) => {
+      const provider = providers.get(msg.channel)!;
+      const where = { channel: msg.channel, symbol: msg.symbol };
+      const stream = provider.key(msg);
+      if (!stream) return send(ws, errorFrame("invalid_message", "Unknown market", where));
+      if (msg.op === "unsub") return removeFeature(ws, client, stream);
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (!client.features.has(stream) && subscriptionCount() >= opts.maxSubscriptions) {
+        return send(ws, errorFrame("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`, where));
+      }
+      addFeature(ws, client, stream, provider);
+    };
 
     ws.on("message", (buf, isBinary) => {
       if (!client.bucket.take()) {
         ws.close(POLICY_VIOLATION, "Rate limit exceeded");
         return;
       }
-      const msg = isBinary ? null : parseClientMessage(buf.toString());
+      const text = isBinary ? null : buf.toString();
+      const feature = text === null ? null : parseFeatureMessage(text, featureChannels);
+      if (feature) {
+        queue = queue.then(() => handleFeature(feature));
+        return;
+      }
+      const msg = text === null ? null : parseClientMessage(text);
       if (!msg) {
         if (++client.invalid > MAX_INVALID) ws.close(POLICY_VIOLATION, "Too many invalid messages");
         else send(ws, errorFrame("invalid_message", "Expected {op, channel, symbol, interval?, exchange?, market?}"));
@@ -202,7 +271,7 @@ export function attachHub(server: Server, opts: HubOptions) {
           const r = await resolve(msg);
           if (ws.readyState !== WebSocket.OPEN) return;
           if (!r) return send(ws, errorFrame("invalid_message", "Unknown market", where));
-          if (!client.keys.has(r.key) && client.keys.size >= opts.maxSubscriptions) {
+          if (!client.keys.has(r.key) && subscriptionCount() >= opts.maxSubscriptions) {
             return send(ws, errorFrame("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`, where));
           }
           resolved.set(id, r.key);
@@ -219,6 +288,7 @@ export function attachHub(server: Server, opts: HubOptions) {
     ws.on("close", () => {
       queue = queue.then(() => {
         for (const key of [...client.keys]) remove(ws, client, key);
+        for (const stream of [...client.features]) removeFeature(ws, client, stream);
       });
     });
   });
