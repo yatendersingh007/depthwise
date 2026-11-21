@@ -205,6 +205,30 @@ ws.openSidebarTab(id); ws.openDockTab(id); ws.closeDock();
 ws.openOverlay(id, data); ws.closeOverlay();
 ```
 
+### Accounts, plans and Settings (`src/lib/account.ts`, `src/hooks/useEntitlement.ts`)
+
+`<AuthProvider>` wraps the app in `app/layout.tsx`, so `useAuth()` works everywhere and cloud
+sync starts on sign-in. The account feature (`features/account-ui`) owns the top-bar avatar
+menu, the sign-in dialog, the Settings sheet and the Plans view.
+
+```tsx
+// Soft-gate a Pro item: keep it visible, disable it, add an inline badge. Never a pop-up.
+const hooks = useEntitlement("webhooks");            // { status, allowed, limit, plan, signedIn, requiredPlan }
+<button disabled={!hooks.allowed}>Webhook</button> <LockBadge feature="webhooks" />  // components/LockBadge
+
+ws.openOverlay(ACCOUNT_OVERLAY.signIn, { mode: "register" });
+ws.openOverlay(ACCOUNT_OVERLAY.plans, { feature: "serverAlerts" });
+ws.openOverlay(ACCOUNT_OVERLAY.settings, { tab: "exchanges" });
+
+// Add a block to a Settings tab ("exchanges" | "notifications" | "preferences"):
+registerSettingsSection({ id: "binance-keys", tab: "exchanges", title: "Binance", component: BinanceKeys });
+
+// Notification preferences (cloud-synced under tradeview:notification-prefs):
+const prefs = useNotificationPrefs();  // { sound, quietHours }; outside React: getNotificationPrefs(), inQuietHours()
+```
+
+`chime()` in `lib/sound.ts` already respects the sound switch and quiet hours.
+
 ### Examples
 
 Sidebar tab with a live badge:

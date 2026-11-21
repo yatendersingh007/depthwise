@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import { accountRouter } from "./account/routes.js";
 import { authRouter } from "./auth/routes.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
@@ -33,6 +34,7 @@ export function createApp(ctx: AppContext) {
   app.get("/api/health", health);
 
   app.use("/api/auth", authRouter(ctx));
+  app.use("/api/account", accountRouter(ctx));
   app.use("/api/state", stateRouter(ctx));
   app.use("/api/plans", plansRouter());
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));

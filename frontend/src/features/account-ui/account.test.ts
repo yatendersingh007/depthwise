@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { grants, inQuietHours, type NotificationPrefs } from "../../lib/account";
+import type { PlanLimits } from "../../lib/auth";
+import { initials, passwordScore, syncLabel, timeAgo } from "./format";
+import { planRows } from "./planCopy";
+
+const prefs = (enabled: boolean, start: string, end: string): NotificationPrefs => ({ sound: true, quietHours: { enabled, start, end } });
+const at = (h: number, m = 0) => new Date(2026, 0, 1, h, m);
+
+describe("entitlements", () => {
+  it("treats null as unlimited, booleans as switches and numbers as capacity", () => {
+    expect(grants(null, 999)).toBe(true);
+    expect(grants(true)).toBe(true);
+    expect(grants(false)).toBe(false);
+    expect(grants(4, 4)).toBe(true);
+    expect(grants(4, 5)).toBe(false);
+    expect(grants(0)).toBe(false);
+  });
+});
+
+describe("quiet hours", () => {
+  it("is off when disabled or empty", () => {
+    expect(inQuietHours(prefs(false, "22:00", "07:00"), at(23))).toBe(false);
+    expect(inQuietHours(prefs(true, "09:00", "09:00"), at(9))).toBe(false);
+  });
+  it("handles same-day and overnight windows", () => {
+    expect(inQuietHours(prefs(true, "12:00", "14:00"), at(13))).toBe(true);
+    expect(inQuietHours(prefs(true, "12:00", "14:00"), at(14))).toBe(false);
+    expect(inQuietHours(prefs(true, "22:00", "07:00"), at(23, 30))).toBe(true);
+    expect(inQuietHours(prefs(true, "22:00", "07:00"), at(6, 59))).toBe(true);
+    expect(inQuietHours(prefs(true, "22:00", "07:00"), at(7))).toBe(false);
+  });
+});
+
+describe("format", () => {
+  it("builds initials", () => {
+    expect(initials("Night Owl")).toBe("NO");
+    expect(initials("  trader ")).toBe("TR");
+    expect(initials("Ana Maria Lopez")).toBe("AL");
+    expect(initials("")).toBe("?");
+  });
+
+  it("scores passwords by length, then variety", () => {
+    expect(passwordScore("")).toBe(0);
+    expect(passwordScore("short")).toBe(1);
+    expect(passwordScore("longenough")).toBe(2);
+    expect(passwordScore("longenoughpass")).toBe(3);
+    expect(passwordScore("Longenough-pass1")).toBe(4);
+  });
+
+  it("describes sync state", () => {
+    const now = 1_000_000_000;
+    expect(timeAgo(now - 10_000, now)).toBe("just now");
+    expect(timeAgo(now - 5 * 60_000, now)).toBe("5 min ago");
+    expect(syncLabel({ status: "synced", lastSyncedAt: now - 2 * 3600_000, error: null }, now)).toBe("Synced 2 h ago");
+    expect(syncLabel({ status: "error", lastSyncedAt: null, error: "Synced storage quota exceeded" }, now)).toMatch(/quota/);
+    expect(syncLabel({ status: "offline", lastSyncedAt: null, error: null }, now)).toMatch(/Offline/);
+  });
+});
+
+describe("plan copy", () => {
+  const limits: PlanLimits = {
+    charts: 4,
+    indicatorsPerChart: null,
+    serverAlerts: 20,
+    webhooks: false,
+    aiCreditsPerMonth: 1,
+    orderFlowHistoryDays: 1,
+    portfolioBacktests: false,
+    stateKeys: 100,
+    stateBytes: 4 * 1024 * 1024,
+  };
+  it("renders every limit in plain words and marks missing features", () => {
+    const rows = planRows(limits);
+    expect(rows.map((r) => r.text)).toEqual([
+      "4 charts per layout",
+      "Unlimited indicators",
+      "20 server alerts that fire while you're away",
+      "Webhook alerts",
+      "1 AI assistant request a month",
+      "1 day of order-flow history",
+      "Portfolio backtests",
+      "Cloud sync: 100 items, 4 MB",
+    ]);
+    expect(rows.filter((r) => !r.included).map((r) => r.feature)).toEqual(["webhooks", "portfolioBacktests"]);
+  });
+});

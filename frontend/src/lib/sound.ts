@@ -1,3 +1,5 @@
+import { soundAllowed } from "./account";
+
 /** Short tones via Web Audio, so no sound file is needed. */
 let ctx: AudioContext | null = null;
 
@@ -15,9 +17,12 @@ if (typeof window !== "undefined") {
   );
 }
 
-/** Plays the given frequencies one after another (alerts: a rising two-tone chime). */
+/**
+ * Plays the given frequencies one after another (alerts: a rising two-tone chime).
+ * Silent when the user turned sounds off or is inside quiet hours (Settings > Notifications).
+ */
 export function chime(freqs: number[] = [880, 1320]) {
-  if (!ctx) return;
+  if (!ctx || !soundAllowed()) return;
   try {
     if (ctx.state === "suspended") void ctx.resume();
     const start = ctx.currentTime;
