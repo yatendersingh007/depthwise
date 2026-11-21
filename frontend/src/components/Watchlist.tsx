@@ -6,7 +6,9 @@ import { formatPrice } from "@/lib/format";
 import type { Ticker } from "@/lib/types";
 import { useTickerStream } from "@/hooks/useMarketSocket";
 import { activateOnKey } from "@/lib/a11y";
+import { baseOf, quoteOf } from "@/lib/markets";
 import { Icon } from "./shell/Icon";
+import MarketBadges from "./MarketBadges";
 
 interface Props {
   symbols: string[];
@@ -68,8 +70,9 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
               onKeyDown={activateOnKey(() => onSelect(s))}
             >
               <span className="wl-sym">
-                {s.replace(/USDT$/, "")}
-                <small>/USDT</small>
+                {baseOf(s)}
+                <small>/{quoteOf(s)}</small>
+                <MarketBadges symbol={s} />
               </span>
               <span className={`wl-price num ${flash[s] ? `flash-${flash[s]}` : ""}`}>{t ? formatPrice(t.price) : "—"}</span>
               <span className={`wl-chg num ${dir}`}>

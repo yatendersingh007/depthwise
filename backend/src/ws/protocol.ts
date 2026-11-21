@@ -1,26 +1,46 @@
-import { isInterval, SYMBOL_RE, type Interval } from "../config.js";
-import { depthStream, klineStream, tickerStream, tradeStream } from "../binance/stream.js";
+import { isInterval, type Interval } from "../config.js";
+import type { Channel } from "../exchanges/types.js";
 
 /**
  * Client protocol (JSON):
  *   → { op: "sub" | "unsub", channel: "kline", symbol: "BTCUSDT", interval: "1m" }
  *   → { op: "sub" | "unsub", channel: "ticker" | "depth" | "trades", symbol: "BTCUSDT" }
- *   ← { type: "kline", symbol, interval, candle, closed }
- *   ← { type: "ticker", ticker }
- *   ← { type: "depth", symbol, bids, asks }      top 20 levels, at most every 250 ms
- *   ← { type: "trades", symbol, trades }         new trades since the last message, every 250 ms
- *   ← { type: "error", code, error }             a rejected message (the socket stays open)
+ *     symbol may be qualified ("BYBIT:BTCUSDT", "OKX:ETHUSDT.P") or plain with optional
+ *     exchange ("binance" | "bybit" | "okx") and market ("spot" | "perp"); default Binance spot.
+ *   → { op: "sub" | "unsub", channel: "mark", symbol: "BTCUSDT" }            Binance USD-M only
+ *   → { op: "sub" | "unsub", channel: "liquidations", symbol: "BTCUSDT" | "ALL" }   Binance USD-M only
+ *
+ *   ← { type: "kline", symbol, interval, candle, closed, exchange, market }
+ *   ← { type: "ticker", ticker, exchange, market }
+ *   ← { type: "depth", symbol, bids, asks, exchange, market }      top 20 levels, at most every 250 ms
+ *   ← { type: "trades", symbol, trades, exchange, market }         new trades since the last message, every 250 ms
+ *   ← { type: "mark", symbol, mark }                               mark/index price and funding, about every second
+ *   ← { type: "liquidations", symbol, liquidations }               batched every 250 ms
+ *   ← { type: "error", code, error, channel?, symbol? }            a rejected message (the socket stays open)
+ *   ← { type: "upstream", exchange, market, ok, error? }           an exchange connection went down / recovered
+ *
+ * `symbol` in replies is the qualified id (plain for Binance spot, and for mark/liquidations).
  */
-export type ClientMsg =
-  | { op: "sub" | "unsub"; channel: "kline"; symbol: string; interval: Interval }
-  | { op: "sub" | "unsub"; channel: "ticker" | "depth" | "trades"; symbol: string };
+export interface ClientMsg {
+  op: "sub" | "unsub";
+  channel: Channel;
+  symbol: string;
+  interval?: Interval;
+  exchange?: string;
+  market?: string;
+}
 
-export type ErrorCode = "invalid_message" | "subscription_limit";
+export type ErrorCode = "invalid_message" | "subscription_limit" | "subscription_failed";
 
 /** A sub/unsub frame is well under 200 bytes; anything larger is closed by ws with 1009. */
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
-const SIMPLE_CHANNELS = new Set(["ticker", "depth", "trades"]);
+const CHANNELS = new Set<string>(["kline", "ticker", "depth", "trades", "mark", "liquidations"]);
+/** Plain (BTCUSDT) or qualified (BYBIT:BTCUSDT, OKX:ETHUSDT.P) ids; the adapters validate further. */
+const SYMBOL_ID_RE = /^(?:[A-Za-z]{2,10}:)?[A-Z0-9]{2,20}(?:\.P)?$/;
+const WORD_RE = /^[A-Za-z]{2,10}$/;
+
+const optionalWord = (v: unknown) => v === undefined || (typeof v === "string" && WORD_RE.test(v));
 
 /** Validates one client frame; null when it is not a well-formed sub/unsub message. */
 export function parseClientMessage(raw: string): ClientMsg | null {
@@ -31,28 +51,20 @@ export function parseClientMessage(raw: string): ClientMsg | null {
     return null;
   }
   if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return null;
-  const { op, channel, symbol, interval } = msg as Record<string, unknown>;
+  const { op, channel, symbol, interval, exchange, market } = msg as Record<string, unknown>;
   if (op !== "sub" && op !== "unsub") return null;
-  if (typeof symbol !== "string" || !SYMBOL_RE.test(symbol)) return null;
-  if (channel === "kline") return isInterval(interval) ? { op, channel, symbol, interval } : null;
-  if (typeof channel === "string" && SIMPLE_CHANNELS.has(channel)) {
-    return { op, channel: channel as "ticker" | "depth" | "trades", symbol };
+  if (typeof channel !== "string" || !CHANNELS.has(channel)) return null;
+  if (typeof symbol !== "string" || !SYMBOL_ID_RE.test(symbol)) return null;
+  if (!optionalWord(exchange) || !optionalWord(market)) return null;
+  const out: ClientMsg = { op, channel: channel as Channel, symbol };
+  if (channel === "kline") {
+    if (!isInterval(interval)) return null;
+    out.interval = interval;
   }
-  return null;
+  if (exchange !== undefined) out.exchange = exchange as string;
+  if (market !== undefined) out.market = market as string;
+  return out;
 }
 
-/** The upstream Binance stream name a message refers to. */
-export function streamOf(msg: ClientMsg): string {
-  switch (msg.channel) {
-    case "kline":
-      return klineStream(msg.symbol, msg.interval);
-    case "ticker":
-      return tickerStream(msg.symbol);
-    case "depth":
-      return depthStream(msg.symbol);
-    case "trades":
-      return tradeStream(msg.symbol);
-  }
-}
-
-export const errorFrame = (code: ErrorCode, error: string) => JSON.stringify({ type: "error", code, error });
+export const errorFrame = (code: ErrorCode, error: string, extra?: { channel: string; symbol: string }) =>
+  JSON.stringify({ type: "error", code, error, ...extra });

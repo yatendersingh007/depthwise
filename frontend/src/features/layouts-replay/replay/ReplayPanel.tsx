@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
+import { baseOf } from "@/lib/markets";
 import { summarize, unrealized, type OrderType, type Side } from "@/lib/paper";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -125,7 +126,7 @@ function Trading({ session }: { session: ReplaySession }) {
   const last = replayPrice(session);
   const sum = summarize(account, last != null ? { [symbol]: last } : {});
   const blocked = tradeBlocker(session);
-  const base = symbol.replace(/USDT$/, "");
+  const base = baseOf(symbol);
   const pos = account.positions[symbol];
   const orders = account.orders;
 

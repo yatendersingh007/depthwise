@@ -1,4 +1,5 @@
 import { BINANCE_REST, type Interval } from "../config.js";
+import { getJson as getUpstreamJson } from "../exchanges/http.js";
 
 export interface Candle {
   time: number; // unix seconds (open time)
@@ -25,13 +26,7 @@ export interface Ticker {
   quoteVolume: number;
 }
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BINANCE_REST}${path}`);
-  if (!res.ok) {
-    throw new Error(`Binance ${res.status}: ${await res.text()}`);
-  }
-  return res.json() as Promise<T>;
-}
+const getJson = <T>(path: string): Promise<T> => getUpstreamJson<T>("Binance", `${BINANCE_REST}${path}`);
 
 type RawKline = [number, string, string, string, string, string, ...unknown[]];
 

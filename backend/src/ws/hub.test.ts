@@ -9,7 +9,7 @@ import { attachHub, type HubOptions } from "./hub.js";
 vi.mock("../binance/stream.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../binance/stream.js")>();
   const { EventEmitter } = await import("node:events");
-  return { ...actual, binanceStream: Object.assign(new EventEmitter(), { subscribe: vi.fn(), unsubscribe: vi.fn() }) };
+  return { ...actual, binanceStream: Object.assign(new EventEmitter(), { name: "binance", status: { ok: true }, subscribe: vi.fn(), unsubscribe: vi.fn() }) };
 });
 
 const upstream = binanceStream as unknown as { subscribe: ReturnType<typeof vi.fn>; unsubscribe: ReturnType<typeof vi.fn>; emit(e: string, m: unknown): void };
@@ -74,7 +74,7 @@ describe("ws hub", () => {
 
     upstream.emit("message", { type: "ticker", stream: "btcusdt@miniTicker", ticker: { symbol: "BTCUSDT", price: 1 } });
     await until(() => a.frames.length === 1 && b.frames.length === 1);
-    expect(a.frames[0]).toEqual({ type: "ticker", ticker: { symbol: "BTCUSDT", price: 1 } });
+    expect(a.frames[0]).toEqual({ type: "ticker", ticker: { symbol: "BTCUSDT", price: 1 }, exchange: "binance", market: "spot" });
 
     a.ws.send(JSON.stringify({ op: "unsub", channel: "ticker", symbol: "BTCUSDT" }));
     await new Promise((r) => setTimeout(r, 30));

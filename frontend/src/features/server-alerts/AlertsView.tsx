@@ -1,6 +1,7 @@
 "use client";
 
 import { formatPrice } from "@/lib/format";
+import { baseOf, quoteOf } from "@/lib/markets";
 import { activateOnKey } from "@/lib/a11y";
 import type { PriceAlert } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -133,8 +134,8 @@ function LocalAlertRow({ alert: a, onRemove, onSelect }: { alert: PriceAlert; on
         {fired ? <AlertIcon name="check" size={14} /> : a.direction === "above" ? "↑" : "↓"}
       </span>
       <span className="alert-main">
-        <b>{a.symbol.replace(/USDT$/, "")}</b>
-        <small>/USDT</small> {a.direction === "above" ? "rises to" : "falls to"} <b className="num">{formatPrice(a.price)}</b>
+        <b>{baseOf(a.symbol)}</b>
+        <small>/{quoteOf(a.symbol)}</small> {a.direction === "above" ? "rises to" : "falls to"} <b className="num">{formatPrice(a.price)}</b>
         <span className="alert-sub">{fired ? `Triggered ${new Date(a.triggeredAt!).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}` : "Waiting"}</span>
       </span>
       <button

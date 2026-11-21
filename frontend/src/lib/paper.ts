@@ -8,6 +8,7 @@
  */
 import type { OrderLine } from "./drawings";
 import { formatPrice, formatQty, formatSignedMoney } from "./format";
+import { baseOf } from "./markets";
 
 export type Side = "buy" | "sell";
 export type OrderType = "market" | "limit" | "stop";
@@ -191,7 +192,7 @@ const REASON_LABEL: Record<FillReason, string> = {
 };
 
 function fillEvent(f: PaperFill): PaperEvent {
-  const base = f.symbol.replace(/USDT$/, "");
+  const base = baseOf(f.symbol);
   const pnl = f.pnl !== 0 ? ` · P&L ${formatSignedMoney(f.pnl - f.fee)} USDT` : "";
   return {
     kind: "fill",

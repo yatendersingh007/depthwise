@@ -10,6 +10,7 @@ import { limitRequestSize } from "./http/limits.js";
 import { requireAllowedOrigin } from "./http/origin.js";
 import { requestContext } from "./http/requestLog.js";
 import { securityHeaders } from "./http/security.js";
+import { marketsRouter } from "./exchanges/routes.js";
 import { market } from "./routes/market.js";
 import { devBillingRouter, plansRouter } from "./routes/plans.js";
 import { stateRouter } from "./routes/state.js";
@@ -40,6 +41,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/alerts", alertsRouter(ctx));
   app.use("/api/plans", plansRouter());
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
+  app.use("/api/markets", marketsRouter());
   app.use("/api", market);
 
   app.use(notFound);

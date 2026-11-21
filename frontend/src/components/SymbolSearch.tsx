@@ -2,7 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchSymbols } from "@/lib/api";
+import { EXCHANGES, MARKET_TYPES, parseSymbol, qualify, splitPair, type ExchangeId, type MarketType } from "@/lib/markets";
 import type { SymbolInfo } from "@/lib/types";
+import MarketBadges from "./MarketBadges";
+import styles from "./SymbolSearch.module.css";
 
 interface Props {
   symbol: string;
@@ -13,23 +16,67 @@ interface Props {
 
 const POPULAR = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT"];
 
-let symbolsPromise: Promise<SymbolInfo[]> | null = null;
+interface Venue {
+  exchange: ExchangeId;
+  market: MarketType;
+}
+
+function venueOf(id: string): Venue {
+  const { exchange, market } = parseSymbol(id);
+  return { exchange, market };
+}
+
+type Listing = { status: "loading" } | { status: "ready"; list: SymbolInfo[] } | { status: "error"; error: string };
+
+/** One symbol list per venue for the page's lifetime; failed loads retry next time. */
+const symbolCache = new Map<string, Promise<SymbolInfo[]>>();
+function loadSymbols({ exchange, market }: Venue) {
+  const key = `${exchange}:${market}`;
+  let p = symbolCache.get(key);
+  if (!p) {
+    p = fetchSymbols("USDT", exchange, market);
+    p.catch(() => symbolCache.delete(key));
+    symbolCache.set(key, p);
+  }
+  return p;
+}
 
 export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatch }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
+  const [venue, setVenue] = useState<Venue>(() => venueOf(symbol));
+  const [listing, setListing] = useState<Listing>({ status: "loading" });
   const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Search opens on the venue of the chart's market.
+  const symbolRef = useRef(symbol);
+  symbolRef.current = symbol;
+  const openSearch = () => {
+    setVenue(venueOf(symbolRef.current));
+    setOpen(true);
+  };
+
+  const pickVenue = (next: Venue) => {
+    setVenue(next);
+    inputRef.current?.focus();
+  };
+
   useEffect(() => {
     if (!open) return;
-    symbolsPromise ??= fetchSymbols("USDT").catch((e) => {
-      symbolsPromise = null;
-      throw e;
-    });
-    symbolsPromise.then(setSymbols).catch(() => {});
+    let live = true;
+    setListing({ status: "loading" });
+    loadSymbols(venue)
+      .then((list) => live && setListing({ status: "ready", list }))
+      .catch((e: Error) => live && setListing({ status: "error", error: e.message }));
+    return () => {
+      live = false;
+    };
+  }, [open, venue]);
+
+  useEffect(() => {
+    if (!open) return;
     inputRef.current?.focus();
     const onDown = (e: MouseEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
@@ -44,27 +91,30 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
       const typing = (e.target as HTMLElement)?.tagName === "INPUT";
       if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing)) {
         e.preventDefault();
-        setOpen(true);
+        openSearch();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const symbols = useMemo(() => (listing.status === "ready" ? listing.list : []), [listing]);
+
   const results = useMemo(() => {
     const q = query.trim().toUpperCase().replace("/", "");
     if (!q) {
-      const set = new Set(symbols.map((s) => s.symbol));
-      return POPULAR.filter((s) => set.size === 0 || set.has(s)).map(
-        (s) => symbols.find((x) => x.symbol === s) ?? { symbol: s, baseAsset: s.replace(/USDT$/, ""), quoteAsset: "USDT" },
-      );
+      const byId = new Map(symbols.map((s) => [s.symbol, s]));
+      return POPULAR.map((pair) => qualify({ ...venue, symbol: pair }))
+        .filter((id) => byId.size === 0 || byId.has(id))
+        .map((id) => byId.get(id) ?? { symbol: id, baseAsset: splitPair(id).base, quoteAsset: "USDT" });
     }
-    const starts = symbols.filter((s) => s.baseAsset.startsWith(q) || s.symbol.startsWith(q));
-    const contains = symbols.filter((s) => !starts.includes(s) && s.symbol.includes(q));
+    const pair = (s: SymbolInfo) => parseSymbol(s.symbol).symbol;
+    const starts = symbols.filter((s) => s.baseAsset.startsWith(q) || pair(s).startsWith(q));
+    const contains = symbols.filter((s) => !starts.includes(s) && pair(s).includes(q));
     return [...starts, ...contains].slice(0, 50);
-  }, [query, symbols]);
+  }, [query, symbols, venue]);
 
-  useEffect(() => setActive(0), [query]);
+  useEffect(() => setActive(0), [query, venue]);
 
   const choose = (s: string) => {
     onSelect(s);
@@ -72,14 +122,20 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
     setQuery("");
   };
 
+  const current = splitPair(symbol);
+
   return (
     <div className="symbol-search" ref={rootRef}>
-      <button className="symbol-btn" onClick={() => setOpen((o) => !o)} title="Search symbol (Ctrl+K)" aria-haspopup="dialog" aria-expanded={open}>
+      <button className="symbol-btn" onClick={() => (open ? setOpen(false) : openSearch())} title="Search symbol (Ctrl+K)" aria-haspopup="dialog" aria-expanded={open}>
         <SearchIcon />
-        <span>{symbol}</span>
+        <span>
+          {current.base}
+          {current.quote}
+        </span>
+        <MarketBadges symbol={symbol} />
       </button>
       {open && (
-        <div className="dropdown search-dropdown">
+        <div className="dropdown search-dropdown" role="dialog" aria-label="Symbol search">
           <input
             ref={inputRef}
             className="search-input"
@@ -103,35 +159,63 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
               }
             }}
           />
-          <div className="search-results">
-            {!query && <div className="search-section">Popular</div>}
-            {results.length === 0 && <div className="search-empty">No matches</div>}
-            {results.map((s, i) => {
-              const watched = watchlist.includes(s.symbol);
-              return (
-                <div
-                  key={s.symbol}
-                  className={`search-row ${i === active ? "active" : ""}`}
-                  onMouseEnter={() => setActive(i)}
-                  onClick={() => choose(s.symbol)}
-                >
-                  <span className="search-base">{s.baseAsset}</span>
-                  <span className="search-quote">/{s.quoteAsset}</span>
-                  <button
-                    className={`star ${watched ? "on" : ""}`}
-                    title={watched ? "Remove from watchlist" : "Add to watchlist"}
-                    aria-label={`${watched ? "Remove" : "Add"} ${s.symbol} ${watched ? "from" : "to"} watchlist`}
-                    aria-pressed={watched}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleWatch(s.symbol);
-                    }}
-                  >
-                    {watched ? "★" : "☆"}
-                  </button>
+          <div className={styles.venues}>
+            <div className="seg" role="group" aria-label="Exchange">
+              {EXCHANGES.map((ex) => (
+                <button key={ex.id} className={venue.exchange === ex.id ? "on" : ""} aria-pressed={venue.exchange === ex.id} onClick={() => pickVenue({ ...venue, exchange: ex.id })}>
+                  {ex.label}
+                </button>
+              ))}
+            </div>
+            <div className="seg" role="group" aria-label="Market">
+              {MARKET_TYPES.map((m) => (
+                <button key={m.id} className={venue.market === m.id ? "on" : ""} aria-pressed={venue.market === m.id} onClick={() => pickVenue({ ...venue, market: m.id })}>
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="search-results" aria-live="polite">
+            {!query && listing.status !== "error" && <div className="search-section">Popular</div>}
+            {listing.status === "loading" &&
+              results.length === 0 &&
+              Array.from({ length: 5 }, (_, i) => (
+                <div key={i} className="search-row" aria-hidden>
+                  <span className="skeleton skeleton-text" style={{ width: 120 }} />
                 </div>
-              );
-            })}
+              ))}
+            {listing.status === "error" && <div className="search-empty">Couldn&apos;t load symbols: {listing.error}</div>}
+            {listing.status === "ready" && results.length === 0 && <div className="search-empty">No matches on this exchange and market</div>}
+            {listing.status !== "error" &&
+              results.map((s, i) => {
+                const watched = watchlist.includes(s.symbol);
+                return (
+                  <div
+                    key={s.symbol}
+                    className={`search-row ${i === active ? "active" : ""}`}
+                    onMouseEnter={() => setActive(i)}
+                    onClick={() => choose(s.symbol)}
+                  >
+                    <span className="search-base">{s.baseAsset}</span>
+                    <span className="search-quote">
+                      /{s.quoteAsset}
+                      <MarketBadges symbol={s.symbol} />
+                    </span>
+                    <button
+                      className={`star ${watched ? "on" : ""}`}
+                      title={watched ? "Remove from watchlist" : "Add to watchlist"}
+                      aria-label={`${watched ? "Remove" : "Add"} ${s.symbol} ${watched ? "from" : "to"} watchlist`}
+                      aria-pressed={watched}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleWatch(s.symbol);
+                      }}
+                    >
+                      {watched ? "★" : "☆"}
+                    </button>
+                  </div>
+                );
+              })}
           </div>
         </div>
       )}

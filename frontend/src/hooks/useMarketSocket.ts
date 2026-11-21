@@ -5,10 +5,13 @@ import { WS_URL } from "@/lib/api";
 import type { BookLevel, Candle, Interval, MarketTrade, ServerMessage, Ticker } from "@/lib/types";
 
 type Status = "connecting" | "open" | "closed";
-type Sub = { channel: "kline"; symbol: string; interval: Interval } | { channel: "ticker" | "depth" | "trades"; symbol: string };
+/** `symbol` is a market id (see lib/markets.ts); mark/liquidations take the plain Binance USD-M symbol or "ALL". */
+export type StreamSub =
+  | { channel: "kline"; symbol: string; interval: Interval }
+  | { channel: "ticker" | "depth" | "trades" | "mark" | "liquidations"; symbol: string };
 type Listener = (msg: ServerMessage) => void;
 
-const keyOf = (s: Sub) => (s.channel === "kline" ? `kline:${s.symbol}:${s.interval}` : `${s.channel}:${s.symbol}`);
+const keyOf = (s: StreamSub) => (s.channel === "kline" ? `kline:${s.symbol}:${s.interval}` : `${s.channel}:${s.symbol}`);
 
 const messageKey = (m: ServerMessage) => {
   switch (m.type) {
@@ -28,7 +31,7 @@ const messageKey = (m: ServerMessage) => {
  */
 class MarketSocket {
   private ws: WebSocket | null = null;
-  private listeners = new Map<string, { sub: Sub; fns: Set<Listener> }>();
+  private listeners = new Map<string, { sub: StreamSub; fns: Set<Listener> }>();
   private statusListeners = new Set<() => void>();
   private retry = 1000;
   status: Status = "connecting";
@@ -65,11 +68,11 @@ class MarketSocket {
     };
   }
 
-  private send(op: "sub" | "unsub", sub: Sub) {
+  private send(op: "sub" | "unsub", sub: StreamSub) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ op, ...sub }));
   }
 
-  subscribe(sub: Sub, fn: Listener) {
+  subscribe(sub: StreamSub, fn: Listener) {
     this.connect();
     const key = keyOf(sub);
     let entry = this.listeners.get(key);
@@ -91,6 +94,9 @@ class MarketSocket {
 
 let socket: MarketSocket | null = null;
 const getSocket = () => (socket ??= new MarketSocket());
+
+/** Subscribes to any stream on the shared socket. Returns an unsubscribe. */
+export const subscribeStream = (sub: StreamSub, fn: Listener) => getSocket().subscribe(sub, fn);
 
 export function useSocketStatus(): Status {
   return useSyncExternalStore(

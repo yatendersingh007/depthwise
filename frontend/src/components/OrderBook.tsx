@@ -5,6 +5,7 @@ import { fetchDepth, fetchTrades } from "@/lib/api";
 import { compact, formatClock, formatPrice, formatQty, precisionFor } from "@/lib/format";
 import type { BookLevel, MarketTrade } from "@/lib/types";
 import { useDepthStream, useTradeStream } from "@/hooks/useMarketSocket";
+import { baseOf, quoteOf } from "@/lib/markets";
 
 interface Props {
   symbol: string;
@@ -76,7 +77,8 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
   const bestBid = bids[0]?.price;
   const bestAsk = asks[0]?.price;
   const spread = bestBid != null && bestAsk != null ? bestAsk - bestBid : null;
-  const base = symbol.replace(/USDT$/, "");
+  const base = baseOf(symbol);
+  const quote = quoteOf(symbol);
 
   const level = (r: Row, side: "bid" | "ask") => (
     <button
@@ -95,7 +97,7 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
   return (
     <div className="orderbook">
       <div className="ob-head">
-        <span>Price (USDT)</span>
+        <span>Price ({quote})</span>
         <span>Amount ({base})</span>
         <span>Total</span>
       </div>
@@ -116,7 +118,7 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
 
       <div className="ob-section">Recent trades</div>
       <div className="ob-head">
-        <span>Price (USDT)</span>
+        <span>Price ({quote})</span>
         <span>Amount ({base})</span>
         <span>Time</span>
       </div>

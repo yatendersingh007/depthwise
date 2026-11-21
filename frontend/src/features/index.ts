@@ -9,6 +9,7 @@ import "./account-ui";
 import "./drawings";
 import "./indicators";
 import "./layouts-replay";
+import "./markets";
 import "./server-alerts";
 import "./strategy-lab";
 export {};

@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useState } from "react";
+import { baseOf, quoteOf } from "@/lib/markets";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { EDITOR_OVERLAY_ID, type EditorData } from "./AlertEditor";
@@ -30,8 +31,8 @@ export default function ServerAlertCard({ alert: a, onSelect }: { alert: ServerA
     <article className={`${s.card} ${a.active ? "" : s.cardOff}`} aria-label={a.name}>
       <div className={s.cardHead}>
         <button type="button" className={s.symbolBtn} onClick={() => onSelect(a.symbol)} title="Show on chart">
-          {a.symbol.replace(/USDT$/, "")}
-          <small>{a.symbol.endsWith("USDT") ? "/USDT" : ""}</small>
+          {baseOf(a.symbol)}
+          <small>/{quoteOf(a.symbol)}</small>
         </button>
         <span className="badge">{intervalLabel(a.interval)}</span>
         <span className={s.name} title={a.name}>

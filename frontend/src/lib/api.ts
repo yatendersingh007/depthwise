@@ -133,7 +133,8 @@ export async function fetchHistory(
   return { candles: candles.slice(-maxBars), complete: startBound <= firstTime };
 }
 
-export const fetchSymbols = (quote = "USDT") => get<SymbolInfo[]>(`/api/symbols?quote=${quote}`);
+export const fetchSymbols = (quote = "USDT", exchange = "binance", market = "spot") =>
+  get<SymbolInfo[]>(`/api/symbols?quote=${quote}&exchange=${exchange}&market=${market}`);
 
 export const fetchTickers = (symbols: string[]) => get<Ticker[]>(`/api/tickers?symbols=${symbols.join(",")}`);
 

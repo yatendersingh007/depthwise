@@ -1,0 +1,15 @@
+.venues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.venues > :first-child {
+  flex: 3 1 190px;
+}
+
+.venues > :last-child {
+  flex: 2 1 110px;
+}

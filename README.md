@@ -1,7 +1,8 @@
 # TradeView
 
 TradingView-style crypto charting app. Next.js + TypeScript frontend, Node.js (Express + ws) backend,
-TradingView Lightweight Charts™, Binance public market data (no API key).
+TradingView Lightweight Charts™, public market data from Binance (spot and USD-M futures), Bybit and OKX
+(no API keys).
 
 ## Run
 
@@ -57,6 +58,16 @@ npm run dev
   Esc cancels, Ctrl+Z / Ctrl+Y undo and redo. The rail can also lock or hide every drawing; the Drawings
   sidebar tab lists them with show/hide, lock and delete. Drawings are saved per symbol, stay in place
   across timeframes and sync to your account when signed in.
+- **Exchanges & markets:** symbol search (Ctrl+K) picks the exchange (Binance, Bybit, OKX) and market
+  (spot or USDT perpetual); badges mark non-default venues everywhere a symbol is shown. Charts, watchlist,
+  order book, device alerts and paper trading work on any of them (Bybit has no 3D bars; server alerts run on Binance spot).
+- **Derivatives** (sidebar): funding rate with a countdown ring, APR and the last 30 settlements, mark/index
+  price and basis, open interest with its 24h change and sparkline, long/short ratios (all accounts and top
+  traders), and a live liquidations feed (pair or whole market, size filter) with size bubbles and a
+  15-minute bubble timeline. Data comes from Binance USD-M for the focused pair. Optional chart panes show
+  funding per bar and open interest under every chart.
+- **Venues** (sidebar): the focused asset across Binance, Bybit and OKX: 24h volume by venue and market,
+  and one order book merged from all three venues (bucketed by price, each level split by venue).
 - **Alerts:** bell tool (Alt+A) and click a price, or use the Alerts tab. Signed out, alerts live in the
   browser and are checked while the page is open (toast, chime, browser notification). Signed in, alerts run
   on the server around the clock: price crosses / above / below, % move over N bars, RSI levels and crosses,
@@ -105,13 +116,17 @@ Settings, drawings, device alerts, the paper account and tester settings are sav
 ## Architecture
 
 ```
-browser ──REST──▶ backend /api/klines|symbols|tickers ──▶ api.binance.com
-browser ──WS────▶ backend /ws ──(one shared upstream WS)──▶ stream.binance.com
+browser ──REST──▶ backend /api/klines|symbols|tickers|depth|trades ──▶ exchange adapter ──▶ Binance / Bybit / OKX
+browser ──WS────▶ backend /ws ──(one shared upstream WS per venue)──▶ Binance / Bybit / OKX streams
 ```
 
-The backend keeps a single upstream Binance WebSocket and ref-counts streams: the first browser
-subscriber to `btcusdt@kline_1m` triggers a `SUBSCRIBE`, the last one leaving triggers `UNSUBSCRIBE`.
-Order book and trade streams are coalesced by the backend and forwarded at most every 250 ms.
+Every venue and market is an exchange adapter (`backend/src/exchanges/`: `binance.ts`, `binanceFutures.ts`,
+`bybit.ts`, `okx.ts`) that normalizes klines, symbols, tickers, depth and trades to one set of shapes.
+Each venue keeps one shared upstream WebSocket (`exchanges/upstream.ts`; OKX and Binance USD-M use two
+endpoints) with ref-counted topics: the first browser subscriber triggers a subscribe, the last one leaving
+an unsubscribe. Bybit and OKX books are kept locally from snapshot + deltas. Order book, trade, ticker and
+liquidation streams are coalesced and forwarded at most every 250 ms. Region blocks (HTTP 451/403) are
+reported as `451 { code: "region_blocked" }` on REST and an `upstream` message on the socket.
 Indicators are computed client-side: pure math in `frontend/src/lib/indicators/` (unit-tested), the
 library of definitions in `lib/indicatorCatalog.ts`, per-chart instances in `lib/indicatorModel.ts`, and
 series built by `lib/plots.ts`; the picker, legend, anchoring and volume profile are `src/features/indicators/`.
@@ -129,12 +144,22 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 
 | Endpoint | Description |
 | --- | --- |
+| Market ids | `symbol` is plain for Binance spot (`BTCUSDT`) or qualified: `BYBIT:BTCUSDT`, `OKX:ETHUSDT.P` (`.P` = perpetual), `BINANCE:BTCUSDT.P`. Plain symbols also accept `&exchange=binance\|bybit\|okx&market=spot\|perp`. Responses use the qualified id |
 | `GET /api/klines?symbol=BTCUSDT&interval=1h&limit=500` | Historical candles (`1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d 3d 1w 1M`); `limit` up to 5000, paged from Binance 1000 at a time. Optional `endTime` (ms) returns the latest candles up to it; `startTime` (ms) reads forwards from it |
-| `GET /api/symbols?quote=USDT` | Tradable spot pairs (cached 1h) |
-| `GET /api/tickers?symbols=BTCUSDT,ETHUSDT` | 24h ticker snapshot |
-| `GET /api/depth?symbol=BTCUSDT&limit=20` | Order book snapshot |
-| `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent aggregate trades |
-| `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?}`; rejected frames get `{type:"error", code, error}` (max 200 streams per connection by default) |
+| `GET /api/symbols?quote=USDT[&exchange=bybit&market=perp]` | Tradable pairs of one venue and market (cached 1h) |
+| `GET /api/tickers?symbols=BTCUSDT,BYBIT:ETHUSDT.P` | 24h ticker snapshot (any mix of venues) |
+| `GET /api/depth?symbol=BTCUSDT&limit=20` | Order book snapshot (base-asset sizes on every venue) |
+| `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent trades, oldest first |
+| `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?, exchange?, market?}`; Binance USD-M only: `channel:"mark"` (mark/index/funding, 1s) and `channel:"liquidations"` (`symbol` or `"ALL"`). rejected frames get `{type:"error", code, error}` (max 200 streams per connection by default). See `backend/src/ws/protocol.ts` |
+| `GET /api/markets/exchanges` | Supported venues, markets and their intervals |
+| `GET /api/markets/derivs/summary?symbol=BTCUSDT` | Binance USD-M mark/index price, funding (current + next time), open interest (+24h change), long/short ratios |
+| `GET /api/markets/derivs/funding?symbol=BTCUSDT&limit=100` | Settled funding rates, oldest first (`startTime`/`endTime` optional) |
+| `GET /api/markets/derivs/oi?symbol=BTCUSDT&period=1h&limit=200` | Open-interest history (`5m`…`1d`, last 30 days) |
+| `GET /api/markets/derivs/long-short?symbol=BTCUSDT&period=1h&kind=accounts\|top` | Long/short ratio history |
+| `GET /api/markets/derivs/taker?symbol=BTCUSDT&period=1h` | Taker buy/sell volume ratio |
+| `GET /api/markets/derivs/liquidations?symbol=ALL&limit=50` | Liquidations seen since the server started listening (the feed starts on first request), newest first |
+| `GET /api/markets/aggregate/volume?base=BTC&quote=USDT` | 24h quote volume per venue and market with shares |
+| `GET /api/markets/aggregate/depth?base=BTC&quote=USDT&market=spot&levels=20[&step=5]` | Order books of all three venues merged into price buckets |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie |
 | `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |
@@ -173,6 +198,9 @@ stays in localStorage as before.
 | `PORT` (backend) | `4000` |
 | `BINANCE_REST` | `https://api.binance.com` |
 | `BINANCE_WS` | `wss://stream.binance.com:9443/stream` |
+| `BINANCE_FUTURES_REST` / `BINANCE_FUTURES_WS` | `https://fapi.binance.com` / `wss://fstream.binance.com` (base; `/public` and `/market` streams are appended) |
+| `BYBIT_REST` / `BYBIT_WS` | `https://api.bybit.com` / `wss://stream.bybit.com/v5/public` |
+| `OKX_REST` / `OKX_WS` | `https://www.okx.com` / `wss://ws.okx.com:8443/ws/v5` |
 | `NEXT_PUBLIC_API_URL` (frontend) | `http://localhost:4000` |
 | `FRONTEND_ORIGIN` | `http://localhost:3000` (comma-separated; CORS with credentials + CSRF origin check) |
 | `DATA_DIR` | `backend/data` |
@@ -219,6 +247,8 @@ backups and a security checklist.
 
 If binance.com is blocked in your region, use the market-data-only mirrors:
 `BINANCE_REST=https://data-api.binance.vision` and `BINANCE_WS=wss://data-stream.binance.vision/stream`.
+Binance USD-M futures (derivatives data) and Bybit refuse some regions; the UI then shows the venue's
+region-block message and the other venues keep working.
 
 ## Attribution
 
