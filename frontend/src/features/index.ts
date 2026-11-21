@@ -9,4 +9,5 @@ import "./account-ui";
 import "./drawings";
 import "./indicators";
 import "./layouts-replay";
+import "./strategy-lab";
 export {};
