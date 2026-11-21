@@ -38,24 +38,33 @@ function sanitize(raw: unknown): IndicatorPrefs {
 let prefs: IndicatorPrefs | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((fn) => fn());
-let unsubscribeSync: (() => void) | null = null;
+let watching = false;
 
-const get = () => (prefs ??= sanitize(loadJson<unknown>(PREFS_KEY, EMPTY)));
-
-function subscribe(fn: () => void) {
-  listeners.add(fn);
-  // Reload when cloud sync brings a newer copy from another device.
-  unsubscribeSync ??= onRemoteStateApplied((keys) => {
+/**
+ * Drops the cache when cloud sync brings a newer copy from another device. Installed once for
+ * the module's lifetime: the picker may be closed then, and a stale cache saved later would be
+ * pushed over the synced data.
+ */
+function watchRemote() {
+  if (watching || typeof window === "undefined") return;
+  watching = true;
+  onRemoteStateApplied((keys) => {
     if (!keys.includes(PREFS_KEY)) return;
     prefs = null;
     emit();
   });
+}
+
+const get = () => {
+  watchRemote();
+  return (prefs ??= sanitize(loadJson<unknown>(PREFS_KEY, EMPTY)));
+};
+
+function subscribe(fn: () => void) {
+  watchRemote();
+  listeners.add(fn);
   return () => {
     listeners.delete(fn);
-    if (listeners.size === 0) {
-      unsubscribeSync?.();
-      unsubscribeSync = null;
-    }
   };
 }
 

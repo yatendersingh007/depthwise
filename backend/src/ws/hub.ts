@@ -138,6 +138,8 @@ export function subscribeStream(stream: string, listener: StreamListener): () =>
 export interface ChannelProvider {
   /** Stream key for a valid request (unique across channels), or null to reject it. */
   key(msg: FeatureMsg): string | null;
+  /** Optional async check before a new subscription (e.g. the symbol is listed); false rejects it as an unknown market. */
+  accept?(msg: FeatureMsg): Promise<boolean>;
   /** First browser subscribed to `stream`. Returns false when the source is at capacity (the subscription is refused). */
   start(stream: string): boolean;
   /** Last browser left `stream`. */
@@ -278,12 +280,14 @@ export function attachHub(server: Server, opts: HubOptions) {
     const resolved = new Map<string, string>();
     const subscriptionCount = () => client.keys.size + client.features.size;
 
-    const handleFeature = (msg: FeatureMsg) => {
+    const handleFeature = async (msg: FeatureMsg) => {
       const provider = providers.get(msg.channel)!;
       const where = { channel: msg.channel, symbol: msg.symbol };
       const stream = provider.key(msg);
-      if (!stream) return send(ws, errorFrame("invalid_message", "Unknown market", where));
+      const unknown = () => send(ws, errorFrame("invalid_message", "Unknown market", where));
+      if (!stream) return unknown();
       if (msg.op === "unsub") return removeFeature(ws, client, stream);
+      if (!client.features.has(stream) && !featureSubs.has(stream) && provider.accept && !(await provider.accept(msg).catch(() => false))) return unknown();
       if (ws.readyState !== WebSocket.OPEN) return;
       if (!client.features.has(stream) && subscriptionCount() >= opts.maxSubscriptions) {
         return send(ws, errorFrame("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`, where));

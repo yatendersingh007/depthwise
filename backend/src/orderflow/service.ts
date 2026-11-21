@@ -1,5 +1,7 @@
 import { binanceStream, type StreamMessage } from "../binance/stream.js";
 import { SYMBOL_RE } from "../config.js";
+import { getAdapter } from "../exchanges/index.js";
+import { isKnownSymbol } from "../exchanges/known.js";
 import { publish, registerChannel } from "../ws/hub.js";
 import { ORDERFLOW } from "./config.js";
 import { TrackerPool, type Disposable } from "./pool.js";
@@ -60,6 +62,8 @@ function poolChannel<T extends Disposable>(name: string, pool: TrackerPool<T>, k
   const prefix = key("");
   registerChannel(name, {
     key: (msg) => (SYMBOL_RE.test(msg.symbol) ? key(msg.symbol) : null),
+    // Made-up symbols must not take a tracker slot (same rule as the REST routes).
+    accept: (msg) => isKnownSymbol(getAdapter("binance", "spot"), msg.symbol),
     start(stream) {
       if (!pool.acquire(stream.slice(prefix.length))) return false;
       held.add(stream);

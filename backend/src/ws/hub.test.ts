@@ -221,6 +221,23 @@ describe("ws hub", () => {
     expect(stop).toHaveBeenCalledWith("test:BTCUSDT");
   });
 
+  it("rejects a channel subscription the provider does not accept before starting its source", async () => {
+    const onStart = vi.fn(() => true);
+    const accept = vi.fn(async (m: { symbol: string }) => m.symbol === "BTCUSDT");
+    registerChannel("checkedfeed", { key: (m) => `checked:${m.symbol}`, accept, start: onStart, stop: vi.fn() });
+    await start();
+    const a = await connect();
+    a.ws.send(sub("ZZZZ1", "checkedfeed"));
+    await until(() => a.frames.some((f) => f.type === "error"));
+    expect(a.frames[0]).toMatchObject({ type: "error", code: "invalid_message", symbol: "ZZZZ1" });
+    expect(onStart).not.toHaveBeenCalled();
+
+    a.ws.send(sub("BTCUSDT", "checkedfeed"));
+    await until(() => onStart.mock.calls.length === 1);
+    expect(onStart).toHaveBeenCalledWith("checked:BTCUSDT");
+    a.ws.close();
+  });
+
   it("reports a channel subscription its source refuses, and retries it on the next sub", async () => {
     let full = true;
     const stop = vi.fn();

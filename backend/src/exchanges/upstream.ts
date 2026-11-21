@@ -71,10 +71,13 @@ export class Upstream extends EventEmitter implements TopicSource {
     const n = this.refs.get(topic) ?? 0;
     this.refs.set(topic, n + 1);
     if (n > 0) return;
-    this.pendingUnsub.delete(topic);
-    this.pendingSub.add(topic);
+    // Cancelling a pending unsubscribe: the venue still streams this topic (a
+    // fresh connection re-subscribes every ref on open).
+    if (!this.pendingUnsub.delete(topic)) {
+      this.pendingSub.add(topic);
+      this.scheduleFlush();
+    }
     this.ensureConnected();
-    this.scheduleFlush();
   }
 
   unsubscribe(topic: string) {
@@ -86,7 +89,8 @@ export class Upstream extends EventEmitter implements TopicSource {
     }
     this.refs.delete(topic);
     this.batch.delete(topic);
-    this.protocol.reset?.(topic);
+    // Parser state is dropped in flush() once the venue is really unsubscribed: a
+    // subscribe within the batch window cancels this and the venue sends no new snapshot.
     if (!this.pendingSub.delete(topic)) this.pendingUnsub.add(topic);
     this.scheduleFlush();
   }
@@ -184,7 +188,9 @@ export class Upstream extends EventEmitter implements TopicSource {
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return; // the "open" handler flushes later
     if (this.pendingUnsub.size) {
-      for (const f of this.protocol.unsubscribe([...this.pendingUnsub], this.nextId++)) ws.send(f);
+      const topics = [...this.pendingUnsub];
+      for (const f of this.protocol.unsubscribe(topics, this.nextId++)) ws.send(f);
+      for (const t of topics) this.protocol.reset?.(t);
       this.pendingUnsub.clear();
     }
     if (this.pendingSub.size) {
