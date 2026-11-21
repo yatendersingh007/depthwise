@@ -1,14 +1,22 @@
 import { EventEmitter } from "node:events";
 import WebSocket from "ws";
 import { BINANCE_WS } from "../config.js";
-import type { Candle, Ticker } from "./rest.js";
+import { toLevels, toTrade, type Candle, type Level, type Ticker, type Trade } from "./rest.js";
 
 export type StreamMessage =
   | { type: "kline"; stream: string; symbol: string; interval: string; candle: Candle; closed: boolean }
-  | { type: "ticker"; stream: string; ticker: Ticker };
+  | { type: "ticker"; stream: string; ticker: Ticker }
+  | { type: "depth"; stream: string; symbol: string; bids: Level[]; asks: Level[] }
+  | { type: "trades"; stream: string; symbol: string; trades: Trade[] };
 
 export const klineStream = (symbol: string, interval: string) => `${symbol.toLowerCase()}@kline_${interval}`;
 export const tickerStream = (symbol: string) => `${symbol.toLowerCase()}@miniTicker`;
+/** Top 20 levels of the book, pushed every 100 ms by Binance. */
+export const depthStream = (symbol: string) => `${symbol.toLowerCase()}@depth20@100ms`;
+export const tradeStream = (symbol: string) => `${symbol.toLowerCase()}@aggTrade`;
+
+/** Busy streams (book, trades) are coalesced and forwarded at most this often. */
+const BATCH_MS = 250;
 
 /**
  * A single upstream connection to Binance's combined stream endpoint.
@@ -24,6 +32,9 @@ class BinanceStream extends EventEmitter {
   private flushTimer: NodeJS.Timeout | null = null;
   private reconnectDelay = 1000;
   private nextId = 1;
+  /** Latest book per depth stream and buffered trades per trade stream, flushed every BATCH_MS. */
+  private batch = new Map<string, StreamMessage>();
+  private batchTimer: NodeJS.Timeout | null = null;
 
   subscribe(stream: string) {
     if (this.active.has(stream)) return;
@@ -63,7 +74,9 @@ class BinanceStream extends EventEmitter {
       }
       if (!msg.stream || !msg.data) return; // SUBSCRIBE acks etc.
       const parsed = parse(msg.stream, msg.data);
-      if (parsed) this.emit("message", parsed);
+      if (!parsed) return;
+      if (parsed.type === "depth" || parsed.type === "trades") this.queue(parsed);
+      else this.emit("message", parsed);
     });
 
     ws.on("close", () => {
@@ -75,6 +88,18 @@ class BinanceStream extends EventEmitter {
     });
 
     ws.on("error", (err) => console.error("[binance] error:", err.message));
+  }
+
+  private queue(msg: StreamMessage) {
+    const prev = this.batch.get(msg.stream);
+    if (msg.type === "trades" && prev?.type === "trades") prev.trades.push(...msg.trades);
+    else this.batch.set(msg.stream, msg);
+    this.batchTimer ??= setTimeout(() => {
+      this.batchTimer = null;
+      const out = [...this.batch.values()];
+      this.batch.clear();
+      for (const m of out) if (this.active.has(m.stream)) this.emit("message", m);
+    }, BATCH_MS);
   }
 
   private scheduleFlush() {
@@ -100,6 +125,14 @@ class BinanceStream extends EventEmitter {
 }
 
 function parse(stream: string, d: any): StreamMessage | null {
+  if (stream.includes("@depth")) {
+    // Partial book depth payloads carry no event type or symbol.
+    if (!Array.isArray(d.bids) || !Array.isArray(d.asks)) return null;
+    return { type: "depth", stream, symbol: stream.split("@")[0].toUpperCase(), bids: toLevels(d.bids), asks: toLevels(d.asks) };
+  }
+  if (d.e === "aggTrade") {
+    return { type: "trades", stream, symbol: d.s, trades: [toTrade(d)] };
+  }
   if (d.e === "kline") {
     const k = d.k;
     return {

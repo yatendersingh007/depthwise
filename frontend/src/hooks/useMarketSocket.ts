@@ -2,13 +2,24 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { WS_URL } from "@/lib/api";
-import type { Candle, Interval, ServerMessage, Ticker } from "@/lib/types";
+import type { BookLevel, Candle, Interval, MarketTrade, ServerMessage, Ticker } from "@/lib/types";
 
 type Status = "connecting" | "open" | "closed";
-type Sub = { channel: "kline"; symbol: string; interval: Interval } | { channel: "ticker"; symbol: string };
+type Sub = { channel: "kline"; symbol: string; interval: Interval } | { channel: "ticker" | "depth" | "trades"; symbol: string };
 type Listener = (msg: ServerMessage) => void;
 
-const keyOf = (s: Sub) => (s.channel === "kline" ? `kline:${s.symbol}:${s.interval}` : `ticker:${s.symbol}`);
+const keyOf = (s: Sub) => (s.channel === "kline" ? `kline:${s.symbol}:${s.interval}` : `${s.channel}:${s.symbol}`);
+
+const messageKey = (m: ServerMessage) => {
+  switch (m.type) {
+    case "kline":
+      return `kline:${m.symbol}:${m.interval}`;
+    case "ticker":
+      return `ticker:${m.ticker.symbol}`;
+    default:
+      return `${m.type}:${m.symbol}`;
+  }
+};
 
 /**
  * One WebSocket to the backend shared by the whole app. Components register
@@ -44,9 +55,7 @@ class MarketSocket {
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data) as ServerMessage;
-      const key =
-        msg.type === "kline" ? `kline:${msg.symbol}:${msg.interval}` : `ticker:${msg.ticker.symbol}`;
-      this.listeners.get(key)?.fns.forEach((fn) => fn(msg));
+      this.listeners.get(messageKey(msg))?.fns.forEach((fn) => fn(msg));
     };
     ws.onclose = () => {
       this.ws = null;
@@ -124,4 +133,30 @@ export function useTickerStream(symbols: string[], onTicker: (t: Ticker) => void
       );
     return () => offs.forEach((off) => off());
   }, [key]);
+}
+
+/** Top 20 order book levels for one symbol, about 4 times a second. */
+export function useDepthStream(symbol: string, onDepth: (bids: BookLevel[], asks: BookLevel[]) => void) {
+  const cb = useRef(onDepth);
+  cb.current = onDepth;
+  useEffect(
+    () =>
+      getSocket().subscribe({ channel: "depth", symbol }, (msg) => {
+        if (msg.type === "depth") cb.current(msg.bids, msg.asks);
+      }),
+    [symbol],
+  );
+}
+
+/** Batches of new trades for one symbol, about 4 times a second. */
+export function useTradeStream(symbol: string, onTrades: (trades: MarketTrade[]) => void) {
+  const cb = useRef(onTrades);
+  cb.current = onTrades;
+  useEffect(
+    () =>
+      getSocket().subscribe({ channel: "trades", symbol }, (msg) => {
+        if (msg.type === "trades") cb.current(msg.trades);
+      }),
+    [symbol],
+  );
 }

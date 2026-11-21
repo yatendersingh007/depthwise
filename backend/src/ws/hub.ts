@@ -1,16 +1,18 @@
 import type { Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { isInterval, SYMBOL_RE } from "../config.js";
-import { binanceStream, klineStream, tickerStream, type StreamMessage } from "../binance/stream.js";
+import { binanceStream, depthStream, klineStream, tickerStream, tradeStream, type StreamMessage } from "../binance/stream.js";
 
 /**
  * Client protocol (JSON):
  *   → { op: "sub" | "unsub", channel: "kline", symbol: "BTCUSDT", interval: "1m" }
- *   → { op: "sub" | "unsub", channel: "ticker", symbol: "BTCUSDT" }
+ *   → { op: "sub" | "unsub", channel: "ticker" | "depth" | "trades", symbol: "BTCUSDT" }
  *   ← { type: "kline", symbol, interval, candle, closed }
  *   ← { type: "ticker", ticker }
+ *   ← { type: "depth", symbol, bids, asks }      top 20 levels, at most every 250 ms
+ *   ← { type: "trades", symbol, trades }         new trades since the last message, every 250 ms
  */
-type ClientMsg = { op: "sub" | "unsub"; channel: "kline" | "ticker"; symbol: string; interval?: string };
+type ClientMsg = { op: "sub" | "unsub"; channel: "kline" | "ticker" | "depth" | "trades"; symbol: string; interval?: string };
 
 const subscribers = new Map<string, Set<WebSocket>>();
 const clientStreams = new WeakMap<WebSocket, Set<string>>();
@@ -37,6 +39,8 @@ function remove(ws: WebSocket, stream: string) {
 function toStream(msg: ClientMsg): string | null {
   if (typeof msg.symbol !== "string" || !SYMBOL_RE.test(msg.symbol)) return null;
   if (msg.channel === "ticker") return tickerStream(msg.symbol);
+  if (msg.channel === "depth") return depthStream(msg.symbol);
+  if (msg.channel === "trades") return tradeStream(msg.symbol);
   if (msg.channel === "kline" && isInterval(msg.interval)) return klineStream(msg.symbol, msg.interval);
   return null;
 }

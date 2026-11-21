@@ -1,4 +1,4 @@
-import type { Candle, Interval, SymbolInfo, Ticker } from "./types";
+import { INTERVAL_SECONDS, type BookLevel, type Candle, type Interval, type MarketTrade, type SymbolInfo, type Ticker } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 export const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? API_URL.replace(/^http/, "ws") + "/ws";
@@ -9,10 +9,97 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export const fetchKlines = (symbol: string, interval: Interval, signal?: AbortSignal, limit = 1000) =>
-  get<Candle[]>(`/api/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`, signal);
+export interface KlineOptions {
+  /** Up to 5000 per call. */
+  limit?: number;
+  /** Unix seconds; read forwards from this open time. */
+  startTime?: number;
+  /** Unix seconds; nothing after this open time. */
+  endTime?: number;
+  signal?: AbortSignal;
+}
+
+export function fetchKlines(symbol: string, interval: Interval, o: KlineOptions = {}) {
+  let q = `symbol=${symbol}&interval=${interval}&limit=${o.limit ?? 1000}`;
+  if (o.startTime != null) q += `&startTime=${Math.max(0, Math.floor(o.startTime * 1000))}`;
+  if (o.endTime != null) q += `&endTime=${Math.max(0, Math.floor(o.endTime * 1000))}`;
+  return get<Candle[]>(`/api/klines?${q}`, o.signal);
+}
+
+/** The last `limit` candles that open before `before` (unix seconds). */
+export const fetchOlderKlines = (symbol: string, interval: Interval, before: number, limit: number, signal?: AbortSignal) =>
+  fetchKlines(symbol, interval, { limit, endTime: before - 1, signal });
+
+export interface History {
+  candles: Candle[];
+  /** True when the history reaches the symbol's first ever candle. */
+  complete: boolean;
+}
+
+const CHUNK = 5000;
+const PARALLEL = 4;
+
+/**
+ * Up to `maxBars` of the most recent candles, for deep backtests. The newest
+ * 5000 come first; older history is split into time windows of 5000 bars
+ * that load a few at a time, so long histories don't wait on one long chain
+ * of requests. `onProgress` gets (bars loaded, bars expected).
+ */
+export async function fetchHistory(
+  symbol: string,
+  interval: Interval,
+  maxBars: number,
+  signal?: AbortSignal,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<History> {
+  const [latest, first] = await Promise.all([
+    fetchKlines(symbol, interval, { limit: Math.min(maxBars, CHUNK), signal }),
+    fetchKlines(symbol, interval, { startTime: 0, limit: 1, signal }),
+  ]);
+  const firstTime = first[0]?.time;
+  if (latest.length === 0 || firstTime == null) return { candles: latest, complete: true };
+  if (latest[0].time <= firstTime) return { candles: latest, complete: true };
+  if (latest.length >= maxBars) return { candles: latest, complete: false };
+
+  const step = INTERVAL_SECONDS[interval];
+  const oldest = latest[0].time;
+  const wanted = maxBars - latest.length;
+  const available = Math.floor((oldest - firstTime) / step);
+  const startBound = Math.max(firstTime, oldest - wanted * step);
+  const total = latest.length + Math.min(wanted, available);
+
+  const windows: { start: number; end: number }[] = [];
+  for (let end = oldest - 1; end >= startBound; end -= CHUNK * step) {
+    windows.push({ start: Math.max(startBound, end - CHUNK * step + 1), end });
+  }
+
+  const chunks: Candle[][] = [latest];
+  let loaded = latest.length;
+  onProgress?.(loaded, total);
+  let next = 0;
+  const worker = async () => {
+    while (next < windows.length) {
+      const w = windows[next++];
+      const part = await fetchKlines(symbol, interval, { startTime: w.start, endTime: w.end, limit: CHUNK, signal });
+      chunks.push(part);
+      loaded += part.length;
+      onProgress?.(Math.min(loaded, total), total);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, windows.length) }, worker));
+
+  const byTime = new Map<number, Candle>();
+  for (const c of chunks.flat()) byTime.set(c.time, c);
+  const candles = [...byTime.values()].sort((a, b) => a.time - b.time);
+  return { candles: candles.slice(-maxBars), complete: startBound <= firstTime };
+}
 
 export const fetchSymbols = (quote = "USDT") => get<SymbolInfo[]>(`/api/symbols?quote=${quote}`);
 
-export const fetchTickers = (symbols: string[]) =>
-  get<Ticker[]>(`/api/tickers?symbols=${symbols.join(",")}`);
+export const fetchTickers = (symbols: string[]) => get<Ticker[]>(`/api/tickers?symbols=${symbols.join(",")}`);
+
+export const fetchTrades = (symbol: string, limit = 60, signal?: AbortSignal) =>
+  get<MarketTrade[]>(`/api/trades?symbol=${symbol}&limit=${limit}`, signal);
+
+export const fetchDepth = (symbol: string, limit = 20, signal?: AbortSignal) =>
+  get<{ bids: BookLevel[]; asks: BookLevel[] }>(`/api/depth?symbol=${symbol}&limit=${limit}`, signal);

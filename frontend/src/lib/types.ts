@@ -1,13 +1,24 @@
+/** Every Binance interval. `favorite` ones get a button; the rest live in the dropdown. */
 export const TIMEFRAMES = [
-  { label: "1m", value: "1m" },
-  { label: "5m", value: "5m" },
-  { label: "15m", value: "15m" },
-  { label: "1H", value: "1h" },
-  { label: "4H", value: "4h" },
-  { label: "1D", value: "1d" },
+  { label: "1m", value: "1m", group: "Minutes", favorite: true },
+  { label: "3m", value: "3m", group: "Minutes", favorite: false },
+  { label: "5m", value: "5m", group: "Minutes", favorite: true },
+  { label: "15m", value: "15m", group: "Minutes", favorite: true },
+  { label: "30m", value: "30m", group: "Minutes", favorite: false },
+  { label: "1H", value: "1h", group: "Hours", favorite: true },
+  { label: "2H", value: "2h", group: "Hours", favorite: false },
+  { label: "4H", value: "4h", group: "Hours", favorite: true },
+  { label: "6H", value: "6h", group: "Hours", favorite: false },
+  { label: "12H", value: "12h", group: "Hours", favorite: false },
+  { label: "1D", value: "1d", group: "Days", favorite: true },
+  { label: "3D", value: "3d", group: "Days", favorite: false },
+  { label: "1W", value: "1w", group: "Days", favorite: false },
+  { label: "1M", value: "1M", group: "Days", favorite: false },
 ] as const;
 
 export type Interval = (typeof TIMEFRAMES)[number]["value"];
+
+export const intervalLabel = (i: Interval) => TIMEFRAMES.find((t) => t.value === i)?.label ?? i;
 
 export interface Candle {
   time: number; // unix seconds
@@ -58,21 +69,45 @@ export const DEFAULT_INDICATORS: IndicatorSettings = {
   atr: { enabled: false, period: 14 },
 };
 
-/** Seconds per bar, used to place drawings beyond the last candle. */
+/** Seconds per bar, used to place drawings beyond the last candle (a month is approximated as 30 days). */
 export const INTERVAL_SECONDS: Record<Interval, number> = {
   "1m": 60,
+  "3m": 180,
   "5m": 300,
   "15m": 900,
+  "30m": 1800,
   "1h": 3600,
+  "2h": 7200,
   "4h": 14400,
+  "6h": 21600,
+  "12h": 43200,
   "1d": 86400,
+  "3d": 259200,
+  "1w": 604800,
+  "1M": 2592000,
 };
+
+export const CHART_TYPES = [
+  { value: "candles", label: "Candles" },
+  { value: "hollow", label: "Hollow candles" },
+  { value: "bars", label: "Bars" },
+  { value: "line", label: "Line" },
+  { value: "area", label: "Area" },
+  { value: "heikin", label: "Heikin Ashi" },
+] as const;
+
+export type ChartType = (typeof CHART_TYPES)[number]["value"];
+
+/** Price axis mode: linear, logarithmic, or % change from the first visible bar. */
+export type ScaleMode = "normal" | "log" | "percent";
 
 /** One cell of the chart grid. */
 export interface ChartConfig {
   symbol: string;
   interval: Interval;
   indicators: IndicatorSettings;
+  chartType: ChartType;
+  scale: ScaleMode;
 }
 
 export const LAYOUTS = [
@@ -84,7 +119,7 @@ export const LAYOUTS = [
 
 export type Layout = (typeof LAYOUTS)[number]["value"];
 
-export type DrawingTool = "cursor" | "trend" | "hline" | "fib" | "alert";
+export type DrawingTool = "cursor" | "trend" | "ray" | "hline" | "rect" | "channel" | "fib" | "text" | "measure" | "alert";
 
 /** A chart location: bar open time (unix seconds) and price. */
 export interface Anchor {
@@ -92,10 +127,23 @@ export interface Anchor {
   price: number;
 }
 
+interface DrawingBase {
+  id: string;
+  /** Overrides the tool's default color. */
+  color?: string;
+}
+
+/** Two-point drawings: a segment, a ray from a through b, a box, a Fib range or a measured range. */
+export type TwoPointDrawing = DrawingBase & { type: "trend" | "ray" | "rect" | "fib" | "measure"; a: Anchor; b: Anchor };
+
 export type Drawing =
-  | { id: string; type: "trend"; a: Anchor; b: Anchor }
-  | { id: string; type: "fib"; a: Anchor; b: Anchor }
-  | { id: string; type: "hline"; price: number };
+  | TwoPointDrawing
+  /** A trend line a-b plus a parallel copy shifted by `offset` in price. */
+  | (DrawingBase & { type: "channel"; a: Anchor; b: Anchor; offset: number })
+  | (DrawingBase & { type: "hline"; price: number })
+  | (DrawingBase & { type: "text"; a: Anchor; text: string });
+
+export type DrawingType = Drawing["type"];
 
 export interface PriceAlert {
   id: string;
@@ -107,6 +155,21 @@ export interface PriceAlert {
   triggeredAt?: number;
 }
 
+/** [price, quantity] */
+export type BookLevel = [number, number];
+
+export interface MarketTrade {
+  id: number;
+  price: number;
+  qty: number;
+  /** ms */
+  time: number;
+  /** The aggressor sold (hit the bid). */
+  sell: boolean;
+}
+
 export type ServerMessage =
   | { type: "kline"; symbol: string; interval: string; candle: Candle; closed: boolean }
-  | { type: "ticker"; ticker: Ticker };
+  | { type: "ticker"; ticker: Ticker }
+  | { type: "depth"; symbol: string; bids: BookLevel[]; asks: BookLevel[] }
+  | { type: "trades"; symbol: string; trades: MarketTrade[] };

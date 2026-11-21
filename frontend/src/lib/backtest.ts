@@ -41,7 +41,7 @@ export interface BacktestSettings {
   /** 0 disables the stop-loss / take-profit. */
   stopPct: number;
   takePct: number;
-  /** Candles of history to test on. */
+  /** Candles of history to test on; 0 = all available history (up to MAX_HISTORY_BARS). */
   bars: number;
 }
 
@@ -59,6 +59,12 @@ export const DEFAULT_BACKTEST: BacktestSettings = {
   takePct: 0,
   bars: 1000,
 };
+
+/** Ceiling for "All history": 200k bars is the full history of most pairs at 30m and above. */
+export const MAX_HISTORY_BARS = 200_000;
+
+/** History lengths offered in the tester; 0 = all available history. */
+export const HISTORY_OPTIONS = [1000, 5000, 20_000, 50_000, 100_000, 0];
 
 export interface Trade {
   side: "long" | "short";
@@ -289,4 +295,29 @@ function stats(trades: Trade[], equity: EquityPoint[], capital: number, fees: nu
     avgTradePct: trades.length ? trades.reduce((sum, t) => sum + t.pnlPct, 0) / trades.length : 0,
     fees,
   };
+}
+
+/**
+ * Thins a long series to about `max` points for display, keeping each
+ * bucket's lowest and highest value (so drawdowns and peaks survive) and the
+ * final point.
+ */
+export function downsample(points: EquityPoint[], max: number): EquityPoint[] {
+  if (points.length <= max) return points;
+  const size = Math.ceil(points.length / (max / 2));
+  const out: EquityPoint[] = [];
+  for (let i = 0; i < points.length; i += size) {
+    let lo = points[i];
+    let hi = points[i];
+    for (let j = i + 1; j < Math.min(i + size, points.length); j++) {
+      if (points[j].value < lo.value) lo = points[j];
+      if (points[j].value > hi.value) hi = points[j];
+    }
+    if (lo === hi) out.push(lo);
+    else if (lo.time < hi.time) out.push(lo, hi);
+    else out.push(hi, lo);
+  }
+  const last = points[points.length - 1];
+  if (out[out.length - 1] !== last) out.push(last);
+  return out;
 }

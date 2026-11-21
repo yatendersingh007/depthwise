@@ -35,3 +35,20 @@ export function formatTime(sec: number) {
     minute: "2-digit",
   });
 }
+
+/** Base-asset quantity: more decimals for small amounts, trailing zeros dropped. */
+export function formatQty(n: number) {
+  const a = Math.abs(n);
+  const digits = a >= 1000 ? 2 : a >= 1 ? 4 : a >= 0.001 ? 6 : 8;
+  return n.toLocaleString("en-US", { maximumFractionDigits: digits });
+}
+
+/** Money with an explicit sign, e.g. "+12.30" / "−4.10". */
+export function formatSignedMoney(n: number) {
+  const s = formatMoney(Math.abs(n));
+  return n > 0 ? `+${s}` : n < 0 ? `−${s}` : s;
+}
+
+export function formatClock(ms: number) {
+  return new Date(ms).toLocaleTimeString("en-GB", { hour12: false });
+}

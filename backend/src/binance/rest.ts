@@ -37,33 +37,91 @@ type RawKline = [number, string, string, string, string, string, ...unknown[]];
 
 const BINANCE_KLINE_MAX = 1000;
 
+export interface KlineQuery {
+  limit: number;
+  /** Open time in ms; with it, candles are read forwards from here. */
+  startTime?: number;
+  /** Open time in ms; nothing after it is returned. */
+  endTime?: number;
+}
+
+const toCandle = (k: RawKline): Candle => ({
+  time: Math.floor(k[0] / 1000),
+  open: +k[1],
+  high: +k[2],
+  low: +k[3],
+  close: +k[4],
+  volume: +k[5],
+});
+
 /**
- * Most recent `limit` candles. Binance caps one request at 1000, so larger
- * limits page backwards with `endTime` until enough history is collected.
+ * Up to `limit` candles. Binance caps one request at 1000, so larger limits
+ * are paged. Without `startTime` this returns the latest candles up to
+ * `endTime` (paging backwards); with it, candles from `startTime` onwards.
  */
-export async function getKlines(symbol: string, interval: Interval, limit = 500): Promise<Candle[]> {
+export async function getKlines(symbol: string, interval: Interval, q: KlineQuery): Promise<Candle[]> {
+  const base = `/api/v3/klines?symbol=${symbol}&interval=${interval}`;
   const pages: RawKline[][] = [];
-  let remaining = limit;
-  let endTime: number | undefined;
+  let remaining = q.limit;
+
+  if (q.startTime != null) {
+    let start = q.startTime;
+    while (remaining > 0) {
+      const n = Math.min(BINANCE_KLINE_MAX, remaining);
+      const raw = await getJson<RawKline[]>(`${base}&limit=${n}&startTime=${start}${q.endTime != null ? `&endTime=${q.endTime}` : ""}`);
+      if (raw.length === 0) break;
+      pages.push(raw);
+      remaining -= raw.length;
+      if (raw.length < n) break; // reached endTime or the latest candle
+      start = raw[raw.length - 1][0] + 1;
+    }
+    return pages.flat().map(toCandle);
+  }
+
+  let endTime = q.endTime;
   while (remaining > 0) {
     const n = Math.min(BINANCE_KLINE_MAX, remaining);
-    const raw = await getJson<RawKline[]>(
-      `/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${n}${endTime ? `&endTime=${endTime}` : ""}`,
-    );
+    const raw = await getJson<RawKline[]>(`${base}&limit=${n}${endTime != null ? `&endTime=${endTime}` : ""}`);
     if (raw.length === 0) break;
     pages.unshift(raw);
     remaining -= raw.length;
     if (raw.length < n) break; // reached the start of the symbol's history
     endTime = raw[0][0] - 1;
   }
-  return pages.flat().map((k) => ({
-    time: Math.floor(k[0] / 1000),
-    open: +k[1],
-    high: +k[2],
-    low: +k[3],
-    close: +k[4],
-    volume: +k[5],
-  }));
+  return pages.flat().map(toCandle);
+}
+
+export interface Trade {
+  id: number;
+  price: number;
+  qty: number;
+  /** ms */
+  time: number;
+  /** True when the buyer was the maker, i.e. the aggressor sold. */
+  sell: boolean;
+}
+
+type RawAggTrade = { a: number; p: string; q: string; T: number; m: boolean };
+
+export const toTrade = (t: RawAggTrade): Trade => ({ id: t.a, price: +t.p, qty: +t.q, time: t.T, sell: t.m });
+
+export async function getTrades(symbol: string, limit: number): Promise<Trade[]> {
+  const raw = await getJson<RawAggTrade[]>(`/api/v3/aggTrades?symbol=${symbol}&limit=${limit}`);
+  return raw.map(toTrade);
+}
+
+export type Level = [price: number, qty: number];
+
+export interface Depth {
+  bids: Level[];
+  asks: Level[];
+}
+
+export const toLevels = (raw: [string, string][]): Level[] => raw.map(([p, q]) => [+p, +q]);
+
+export async function getDepth(symbol: string, limit: number): Promise<Depth> {
+  const raw = await getJson<{ bids: [string, string][]; asks: [string, string][] }>(`/api/v3/depth?symbol=${symbol}&limit=${limit}`);
+  return { bids: toLevels(raw.bids), asks: toLevels(raw.asks) };
 }
 
 let symbolCache: { at: number; data: SymbolInfo[] } | null = null;

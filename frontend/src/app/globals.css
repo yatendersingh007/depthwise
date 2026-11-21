@@ -187,10 +187,13 @@ a:hover {
   align-items: center;
   gap: 2px;
   padding: 6px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
   background: var(--panel);
   border-right: 1px solid var(--border);
 }
 .draw-btn {
+  flex: none;
   display: grid;
   place-items: center;
   width: 34px;
@@ -1081,6 +1084,409 @@ a:hover {
   color: var(--accent);
 }
 
+/* ---------- Timeframes, chart type, scale ---------- */
+.timeframes {
+  position: relative;
+  align-items: center;
+}
+.tf.caret {
+  padding: 5px 6px;
+  display: grid;
+  place-items: center;
+}
+.tf-dropdown {
+  width: 236px;
+  padding: 4px 6px 8px;
+}
+.tf-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+}
+.tf-grid .tf {
+  padding: 5px 0;
+  text-align: center;
+}
+.chart-type-menu {
+  position: relative;
+}
+.type-dropdown {
+  width: 190px;
+  padding: 4px;
+}
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  color: var(--text);
+  text-align: left;
+}
+.menu-row svg {
+  color: var(--muted);
+}
+.menu-row:hover {
+  background: var(--hover);
+}
+.menu-row.active,
+.menu-row.active svg {
+  color: var(--accent);
+}
+.scale-modes {
+  display: flex;
+  gap: 2px;
+}
+.scale-modes .tf {
+  padding: 5px 7px;
+  font-size: 12px;
+}
+
+/* ---------- Chart overlays ---------- */
+.chart-older {
+  position: absolute;
+  top: 34px;
+  left: 12px;
+  z-index: 6;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(21, 26, 36, 0.94);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  pointer-events: none;
+}
+.text-editor {
+  position: absolute;
+  z-index: 7;
+  width: 220px;
+  padding: 3px 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
+}
+.swatches {
+  display: flex;
+  gap: 4px;
+}
+.swatch-btn {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.swatch-btn.on {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.hint-btn.neutral {
+  color: var(--accent);
+}
+.hint-btn.neutral:hover {
+  background: rgba(59, 158, 255, 0.12);
+}
+
+/* ---------- Order book ---------- */
+.orderbook {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ob-head,
+.ob-row {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 0.8fr;
+  gap: 6px;
+  padding: 0 12px;
+}
+.ob-head {
+  padding-top: 6px;
+  padding-bottom: 4px;
+  font-size: 11px;
+  color: var(--faint);
+}
+.ob-head span:nth-child(n + 2),
+.ob-row span:nth-child(n + 2) {
+  text-align: right;
+}
+.ob-row {
+  position: relative;
+  width: 100%;
+  height: 19px;
+  align-items: center;
+  text-align: left;
+}
+.ob-row:hover {
+  background: var(--hover);
+}
+.ob-row.bid::before,
+.ob-row.ask::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  right: 0;
+  width: var(--depth);
+  pointer-events: none;
+}
+.ob-row.bid::before {
+  background: rgba(34, 197, 94, 0.13);
+}
+.ob-row.ask::before {
+  background: rgba(239, 68, 68, 0.13);
+}
+.ob-row > span {
+  position: relative;
+}
+.ob-row.bid .ob-price {
+  color: var(--up);
+}
+.ob-row.ask .ob-price {
+  color: var(--down);
+}
+.ob-asks,
+.ob-bids {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 19px;
+  overflow: hidden;
+}
+.ob-row {
+  flex: none;
+}
+.ob-asks {
+  justify-content: flex-end;
+}
+.ob-mid {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.ob-mid b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ob-mid span {
+  font-size: 11px;
+}
+.ob-section {
+  padding: 8px 12px 0;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.ob-trades {
+  flex: 0 0 34%;
+  overflow-y: auto;
+}
+
+/* ---------- Paper trading ---------- */
+.trading {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  height: 340px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  min-height: 0;
+}
+.ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+.ticket-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.seg {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.seg button {
+  flex: 1;
+  padding: 4px 0;
+  border-radius: 4px;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+.seg button:hover {
+  color: var(--text);
+}
+.seg button.on {
+  color: var(--text);
+  background: var(--hover);
+}
+.seg.sides button.buy.on {
+  color: #fff;
+  background: var(--up);
+}
+.seg.sides button.sell.on {
+  color: #fff;
+  background: var(--down);
+}
+.ticket .field input {
+  width: 130px;
+}
+.ticket-note {
+  font-size: 11px;
+  color: var(--faint);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.check {
+  display: grid;
+  grid-template-columns: auto 1fr 130px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.check input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+.check input[type="number"] {
+  padding: 4px 6px;
+  text-align: right;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+.check input:disabled {
+  opacity: 0.4;
+}
+.btn.place {
+  padding: 8px 12px;
+  border: 0;
+  color: #fff;
+  font-weight: 600;
+  white-space: normal;
+}
+.btn.place.buy {
+  background: var(--up);
+}
+.btn.place.sell {
+  background: var(--down);
+}
+.btn.place:hover {
+  filter: brightness(1.1);
+}
+.ticket-error {
+  font-size: 12px;
+  color: var(--down);
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  background: var(--border);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.account .stat {
+  flex: 1;
+  min-width: 104px;
+}
+.btn.small {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.level-input {
+  width: 92px;
+  padding: 2px 4px;
+  text-align: right;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+.level-input:hover,
+.level-input:focus {
+  border-color: var(--border);
+  background: var(--bg);
+  outline: none;
+}
+.trades small {
+  font-size: 11px;
+}
+
+/* ---------- Deep backtest ---------- */
+.tester-progress {
+  position: relative;
+  height: 22px;
+  margin: 10px 12px 0;
+  border-radius: var(--radius);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.tester-progress .bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(59, 158, 255, 0.25);
+  transition: width 0.2s;
+}
+.tester-progress span {
+  position: relative;
+  display: block;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.btn.more {
+  display: block;
+  margin: 8px auto;
+  font-size: 12px;
+}
+
+.toast-fill {
+  border-left-color: var(--accent);
+}
+.toast-fill .toast-icon {
+  color: var(--accent);
+  font-weight: 700;
+}
+.toast-error {
+  border-left-color: var(--down);
+}
+.toast-error .toast-icon {
+  color: var(--down);
+  font-weight: 700;
+}
+.bottom-tab .count {
+  margin-left: 6px;
+  color: var(--accent);
+}
+
 /* ---------- Footer ---------- */
 .attribution {
   display: flex;
@@ -1116,7 +1522,9 @@ a:hover {
   }
   .draw-bar {
     flex-direction: row;
-    justify-content: center;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
     padding: 4px 8px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
@@ -1136,9 +1544,17 @@ a:hover {
   .chips {
     display: none;
   }
-  .tester {
+  .tester,
+  .trading {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
+  }
+  .ticket {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .trading .tester-results {
+    height: 380px;
   }
   .tester-form {
     max-height: 260px;

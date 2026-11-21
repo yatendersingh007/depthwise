@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AreaSeries, ColorType, LineSeries, createChart, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
-import { fetchKlines } from "@/lib/api";
-import { STRATEGIES, runBacktest, type BacktestResult, type BacktestSettings, type Trade } from "@/lib/backtest";
+import { fetchHistory } from "@/lib/api";
+import { HISTORY_OPTIONS, MAX_HISTORY_BARS, STRATEGIES, downsample, runBacktest, type BacktestResult, type BacktestSettings, type Trade } from "@/lib/backtest";
 import { formatMoney, formatPct, formatPrice, formatTime } from "@/lib/format";
-import type { Candle, Interval } from "@/lib/types";
+import { intervalLabel, type Candle, type Interval } from "@/lib/types";
 
 export interface TesterTrades {
   symbol: string;
@@ -22,13 +22,14 @@ interface Props {
   onTrades: (t: TesterTrades | null) => void;
 }
 
-const BAR_OPTIONS = [500, 1000, 2000, 5000];
+const TRADE_PAGE = 200;
 const EXIT_LABELS: Record<Trade["exitReason"], string> = { signal: "Signal", stop: "Stop loss", take: "Take profit", end: "Still open" };
 
 export default function StrategyTester({ symbol, interval, settings, onSettings, onTrades }: Props) {
-  const [data, setData] = useState<{ key: string; candles: Candle[] } | null>(null);
+  const [data, setData] = useState<{ key: string; candles: Candle[]; complete: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState<"overview" | "trades">("overview");
 
@@ -37,17 +38,29 @@ export default function StrategyTester({ symbol, interval, settings, onSettings,
 
   useEffect(() => {
     const ctrl = new AbortController();
+    const want = settings.bars || MAX_HISTORY_BARS;
     setError(null);
     setLoading(true);
-    fetchKlines(symbol, interval, ctrl.signal, settings.bars)
-      .then((candles) => {
-        setData({ key: `${symbol}:${interval}:${settings.bars}`, candles });
+    setProgress(null);
+    // Throttle progress renders: chunks can land several times a second.
+    let lastPaint = 0;
+    fetchHistory(symbol, interval, want, ctrl.signal, (loaded, total) => {
+      const now = performance.now();
+      if (now - lastPaint > 150 || loaded >= total) {
+        lastPaint = now;
+        setProgress({ loaded, total });
+      }
+    })
+      .then(({ candles, complete }) => {
+        setData({ key: `${symbol}:${interval}:${settings.bars}`, candles, complete });
         setLoading(false);
+        setProgress(null);
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return;
         setError(String(err.message ?? err));
         setLoading(false);
+        setProgress(null);
       });
     return () => ctrl.abort();
   }, [symbol, interval, settings.bars, reload]);
@@ -130,9 +143,9 @@ export default function StrategyTester({ symbol, interval, settings, onSettings,
         <label className="field">
           <span>History</span>
           <select value={settings.bars} onChange={(e) => set({ bars: Number(e.target.value) })}>
-            {BAR_OPTIONS.map((n) => (
+            {HISTORY_OPTIONS.map((n) => (
               <option key={n} value={n}>
-                {n.toLocaleString()} bars
+                {n ? `${n.toLocaleString()} bars` : "All history"}
               </option>
             ))}
           </select>
@@ -150,8 +163,12 @@ export default function StrategyTester({ symbol, interval, settings, onSettings,
             </button>
           </div>
           <span className="tester-range">
-            {symbol} · {interval}
-            {candles && candles.length > 0 && ` · ${candles.length.toLocaleString()} bars · ${formatTime(candles[0].time)} – ${formatTime(candles[candles.length - 1].time)}`}
+            {symbol} · {intervalLabel(interval)}
+            {candles &&
+              candles.length > 0 &&
+              ` · ${candles.length.toLocaleString()} bars · ${formatTime(candles[0].time)} – ${formatTime(candles[candles.length - 1].time)}${
+                data?.complete ? " (full history)" : ""
+              }`}
           </span>
           <button className="btn" onClick={() => setReload((r) => r + 1)} disabled={loading} title="Fetch the latest candles and rerun">
             {loading ? "Loading…" : "Refresh"}
@@ -162,6 +179,14 @@ export default function StrategyTester({ symbol, interval, settings, onSettings,
         {!error && result && <Stats result={result} />}
         {!error && result && tab === "overview" && <EquityChart result={result} />}
         {!error && result && tab === "trades" && <TradeList trades={result.trades} />}
+        {!error && loading && progress && progress.total > 5000 && (
+          <div className="tester-progress" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.loaded}>
+            <div className="bar" style={{ width: `${(progress.loaded / progress.total) * 100}%` }} />
+            <span>
+              Loading history… {progress.loaded.toLocaleString()} / {progress.total.toLocaleString()} bars
+            </span>
+          </div>
+        )}
         {!error && !result && <div className="tester-msg">{loading ? "Loading history…" : "No data."}</div>}
         <p className="tester-note">
           Simulated on closed bars: signals at a bar&apos;s close fill at the next bar&apos;s open, with commission and no slippage. Past results
@@ -208,7 +233,8 @@ function EquityChart({ result }: { result: BacktestResult }) {
       layout: { background: { type: ColorType.Solid, color: "#10141c" }, textColor: "#8b93a7", fontSize: 11, attributionLogo: true },
       grid: { vertLines: { visible: false }, horzLines: { color: "#161b26" } },
       rightPriceScale: { borderColor: "#232a38" },
-      timeScale: { borderColor: "#232a38", timeVisible: true, secondsVisible: false },
+      // Small minimum spacing so fitContent can show the whole run, however long.
+      timeScale: { borderColor: "#232a38", timeVisible: true, secondsVisible: false, minBarSpacing: 0.05 },
       handleScroll: false,
       handleScale: false,
     });
@@ -234,8 +260,9 @@ function EquityChart({ result }: { result: BacktestResult }) {
     const s = series.current;
     if (!s) return;
     const toLine = (pts: { time: number; value: number }[]) => pts.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }));
-    s.equity.setData(toLine(result.equity));
-    s.hold.setData(toLine(result.benchmark));
+    // Long tests can have 100k+ points; the chart only needs a few thousand to look the same.
+    s.equity.setData(toLine(downsample(result.equity, 2000)));
+    s.hold.setData(toLine(downsample(result.benchmark, 2000)));
     chartRef.current?.timeScale().fitContent();
   }, [result]);
 
@@ -250,7 +277,10 @@ function EquityChart({ result }: { result: BacktestResult }) {
 }
 
 function TradeList({ trades }: { trades: Trade[] }) {
+  const [shown, setShown] = useState(TRADE_PAGE);
+  useEffect(() => setShown(TRADE_PAGE), [trades]);
   if (trades.length === 0) return <div className="tester-msg">No trades. Try a longer history or different settings.</div>;
+  const first = Math.max(0, trades.length - shown);
   return (
     <div className="trades">
       <table>
@@ -269,7 +299,8 @@ function TradeList({ trades }: { trades: Trade[] }) {
         </thead>
         <tbody>
           {trades
-            .map((t, i) => ({ t, n: i + 1 }))
+            .slice(first)
+            .map((t, i) => ({ t, n: first + i + 1 }))
             .reverse()
             .map(({ t, n }) => (
               <tr key={n}>
@@ -286,6 +317,11 @@ function TradeList({ trades }: { trades: Trade[] }) {
             ))}
         </tbody>
       </table>
+      {first > 0 && (
+        <button className="btn more" onClick={() => setShown((n) => n + TRADE_PAGE)}>
+          Show {Math.min(TRADE_PAGE, first).toLocaleString()} older trades ({first.toLocaleString()} hidden)
+        </button>
+      )}
     </div>
   );
 }
