@@ -41,9 +41,9 @@ function Idle({ session }: { session: ReplaySession | null }) {
   const results = prefs?.results ?? [];
 
   return (
-    <section className="lr-panel" aria-label="Bar replay">
+    <section className="lr-panel" aria-label="Rewind">
       <div className="lr-panel-intro">
-        {session?.phase === "selecting" && <div className="empty-state">Click a bar on the chart (or pick a date in the replay bar) to start.</div>}
+        {session?.phase === "selecting" && <div className="empty-state">Click a bar on the chart (or pick a date in the Rewind bar) to start.</div>}
         {session?.phase === "loading" && (
           <div className="lr-panel-skel" aria-busy="true">
             <span className="skeleton skeleton-text" style={{ width: 180 }} />
@@ -57,26 +57,26 @@ function Idle({ session }: { session: ReplaySession | null }) {
         )}
         {!session && (
           <div className="empty-state">
-            <p>Replay history bar by bar and practise with a separate 10,000 USDT paper account. Indicators recompute on the replayed bars.</p>
+            <p>Step through past bars and practise with a separate 10,000 USDT paper account. Indicators recompute on the replayed bars.</p>
             <button className="btn primary" onClick={() => ws.grid && armReplay(ws.grid.focus, ws.symbol, ws.interval)} disabled={!ws.grid}>
-              <FIcon name="replay" size={16} /> Start bar replay on {ws.symbol}
+              <FIcon name="replay" size={16} /> Start a rewind on {ws.symbol}
             </button>
           </div>
         )}
       </div>
       <div className="lr-results">
         <div className="tester-head">
-          <span className="lr-sec-title">Past replays</span>
+          <span className="lr-sec-title">Past rewinds</span>
           <span className="tester-range" />
           {results.length > 0 && (
-            <button className="btn small" onClick={() => window.confirm("Clear all replay results?") && clearResults()}>
+            <button className="btn small" onClick={() => window.confirm("Clear all rewind results?") && clearResults()}>
               Clear
             </button>
           )}
         </div>
         <div className="trades">
           {results.length === 0 ? (
-            <div className="tester-msg">No finished replays yet. Results appear here when you exit a replay.</div>
+            <div className="tester-msg">No finished rewinds yet. Results appear here when you exit a rewind.</div>
           ) : (
             <table>
               <thead>
@@ -168,11 +168,11 @@ function Trading({ session }: { session: ReplaySession }) {
   };
 
   return (
-    <section className="trading" aria-label="Replay trading">
+    <section className="trading" aria-label="Rewind trading">
       <form className="ticket" onSubmit={submit}>
         <div className="ticket-head">
           <b>
-            {symbol} <span className="badge badge-accent">Replay</span>
+            {symbol} <span className="badge badge-accent">Rewind</span>
           </b>
           <span className="muted num">{last != null ? formatPrice(last) : "—"}</span>
         </div>
@@ -254,7 +254,7 @@ function Trading({ session }: { session: ReplaySession }) {
         <div className="tester-head">
           <SegTabs
             scope="replay"
-            label="Replay account"
+            label="Rewind account"
             tabs={[
               ["positions", `Position (${pos ? 1 : 0})`],
               ["orders", `Orders (${orders.length})`],
@@ -265,7 +265,7 @@ function Trading({ session }: { session: ReplaySession }) {
           />
           <span className="tester-range" />
           <button className="btn" onClick={() => exit()}>
-            <FIcon name="stop" size={14} /> End replay &amp; see results
+            <FIcon name="stop" size={14} /> End rewind &amp; see results
           </button>
         </div>
         <div className="trades" {...tabPanelProps("replay", tab)}>

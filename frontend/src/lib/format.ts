@@ -26,14 +26,22 @@ export function compact(n: number) {
   return Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(n);
 }
 
+const utcTimeFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit",
+  month: "short",
+  year: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
+
+/**
+ * A bar or trade time (unix seconds) in UTC, the zone of the chart's time axis, labelled so it is
+ * never read as local time: "15 Jun 25, 00:13 UTC".
+ */
 export function formatTime(sec: number) {
-  return new Date(sec * 1000).toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return `${utcTimeFormat.format(sec * 1000)} UTC`;
 }
 
 /** Base-asset quantity: more decimals for small amounts, trailing zeros dropped. */

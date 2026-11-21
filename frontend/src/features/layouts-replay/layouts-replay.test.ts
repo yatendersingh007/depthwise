@@ -1,22 +1,56 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChartFeed } from "../../lib/chartFeed";
 import { newAccount, placeOrder } from "../../lib/paper";
 import { DEFAULT_INDICATORS } from "../../lib/indicatorModel";
-import type { Candle, ChartConfig } from "../../lib/types";
-import { barAtOrBefore, barCloseTime, formatCountdown, intervalToReach, rangeStart } from "./chart/time";
+import { indicatorPlots } from "../../lib/plots";
+import type { Candle, ChartConfig, PriceAlert } from "../../lib/types";
+import { LWC_CREDIT, captionFor, captureFileName, captureTime } from "./chart/caption";
+import { barAtOrBefore, barCloseTime, barProgress, formatCountdown, intervalToReach, rangeStart } from "./chart/time";
 import { barPath, downsample, mergeCandles, replayStats, runBar } from "./replay/engine";
+import * as rewind from "./replay/store";
 import {
   DEFAULT_SYNC,
+  GRID_CHOICES,
+  cellsFor,
   duplicateLayout,
+  gridCount,
   linkedCells,
   makeLayout,
   noLinks,
   propagateLinks,
   removeLayout,
   restoreLayouts,
+  syncSummary,
   uniqueName,
   type LayoutsState,
   type LinkGroup,
 } from "./layouts/model";
+
+// Everything that could evaluate or deliver an alert, or carry live market data, is a spy: a Rewind
+// session must never reach any of them. History comes from a fake REST endpoint.
+const spies = vi.hoisted(() => ({
+  fetchKlines: vi.fn(),
+  useTickerStream: vi.fn(),
+  useKlineStream: vi.fn(),
+  subscribeStream: vi.fn(),
+  subscribeChannel: vi.fn(),
+  createServerAlert: vi.fn(),
+  startEventFeed: vi.fn(),
+}));
+vi.mock("../../lib/api", () => ({ fetchKlines: spies.fetchKlines }));
+vi.mock("../../hooks/useMarketSocket", () => ({
+  useTickerStream: spies.useTickerStream,
+  useKlineStream: spies.useKlineStream,
+  subscribeStream: spies.subscribeStream,
+  subscribeChannel: spies.subscribeChannel,
+  useSocketStatus: vi.fn(),
+  onSocketOpen: vi.fn(),
+  useDepthStream: vi.fn(),
+  useTradeStream: vi.fn(),
+  isChannelError: () => false,
+}));
+vi.mock("../server-alerts/store", () => ({ createServerAlert: spies.createServerAlert, startEventFeed: spies.startEventFeed }));
 
 const cfg = (symbol: string, interval: ChartConfig["interval"] = "1h"): ChartConfig => ({
   symbol,
@@ -196,5 +230,236 @@ describe("replay engine", () => {
     const d = downsample(Array.from({ length: 1000 }, (_, i) => i), 5);
     expect(d).toEqual([0, 250, 500, 749, 999]);
     expect(downsample([1, 2], 5)).toEqual([1, 2]);
+  });
+});
+
+// --- Rewind integrity --------------------------------------------------------------------
+
+const HOUR = 3600;
+const T0 = Date.UTC(2020, 0, 1) / 1000;
+/** Hourly bars climbing from 100 by 1 per bar, long closed. */
+const climb = (n: number): Candle[] => Array.from({ length: n }, (_, i) => bar(T0 + i * HOUR, 100 + i, 101 + i, 99.5 + i, 100.5 + i));
+
+describe("rewind feed isolation (a)", () => {
+  const history = climb(10);
+  const replayed = climb(5);
+  const line = { id: "pos", price: 104, label: "Long 1 +3.00", color: "x" };
+  const alert: PriceAlert = { id: "a1", symbol: "BTCUSDT", price: 120, direction: "above", createdAt: 0 };
+
+  it("keeps live klines, order lines and alerts off a cell showing replayed candles", () => {
+    const feed = new ChartFeed();
+    feed.setHistory(history.slice());
+    feed.setOverride(replayed);
+    const screen = feed.shown().slice();
+    const legend = feed.legendBar();
+
+    // The forming bar updates, then a new bar opens: neither reaches the screen.
+    expect(feed.pushLive({ ...history[9], close: 999 })).toBeNull();
+    expect(feed.pushLive(bar(T0 + 10 * HOUR, 110, 112, 109, 111))).toBeNull();
+    expect(feed.shown()).toEqual(screen);
+    expect(feed.legendBar()).toEqual(legend);
+    expect(feed.legendBar()?.close).toBe(104.5);
+    expect(feed.liveLines([line])).toEqual([]);
+    expect(feed.liveAlerts([alert])).toEqual([]);
+
+    // The history kept up underneath, so leaving the rewind shows the live series at once.
+    expect(feed.history.at(-1)?.time).toBe(T0 + 10 * HOUR);
+    expect(feed.history[9].close).toBe(999);
+    feed.setOverride(null);
+    expect(feed.shown().at(-1)?.close).toBe(111);
+    expect(feed.liveLines([line])).toEqual([line]);
+    expect(feed.liveAlerts([alert])).toEqual([alert]);
+    expect(feed.pushLive(bar(T0 + 10 * HOUR, 110, 113, 109, 112))).toEqual({ bar: expect.objectContaining({ close: 112 }), replace: true });
+  });
+
+  it("gives a rewound cell no live lines, alerts or order actions in the page", () => {
+    const s = { cell: 1, symbol: "BTCUSDT", phase: "active" } as rewind.ReplaySession;
+    expect(rewind.rewindOwnsCell(s, 1, "BTCUSDT")).toBe(true);
+    expect(rewind.rewindOwnsCell({ ...s, phase: "loading" }, 1, "BTCUSDT")).toBe(true);
+    expect(rewind.rewindOwnsCell(s, 0, "BTCUSDT")).toBe(false); // other cells stay live
+    expect(rewind.rewindOwnsCell(s, 1, "ETHUSDT")).toBe(false);
+    expect(rewind.rewindOwnsCell({ ...s, phase: "selecting" }, 1, "BTCUSDT")).toBe(false); // still showing live candles
+    expect(rewind.rewindOwnsCell(null, 1, "BTCUSDT")).toBe(false);
+    const page = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8");
+    expect(page).toMatch(/orderLines=\{rewound \? NO_LINES/);
+    expect(page).toMatch(/alerts=\{rewound \? NO_ALERTS/);
+    expect(page).toMatch(/onOrderLineCancel=\{rewound \? ignoreLineEdit/);
+  });
+});
+
+describe("chart overlays over replayed candles (b)", () => {
+  it("never shows the load error or spinner over replayed candles, and retries the history on exit", () => {
+    const feed = new ChartFeed();
+    feed.historyFailed = true; // "Binance timed out" while the rewind took over
+    feed.setOverride(climb(3));
+    expect(feed.overlay({ loading: false, error: "Binance timed out" })).toBeNull();
+    expect(feed.overlay({ loading: true, error: null })).toBeNull();
+    expect(feed.setOverride(null)).toEqual({ reloadHistory: true });
+    expect(feed.overlay({ loading: false, error: "Binance timed out" })).toEqual({ kind: "error" });
+  });
+
+  it("refetches an empty history on exit, and not a loaded one", () => {
+    const empty = new ChartFeed();
+    empty.setOverride(climb(3));
+    expect(empty.setOverride(null).reloadHistory).toBe(true);
+
+    const loaded = new ChartFeed();
+    loaded.setHistory(climb(10));
+    loaded.setOverride(climb(3));
+    expect(loaded.setOverride(climb(4)).reloadHistory).toBe(false); // still rewound
+    expect(loaded.setOverride(null).reloadHistory).toBe(false);
+    expect(new ChartFeed().setOverride(null).reloadHistory).toBe(false); // nothing was overridden
+  });
+
+  it("shows a live load error or spinner normally", () => {
+    const feed = new ChartFeed();
+    expect(feed.overlay({ loading: true, error: null })).toEqual({ kind: "loading" });
+    expect(feed.overlay({ loading: false, error: "down" })).toEqual({ kind: "error" });
+    expect(feed.overlay({ loading: false, error: null })).toBeNull();
+  });
+});
+
+describe("indicators on revealed bars only (c)", () => {
+  // A deterministic wavy series so SMA, EMA and RSI all move.
+  const bars = Array.from({ length: 300 }, (_, i) => {
+    const c = 100 + 10 * Math.sin(i / 7) + i * 0.05;
+    return bar(T0 + i * HOUR, c - 0.4, c + 1, c - 1, c);
+  });
+
+  // Past the longest warm-up (EMA 50), so every plot has a value at the cursor.
+  it.each([60, 150, 299])("matches the full-series value at cursor %i", (cursor) => {
+    const full = indicatorPlots(bars, DEFAULT_INDICATORS);
+    const revealed = indicatorPlots(bars.slice(0, cursor + 1), DEFAULT_INDICATORS);
+    expect(revealed.map((p) => p.id)).toEqual(full.map((p) => p.id));
+    for (const [i, p] of revealed.entries()) {
+      expect(p.values).toHaveLength(cursor + 1);
+      expect(p.values[cursor]).not.toBeNull();
+      expect(p.values[cursor]).toBeCloseTo(full[i].values[cursor] as number, 9);
+    }
+  });
+});
+
+describe("rewind never reaches the alert evaluators (d)", () => {
+  const all = climb(120);
+  let notification: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    notification = vi.fn();
+    vi.stubGlobal("Notification", Object.assign(notification, { permission: "granted", requestPermission: vi.fn() }));
+    spies.fetchKlines.mockImplementation(async (_sym: string, _iv: string, o: { endTime?: number; startTime?: number; limit: number }) =>
+      o.endTime != null ? all.filter((b) => b.time <= o.endTime!).slice(-o.limit) : all.filter((b) => b.time >= (o.startTime ?? 0)).slice(0, o.limit),
+    );
+  });
+  afterEach(() => {
+    rewind.endReplay();
+    vi.unstubAllGlobals();
+  });
+
+  it("replays through an alert level with no ticker, notification or server alert call", async () => {
+    const fills: unknown[] = [];
+    rewind.setReplayNotifier((e) => fills.push(e));
+    rewind.armReplay(0, "BTCUSDT", "1h");
+    await rewind.startReplayAt(T0 + 20 * HOUR);
+    const s = rewind.getReplay()!;
+    expect(s.phase).toBe("active");
+    expect(s.bars[s.cursor].close).toBe(120.5);
+    // Close climbs from 120.5 past a 150 alert level up to 219.5.
+    for (let i = 0; i < 130; i++) rewind.step(1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rewind.getReplay()!.bars[rewind.getReplay()!.cursor].close).toBe(219.5);
+
+    expect(spies.useTickerStream).not.toHaveBeenCalled();
+    expect(spies.useKlineStream).not.toHaveBeenCalled();
+    expect(spies.subscribeStream).not.toHaveBeenCalled();
+    expect(spies.subscribeChannel).not.toHaveBeenCalled();
+    expect(spies.createServerAlert).not.toHaveBeenCalled();
+    expect(spies.startEventFeed).not.toHaveBeenCalled();
+    expect(notification).not.toHaveBeenCalled();
+    expect(fills).toEqual([]); // no replay orders, so no fills either
+    // Only historical REST pages were read (each bounded by a start or end time).
+    for (const [, , o] of spies.fetchKlines.mock.calls) expect(o.endTime ?? o.startTime).toBeTypeOf("number");
+  });
+
+  it("does not import the alert or live-feed modules at all", () => {
+    const src = ["./replay/store.ts", "./replay/engine.ts", "./replay/plugin.ts"].map((p) => readFileSync(new URL(p, import.meta.url), "utf8")).join("\n");
+    expect(src).not.toMatch(/useAlerts|useMarketSocket|server-alerts|Notification/);
+  });
+
+  it("shows the results card on exit even with no trades", async () => {
+    rewind.armReplay(0, "BTCUSDT", "1h");
+    await rewind.startReplayAt(T0 + 20 * HOUR);
+    for (let i = 0; i < 10; i++) rewind.step(1);
+    const out = rewind.exitOutcome(rewind.endReplay());
+    expect(out && "summary" in out).toBe(true);
+    const r = out && "summary" in out ? out.summary : null;
+    expect(r?.stats.trades).toBe(0);
+    expect(r?.stats.bars).toBe(10);
+    expect(r?.stats.buyHoldPct).toBeCloseTo(((130.5 - 120.5) / 120.5) * 100);
+    expect(rewind.exitOutcome(null, "The chart switched to ETHUSDT.")).toEqual({ note: "The chart switched to ETHUSDT. No bars were played." });
+    expect(rewind.exitOutcome(null)).toBeNull();
+  });
+
+  it("labels a rewound cell with the cursor time in UTC", async () => {
+    rewind.armReplay(0, "BTCUSDT", "1h");
+    await rewind.startReplayAt(T0 + 20 * HOUR);
+    expect(rewind.rewindBadgeText(rewind.getReplay()!)).toBe("Rewind · 01 Jan 20, 20:00 UTC");
+    expect(rewind.rewindBadgeText({ ...rewind.getReplay()!, phase: "loading" })).toBe("Rewind · loading");
+    expect(rewind.rewindBadgeText({ ...rewind.getReplay()!, phase: "selecting" })).toBeNull();
+  });
+});
+
+describe("grids are open to everyone (e)", () => {
+  it("offers the 8 grid, which renders 8 cells, with no plan lock", () => {
+    const eight = GRID_CHOICES.find((g) => g.value === "8");
+    expect(eight?.count).toBe(8);
+    expect(GRID_CHOICES.map((g) => g.value)).toEqual(["1", "2", "2r", "3", "4", "6", "8"]);
+    const charts = Array.from({ length: 8 }, (_, i) => cfg(`C${i}USDT`));
+    expect(cellsFor("8", charts)).toHaveLength(8);
+    expect(cellsFor("6", charts)).toHaveLength(6);
+    expect(gridCount("8")).toBe(8);
+    const menu = readFileSync(new URL("./layouts/LayoutsMenu.tsx", import.meta.url), "utf8");
+    expect(menu).not.toMatch(/LockBadge|useEntitlement|overLimit|disabled=\{grid\.layout/);
+    const page = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8");
+    expect(page).toMatch(/cellsFor\(layout, charts\)\.map/);
+  });
+
+  it("describes what a link group shares", () => {
+    expect(syncSummary(DEFAULT_SYNC)).toBe("Shares symbol, crosshair");
+    expect(syncSummary({ symbol: false, interval: false, crosshair: false, time: false })).toBe("Shares nothing yet");
+  });
+});
+
+describe("countdown tag", () => {
+  it("counts down the forming bar with a direction glyph and the elapsed share", () => {
+    const open = 1_800_000_000 - (1_800_000_000 % HOUR);
+    const p = barProgress(bar(open, 10, 11, 9, 10.5), "1h", open + 15 * 60);
+    expect(p).toEqual({ left: 45 * 60, elapsed: 0.25, text: "▲ 45:00" });
+    expect(barProgress(bar(open, 10, 11, 9, 9.5), "1h", open + 59 * 60 + 58)?.text).toBe("▼ 00:02");
+    expect(barProgress(bar(open, 10, 11, 9, 9.5), "1h", open + HOUR + 3)?.left).toBe(0); // grace period
+  });
+
+  it("shows nothing over historical (rewound) or stalled candles", () => {
+    expect(barProgress(bar(T0, 1, 1, 1, 1), "1h", T0 + 10 * HOUR)).toBeNull();
+    expect(barProgress(undefined, "1h", T0)).toBeNull();
+  });
+});
+
+describe("capture footer", () => {
+  it("carries the wordmark text, legend, a UTC time and the chart library credit", () => {
+    const cap = captionFor("BTCUSDT", "1h", [bar(T0, 100, 110, 95, 105)], Date.UTC(2026, 10, 22, 14, 5, 9));
+    expect(cap.title).toMatch(/^BTCUSDT · /);
+    expect(cap.legend).toContain("O 100.000");
+    expect(cap.legend).toContain("C 105.000");
+    expect(cap.legend).toContain("+5.00%");
+    expect(cap.when).toBe("2026-11-22 14:05:09 UTC");
+    expect(cap.credit).toBe(LWC_CREDIT);
+    expect(LWC_CREDIT).toBe("Charts by TradingView Lightweight Charts");
+    expect(captionFor("X", "1h", [], 0).legend).toBe("");
+  });
+
+  it("names files SYMBOL_INTERVAL_YYYY-MM-DD_HH-mm-ss in UTC", () => {
+    expect(captureTime(Date.UTC(2026, 0, 2, 3, 4, 5))).toBe("2026-01-02 03:04:05 UTC");
+    expect(captureFileName("BTCUSDT_1h", Date.UTC(2026, 0, 2, 3, 4, 5))).toBe("BTCUSDT_1h_2026-01-02_03-04-05");
   });
 });

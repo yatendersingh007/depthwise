@@ -36,7 +36,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
 
   if (session.phase === "selecting") {
     return (
-      <div className="lr-replay" role="region" aria-label="Bar replay">
+      <div className="lr-replay" role="region" aria-label="Rewind: pick a start">
         <span className="lr-replay-hint">
           <FIcon name="replay" size={16} /> Click a bar to start from
         </span>
@@ -54,7 +54,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
             </button>
           ))}
         </div>
-        <button className="icon-btn ghost small" onClick={() => exit()} aria-label="Cancel bar replay" title="Cancel">
+        <button className="icon-btn ghost small" onClick={() => exit()} aria-label="Cancel rewind" title="Cancel">
           <FIcon name="stop" size={15} />
         </button>
       </div>
@@ -65,7 +65,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
     return (
       <div className="lr-replay" role="status" aria-live="polite">
         <span className="skeleton lr-replay-spin" aria-hidden />
-        <span className="lr-replay-hint">Loading replay history…</span>
+        <span className="lr-replay-hint">Loading rewind history…</span>
         <button className="btn small" onClick={() => exit()}>
           Cancel
         </button>
@@ -81,7 +81,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
           Pick another bar
         </button>
         <button className="btn small" onClick={() => exit()}>
-          Exit replay
+          Exit rewind
         </button>
       </div>
     );
@@ -94,7 +94,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
   const speed = prefs?.speed ?? 1;
 
   return (
-    <div className="lr-replay" role="region" aria-label="Bar replay controls">
+    <div className="lr-replay" role="region" aria-label="Rewind controls">
       <div className="lr-row" role="group" aria-label="Playback">
         <button className="icon-btn small" onClick={() => step(-1)} disabled={session.cursor <= session.startIndex} aria-label="Step back (Shift+Left)" title="Step back · Shift+←">
           <FIcon name="stepBack" size={15} />
@@ -127,7 +127,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
       <button className="btn small" onClick={() => ws.openDockTab(REPLAY_DOCK_TAB)}>
         Trade
       </button>
-      <button className="btn small" onClick={() => exit()} title="End replay and show results">
+      <button className="btn small" onClick={() => exit()} title="End the rewind and show results">
         <FIcon name="stop" size={14} /> Exit
       </button>
     </div>

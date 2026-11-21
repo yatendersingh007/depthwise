@@ -26,6 +26,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { fetchKlines, fetchOlderKlines } from "@/lib/api";
+import { ChartFeed } from "@/lib/chartFeed";
 import type { Trade } from "@/lib/backtest";
 import { OrderLineLayer, type OrderLine } from "@/lib/drawings";
 import { compact, formatPct, formatPrice, precisionFor } from "@/lib/format";
@@ -189,9 +190,8 @@ export default function Chart(props: Props) {
   const layerRef = useRef<OrderLineLayer | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const alertLines = useRef<IPriceLine[]>([]);
-  const candlesRef = useRef<Candle[]>([]);
-  /** Candles a plugin shows instead of the history (bar replay), or null. */
-  const overrideRef = useRef<Candle[] | null>(null);
+  /** Live history and any plugin candles shown instead of it (Rewind); see lib/chartFeed. */
+  const feed = useRef(new ChartFeed()).current;
   const haRef = useRef<Candle[]>([]);
   const precisionRef = useRef(2);
   /** Close of the first visible bar: 0% in percent mode, else null. */
@@ -212,6 +212,12 @@ export default function Chart(props: Props) {
   const [legend, setLegend] = useState<Legend | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
+  /** A plugin's candles are on screen: the cell is cut off from the live feed. */
+  const [overridden, setOverridden] = useState(false);
+  /** Bumped to fetch the live history again (it failed while a plugin's candles were showing). */
+  const [historyReload, setHistoryReload] = useState(0);
+  /** Panes on the chart, so overlays can make room above the time axis when sub-panes exist. */
+  const [paneCount, setPaneCount] = useState(1);
   const wrapRef = useRef<HTMLDivElement>(null);
   const legendRef = useRef<HTMLDivElement>(null);
   const theme = useTheme();
@@ -233,7 +239,7 @@ export default function Chart(props: Props) {
   usePublishFocusedChart(active, cell);
 
   /** What is on screen: a plugin's replacement candles, else the loaded history. */
-  const shown = () => overrideRef.current ?? candlesRef.current;
+  const shown = () => feed.shown();
 
   const priceAt = (y: number) => mainRef.current?.coordinateToPrice(y) ?? null;
   const roundPrice = (p: number) => Number(p.toFixed(precisionRef.current));
@@ -281,7 +287,8 @@ export default function Chart(props: Props) {
   const sync = () => {
     const p = live.current;
     const od = orderDragRef.current;
-    layerRef.current?.setLines(od ? p.orderLines.map((l) => (l.id === od.id ? { ...l, price: od.price } : l)) : p.orderLines);
+    const lines = feed.liveLines(p.orderLines);
+    layerRef.current?.setLines(od ? lines.map((l) => (l.id === od.id ? { ...l, price: od.price } : l)) : [...lines]);
   };
 
   const applyData = () => {
@@ -304,12 +311,17 @@ export default function Chart(props: Props) {
 
   /** Puts a plugin's candles on screen (null: the loaded history again). */
   const replaceShown = (list: readonly Candle[] | null) => {
-    overrideRef.current = list ? list.slice() : null;
+    const { reloadHistory } = feed.setOverride(list);
+    setOverridden(list != null);
+    if (list) orderDragRef.current = null; // live lines leave the screen mid-drag
+    if (reloadHistory) setHistoryReload((n) => n + 1);
     if (!chartRef.current) return;
     applyPrecision();
     applyData();
     updateBase();
-    const last = shown().at(-1);
+    // Back on the live series: bring its newest bar into view.
+    if (!list) chartRef.current.timeScale().scrollToRealTime();
+    const last = feed.legendBar();
     setLegend(last ? legendOf(last) : null);
     setDataVersion((v) => v + 1);
   };
@@ -373,7 +385,7 @@ export default function Chart(props: Props) {
       const pt = local(e);
       if (e.button !== 0 || !inPricePane(pt)) return;
       const oh = layer.hit(pt.x, pt.y);
-      const ol = oh && p.orderLines.find((l) => l.id === oh.id);
+      const ol = oh && feed.liveLines(p.orderLines).find((l) => l.id === oh.id);
       if (!oh || !ol) return; // empty space: let the chart pan
       if (oh.part === "close") p.onOrderLineCancel(oh.id);
       else orderDragRef.current = { id: oh.id, price: ol.price, moved: false };
@@ -490,15 +502,15 @@ export default function Chart(props: Props) {
     setLoading(true);
     setLoadingOlder(false);
     setError(null);
-    candlesRef.current = [];
+    feed.resetHistory();
     olderRef.current = { loading: false, done: false };
     fetchKlines(symbol, interval, { limit: 1000, signal: ctrl.signal })
       .then((data) => {
         if (gen !== genRef.current) return;
-        candlesRef.current = data;
+        feed.setHistory(data);
         olderRef.current.done = data.length < 1000;
         setLoading(false);
-        if (overrideRef.current) return; // a plugin's candles stay on screen
+        if (feed.overridden) return; // a plugin's candles stay on screen
         applyPrecision();
         applyData();
         chartRef.current?.timeScale().scrollToRealTime();
@@ -509,17 +521,19 @@ export default function Chart(props: Props) {
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return;
+        // While a plugin's candles show, the overlay stays hidden and the load is retried when they go.
+        feed.historyFailed = true;
         setError(String(err.message ?? err));
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [symbol, interval]);
+  }, [symbol, interval, historyReload]);
 
   // --- Older history, fetched as the view nears the first loaded bar ----------
   loadOlderRef.current = () => {
     const state = olderRef.current;
-    const list = candlesRef.current;
-    if (state.loading || state.done || list.length === 0 || overrideRef.current) return;
+    const list = feed.history;
+    if (state.loading || state.done || list.length === 0 || feed.overridden) return;
     state.loading = true;
     setLoadingOlder(true);
     const gen = genRef.current;
@@ -531,7 +545,7 @@ export default function Chart(props: Props) {
         const fresh = older.filter((c) => c.time < first);
         if (older.length < OLDER_PAGE) state.done = true; // reached the symbol's first candle
         if (fresh.length === 0) return;
-        candlesRef.current = [...fresh, ...candlesRef.current];
+        feed.history = [...fresh, ...feed.history];
         applyData();
         setDataVersion((v) => v + 1);
       })
@@ -595,6 +609,7 @@ export default function Chart(props: Props) {
 
     // Main pane gets most of the height; indicator panes share the rest.
     chart.panes().forEach((p, i) => !reserved.has(p) && p.setStretchFactor(i === 0 ? 3 : 1));
+    setPaneCount(chart.panes().length);
   }, [indicators, dataVersion]);
 
   // --- Order lines -----------------------------------------------------------------
@@ -609,10 +624,10 @@ export default function Chart(props: Props) {
     const series = mainRef.current;
     if (!series) return;
     alertLines.current.forEach((l) => series.removePriceLine(l));
-    alertLines.current = live.current.alerts.map((a) =>
+    alertLines.current = feed.liveAlerts(live.current.alerts).map((a) =>
       series.createPriceLine({ price: a.price, color: chartPalette().alert, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "Alert" }),
     );
-  }, [alertKey, seriesVersion, theme]);
+  }, [alertKey, seriesVersion, theme, overridden]);
 
   // --- Backtest trade markers ----------------------------------------------------
   useEffect(() => {
@@ -652,14 +667,11 @@ export default function Chart(props: Props) {
 
   // --- Live updates ----------------------------------------------------------
   useKlineStream(symbol, interval, (candle) => {
-    const list = candlesRef.current;
-    if (list.length === 0) return; // history not loaded yet
-    const last = list[list.length - 1];
-    if (candle.time < last.time) return;
-    const replace = candle.time === last.time;
-    if (replace) list[list.length - 1] = candle;
-    else list.push(candle);
-    if (overrideRef.current) return; // the history keeps up; the screen shows the plugin's candles
+    // The history always keeps up; with a plugin's candles on screen nothing else changes.
+    const update = feed.pushLive(candle);
+    if (!update) return;
+    const { replace } = update;
+    const list = feed.history;
 
     const type = live.current.chartType;
     let bar = candle;
@@ -678,6 +690,7 @@ export default function Chart(props: Props) {
 
   // Expose the OHLC legend's height so overlays stacked below it (indicator legend) never overlap when it wraps.
   const hasLegend = legend !== null;
+  const overlay = feed.overlay({ loading, error });
   useEffect(() => {
     const wrap = wrapRef.current;
     const el = legendRef.current;
@@ -690,8 +703,9 @@ export default function Chart(props: Props) {
   }, [hasLegend]);
 
   return (
-    <div ref={wrapRef} className="chart-wrap">
-      <div ref={containerRef} className="chart" />
+    <div ref={wrapRef} className="chart-wrap" data-panes={paneCount} data-overridden={overridden || undefined}>
+      {/* --chart-reserve-bottom: room at the cell's bottom edge that overlays (date ranges, Rewind bar) claim so they never cover a pane. */}
+      <div ref={containerRef} className="chart" style={{ bottom: "var(--chart-reserve-bottom, 0px)" }} />
       <ChartOverlays cell={cell} />
       {legend && (
         <div ref={legendRef} className="legend">
@@ -707,8 +721,12 @@ export default function Chart(props: Props) {
         </div>
       )}
       {loadingOlder && <div className="chart-older">Loading older bars…</div>}
-      {loading && <div className="chart-overlay">Loading {symbol}…</div>}
-      {error && <div className="chart-overlay error">Failed to load data: {error}</div>}
+      {overlay?.kind === "loading" && <div className="chart-overlay">Loading {symbol}…</div>}
+      {overlay?.kind === "error" && (
+        <div className="chart-overlay error" role="alert">
+          Failed to load data: {error}
+        </div>
+      )}
     </div>
   );
 }

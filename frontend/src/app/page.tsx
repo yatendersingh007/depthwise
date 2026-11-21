@@ -24,6 +24,9 @@ import { fetchTickers } from "@/lib/api";
 import { formatPct, formatPrice } from "@/lib/format";
 import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
+import type { OrderLine } from "@/lib/drawings";
+import { rewindOwnsCell, useReplay } from "@/features/layouts-replay/replay/store";
+import { cellsFor } from "@/features/layouts-replay/layouts/model";
 import { useDockTabs, useRailGroups, useSidebarTabs, useTopBarActions } from "@/lib/registry";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { loadJson, saveJson } from "@/lib/storage";
@@ -55,6 +58,10 @@ const DEFAULT_CHARTS: ChartConfig[] = CHART_SYMBOLS.slice(0, MAX_CHARTS).map((sy
   scale: "normal",
 }));
 const STORAGE_KEY = "tradeview:v1";
+/** What a rewound chart cell gets instead of live lines and alerts (stable, so effects don't re-run). */
+const NO_LINES: OrderLine[] = [];
+const NO_ALERTS: never[] = [];
+const ignoreLineEdit = () => {};
 
 /** Sidebar/dock tab ids: built-ins plus any registered feature tab. */
 type SideTab = string;
@@ -119,6 +126,7 @@ export default function Home() {
   const status = useSocketStatus();
   const toasts = useToasts();
   const alerts = useAlerts(toasts.push);
+  const rewind = useReplay();
 
   const count = LAYOUTS.find((l) => l.value === layout)!.count;
   const focus = Math.min(active, count - 1);
@@ -345,28 +353,33 @@ export default function Home() {
 
         <section id="charts" tabIndex={-1} aria-label="Charts" className={`chart-grid layout-${layout}`}>
           {hydrated ? (
-            charts.slice(0, count).map((c, i) => (
-              <div
-                key={i}
-                data-cell={i}
-                className={`chart-cell ${count > 1 && i === focus ? "active" : ""}`}
-                onPointerDownCapture={() => i !== focus && setActive(i)}
-              >
-                <Chart
-                  symbol={c.symbol}
-                  interval={c.interval}
-                  indicators={c.indicators}
-                  onIndicatorsChange={(list) => updateChart(i, { indicators: list })}
-                  chartType={c.chartType}
-                  scale={c.scale}
-                  alerts={alerts.alerts.filter((a) => a.symbol === c.symbol && !a.triggeredAt)}
-                  orderLines={chartLines(trading.account, c.symbol, trading.prices[c.symbol])}
-                  onOrderLineMove={trading.moveLine}
-                  onOrderLineCancel={trading.cancelLine}
-                  active={i === focus}
-                />
-              </div>
-            ))
+            cellsFor(layout, charts).map((c, i) => {
+              // A rewound cell shows replayed prices: the live account and live alerts stay off it.
+              const rewound = rewindOwnsCell(rewind, i, c.symbol);
+              return (
+                <div
+                  key={i}
+                  data-cell={i}
+                  data-rewind={rewound || undefined}
+                  className={`chart-cell ${count > 1 && i === focus ? "active" : ""}`}
+                  onPointerDownCapture={() => i !== focus && setActive(i)}
+                >
+                  <Chart
+                    symbol={c.symbol}
+                    interval={c.interval}
+                    indicators={c.indicators}
+                    onIndicatorsChange={(list) => updateChart(i, { indicators: list })}
+                    chartType={c.chartType}
+                    scale={c.scale}
+                    alerts={rewound ? NO_ALERTS : alerts.alerts.filter((a) => a.symbol === c.symbol && !a.triggeredAt)}
+                    orderLines={rewound ? NO_LINES : chartLines(trading.account, c.symbol, trading.prices[c.symbol])}
+                    onOrderLineMove={rewound ? ignoreLineEdit : trading.moveLine}
+                    onOrderLineCancel={rewound ? ignoreLineEdit : trading.cancelLine}
+                    active={i === focus}
+                  />
+                </div>
+              );
+            })
           ) : (
             <div className="chart-cell skeleton" />
           )}

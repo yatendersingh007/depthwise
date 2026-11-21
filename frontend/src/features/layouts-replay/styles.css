@@ -1,4 +1,4 @@
-/* Layouts + bar replay. Tokens and recipes only (frontend/DESIGN.md); prefix `lr-`. */
+/* Layouts + Rewind. Tokens and recipes only (frontend/DESIGN.md); prefix `lr-`. */
 
 /* ---------- Top-bar menus ---------- */
 .lr-menu {
@@ -150,11 +150,6 @@
   flex-wrap: wrap;
   gap: 4px;
 }
-.lr-sync {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px 12px;
-}
 .lr-check {
   display: flex;
   align-items: center;
@@ -239,10 +234,116 @@
   border-color: var(--lr-link);
 }
 .lr-swatch {
+  flex: none;
   width: 12px;
   height: 12px;
   border-radius: 50%;
   background: var(--lr-link);
+}
+.lr-link .lr-link-pop {
+  width: 220px;
+}
+/* Legend on hover or keyboard focus of the chip (it also names the group, so color is never the only cue). */
+.lr-link-legend {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 220px;
+  padding: 5px 9px;
+  border-radius: var(--r-md);
+  background: var(--glass-tint), var(--glass-2);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-2) var(--ease-out),
+    visibility var(--dur-2) var(--ease-out);
+}
+.lr-link-btn:hover + .lr-link-legend,
+.lr-link-btn:focus-visible + .lr-link-legend {
+  opacity: 1;
+  visibility: visible;
+}
+.lr-link-btn[aria-expanded="true"] + .lr-link-legend {
+  display: none;
+}
+.lr-link-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--border);
+}
+.lr-link-head {
+  padding: 2px 10px 4px;
+}
+.lr-tick {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--fill-sunken);
+  color: var(--on-accent);
+}
+.lr-tick.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lr-link-legend {
+    transition: none;
+  }
+}
+
+/*
+ * Room for the bottom bars. Chart.tsx lifts the canvas by --chart-reserve-bottom, so the date
+ * ranges (when sub-panes such as RSI exist) and the Rewind bar sit in a strip under the time axis
+ * instead of covering the bottom pane's values and axis.
+ */
+.chart-wrap:not([data-panes="1"]):has(.lr-ranges) {
+  --chart-reserve-bottom: 38px;
+}
+.chart-wrap:not([data-panes="1"]) .lr-ranges {
+  bottom: 3px;
+}
+.chart-wrap:has(.lr-replay) {
+  --chart-reserve-bottom: 54px;
+}
+
+/* Marks a rewound cell for as long as replayed prices show, apart from the controls. */
+.lr-rewind-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono-stack);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-1);
+  pointer-events: none;
+}
+.lr-rewind-badge[data-multi] {
+  right: 40px;
+}
+@container (max-width: 420px) {
+  .lr-rewind-badge {
+    top: 36px;
+    right: 6px;
+  }
+  .lr-rewind-badge[data-multi] {
+    right: 6px;
+  }
 }
 
 /* Date ranges (focused chart), above the time axis on the right. */
@@ -332,11 +433,11 @@
   }
 }
 
-/* Replay bar: floating, near-opaque (glass is for chrome, not behind candles). */
+/* Rewind bar: near-opaque (glass is for chrome, not behind candles), in the strip under the time axis. */
 .lr-replay {
   position: absolute;
   left: 50%;
-  bottom: 40px;
+  bottom: 5px;
   transform: translateX(-50%);
   display: flex;
   align-items: center;

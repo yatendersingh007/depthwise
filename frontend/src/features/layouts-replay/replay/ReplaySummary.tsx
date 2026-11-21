@@ -69,7 +69,7 @@ export default function ReplaySummary({ data, close }: OverlayProps) {
         <Stat label="Start" value={formatMoney(s.startBalance)} />
         <Stat label="End equity" value={formatMoney(s.endEquity)} tone={s.endEquity - s.startBalance} />
       </div>
-      <p className="tester-desc">Fills used replayed prices only (market orders at the bar close, no slippage). Results are kept in the Replay tab.</p>
+      <p className="tester-desc">Fills used replayed prices only (market orders at the bar close, no slippage). Results are kept in the Rewind tab.</p>
       <div className="lr-row lr-summary-actions">
         <button className="btn primary" onClick={close} autoFocus>
           Done

@@ -39,6 +39,33 @@ export function formatCountdown(seconds: number): string {
   return `${pad(m)}:${pad(sec)}`;
 }
 
+/** Seconds after a bar's close that the countdown keeps showing 00:00 while the next bar arrives. */
+export const COUNTDOWN_GRACE_S = 5;
+
+export interface BarProgress {
+  /** Seconds until the bar closes (0 during the grace period). */
+  left: number;
+  /** Share of the bar's interval already elapsed, 0-1. */
+  elapsed: number;
+  /** "▲ 04:05" / "▼ 04:05": direction as a glyph as well as a color. */
+  text: string;
+}
+
+/**
+ * Countdown state of the newest bar, or null when there is nothing to count down: historical
+ * candles on screen (Rewind) or a stalled feed.
+ */
+export function barProgress(bar: Candle | undefined, interval: Interval, nowSec: number): BarProgress | null {
+  if (!bar) return null;
+  const close = barCloseTime(bar.time, interval);
+  const left = close - nowSec;
+  if (left < -COUNTDOWN_GRACE_S || bar.time > nowSec + COUNTDOWN_GRACE_S) return null;
+  const span = Math.max(1, close - bar.time);
+  const elapsed = Math.min(1, Math.max(0, (nowSec - bar.time) / span));
+  const up = bar.close >= bar.open;
+  return { left: Math.max(0, left), elapsed, text: `${up ? "▲" : "▼"} ${formatCountdown(left)}` };
+}
+
 export const RANGES = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y", "All"] as const;
 export type RangeKey = (typeof RANGES)[number];
 
