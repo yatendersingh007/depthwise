@@ -10,8 +10,10 @@ import { replayShortcut } from "./ReplayControls";
 import { armReplay, changeInterval, setReplayNotifier, useReplay } from "./store";
 import { useExitReplay } from "./useExitReplay";
 
+const KEYS_HINT = "Shift+→ step, Shift+← back, Shift+↓ play or pause";
+
 /**
- * Top-bar "Replay" toggle. Also keeps the session bound to its cell: a new
+ * Top-bar "Rewind" toggle. Also keeps the session bound to its cell: a new
  * symbol or a smaller grid ends it, a new timeframe reloads it there.
  */
 export default function ReplayButton() {
@@ -53,9 +55,16 @@ export default function ReplayButton() {
   };
 
   return (
-    <button className={`pill-btn lr-replay-btn ${on ? "on" : ""}`} aria-pressed={on} onClick={toggle} disabled={!grid} title={on ? "Exit bar replay" : "Bar replay: replay history bar by bar"}>
+    <button
+      className={`pill-btn lr-replay-btn ${on ? "on" : ""}`}
+      aria-pressed={on}
+      onClick={toggle}
+      disabled={!grid}
+      aria-keyshortcuts="Shift+ArrowRight Shift+ArrowLeft Shift+ArrowDown"
+      title={on ? `Exit rewind · ${KEYS_HINT}` : `Rewind: step through past bars · ${KEYS_HINT}`}
+    >
       <FIcon name="replay" size={16} />
-      <span>{on ? "Exit replay" : "Replay"}</span>
+      <span>{on ? "Exit rewind" : "Rewind"}</span>
     </button>
   );
 }

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { fetchKlines } from "@/lib/api";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
+import { formatTime } from "@/lib/format";
 import * as paper from "@/lib/paper";
 import { loadJson, saveJson } from "@/lib/storage";
 import { INTERVAL_SECONDS, type Candle, type Interval } from "@/lib/types";
@@ -8,7 +9,7 @@ import { barAtOrBefore, barCloseTime } from "../chart/time";
 import { REPLAY_BALANCE, SPEEDS, downsample, mergeCandles, replayStats, runBar, type EquityPoint, type ReplayStats, type Speed } from "./engine";
 
 /**
- * One bar replay session at a time, bound to a chart cell. The store owns the
+ * One Rewind session at a time, bound to a chart cell. The store owns the
  * replayed candles and a separate paper account; the chart plugin only renders
  * what is here. Not persisted, except the speed and past results.
  */
@@ -335,7 +336,7 @@ export function clearResults() {
 
 /** Why trading is unavailable right now, or null. */
 export function tradeBlocker(s: ReplaySession | null): string | null {
-  if (!s || s.phase !== "active") return "Start a bar replay to trade on replayed prices";
+  if (!s || s.phase !== "active") return "Start a rewind to trade on replayed prices";
   if (s.cursor !== s.processed) return "Step forward to the newest replayed bar to trade";
   return null;
 }
@@ -360,6 +361,28 @@ export const closeReplayPosition = () => runTrade((s, last, now) => paper.closeP
 
 export function cancelReplayOrder(id: string) {
   if (session) set({ account: paper.cancelOrder(session.account, id) });
+}
+
+/**
+ * True while the session's candles own this chart cell (loading or playing). The cell then gets no
+ * live data: no live paper-trading lines or order actions, no live alert levels, no live klines.
+ */
+export const rewindOwnsCell = (s: ReplaySession | null, cell: number, symbol: string): boolean =>
+  !!s && s.cell === cell && s.symbol === symbol && (s.phase === "active" || s.phase === "loading");
+
+/** Text of the badge on a rewound cell ("Rewind · 15 Jun 25, 00:13 UTC"), or null when the cell shows live data. */
+export function rewindBadgeText(s: ReplaySession): string | null {
+  if (s.phase === "loading") return "Rewind · loading";
+  if (s.phase !== "active") return null;
+  const bar = s.bars[s.cursor];
+  return bar ? `Rewind · ${formatTime(bar.time)}` : null;
+}
+
+/** What exiting shows: the results card whenever any bar was played (even with no trades), else a short note. */
+export function exitOutcome(result: ReplayResult | null, reason?: string): { summary: ReplayResult } | { note: string } | null {
+  if (result) return { summary: result };
+  if (reason) return { note: `${reason} No bars were played.` };
+  return null;
 }
 
 /** The replay "now": the close price of the newest bar on screen. */

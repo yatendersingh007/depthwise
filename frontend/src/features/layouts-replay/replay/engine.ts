@@ -1,5 +1,5 @@
 /**
- * Bar replay paper trading: pure helpers on top of lib/paper.ts (unit tested).
+ * Rewind paper trading: pure helpers on top of lib/paper.ts (unit tested).
  * Inside a bar the price is assumed to travel open → nearer extreme → farther
  * extreme → close, so stops and limits fill in a plausible order.
  */

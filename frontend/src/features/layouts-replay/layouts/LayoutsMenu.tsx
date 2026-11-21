@@ -1,18 +1,16 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import LockBadge from "@/components/LockBadge";
 import { LayoutIcon } from "@/components/Toolbar";
-import { useEntitlement } from "@/hooks/useEntitlement";
-import { LAYOUTS, MAX_CHARTS } from "@/lib/types";
+import { MAX_CHARTS } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { FIcon } from "../icons";
 import { useDismiss } from "../ui";
 import {
+  GRID_CHOICES,
   LINK_GROUPS,
   MAX_LAYOUTS,
   MAX_NAME,
-  SYNC_LABELS,
   activeLayout,
   addLayout,
   cleanName,
@@ -23,17 +21,17 @@ import {
   uniqueName,
   updateLayout,
   type SavedLayout,
-  type SyncOptions,
 } from "./model";
 import { setLayouts } from "./store";
 import { useLayoutsBridge } from "./useLayoutsBridge";
 
-/** Top-bar menu: saved named layouts, the chart grid, link-group sync options and the countdown toggle. */
+/**
+ * Top-bar menu: saved named layouts, the chart grid and the countdown toggle. Every grid is open to
+ * everyone, signed in or not. What linked charts share is set from each chart's link chip.
+ */
 export default function LayoutsMenu() {
   const ws = useWorkspace();
   const { layouts, grid, saveNow, switchTo, apply } = useLayoutsBridge();
-  const chartLimit = useEntitlement("charts").limit;
-  const overLimit = (count: number) => typeof chartLimit === "number" && count > chartLimit;
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -77,9 +75,6 @@ export default function LayoutsMenu() {
       apply(activeLayout(next));
     }
   };
-
-  const setSync = (key: keyof SyncOptions, on: boolean) =>
-    setLayouts((s) => updateLayout(s, active.id, { sync: { ...active.sync, [key]: on } }, now()));
 
   const linkAll = (on: boolean) => {
     const links = Array.from({ length: MAX_CHARTS }, (_, i) => (on && i < gridCount(grid.layout) ? LINK_GROUPS[0] : null));
@@ -176,34 +171,24 @@ export default function LayoutsMenu() {
           <div className="lr-sec">
             <span className="lr-sec-title">Grid</span>
             <div className="lr-grids" role="group" aria-label="Chart grid">
-              {LAYOUTS.map((l) => (
+              {GRID_CHOICES.map((l) => (
                 <button
                   key={l.value}
                   className={`tf icon ${grid.layout === l.value ? "active" : ""}`}
                   aria-pressed={grid.layout === l.value}
                   aria-label={l.label}
                   title={l.label}
-                  disabled={grid.layout !== l.value && overLimit(l.count)}
                   onClick={() => ws.setGrid({ layout: l.value })}
                 >
                   <LayoutIcon layout={l.value} />
                 </button>
               ))}
-              <LockBadge feature="charts" amount={MAX_CHARTS} label={`${MAX_CHARTS}-chart layouts`} />
             </div>
           </div>
 
           <div className="lr-sec">
-            <span className="lr-sec-title">Sync linked charts</span>
-            <p className="lr-note">Link charts with the chain button on each chart. Charts in the same color group share:</p>
-            <div className="lr-sync">
-              {(Object.keys(SYNC_LABELS) as (keyof SyncOptions)[]).map((k) => (
-                <label key={k} className="lr-check">
-                  <input type="checkbox" checked={active.sync[k]} onChange={(e) => setSync(k, e.target.checked)} />
-                  {SYNC_LABELS[k]}
-                </label>
-              ))}
-            </div>
+            <span className="lr-sec-title">Linked charts</span>
+            <p className="lr-note">Use the chain chip on a chart to put it in a color group and choose what the group shares.</p>
             <div className="lr-row">
               <button className="btn small" onClick={() => linkAll(true)} disabled={count < 2}>
                 <FIcon name="link" size={14} /> Link all charts

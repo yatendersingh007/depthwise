@@ -1,7 +1,7 @@
 /**
- * Layouts + bar replay: saved named layouts with 1-8 chart grids and linked
- * charts, bar-close countdown, date ranges / go-to-date, screenshots, and bar
- * replay with its own paper account. Registers everything through the registry.
+ * Layouts + Rewind: saved named layouts with 1-8 chart grids and linked
+ * charts, bar-close countdown, date ranges / go-to-date, screenshots, and
+ * Rewind (bar-by-bar history playback) with its own paper account. Registers everything through the registry.
  */
 import "./styles.css";
 import { registerChartOverlay, registerChartPlugin, registerDockTab, registerOverlay, registerTopBarAction } from "@/lib/registry";
@@ -32,5 +32,5 @@ registerChartPlugin({ ...countdownPlugin, order: 45 });
 registerChartPlugin({ ...replayPlugin, order: 50 });
 registerChartOverlay({ id: "layouts-replay.cell", order: 40, component: CellOverlay });
 
-registerDockTab({ id: REPLAY_DOCK_TAB, order: 60, title: "Replay", icon: <FIcon name="replay" />, badge: ReplayBadge, component: ReplayPanel });
-registerOverlay({ id: SUMMARY_OVERLAY, title: "Replay results", component: ReplaySummary });
+registerDockTab({ id: REPLAY_DOCK_TAB, order: 60, title: "Rewind", icon: <FIcon name="replay" />, badge: ReplayBadge, component: ReplayPanel });
+registerOverlay({ id: SUMMARY_OVERLAY, title: "Rewind results", component: ReplaySummary });

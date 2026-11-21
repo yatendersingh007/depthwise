@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { focusMenuItem, menuKeys } from "@/lib/a11y";
 import { FIcon } from "../icons";
 import { useDismiss } from "../ui";
-import { LINK_GROUPS, LINK_NAMES, activeLayout, type LinkGroup } from "./model";
-import { useLayouts } from "./store";
+import { LINK_GROUPS, LINK_NAMES, SYNC_LABELS, activeLayout, syncSummary, updateLayout, type LinkGroup, type SyncOptions } from "./model";
+import { setLayouts, useLayouts } from "./store";
 import { useSetLink } from "./useLayoutsBridge";
 
-/** Chain button in a chart cell's corner: puts the cell in a colored link group. */
+/**
+ * Chain chip in a chart cell's corner: puts the cell in a colored link group and sets what linked
+ * charts share. Hover or focus shows a small legend of the group and what it shares.
+ */
 export default function LinkChip({ cell }: { cell: number }) {
   const layouts = useLayouts();
   const setLink = useSetLink();
@@ -16,18 +19,28 @@ export default function LinkChip({ cell }: { cell: number }) {
   const ref = useDismiss(open, () => setOpen(false));
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const legendId = useId();
   useEffect(() => {
     if (open) focusMenuItem(menuRef.current);
   }, [open]);
   if (!layouts) return null;
-  const group = activeLayout(layouts).links[cell] ?? null;
-  const label = group ? `Linked: ${LINK_NAMES[group]} group` : "Not linked";
+  const layout = activeLayout(layouts);
+  const group = layout.links[cell] ?? null;
+  const label = group ? `Linked: ${LINK_NAMES[group]} group ${group}` : "Not linked";
+  const shares = syncSummary(layout.sync);
 
   const choose = (g: LinkGroup | null) => {
     setLink(cell, g);
     setOpen(false);
     triggerRef.current?.focus();
   };
+
+  // Stays open so several options can be changed in a row.
+  const toggleSync = (key: keyof SyncOptions) =>
+    setLayouts((s) => {
+      const l = activeLayout(s);
+      return updateLayout(s, l.id, { sync: { ...l.sync, [key]: !l.sync[key] } }, Date.now());
+    });
 
   return (
     <div className="lr-link" ref={ref}>
@@ -37,12 +50,17 @@ export default function LinkChip({ cell }: { cell: number }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Chart ${cell + 1} link group. ${label}`}
-        title={label}
+        aria-describedby={legendId}
         onClick={() => setOpen((o) => !o)}
       >
         <FIcon name={group ? "link" : "unlink"} size={14} />
         {group && <span className="lr-link-num">{group}</span>}
       </button>
+      <span id={legendId} className="lr-link-legend" role="tooltip">
+        {group && <span className={`lr-swatch lr-g${group}`} aria-hidden />}
+        {label}
+        {group ? ` · ${shares}` : ""}
+      </span>
       {open && (
         <div ref={menuRef} className="dropdown lr-link-pop" role="menu" aria-label="Link group" onKeyDown={menuKeys}>
           {LINK_GROUPS.map((g) => (
@@ -55,6 +73,18 @@ export default function LinkChip({ cell }: { cell: number }) {
             <FIcon name="unlink" size={15} />
             Not linked
           </button>
+          <div className="lr-link-sep" role="separator" />
+          <span className="lr-sec-title lr-link-head" aria-hidden>
+            Linked charts share
+          </span>
+          {(Object.keys(SYNC_LABELS) as (keyof SyncOptions)[]).map((k) => (
+            <button key={k} role="menuitemcheckbox" aria-checked={layout.sync[k]} className="menu-row" onClick={() => toggleSync(k)}>
+              <span className={`lr-tick ${layout.sync[k] ? "on" : ""}`} aria-hidden>
+                {layout.sync[k] && <FIcon name="check" size={12} />}
+              </span>
+              {SYNC_LABELS[k]}
+            </button>
+          ))}
         </div>
       )}
     </div>

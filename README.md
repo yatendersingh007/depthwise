@@ -23,16 +23,19 @@ npm run dev
 - **Layouts:** 1, 2 (side by side or stacked), 3, 4, 6 or 8 charts, each with its own symbol, timeframe, chart
   type, scale and indicators. Click a chart to focus it; the toolbar edits the focused chart. The Layouts menu
   (top bar) saves named layouts (create, rename, duplicate, delete, switch; they auto-save and sync to your
-  account). The chain button on each chart puts it in a colored link group; linked charts share symbol,
-  interval, crosshair and/or time range (choose in the menu).
-- **Chart tools:** bar-close countdown under the last price, date-range buttons (1D 5D 1M 3M 6M YTD 1Y 5Y All,
-  each on a fitting timeframe) and go-to-date on the focused chart, and a camera button to download or copy the
-  chart (or the whole layout) as a PNG.
-- **Bar replay** (Replay in the top bar): click a bar (or pick a date / N bars back) to start, then play, pause
+  account). Every grid, up to 8 charts, is open to everyone. The chain chip on each chart puts it in a colored
+  link group; linked charts share symbol, interval, crosshair and/or time range (choose in the chip's menu).
+- **Chart tools:** our own last-price tag with a bar-close countdown (a filling progress bar with the time
+  left, ▲/▼ for direction), date-range buttons (1D 5D 1M 3M 6M YTD 1Y 5Y All, each on a fitting timeframe) and
+  go-to-date on the focused chart, and a camera button to download or copy the chart (or the whole layout) as a
+  PNG with a footer: wordmark, OHLC, capture time in UTC and the Lightweight Charts credit.
+- **Rewind** (top bar): click a bar (or pick a date / N bars back) to start, then play, pause
   or step (Shift+→ / Shift+← / Shift+↓) at 1x-10x. Works on any timeframe (switching keeps the replay clock);
-  history is fetched as the replay advances, and indicators recompute on the replayed bars. The Replay dock tab
-  trades a separate 10,000 USDT paper account on replayed prices (orders fill as later bars move through
-  them); exiting shows a results summary, and past results stay in the tab.
+  history is fetched as the rewind advances, and indicators recompute on the replayed bars. A rewound chart is
+  cut off from the live market: it shows a "Rewind · <time> UTC" badge, and gets no live candles, live
+  paper-trading lines or live alert levels. The Rewind dock tab trades a separate 10,000 USDT paper account on
+  replayed prices (orders fill as later bars move through them); every exit shows a results summary (trades,
+  P&L, win rate, buy & hold), and past results stay in the tab. Bar and trade times are shown in UTC.
 - **Indicators:** 44 indicators, each chart with its own list. Add any number of the same one, each with its
   own inputs, color, line width, visibility and pane (price pane, own pane, or shared with another).
   Moving averages (SMA, EMA, WMA, HMA, DEMA, TEMA, VWMA), bands (Bollinger, Keltner, Donchian, envelopes),

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { compact, formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, precisionFor } from "./format";
+import { compact, formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "./format";
+
+describe("formatTime", () => {
+  it("shows the UTC time with a UTC suffix, whatever the viewer's zone", () => {
+    // 00:13 UTC on 15 Jun 2025: the replay clock showed 05:43 for this bar in an IST browser.
+    expect(formatTime(Date.UTC(2025, 5, 15, 0, 13) / 1000)).toBe("15 Jun 25, 00:13 UTC");
+    expect(formatTime(Date.UTC(2024, 11, 31, 23, 59) / 1000)).toBe("31 Dec 24, 23:59 UTC");
+  });
+});
 
 describe("precisionFor", () => {
   it.each([

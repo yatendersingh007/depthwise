@@ -26,7 +26,7 @@ export default function ScreenshotButton() {
   const handle = ws.chart;
   const multi = ws.grid ? gridCount(ws.grid.layout) > 1 : false;
 
-  const focusedShot = (): Shot[] => (handle ? [{ chart: handle.chart, symbol: handle.symbol, interval: handle.interval }] : []);
+  const focusedShot = (): Shot[] => (handle ? [{ chart: handle.chart, symbol: handle.symbol, interval: handle.interval, candles: handle.candles }] : []);
 
   const layoutShots = (): Shot[] => {
     const grid = document.getElementById("charts")?.getBoundingClientRect();
@@ -35,7 +35,7 @@ export default function ScreenshotButton() {
       .sort((a, b) => a.index - b.index)
       .map((c) => {
         const r = c.container.getBoundingClientRect();
-        return { chart: c.chart, symbol: c.symbol, interval: c.interval, rect: { x: r.left - grid.left, y: r.top - grid.top, width: r.width, height: r.height } };
+        return { chart: c.chart, symbol: c.symbol, interval: c.interval, candles: c.candles, rect: { x: r.left - grid.left, y: r.top - grid.top, width: r.width, height: r.height } };
       });
   };
 
@@ -54,7 +54,7 @@ export default function ScreenshotButton() {
         await copyPng(canvas);
         ws.notify({ kind: "fill", title: "Chart image copied", body: "Paste it anywhere that accepts images." });
       } else {
-        await downloadPng(canvas, scope === "chart" ? `${shots[0].symbol}-${shots[0].interval}` : "tradeview-layout");
+        await downloadPng(canvas, scope === "chart" ? `${shots[0].symbol}_${shots[0].interval}` : "TradeView_layout");
       }
     } catch (err) {
       ws.notify({ kind: "error", title: "Screenshot failed", body: err instanceof Error ? err.message : String(err) });

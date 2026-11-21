@@ -51,6 +51,18 @@ export const MAX_NAME = 40;
 
 export const gridCount = (grid: Layout) => LAYOUTS.find((l) => l.value === grid)?.count ?? 1;
 
+/** The grids the Layouts menu offers: all of them, to everyone. No plan, sign-in or lock is involved. */
+export const GRID_CHOICES: readonly { value: Layout; label: string; count: number }[] = LAYOUTS.map(({ value, label, count }) => ({ value, label, count }));
+
+/** The chart configs a grid renders (page.tsx renders one cell per entry). */
+export const cellsFor = <T>(grid: Layout, charts: readonly T[]): readonly T[] => charts.slice(0, gridCount(grid));
+
+/** Plain-words summary of what a link group shares, for the chip's legend. */
+export function syncSummary(sync: SyncOptions): string {
+  const on = (Object.keys(SYNC_LABELS) as (keyof SyncOptions)[]).filter((k) => sync[k]).map((k) => SYNC_LABELS[k].toLowerCase());
+  return on.length ? `Shares ${on.join(", ")}` : "Shares nothing yet";
+}
+
 const isGrid = (v: unknown): v is Layout => LAYOUTS.some((l) => l.value === v);
 const isGroup = (v: unknown): v is LinkGroup => LINK_GROUPS.includes(v as LinkGroup);
 
