@@ -77,6 +77,29 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/depth?symbol=BTCUSDT&limit=20` | Order book snapshot |
 | `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent aggregate trades |
 | `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?}` |
+| `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
+| `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie |
+| `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |
+| `POST /api/auth/logout` | Revokes the session, clears the cookie |
+| `GET /api/auth/me` | `{ user, plan }` with plan limits, or `{ user: null }` when signed out |
+| `GET /api/auth/providers` | `{ password, google }` |
+| `GET /api/auth/google` | Google sign-in redirect (only when configured) |
+| `GET /api/plans` | Plan catalogue (`free`, `pro`) with limits |
+| `GET /api/state` | All synced state for the signed-in user |
+| `PUT /api/state/:key` | `{ value, version }`; optimistic concurrency (409 with `current` on mismatch), 256 KB per key |
+| `DELETE /api/state/:key[?version=n]` | Removes a key |
+| `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
+
+### Accounts and cloud sync
+
+Accounts live in SQLite (`node:sqlite`, `backend/src/db`, migrations documented in
+`backend/src/db/README.md`). Sessions are a JWT in an httpOnly `SameSite=Lax` cookie backed by a
+`sessions` row, so logout revokes them. Plans and their limits are defined in `backend/src/plans.ts`.
+
+On the frontend, `lib/auth.ts` wraps the auth API, `hooks/useAuth.ts` exports `AuthProvider` /
+`useAuth`, and `lib/cloudSync.ts` mirrors every `tradeview:*` localStorage key to `/api/state` while
+signed in (server wins unless the local edit is newer; offline edits retry). Signed out, everything
+stays in localStorage as before.
 
 ## Configuration
 
@@ -86,6 +109,16 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `BINANCE_REST` | `https://api.binance.com` |
 | `BINANCE_WS` | `wss://stream.binance.com:9443/stream` |
 | `NEXT_PUBLIC_API_URL` (frontend) | `http://localhost:4000` |
+| `FRONTEND_ORIGIN` | `http://localhost:3000` (comma-separated; CORS with credentials + CSRF origin check) |
+| `DATA_DIR` | `backend/data` |
+| `DB_PATH` | `$DATA_DIR/tradeview.db` |
+| `JWT_SECRET` | required in production; in development one is generated in `$DATA_DIR/.jwt-secret` |
+| `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
+| `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
+| `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
+
+Tests: `npm test` (vitest; backend tests use an in-memory database).
 
 If binance.com is blocked in your region, use the market-data-only mirrors:
 `BINANCE_REST=https://data-api.binance.vision` and `BINANCE_WS=wss://data-stream.binance.vision/stream`.

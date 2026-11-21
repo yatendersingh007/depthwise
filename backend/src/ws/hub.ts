@@ -96,4 +96,12 @@ export function attachHub(server: Server) {
     }
   }, 30_000);
   wss.on("close", () => clearInterval(timer));
+
+  return {
+    /** Disconnects every browser and stops accepting new sockets (graceful shutdown). */
+    close() {
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+    },
+  };
 }

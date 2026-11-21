@@ -3,11 +3,50 @@ import { INTERVAL_SECONDS, type BookLevel, type Candle, type Interval, type Mark
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 export const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? API_URL.replace(/^http/, "ws") + "/ws";
 
-async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { signal });
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-  return res.json() as Promise<T>;
+/** A non-2xx API response. `body` is the parsed JSON error body, when there is one. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly body?: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
 }
+
+export interface ApiRequestInit extends Omit<RequestInit, "body"> {
+  /** Sent as a JSON body. */
+  json?: unknown;
+}
+
+/**
+ * fetch against the API with the session cookie (credentials: "include"). Resolves to the parsed
+ * JSON (undefined for 204), throws ApiError for HTTP errors and TypeError when offline.
+ */
+export async function apiRequest<T>(path: string, { json, headers, ...init }: ApiRequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    credentials: "include",
+    headers: json === undefined ? headers : { "content-type": "application/json", ...headers },
+    body: json === undefined ? undefined : JSON.stringify(json),
+  });
+  const text = await res.text();
+  let body: unknown;
+  try {
+    body = text ? JSON.parse(text) : undefined;
+  } catch {
+    body = text;
+  }
+  if (!res.ok) {
+    const message =
+      body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : `${res.status} ${text}`;
+    throw new ApiError(res.status, message, body);
+  }
+  return body as T;
+}
+
+const get = <T>(path: string, signal?: AbortSignal) => apiRequest<T>(path, { signal });
 
 export interface KlineOptions {
   /** Up to 5000 per call. */

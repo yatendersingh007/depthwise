@@ -1,21 +1,65 @@
 import { createServer } from "node:http";
-import cors from "cors";
-import express from "express";
-import { PORT, BINANCE_REST, BINANCE_WS } from "./config.js";
-import { market } from "./routes/market.js";
+import { createApp } from "./app.js";
+import { resolveJwtSecret } from "./auth/secret.js";
+import {
+  BINANCE_REST,
+  BINANCE_WS,
+  DATA_DIR,
+  DB_PATH,
+  FRONTEND_ORIGINS,
+  GOOGLE_OAUTH,
+  IS_PROD,
+  JWT_SECRET,
+  PORT,
+  PUBLIC_API_URL,
+  TRUST_PROXY,
+} from "./config.js";
+import type { AppContext } from "./context.js";
+import { openDatabase } from "./db/index.js";
+import { createRepos } from "./db/repos/index.js";
 import { attachHub } from "./ws/hub.js";
 
-const app = express();
-app.use(cors());
-app.get("/health", (_req, res) => {
-  res.json({ ok: true });
-});
-app.use("/api", market);
+const db = openDatabase(DB_PATH);
 
-const server = createServer(app);
-attachHub(server);
+const ctx: AppContext = {
+  db,
+  repos: createRepos(db),
+  auth: {
+    jwtSecret: resolveJwtSecret({ envSecret: JWT_SECRET, dataDir: DATA_DIR, isProd: IS_PROD }),
+    sessionTtlMs: 30 * 24 * 3600_000,
+    cookieSecure: IS_PROD,
+    bcryptRounds: 12,
+    loginLimit: { windowMs: 15 * 60_000, max: 10 },
+    registerLimit: { windowMs: 60 * 60_000, max: 5 },
+  },
+  frontendOrigins: FRONTEND_ORIGINS,
+  publicApiUrl: PUBLIC_API_URL,
+  google: GOOGLE_OAUTH,
+  devBilling: !IS_PROD,
+  trustProxy: TRUST_PROXY,
+};
+
+const server = createServer(createApp(ctx));
+const hub = attachHub(server);
 
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
   console.log(`[api] upstream REST ${BINANCE_REST}, WS ${BINANCE_WS}`);
+  console.log(`[api] database ${DB_PATH}; Google sign-in ${GOOGLE_OAUTH ? "on" : "off"}`);
 });
+
+let stopping = false;
+function shutdown(signal: string) {
+  if (stopping) return;
+  stopping = true;
+  console.log(`[api] ${signal}: shutting down`);
+  setTimeout(() => process.exit(1), 5000).unref();
+  hub.close();
+  server.close(() => {
+    db.close();
+    process.exit(0);
+  });
+  server.closeAllConnections();
+}
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));

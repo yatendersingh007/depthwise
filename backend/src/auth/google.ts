@@ -1,0 +1,102 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { Router, type Response } from "express";
+import { z } from "zod";
+import type { AppContext, GoogleOAuthSettings } from "../context.js";
+import type { User } from "../db/repos/users.js";
+import { baseCookie, readCookie } from "./cookies.js";
+import { startSession } from "./session.js";
+
+/**
+ * Google sign-in (OAuth 2.0 authorization code flow) with plain fetch. Mounted at
+ * /api/auth/google only when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
+ * Register the redirect URI `${PUBLIC_API_URL}/api/auth/google/callback` in Google Cloud.
+ */
+const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const TOKEN_URL = "https://oauth2.googleapis.com/token";
+const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
+const STATE_COOKIE = "tv_oauth_state";
+const STATE_TTL_MS = 10 * 60_000;
+
+const tokenResponse = z.object({ access_token: z.string() });
+const userInfo = z.object({
+  sub: z.string().min(1),
+  email: z.email(),
+  email_verified: z.boolean().optional(),
+  name: z.string().optional(),
+});
+
+const sameString = (a: string, b: string) =>
+  a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+export function googleRouter(ctx: AppContext, google: GoogleOAuthSettings): Router {
+  const router = Router();
+  const redirectUri = `${ctx.publicApiUrl}/api/auth/google/callback`;
+  const frontend = ctx.frontendOrigins[0];
+  const stateCookie = { ...baseCookie(ctx.auth), path: "/api/auth/google" };
+
+  const finish = (res: Response, error?: string) => {
+    res.clearCookie(STATE_COOKIE, stateCookie);
+    res.redirect(`${frontend}/?${error ? `auth_error=${encodeURIComponent(error)}` : "auth=google"}`);
+  };
+
+  router.get("/", (_req, res) => {
+    const state = randomBytes(24).toString("base64url");
+    res.cookie(STATE_COOKIE, state, { ...stateCookie, maxAge: STATE_TTL_MS });
+    const params = new URLSearchParams({
+      client_id: google.clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: "openid email profile",
+      state,
+      prompt: "select_account",
+    });
+    res.redirect(`${AUTH_URL}?${params}`);
+  });
+
+  router.get("/callback", async (req, res) => {
+    const { code, state } = req.query;
+    const expected = readCookie(req, STATE_COOKIE);
+    if (typeof code !== "string" || typeof state !== "string" || !expected || !sameString(state, expected)) {
+      return finish(res, "google_state");
+    }
+    try {
+      const tokenRes = await fetch(TOKEN_URL, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: google.clientId,
+          client_secret: google.clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code",
+        }),
+      });
+      if (!tokenRes.ok) throw new Error(`token exchange ${tokenRes.status}`);
+      const { access_token } = tokenResponse.parse(await tokenRes.json());
+      const infoRes = await fetch(USERINFO_URL, { headers: { authorization: `Bearer ${access_token}` } });
+      if (!infoRes.ok) throw new Error(`userinfo ${infoRes.status}`);
+      const info = userInfo.parse(await infoRes.json());
+      startSession(ctx, req, res, findOrCreate(ctx, info));
+      finish(res);
+    } catch (err) {
+      console.error("[auth] Google sign-in failed:", err instanceof Error ? err.message : err);
+      finish(res, "google_failed");
+    }
+  });
+
+  return router;
+}
+
+/** Matches by Google account, then by verified email (linking it), else creates an account. */
+function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): User {
+  const { users } = ctx.repos;
+  const linked = users.findByGoogleSub(info.sub);
+  if (linked) return linked;
+  const byEmail = users.findByEmail(info.email);
+  if (byEmail) {
+    if (!info.email_verified) throw new Error("unverified Google email matches an existing account");
+    users.linkGoogle(byEmail.id, info.sub);
+    return byEmail;
+  }
+  return users.create({ email: info.email, displayName: info.name?.trim() || info.email.split("@")[0], googleSub: info.sub });
+}
