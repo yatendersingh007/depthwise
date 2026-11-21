@@ -45,6 +45,27 @@ npm run dev
   Signals are taken on a bar's close and filled at the next bar's open (no look-ahead, no slippage).
   Shows net profit vs buy & hold, win rate, profit factor, max drawdown, an equity curve, the trade
   list, and entry/exit markers on the chart.
+- **Strategy Lab** (bottom bar, expandable to full screen): the upgraded tester.
+  - *Rules*: a no-code builder. Entry/exit conditions compare prices, constants and indicators (SMA, EMA,
+    RSI, MACD, Bollinger, ATR, Stoch RSI, VWAP, highest/lowest, ROC, each with an optional "bars ago") with
+    crosses above/below, >, <, ≥, ≤ or rising/falling for N bars, in nested AND/OR groups; long, short or
+    both; sizing by % of equity, fixed amount or risk % to the stop; stop loss, take profit (%, ATR or R
+    multiple) and trailing stop. Strategies are a versioned JSON `StrategySpec`
+    (`frontend/src/lib/strategy/spec.ts`, documented there, validated by `parseStrategySpec`) that can be
+    copied, pasted or generated.
+  - *Script*: write `onBar(ctx, ta)` in JavaScript with `ta.sma/ema/rsi/macd/bb/atr/…`,
+    `ctx.buy/sell/close` and `ctx.position`. Scripts run in a locked-down Web Worker (no network,
+    storage or messaging) and are stopped after 20 s.
+  - *Engine* (`lib/strategy/engine.ts`): commission plus slippage in bps and ticks on by default, fills
+    at the next bar's open or the signal bar's close, no lookahead, stop assumed before target when one
+    bar touches both, gaps fill at the open, 1x exposure cap.
+  - *Optimizer*: grid search over up to 3 parameters on parallel workers, ranked by a chosen metric,
+    with a heatmap for 2 parameters; *walk-forward* analysis with rolling in/out-of-sample windows.
+  - *Portfolio*: up to 8 symbols sharing one cash account and equity curve.
+  - *Report*: net profit, CAGR, Sharpe, Sortino, Calmar, max drawdown, exposure, win rate, profit
+    factor, expectancy, average bars in trade, max consecutive wins/losses; equity and drawdown chart;
+    monthly returns table; trade list with CSV export. The four classic presets are built-in templates;
+    strategies can be saved to a personal library (synced when signed in).
 
 Settings, drawings, alerts, the paper account and tester settings are saved in the browser's localStorage.
 
