@@ -33,6 +33,7 @@ import {
   CHART_TYPES,
   DEFAULT_INDICATORS,
   LAYOUTS,
+  MAX_CHARTS,
   TIMEFRAMES,
   type ChartConfig,
   type Drawing,
@@ -50,8 +51,8 @@ const StrategyTester = dynamic(() => import("@/components/StrategyTester"), { ss
 const PaperTrading = dynamic(() => import("@/components/PaperTrading"), { ssr: false });
 
 const DEFAULT_WATCHLIST = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT"];
-const CHART_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT"];
-const DEFAULT_CHARTS: ChartConfig[] = CHART_SYMBOLS.slice(0, 4).map((symbol) => ({
+const CHART_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT"];
+const DEFAULT_CHARTS: ChartConfig[] = CHART_SYMBOLS.slice(0, MAX_CHARTS).map((symbol) => ({
   symbol,
   interval: "1h",
   indicators: DEFAULT_INDICATORS,
@@ -312,6 +313,13 @@ export default function Home() {
       setSymbol: setFocusedSymbol,
       setInterval: (v) => updateChart(focus, { interval: v }),
       chart: chartHandle,
+      grid: hydrated ? { layout, charts, focus } : null,
+      setGrid: (g) => {
+        if (g.layout) setLayout(g.layout);
+        if (g.charts) setCharts(restoreCharts({ charts: [...g.charts] }));
+        if (g.focus != null) setActive(g.focus);
+      },
+      updateCharts: (fn) => setCharts((cs) => fn(cs)),
       theme,
       setTheme,
       watchlist,
@@ -331,7 +339,7 @@ export default function Home() {
       openOverlay: (id, data) => setOverlay({ id, data }),
       closeOverlay,
     }),
-    [symbol, interval, chartType, setFocusedSymbol, updateChart, focus, chartHandle, theme, watchlist, toggleWatch, toasts.push, alerts, trading, closeOverlay],
+    [symbol, interval, chartType, setFocusedSymbol, updateChart, focus, chartHandle, hydrated, layout, charts, theme, watchlist, toggleWatch, toasts.push, alerts, trading, closeOverlay],
   );
 
   return (
@@ -411,6 +419,7 @@ export default function Home() {
             charts.slice(0, count).map((c, i) => (
               <div
                 key={i}
+                data-cell={i}
                 className={`chart-cell ${count > 1 && i === focus ? "active" : ""}`}
                 onPointerDownCapture={() => i !== focus && setActive(i)}
               >

@@ -79,6 +79,12 @@ export interface ChartPluginContext {
   candles(): readonly Candle[];
   /** Every live kline update (the forming bar, then each new bar). Returns an unsubscribe. */
   onBar(listener: (bar: Candle) => void): () => void;
+  /**
+   * Shows these candles instead of the chart's own history (bar replay, what-if views); price,
+   * volume, indicators and drawings all follow. `null` restores the history. While replaced, live
+   * updates and scroll-back loading are held back from the screen. Cleared when the plugin is destroyed.
+   */
+  setCandles(candles: readonly Candle[] | null): void;
   panes: ChartPaneApi;
   /** The chart cell element, for DOM overlays positioned over the canvas. */
   container: HTMLElement;

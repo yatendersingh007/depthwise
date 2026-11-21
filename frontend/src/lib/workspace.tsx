@@ -6,7 +6,7 @@ import type { Notify } from "@/hooks/useToasts";
 import type { useAlerts } from "@/hooks/useAlerts";
 import type { usePaperTrading } from "@/hooks/usePaperTrading";
 import type { ThemeName } from "./theme";
-import type { Candle, ChartType, Interval } from "./types";
+import type { Candle, ChartConfig, ChartType, Interval, Layout } from "./types";
 
 /** Live handle to the focused chart, published by Chart.tsx. */
 export interface ChartHandle {
@@ -16,6 +16,14 @@ export interface ChartHandle {
   candles(): readonly Candle[];
   symbol: string;
   interval: Interval;
+}
+
+/** The chart grid: which layout is shown and every cell's settings (cells past the layout's count are kept for later). */
+export interface GridState {
+  layout: Layout;
+  charts: readonly ChartConfig[];
+  /** Index of the focused cell. */
+  focus: number;
 }
 
 /** App-wide state any panel, top-bar action, overlay or chart overlay can read with `useWorkspace()`. */
@@ -28,6 +36,12 @@ export interface Workspace {
   setInterval(interval: Interval): void;
   /** Null until the focused chart has mounted. */
   chart: ChartHandle | null;
+  /** Null until the saved grid has been restored after mount. */
+  grid: GridState | null;
+  /** Replaces the layout and/or the cell settings (e.g. a saved layout); omitted fields stay. */
+  setGrid(patch: { layout?: Layout; charts?: readonly ChartConfig[]; focus?: number }): void;
+  /** Updates cell settings from the current ones (e.g. to sync linked charts). */
+  updateCharts(fn: (charts: readonly ChartConfig[]) => ChartConfig[]): void;
   theme: ThemeName;
   setTheme(theme: ThemeName): void;
   watchlist: readonly string[];

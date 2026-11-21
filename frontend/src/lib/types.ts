@@ -110,12 +110,19 @@ export interface ChartConfig {
   scale: ScaleMode;
 }
 
+/** Chart grids. `quick` ones get a toolbar button; the rest are picked from the layouts menu. */
 export const LAYOUTS = [
-  { value: "1", label: "Single chart", count: 1 },
-  { value: "2", label: "2 charts side by side", count: 2 },
-  { value: "2r", label: "2 charts stacked", count: 2 },
-  { value: "4", label: "4 charts", count: 4 },
+  { value: "1", label: "Single chart", count: 1, quick: true },
+  { value: "2", label: "2 charts side by side", count: 2, quick: true },
+  { value: "2r", label: "2 charts stacked", count: 2, quick: true },
+  { value: "3", label: "3 charts", count: 3, quick: false },
+  { value: "4", label: "4 charts", count: 4, quick: true },
+  { value: "6", label: "6 charts", count: 6, quick: false },
+  { value: "8", label: "8 charts", count: 8, quick: false },
 ] as const;
+
+/** Most charts any layout shows. */
+export const MAX_CHARTS = 8;
 
 export type Layout = (typeof LAYOUTS)[number]["value"];
 
