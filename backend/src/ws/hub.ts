@@ -1,4 +1,4 @@
-import type { Server } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { isInterval, SYMBOL_RE } from "../config.js";
 import { binanceStream, depthStream, klineStream, tickerStream, tradeStream, type StreamMessage } from "../binance/stream.js";
@@ -12,7 +12,22 @@ import { binanceStream, depthStream, klineStream, tickerStream, tradeStream, typ
  *   ← { type: "depth", symbol, bids, asks }      top 20 levels, at most every 250 ms
  *   ← { type: "trades", symbol, trades }         new trades since the last message, every 250 ms
  */
-type ClientMsg = { op: "sub" | "unsub"; channel: "kline" | "ticker" | "depth" | "trades"; symbol: string; interval?: string };
+type ClientMsg = { op: "sub" | "unsub"; channel: string; symbol: string; interval?: string };
+
+/** A channel served by a feature module instead of Binance market streams (e.g. per-user execution updates). */
+export interface HubChannel {
+  /** `req` is the upgrade request (cookies, origin) for authenticating the socket. */
+  subscribe(ws: WebSocket, req: IncomingMessage): void;
+  unsubscribe(ws: WebSocket): void;
+}
+
+const channels = new Map<string, HubChannel>();
+
+/** Routes `{ op, channel: name }` messages to `channel`. Returns an unregister function. */
+export function registerHubChannel(name: string, channel: HubChannel): () => void {
+  channels.set(name, channel);
+  return () => channels.delete(name);
+}
 
 const subscribers = new Map<string, Set<WebSocket>>();
 const clientStreams = new WeakMap<WebSocket, Set<string>>();
@@ -58,7 +73,7 @@ binanceStream.on("message", (msg: StreamMessage) => {
 export function attachHub(server: Server) {
   const wss = new WebSocketServer({ server, path: "/ws" });
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
     clientStreams.set(ws, new Set());
 
     ws.on("message", (buf) => {
@@ -66,6 +81,12 @@ export function attachHub(server: Server) {
       try {
         msg = JSON.parse(buf.toString());
       } catch {
+        return;
+      }
+      const channel = channels.get(msg?.channel);
+      if (channel) {
+        if (msg.op === "sub") channel.subscribe(ws, req);
+        else if (msg.op === "unsub") channel.unsubscribe(ws);
         return;
       }
       const stream = toStream(msg);
@@ -76,6 +97,7 @@ export function attachHub(server: Server) {
 
     ws.on("close", () => {
       for (const stream of [...(clientStreams.get(ws) ?? [])]) remove(ws, stream);
+      for (const channel of channels.values()) channel.unsubscribe(ws);
     });
   });
 

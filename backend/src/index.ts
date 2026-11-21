@@ -17,7 +17,8 @@ import {
 import type { AppContext } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { createRepos } from "./db/repos/index.js";
-import { attachHub } from "./ws/hub.js";
+import { executionChannel } from "./execution/index.js";
+import { attachHub, registerHubChannel } from "./ws/hub.js";
 
 const db = openDatabase(DB_PATH);
 
@@ -38,6 +39,8 @@ const ctx: AppContext = {
   devBilling: !IS_PROD,
   trustProxy: TRUST_PROXY,
 };
+
+registerHubChannel("execution", executionChannel(ctx));
 
 const server = createServer(createApp(ctx));
 const hub = attachHub(server);

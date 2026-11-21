@@ -101,6 +101,21 @@ On the frontend, `lib/auth.ts` wraps the auth API, `hooks/useAuth.ts` exports `A
 signed in (server wins unless the local edit is newer; offline edits retry). Signed out, everything
 stays in localStorage as before.
 
+### Live execution
+
+The **Live Trading** dock tab trades on a connected Binance Spot account, on the **testnet by default**
+(`backend/src/execution`, `frontend/src/features/execution`). Keys are verified, encrypted per user and
+write-only (the API only ever returns `••••` + the last 4 characters). Mainnet needs both
+`ALLOW_LIVE_TRADING=true` on the server and the user typing the confirmation phrase; in live mode every
+order, move and "cancel all" asks for confirmation, and a TESTNET / LIVE badge stays in the top bar.
+Orders are rounded to the symbol's tick/step and checked against min/max quantity, price and notional
+before they are sent; each submission carries a client order id that is sent at most once (a timeout is
+resolved by looking the order up, not by resending). Working orders appear as chart lines: drag to
+cancel-replace, × to cancel. Order and balance updates come from the Binance user-data stream
+(listenKey) and are pushed on our `/ws` as the `execution` channel, with 5-second polling as a fallback.
+REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/history,orders/replace,orders/cancel-all}`
+(see `backend/src/execution/routes.ts`).
+
 ## Configuration
 
 | Variable | Default |
@@ -117,6 +132,10 @@ stays in localStorage as before.
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
+| `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys (AES-256-GCM). Changing it makes stored keys unreadable |
+| `ALLOW_LIVE_TRADING` | unset; `true` allows mainnet keys and live mode (each user must still opt in with a typed confirmation) |
+| `BINANCE_TESTNET_REST`, `BINANCE_TESTNET_WS` | `https://testnet.binance.vision`, `wss://stream.testnet.binance.vision/ws` |
+| `BINANCE_TRADE_REST`, `BINANCE_TRADE_WS` | `https://api.binance.com`, `wss://stream.binance.com:9443/ws` (mainnet trading; separate from the market-data `BINANCE_REST`) |
 
 Tests: `npm test` (vitest; backend tests use an in-memory database).
 

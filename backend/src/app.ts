@@ -3,6 +3,7 @@ import express, { type ErrorRequestHandler } from "express";
 import { authRouter } from "./auth/routes.js";
 import type { AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
+import { executionRouter } from "./execution/index.js";
 import { requireAllowedOrigin } from "./http/origin.js";
 import { market } from "./routes/market.js";
 import { devBillingRouter, plansRouter } from "./routes/plans.js";
@@ -35,6 +36,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/auth", authRouter(ctx));
   app.use("/api/state", stateRouter(ctx));
   app.use("/api/plans", plansRouter());
+  app.use("/api/execution", executionRouter(ctx));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   app.use("/api", market);
 
