@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { SegTabs, tabPanelProps } from "@/components/shell/Tabs";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
 import { baseOf } from "@/lib/markets";
 import { summarize, unrealized, type OrderType, type Side } from "@/lib/paper";
@@ -251,25 +252,23 @@ function Trading({ session }: { session: ReplaySession }) {
           <Stat label="Bars replayed" value={String(session.equity.length - 1)} />
         </div>
         <div className="tester-head">
-          <div className="tester-tabs" role="tablist" aria-label="Replay account">
-            {(
-              [
-                ["positions", `Position (${pos ? 1 : 0})`],
-                ["orders", `Orders (${orders.length})`],
-                ["fills", `Fills (${account.fills.length})`],
-              ] as const
-            ).map(([id, label]) => (
-              <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <SegTabs
+            scope="replay"
+            label="Replay account"
+            tabs={[
+              ["positions", `Position (${pos ? 1 : 0})`],
+              ["orders", `Orders (${orders.length})`],
+              ["fills", `Fills (${account.fills.length})`],
+            ]}
+            selected={tab}
+            onSelect={setTab}
+          />
           <span className="tester-range" />
           <button className="btn" onClick={() => exit()}>
             <FIcon name="stop" size={14} /> End replay &amp; see results
           </button>
         </div>
-        <div className="trades" role="tabpanel">
+        <div className="trades" {...tabPanelProps("replay", tab)}>
           {tab === "positions" &&
             (!pos ? (
               <div className="tester-msg">No open position. Place an order on the left.</div>

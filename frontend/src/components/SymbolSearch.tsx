@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchSymbols } from "@/lib/api";
 import { EXCHANGES, MARKET_TYPES, parseSymbol, qualify, splitPair, type ExchangeId, type MarketType } from "@/lib/markets";
 import type { SymbolInfo } from "@/lib/types";
@@ -115,6 +115,15 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
 
   useEffect(() => setActive(0), [query, venue]);
 
+  const listboxId = useId();
+  const optionId = (i: number) => `${listboxId}-opt-${i}`;
+  const showOptions = listing.status !== "error" && results.length > 0;
+  useEffect(() => {
+    if (open) document.getElementById(`${listboxId}-opt-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [active, open, listboxId]);
+  const announcement =
+    listing.status === "error" ? "" : listing.status === "loading" && results.length === 0 ? "Loading symbols" : `${results.length} result${results.length === 1 ? "" : "s"}`;
+
   const choose = (s: string) => {
     onSelect(s);
     setOpen(false);
@@ -140,6 +149,11 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
             className="search-input"
             placeholder="Search e.g. BTC, ETHUSDT…"
             aria-label="Search symbols"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={showOptions}
+            aria-controls={listboxId}
+            aria-activedescendant={showOptions && results[active] ? optionId(active) : undefined}
             autoComplete="off"
             spellCheck={false}
             value={query}
@@ -174,7 +188,10 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
               ))}
             </div>
           </div>
-          <div className="search-results" aria-live="polite">
+          <span className="sr-only" aria-live="polite">
+            {announcement}
+          </span>
+          <div className="search-results">
             {!query && listing.status !== "error" && <div className="search-section">Popular</div>}
             {listing.status === "loading" &&
               results.length === 0 &&
@@ -185,12 +202,15 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
               ))}
             {listing.status === "error" && <div className="search-empty">Couldn&apos;t load symbols: {listing.error}</div>}
             {listing.status === "ready" && results.length === 0 && <div className="search-empty">No matches on this exchange and market</div>}
-            {listing.status !== "error" &&
-              results.map((s, i) => {
+            <div role="listbox" id={listboxId} aria-label={query ? "Matching symbols" : "Popular symbols"} hidden={!showOptions}>
+              {results.map((s, i) => {
                 const watched = watchlist.includes(s.symbol);
                 return (
                   <div
                     key={s.symbol}
+                    id={optionId(i)}
+                    role="option"
+                    aria-selected={i === active}
                     className={`search-row ${i === active ? "active" : ""}`}
                     onMouseEnter={() => setActive(i)}
                     onClick={() => choose(s.symbol)}
@@ -215,6 +235,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                   </div>
                 );
               })}
+            </div>
           </div>
         </div>
       )}

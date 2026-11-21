@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/shell/Icon";
-import { formatPrice } from "@/lib/format";
+import { formatDateTime, formatPrice } from "@/lib/format";
 import type { PriceAlert } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { CHANNEL_LABEL, formatWhen } from "./describe";
+import { CHANNEL_LABEL } from "./describe";
 import { clearHistory, errorMessage, loadEvents, loadMoreEvents, useAlertEvents } from "./store";
 import type { AlertEvent, Channel } from "./types";
 import s from "./alerts.module.css";
@@ -98,7 +98,7 @@ function EventRow({ event: e, onSelect }: { event: AlertEvent; onSelect: (symbol
             {e.alertName}
           </button>
           <time className="muted" dateTime={new Date(e.firedAt).toISOString()}>
-            {formatWhen(e.firedAt)}
+            {formatDateTime(e.firedAt)}
           </time>
         </div>
         <span className={s.eventMsg}>
@@ -133,7 +133,7 @@ function LocalHistory({ alerts, onSelect }: { alerts: PriceAlert[]; onSelect: (s
               <button type="button" className={s.symbolBtn} onClick={() => onSelect(a.symbol)} title="Show on chart">
                 {a.symbol}
               </button>
-              <time className="muted">{formatWhen(a.triggeredAt!)}</time>
+              <time className="muted">{formatDateTime(a.triggeredAt!)}</time>
             </div>
             <span className={`${s.eventMsg} num`}>
               {a.direction === "above" ? "Rose to" : "Fell to"} {formatPrice(a.price)}

@@ -5,6 +5,7 @@ import type { PaperTrading as Trading } from "@/hooks/usePaperTrading";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
 import { baseOf } from "@/lib/markets";
 import { DEFAULT_BALANCE, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
+import { SegTabs, tabPanelProps } from "./shell/Tabs";
 
 interface Props {
   symbol: string;
@@ -186,17 +187,17 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
           <Stat label="Available" value={formatMoney(sum.available)} />
         </div>
         <div className="tester-head">
-          <div className="tester-tabs" role="tablist">
-            <button role="tab" aria-selected={tab === "positions"} className={tab === "positions" ? "active" : ""} onClick={() => setTab("positions")}>
-              Positions ({positions.length})
-            </button>
-            <button role="tab" aria-selected={tab === "orders"} className={tab === "orders" ? "active" : ""} onClick={() => setTab("orders")}>
-              Orders ({account.orders.length})
-            </button>
-            <button role="tab" aria-selected={tab === "history"} className={tab === "history" ? "active" : ""} onClick={() => setTab("history")}>
-              History ({account.fills.length})
-            </button>
-          </div>
+          <SegTabs
+            scope="paper"
+            label="Paper account"
+            tabs={[
+              ["positions", `Positions (${positions.length})`],
+              ["orders", `Orders (${account.orders.length})`],
+              ["history", `History (${account.fills.length})`],
+            ]}
+            selected={tab}
+            onSelect={setTab}
+          />
           <span className="tester-range" />
           <button
             className="btn"
@@ -209,7 +210,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
           </button>
         </div>
 
-        <div className="trades">
+        <div className="trades" {...tabPanelProps("paper", tab)}>
           {tab === "positions" &&
             (positions.length === 0 ? (
               <div className="tester-msg">No open positions.</div>

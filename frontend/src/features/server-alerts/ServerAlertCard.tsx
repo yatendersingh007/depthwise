@@ -1,11 +1,12 @@
 "use client";
 
 import { Fragment, useState } from "react";
+import { formatDateTime } from "@/lib/format";
 import { baseOf, quoteOf } from "@/lib/markets";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { EDITOR_OVERLAY_ID, type EditorData } from "./AlertEditor";
-import { CHANNEL_LABEL, describeCondition, expiryText, formatWhen, TRIGGER_LABEL } from "./describe";
+import { CHANNEL_LABEL, describeCondition, expiryText, TRIGGER_LABEL } from "./describe";
 import { AlertIcon } from "./icons";
 import { errorMessage, removeServerAlert, toggleServerAlert } from "./store";
 import type { ServerAlert } from "./types";
@@ -68,7 +69,7 @@ export default function ServerAlertCard({ alert: a, onSelect }: { alert: ServerA
         {expiry && <span>{expiry}</span>}
         {a.lastTriggeredAt != null && (
           <span className={s.metaFired}>
-            Fired {a.triggerCount}× · last {formatWhen(a.lastTriggeredAt)}
+            Fired {a.triggerCount}× · last {formatDateTime(a.lastTriggeredAt)}
           </span>
         )}
         <span className={s.actions}>

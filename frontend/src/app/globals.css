@@ -30,6 +30,9 @@
   --text-2: #a4acc1;
   --text-3: #6c7691;
   --on-color: #ffffff;
+  /* Ink for text on solid --up / --down fills (>= 4.5:1 in each theme) */
+  --on-up: #04140d;
+  --on-down: #1a0306;
 
   /* Brand accent: the reference pink-orange, used sparingly */
   --accent-from: #f43f5e;
@@ -66,6 +69,8 @@
   --chart-separator-hover: #2a3550;
   --chart-crosshair: #56627e;
   --chart-crosshair-label: #273149;
+  --chart-up: #2ecc8f;
+  --chart-down: #f6465d;
   --chart-up-vol: rgba(46, 204, 143, 0.3);
   --chart-down-vol: rgba(246, 70, 93, 0.3);
   --chart-line: #5b9dff;
@@ -129,17 +134,20 @@
   --text: #121316;
   --text-2: #4c5364;
   --text-3: #6f7685;
-  --accent: #e8552f;
+  --accent: #c2410c;
   --accent-soft: rgba(244, 63, 94, 0.1);
   --accent-glow: 0 8px 22px rgba(244, 63, 94, 0.25);
   --focus: #ea580c;
-  --up: #0e9f6e;
-  --down: #e0364d;
+  /* Text-safe (>= 4.5:1 on #fff and --bg); -soft, -depth and --chart-* keep the brighter hues */
+  --up: #0a7d57;
+  --down: #c62a40;
+  --on-up: #ffffff;
+  --on-down: #ffffff;
   --up-soft: rgba(14, 159, 110, 0.12);
   --down-soft: rgba(224, 54, 77, 0.11);
   --up-depth: rgba(14, 159, 110, 0.1);
   --down-depth: rgba(224, 54, 77, 0.09);
-  --warn: #c27c0e;
+  --warn: #9a5f00;
   --warn-soft: rgba(194, 124, 14, 0.13);
   --info: #2f6fe0;
   --info-soft: rgba(47, 111, 224, 0.12);
@@ -150,6 +158,8 @@
   --chart-separator-hover: #cfd4de;
   --chart-crosshair: #9aa1b1;
   --chart-crosshair-label: #4c5364;
+  --chart-up: #0e9f6e;
+  --chart-down: #e0364d;
   --chart-up-vol: rgba(14, 159, 110, 0.28);
   --chart-down-vol: rgba(224, 54, 77, 0.26);
   --chart-line: #2f6fe0;
@@ -556,11 +566,11 @@ input[type="checkbox"] {
   box-shadow: var(--shadow-1);
 }
 .seg.sides button.buy.on {
-  color: var(--on-color);
+  color: var(--on-up);
   background: var(--up);
 }
 .seg.sides button.sell.on {
-  color: var(--on-color);
+  color: var(--on-down);
   background: var(--down);
 }
 
@@ -654,7 +664,7 @@ input[type="checkbox"] {
   flex: none;
   width: 38px;
   height: 38px;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   color: var(--on-color);
   background: var(--accent-gradient);
   box-shadow: var(--accent-glow);
@@ -759,7 +769,7 @@ input[type="checkbox"] {
   min-width: 0;
   min-height: 54px;
   padding: 7px 8px 7px 10px;
-  border-radius: 24px;
+  border-radius: var(--r-xl);
   z-index: 20;
 }
 .topbar-brand {
@@ -1277,7 +1287,7 @@ input[type="checkbox"] {
   min-height: 0;
   overflow: hidden;
   padding: var(--s-2);
-  border-radius: 26px;
+  border-radius: var(--r-xl);
 }
 .side-panel {
   display: flex;
@@ -1360,8 +1370,17 @@ input[type="checkbox"] {
   flex: none;
   min-height: 42px;
   border-radius: var(--r-md);
-  cursor: pointer;
   transition: background-color var(--dur-1) var(--ease-out);
+}
+/* The row's select action: a real button spanning every column but the remove button. */
+.wl-main {
+  display: grid;
+  grid-column: 1 / -2;
+  grid-template-columns: subgrid;
+  align-items: center;
+  align-self: stretch;
+  text-align: left;
+  border-radius: var(--r-sm);
 }
 .wl-row:hover {
   background: var(--fill-hover);
@@ -1514,7 +1533,6 @@ input[type="checkbox"] {
   gap: 10px;
   padding: 8px 10px;
   border-radius: var(--r-md);
-  cursor: pointer;
   font-variant-numeric: tabular-nums;
   transition: background-color var(--dur-1) var(--ease-out);
 }
@@ -1675,7 +1693,7 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-radius: 24px;
+  border-radius: var(--r-xl);
   overflow: hidden;
 }
 .dock-panel {
@@ -1825,6 +1843,12 @@ input[type="checkbox"] {
   background: var(--fill-active);
   box-shadow: var(--shadow-1);
 }
+.tester-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
 .tester-range {
   flex: 1;
   min-width: 0;
@@ -1934,7 +1958,7 @@ input[type="checkbox"] {
 .swatch {
   width: 12px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
 }
 .swatch.strategy {
   background: var(--chart-line);
@@ -2028,16 +2052,17 @@ input[type="checkbox"] {
 .btn.place {
   min-height: 40px;
   border: 0;
-  color: var(--on-color);
   font-size: var(--fs-md);
   white-space: normal;
 }
 .btn.place.buy,
 .btn.place.buy:hover:not(:disabled) {
+  color: var(--on-up);
   background: var(--up);
 }
 .btn.place.sell,
 .btn.place.sell:hover:not(:disabled) {
+  color: var(--on-down);
   background: var(--down);
 }
 .btn.place:hover:not(:disabled) {
@@ -2069,10 +2094,14 @@ input[type="checkbox"] {
   border: 1px solid transparent;
   border-radius: var(--r-xs);
 }
-.level-input:hover,
-.level-input:focus {
+.level-input:hover {
   border-color: var(--border-strong);
   background: var(--fill-sunken);
+}
+.level-input:focus-visible {
+  border-color: var(--accent);
+  background: var(--fill-sunken);
+  box-shadow: 0 0 0 3px var(--accent-soft);
   outline: none;
 }
 
@@ -2311,7 +2340,7 @@ input[type="checkbox"] {
     display: none;
   }
   .topbar {
-    border-radius: 20px;
+    border-radius: var(--r-lg);
     gap: var(--s-2);
   }
   .topbar-brand {
@@ -2427,10 +2456,10 @@ input[type="checkbox"] {
     gap: 2px;
     flex: 1;
     min-height: 52px;
-    border-radius: 26px;
+    border-radius: var(--r-capsule);
     font-size: var(--fs-2xs);
     font-weight: 700;
-    color: var(--text-3);
+    color: var(--text-2);
     transition:
       background-color var(--dur-2) var(--ease-out),
       color var(--dur-2) var(--ease-out);
@@ -2441,6 +2470,29 @@ input[type="checkbox"] {
   }
   .mobile-nav-btn.active .icon {
     color: var(--accent);
+  }
+}
+
+/* ---------- Touch targets ---------- */
+@media (pointer: coarse) {
+  .tf,
+  .pill-tab {
+    min-height: 40px;
+  }
+  .icon-btn.small {
+    width: 36px;
+    height: 36px;
+  }
+  .wl-remove {
+    width: 32px;
+    height: 32px;
+  }
+  .wl-cols,
+  .wl-row {
+    grid-template-columns: 1fr 1fr 74px 32px;
+  }
+  .alert-row {
+    grid-template-columns: 26px 1fr 32px;
   }
 }
 

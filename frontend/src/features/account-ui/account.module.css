@@ -953,7 +953,7 @@
 .dangerBtn {
   border-color: transparent;
   background: var(--down);
-  color: var(--on-color);
+  color: var(--on-down);
 }
 .dangerBtn:hover:not(:disabled) {
   background: var(--down);

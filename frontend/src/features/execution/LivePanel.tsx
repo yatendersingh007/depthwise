@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { SegTabs, tabPanelProps } from "@/components/shell/Tabs";
 import { useTickerStream } from "@/hooks/useMarketSocket";
 import { formatTime } from "@/lib/format";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
@@ -138,19 +139,17 @@ function Connected({ s, symbol, onSelectSymbol, onOpenExchanges }: { s: ExecStat
       <div className="tester-results">
         <AccountStrip s={s} quote={rules?.quoteAsset ?? "USDT"} base={rules?.baseAsset ?? symbol.replace(/USDT$/, "")} />
         <div className="tester-head">
-          <div className="tester-tabs" role="tablist" aria-label="Live trading views">
-            {(
-              [
-                ["orders", `Open orders (${orders.length})`],
-                ["history", `History · ${symbol}`],
-                ["balances", "Balances"],
-              ] as const
-            ).map(([id, label]) => (
-              <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <SegTabs
+            scope="live"
+            label="Live trading views"
+            tabs={[
+              ["orders", `Open orders (${orders.length})`],
+              ["history", `History · ${symbol}`],
+              ["balances", "Balances"],
+            ]}
+            selected={tab}
+            onSelect={setTab}
+          />
           <span className="tester-range">
             <span className={`exec-stream ${s.stream.state}`} title={s.stream.message}>
               <span className="exec-dot" aria-hidden />
@@ -172,7 +171,7 @@ function Connected({ s, symbol, onSelectSymbol, onOpenExchanges }: { s: ExecStat
             </button>
           </div>
         )}
-        <div className="trades" role="tabpanel">
+        <div className="trades" {...tabPanelProps("live", tab)}>
           {tab === "orders" && <OpenOrders s={s} onSelectSymbol={onSelectSymbol} />}
           {tab === "history" && <History symbol={symbol} version={s.historyVersion} mode={mode} />}
           {tab === "balances" && <Balances balances={s.balances} />}

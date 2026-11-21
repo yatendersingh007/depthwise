@@ -1,8 +1,7 @@
 "use client";
 
-import { formatPrice } from "@/lib/format";
+import { formatDateTime, formatPrice } from "@/lib/format";
 import { baseOf, quoteOf } from "@/lib/markets";
-import { activateOnKey } from "@/lib/a11y";
 import type { PriceAlert } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { Icon } from "@/components/shell/Icon";
@@ -122,31 +121,23 @@ export default function AlertsView({ p, signedIn }: { p: ManagerProps; signedIn:
 function LocalAlertRow({ alert: a, onRemove, onSelect }: { alert: PriceAlert; onRemove: (id: string) => void; onSelect: (s: string) => void }) {
   const fired = a.triggeredAt != null;
   return (
-    <div
-      className={`alert-row ${fired ? "fired" : ""}`}
-      role="button"
-      tabIndex={0}
-      onClick={() => onSelect(a.symbol)}
-      onKeyDown={activateOnKey(() => onSelect(a.symbol))}
-      title="Show on chart"
-    >
-      <span className="alert-icon" aria-hidden>
-        {fired ? <AlertIcon name="check" size={14} /> : a.direction === "above" ? "↑" : "↓"}
-      </span>
-      <span className="alert-main">
-        <b>{baseOf(a.symbol)}</b>
-        <small>/{quoteOf(a.symbol)}</small> {a.direction === "above" ? "rises to" : "falls to"} <b className="num">{formatPrice(a.price)}</b>
-        <span className="alert-sub">{fired ? `Triggered ${new Date(a.triggeredAt!).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}` : "Waiting"}</span>
-      </span>
+    <div className={`alert-row ${fired ? "fired" : ""}`}>
+      <button type="button" className="wl-main" onClick={() => onSelect(a.symbol)} title="Show on chart">
+        <span className="alert-icon" aria-hidden>
+          {fired ? <AlertIcon name="check" size={14} /> : a.direction === "above" ? "↑" : "↓"}
+        </span>
+        <span className="alert-main">
+          <b>{baseOf(a.symbol)}</b>
+          <small>/{quoteOf(a.symbol)}</small> {a.direction === "above" ? "rises to" : "falls to"} <b className="num">{formatPrice(a.price)}</b>
+          <span className="alert-sub">{fired ? `Triggered ${formatDateTime(a.triggeredAt!)}` : "Waiting"}</span>
+        </span>
+      </button>
       <button
+        type="button"
         className="wl-remove"
         title="Delete alert"
-        aria-label="Delete alert"
-        onClick={(e) => {
-          e.stopPropagation();
-          onRemove(a.id);
-        }}
-        onKeyDown={(e) => e.stopPropagation()}
+        aria-label={`Delete ${a.symbol} alert at ${formatPrice(a.price)}`}
+        onClick={() => onRemove(a.id)}
       >
         <Icon name="close" size={14} />
       </button>

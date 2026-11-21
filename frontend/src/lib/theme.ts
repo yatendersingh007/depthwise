@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { THEME_KEY } from "./themeBoot";
+import { THEME_COLORS, THEME_KEY, applyThemeColor } from "./themeBoot";
 
 export type ThemeName = "dark" | "light";
 
@@ -38,8 +38,8 @@ const TOKENS: Record<Exclude<keyof ChartPalette, "fontFamily">, string> = {
   separatorHover: "--chart-separator-hover",
   crosshair: "--chart-crosshair",
   crosshairLabel: "--chart-crosshair-label",
-  up: "--up",
-  down: "--down",
+  up: "--chart-up",
+  down: "--chart-down",
   upVol: "--chart-up-vol",
   downVol: "--chart-down-vol",
   line: "--chart-line",
@@ -108,6 +108,7 @@ export function setTheme(theme: ThemeName) {
     localStorage.setItem(THEME_KEY, theme);
   } catch {}
   palette = readPalette();
+  applyThemeColor(getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || THEME_COLORS[theme]);
   listeners.forEach((fn) => fn());
 }
 

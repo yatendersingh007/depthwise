@@ -49,7 +49,7 @@
   border-color: var(--info-soft);
 }
 .exec-badge.live {
-  color: var(--on-color);
+  color: var(--on-down);
   background: var(--down);
   border-color: transparent;
   box-shadow: 0 0 0 3px var(--down-soft);
@@ -262,7 +262,7 @@
 .btn.danger {
   background: var(--down);
   border-color: transparent;
-  color: var(--on-color);
+  color: var(--on-down);
 }
 .btn.danger:hover:not(:disabled) {
   background: var(--down);

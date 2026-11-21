@@ -1,3 +1,4 @@
+import { chartPalette } from "@/lib/theme";
 import type { Drawing, DrawingType, LineDash } from "./model";
 
 /** What the rail can arm: a drawing tool, the price-alert tool, or the plain cursor. */
@@ -100,7 +101,7 @@ export const shortcutLabel = (key: { code: string; shift?: boolean } | undefined
 // --- Styles ---------------------------------------------------------------------------
 
 /** Colors offered for drawings: a data palette readable on both themes (DESIGN.md §4). */
-export const DRAWING_COLORS = ["#3b9eff", "#22c55e", "#ef4444", "#f5b942", "#b07cff", "#2dd4bf", "#f472b6", "#e5e7eb"];
+export const DRAWING_COLORS = ["#3b9eff", "#22c55e", "#ef4444", "#f5b942", "#b07cff", "#2dd4bf", "#f472b6", "#8b93a7"];
 
 /** Fib level colors (one per level, cycling). */
 export const FIB_COLORS = ["#8b93a7", "#f23645", "#ff9800", "#4caf50", "#089981", "#00bcd4", "#8b93a7", "#2962ff", "#b07cff", "#f23645", "#e91e63"];
@@ -122,7 +123,6 @@ const DEFAULT_COLOR: Partial<Record<DrawingType, string>> = {
   gannFan: "#ff9800",
   brush: "#f472b6",
   highlighter: "#f5b942",
-  text: "#e5e7eb",
   note: "#f5b942",
   callout: "#3b9eff",
 };
@@ -134,9 +134,15 @@ export interface ResolvedStyle {
   fill: number;
 }
 
+/** Uncolored text follows the theme's chart text color, so it stays readable after a theme switch. */
+function defaultColor(type: DrawingType): string {
+  if (type === "text") return chartPalette().text;
+  return DEFAULT_COLOR[type] ?? DRAWING_COLORS[0];
+}
+
 export function styleOf(d: Drawing): ResolvedStyle {
   return {
-    color: d.color ?? DEFAULT_COLOR[d.type] ?? DRAWING_COLORS[0],
+    color: d.color ?? defaultColor(d.type),
     width: d.width ?? (d.type === "brush" ? 2 : d.type === "highlighter" ? 3 : 1.5),
     dash: d.dash ?? (d.type === "fibTime" ? "dashed" : "solid"),
     fill: d.fill ?? (d.type === "callout" ? 0.9 : 0.12),

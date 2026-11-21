@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { focusMenuItem, menuKeys } from "@/lib/a11y";
 import {
   CHART_TYPES,
   LAYOUTS,
@@ -47,6 +48,38 @@ function useDismiss(open: boolean, close: () => void) {
     };
   }, [open, close]);
   return ref;
+}
+
+/** A trigger + role="menu" popup: focuses the checked item on open and returns focus to the trigger on close. */
+function useMenu() {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const ref = useDismiss(open, close);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) focusMenuItem(menuRef.current);
+  }, [open]);
+  const closeAndRefocus = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+  const trigger = { ref: triggerRef, "aria-haspopup": "menu" as const, "aria-expanded": open, onClick: () => setOpen((o) => !o) };
+  const menu = {
+    ref: menuRef,
+    role: "menu",
+    onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeAndRefocus();
+      } else menuKeys(e);
+    },
+  };
+  // Tabbing out of the trigger + menu closes it; outside presses are handled by useDismiss.
+  const onBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (open && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+  };
+  return { open, ref, onBlur, trigger, menu, closeAndRefocus };
 }
 
 export default function Toolbar(p: Props) {
@@ -99,27 +132,19 @@ export default function Toolbar(p: Props) {
 const GROUPS = ["Minutes", "Hours", "Days"] as const;
 
 function IntervalPicker({ value, onChange }: { value: Interval; onChange: (i: Interval) => void }) {
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
-  const ref = useDismiss(open, close);
+  const { open, ref, onBlur, trigger, menu, closeAndRefocus } = useMenu();
   return (
-    <div className="timeframes" ref={ref}>
+    <div className="timeframes" ref={ref} onBlur={onBlur} role="group" aria-label="Timeframe">
       {TIMEFRAMES.filter((tf) => tf.favorite || tf.value === value).map((tf) => (
-        <button key={tf.value} className={`tf ${value === tf.value ? "active" : ""}`} onClick={() => onChange(tf.value)}>
+        <button key={tf.value} className={`tf ${value === tf.value ? "active" : ""}`} aria-pressed={value === tf.value} onClick={() => onChange(tf.value)}>
           {tf.label}
         </button>
       ))}
-      <button
-        className={`tf caret ${open ? "active" : ""}`}
-        title="More timeframes"
-        aria-label="More timeframes"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
+      <button className={`tf caret ${open ? "active" : ""}`} title="More timeframes" aria-label="More timeframes" {...trigger}>
         <Caret />
       </button>
       {open && (
-        <div className="dropdown tf-dropdown" role="menu">
+        <div className="dropdown tf-dropdown" aria-label="Timeframes" {...menu}>
           {GROUPS.map((g) => (
             <div key={g} className="tf-group">
               <div className="ind-group">{g}</div>
@@ -129,10 +154,11 @@ function IntervalPicker({ value, onChange }: { value: Interval; onChange: (i: In
                     key={tf.value}
                     role="menuitemradio"
                     aria-checked={tf.value === value}
+                    tabIndex={-1}
                     className={`tf ${tf.value === value ? "active" : ""}`}
                     onClick={() => {
                       onChange(tf.value);
-                      setOpen(false);
+                      closeAndRefocus();
                     }}
                   >
                     {tf.label}
@@ -148,32 +174,30 @@ function IntervalPicker({ value, onChange }: { value: Interval; onChange: (i: In
 }
 
 function ChartTypeMenu({ value, onChange }: { value: ChartType; onChange: (t: ChartType) => void }) {
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
-  const ref = useDismiss(open, close);
+  const { open, ref, onBlur, trigger, menu, closeAndRefocus } = useMenu();
   const label = CHART_TYPES.find((c) => c.value === value)?.label ?? "Candles";
   return (
-    <div className="chart-type-menu" ref={ref}>
+    <div className="chart-type-menu" ref={ref} onBlur={onBlur}>
       <button
         className={`tf icon ${open ? "active" : ""}`}
         title={`Chart type: ${label}`}
         aria-label={`Chart type: ${label}`}
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        {...trigger}
       >
         <ChartTypeIcon type={value} />
       </button>
       {open && (
-        <div className="dropdown type-dropdown" role="menu">
+        <div className="dropdown type-dropdown" aria-label="Chart type" {...menu}>
           {CHART_TYPES.map((c) => (
             <button
               key={c.value}
               role="menuitemradio"
               aria-checked={c.value === value}
+              tabIndex={-1}
               className={`menu-row ${c.value === value ? "active" : ""}`}
               onClick={() => {
                 onChange(c.value);
-                setOpen(false);
+                closeAndRefocus();
               }}
             >
               <ChartTypeIcon type={c.value} />

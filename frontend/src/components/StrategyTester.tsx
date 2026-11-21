@@ -7,6 +7,7 @@ import { fetchHistory } from "@/lib/api";
 import { HISTORY_OPTIONS, MAX_HISTORY_BARS, STRATEGIES, downsample, runBacktest, type BacktestResult, type BacktestSettings, type Trade } from "@/lib/backtest";
 import { formatMoney, formatPct, formatPrice, formatTime } from "@/lib/format";
 import { intervalLabel, type Candle, type Interval } from "@/lib/types";
+import { SegTabs, tabPanelProps } from "./shell/Tabs";
 
 export interface TesterTrades {
   symbol: string;
@@ -155,14 +156,16 @@ export default function StrategyTester({ symbol, interval, settings, onSettings,
 
       <div className="tester-results">
         <div className="tester-head">
-          <div className="tester-tabs" role="tablist">
-            <button role="tab" aria-selected={tab === "overview"} className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>
-              Overview
-            </button>
-            <button role="tab" aria-selected={tab === "trades"} className={tab === "trades" ? "active" : ""} onClick={() => setTab("trades")}>
-              List of trades{result ? ` (${result.trades.length})` : ""}
-            </button>
-          </div>
+          <SegTabs
+            scope="strategy"
+            label="Backtest results"
+            tabs={[
+              ["overview", "Overview"],
+              ["trades", `List of trades${result ? ` (${result.trades.length})` : ""}`],
+            ]}
+            selected={tab}
+            onSelect={setTab}
+          />
           <span className="tester-range">
             {symbol} · {intervalLabel(interval)}
             {candles &&
@@ -178,8 +181,11 @@ export default function StrategyTester({ symbol, interval, settings, onSettings,
 
         {error && <div className="tester-msg error">Couldn&apos;t load history: {error}</div>}
         {!error && result && <Stats result={result} />}
-        {!error && result && tab === "overview" && <EquityChart result={result} />}
-        {!error && result && tab === "trades" && <TradeList trades={result.trades} />}
+        {!error && result && (
+          <div className="tester-panel" {...tabPanelProps("strategy", tab)}>
+            {tab === "overview" ? <EquityChart result={result} /> : <TradeList trades={result.trades} />}
+          </div>
+        )}
         {!error && loading && progress && progress.total > 5000 && (
           <div className="tester-progress" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.loaded}>
             <div className="bar" style={{ width: `${(progress.loaded / progress.total) * 100}%` }} />

@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { AuthProvider } from "@/hooks/useAuth";
-import { THEME_BOOT_SCRIPT } from "@/lib/themeBoot";
+import { THEME_BOOT_SCRIPT, THEME_COLORS } from "@/lib/themeBoot";
 import "./globals.css";
 
 const sans = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
@@ -12,10 +12,11 @@ export const metadata: Metadata = {
   description: "Live crypto charts with indicators, powered by Binance market data.",
 };
 
+// Initial fallback only: the boot script and setTheme() repoint these at the in-app theme.
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#070a12" },
-    { media: "(prefers-color-scheme: light)", color: "#eef1f7" },
+    { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark },
+    { media: "(prefers-color-scheme: light)", color: THEME_COLORS.light },
   ],
 };
 

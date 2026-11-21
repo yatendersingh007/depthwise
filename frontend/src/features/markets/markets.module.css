@@ -484,7 +484,7 @@
   height: 10px;
   gap: 1px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 
 .levelBar span {

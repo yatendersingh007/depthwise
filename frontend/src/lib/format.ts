@@ -49,6 +49,11 @@ export function formatSignedMoney(n: number) {
   return n > 0 ? `+${s}` : n < 0 ? `−${s}` : s;
 }
 
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Short date and time in the viewer's locale, e.g. "21 Nov, 14:05" or "Nov 21, 2:05 PM". */
+export const formatDateTime = (ms: number) => dateTimeFormat.format(ms);
+
 export function formatClock(ms: number) {
   return new Date(ms).toLocaleTimeString("en-GB", { hour12: false });
 }

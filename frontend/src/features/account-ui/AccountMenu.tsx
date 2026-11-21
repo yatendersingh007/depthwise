@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { menuKeys } from "@/lib/a11y";
 import { ACCOUNT_OVERLAY, type SettingsTabId } from "@/lib/account";
 import { flushCloudSync } from "@/lib/cloudSync";
 import { useWorkspace } from "@/lib/workspace";
 import Avatar from "./Avatar";
 import { toFormError } from "./api";
-import { menuKeys, useDismiss, useNow } from "./hooks";
+import { useDismiss, useNow } from "./hooks";
 import { AccountIcon } from "./icons";
 import PlanBadge from "./PlanBadge";
 import { SYNC_TONE, syncLabel } from "./format";

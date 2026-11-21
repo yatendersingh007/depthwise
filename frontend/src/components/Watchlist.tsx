@@ -5,7 +5,6 @@ import { fetchTickers } from "@/lib/api";
 import { formatPrice } from "@/lib/format";
 import type { Ticker } from "@/lib/types";
 import { useTickerStream } from "@/hooks/useMarketSocket";
-import { activateOnKey } from "@/lib/a11y";
 import { baseOf, quoteOf } from "@/lib/markets";
 import { Icon } from "./shell/Icon";
 import MarketBadges from "./MarketBadges";
@@ -59,35 +58,19 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
           const t = tickers[s];
           const dir = t ? (t.changePct >= 0 ? "up" : "down") : "";
           return (
-            <div
-              key={s}
-              className={`wl-row ${s === active ? "active" : ""}`}
-              role="button"
-              tabIndex={0}
-              aria-current={s === active ? "true" : undefined}
-              aria-label={`Show ${s}`}
-              onClick={() => onSelect(s)}
-              onKeyDown={activateOnKey(() => onSelect(s))}
-            >
-              <span className="wl-sym">
-                {baseOf(s)}
-                <small>/{quoteOf(s)}</small>
-                <MarketBadges symbol={s} />
-              </span>
-              <span className={`wl-price num ${flash[s] ? `flash-${flash[s]}` : ""}`}>{t ? formatPrice(t.price) : "—"}</span>
-              <span className={`wl-chg num ${dir}`}>
-                {t ? `${t.changePct >= 0 ? "+" : ""}${t.changePct.toFixed(2)}%` : "—"}
-              </span>
-              <button
-                className="wl-remove"
-                title="Remove"
-                aria-label={`Remove ${s} from watchlist`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRemove(s);
-                }}
-                onKeyDown={(e) => e.stopPropagation()}
-              >
+            <div key={s} className={`wl-row ${s === active ? "active" : ""}`}>
+              <button type="button" className="wl-main" aria-current={s === active ? "true" : undefined} onClick={() => onSelect(s)}>
+                <span className="wl-sym">
+                  {baseOf(s)}
+                  <small>/{quoteOf(s)}</small>
+                  <MarketBadges symbol={s} />
+                </span>
+                <span className={`wl-price num ${flash[s] ? `flash-${flash[s]}` : ""}`}>{t ? formatPrice(t.price) : "—"}</span>
+                <span className={`wl-chg num ${dir}`}>
+                  {t ? `${t.changePct >= 0 ? "+" : ""}${t.changePct.toFixed(2)}%` : "—"}
+                </span>
+              </button>
+              <button type="button" className="wl-remove" title="Remove" aria-label={`Remove ${s} from watchlist`} onClick={() => onRemove(s)}>
                 <Icon name="close" size={14} />
               </button>
             </div>

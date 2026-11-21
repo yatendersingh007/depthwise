@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 /** Calls `close` on a press outside the returned element's subtree, or on Escape. */
 export function useDismiss<T extends HTMLElement>(open: boolean, close: () => void): RefObject<T | null> {
@@ -21,17 +21,6 @@ export function useDismiss<T extends HTMLElement>(open: boolean, close: () => vo
     };
   }, [open, close]);
   return ref;
-}
-
-/** Up/Down/Home/End between `[role=menuitem]` children of a menu (WAI-ARIA menu pattern). */
-export function menuKeys(e: KeyboardEvent<HTMLElement>) {
-  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')];
-  if (items.length === 0) return;
-  const i = items.indexOf(document.activeElement as HTMLElement);
-  const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
-  if (to == null) return;
-  e.preventDefault();
-  items[(to + items.length) % items.length].focus();
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';

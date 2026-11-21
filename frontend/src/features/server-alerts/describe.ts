@@ -87,9 +87,6 @@ export function newAlertInput(symbol: string, interval: Interval, price: number 
   };
 }
 
-export const formatWhen = (ms: number) =>
-  new Date(ms).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-
 /** "in 3 d", "in 5 h", "expired". */
 export function expiryText(expiresAt: number | null, now = Date.now()): string | null {
   if (expiresAt == null) return null;

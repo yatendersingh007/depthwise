@@ -37,14 +37,15 @@ paint by `lib/themeBoot.ts`, changed with `setTheme()` from `lib/theme.ts`, read
 | `--highlight` | Inner top highlight (`box-shadow`) on glass |
 | `--scrim` | Modal backdrop |
 | `--text` / `--text-2` / `--text-3` | Primary, secondary, tertiary text (all meet 4.5:1 on glass for their sizes except `--text-3`, which is for labels ≥ 11px bold/uppercase and hints) |
-| `--on-color` | Text on saturated fills (buy/sell buttons, accent gradient) |
+| `--on-color` | Text on the accent gradient and other saturated non-semantic fills |
+| `--on-up` / `--on-down` | Text on solid `--up` / `--down` fills (Buy/Sell buttons, side toggles, live badge); dark ink in the dark theme, white in the light one, ≥ 4.5:1 |
 | `--accent-from` / `--accent-to` / `--accent-gradient` | Brand pink→orange. Use the gradient **sparingly**: brand mark, primary button, active count badge |
 | `--accent` / `--accent-soft` / `--accent-glow` | Solid accent for active icons, links, focus border; soft fill; glow shadow under gradient elements |
 | `--focus` | Focus ring color |
-| `--up` / `--down` (+ `-soft`, `-depth`) | Price direction. Never use the accent for price meaning |
+| `--up` / `--down` (+ `-soft`, `-depth`) | Price direction. Text-safe (≥ 4.5:1 on glass and `--bg`) in both themes. Never use the accent for price meaning |
 | `--warn` / `--info` (+ `-soft`) | Alerts, notices; fills/info toasts |
 | `--link-1..5` | Chart link groups (layouts' colored chain icons); always shown with the group number too |
-| `--chart-*` | Canvas colors read by `lib/theme.ts` (see §4). Keep these literal colors (no `var()`/`color-mix`) |
+| `--chart-*` | Canvas colors read by `lib/theme.ts` (see §4), incl. `--chart-up`/`--chart-down` for candles (brighter than the text-safe `--up`/`--down` in the light theme). Keep these literal colors (no `var()`/`color-mix`) |
 
 Price direction is never conveyed by color alone: always pair with sign (`+1.2%`),
 arrow, or side label.
@@ -118,13 +119,14 @@ Use these class names; they are already themed.
 | Pill button | `.pill-btn` (top-bar text action) |
 | Button | `.btn`, `.btn.primary` (gradient), `.btn.small`, `.btn.place.buy/.sell` |
 | Segmented control | `<div class="seg" role="group"><button class="on" aria-pressed>…` |
+| In-panel view tabs | `components/shell/Tabs.tsx` `<SegTabs>` (`.tester-tabs`, ARIA tabs, arrow keys) + `tabPanelProps(scope, id)` on the panel |
 | Input | `<input class="input">` (also styles `.field input/select`, `.check input[type=number]`) |
 | Select | `.field select` (custom caret); label with `.field` row: `<label class="field">Label <select/></label>` |
 | Table | wrap in `.trades`; `th`/`td`, numeric columns `.num-col` |
 | Badge / count | `.badge` (+ `-up` `-down` `-warn` `-accent`); `.count` (+ `.accent`) |
 | Toast | `useWorkspace().notify({ kind: "alert" \| "fill" \| "error", title, body })` |
 | Modal / sheet | register an overlay (§5) and `openOverlay(id)`; chrome is `.overlay-card` |
-| Dropdown / menu | container `position: relative`, popup `.dropdown` (+ `role="menu"`, rows `.menu-row`); close on outside press and Esc (see `useDismiss` in `Toolbar.tsx`) |
+| Dropdown / menu | container `position: relative`, popup `.dropdown` (+ `role="menu"`, rows `.menu-row`); close on outside press and Esc (see `useMenu` in `Toolbar.tsx`): trigger has `aria-haspopup="menu"`, open focuses the checked/first item, `lib/a11y.ts` `menuKeys` gives Up/Down/Home/End, Esc and selection return focus to the trigger |
 | Tooltip | native `title` for icon buttons (plus `aria-label`); rich hints use `.chart-hint` |
 | Empty state | `<div class="empty-state">What is missing. What to do next.</div>` |
 | Skeleton | `<span class="skeleton skeleton-text" style="width: 80px">` or `.skeleton` on any block |
@@ -142,13 +144,13 @@ global, never remove it; async messages use `aria-live="polite"`; hit targets �
 
 ## 4. Chart theming
 
-- Canvas colors come from the `--chart-*`, `--up`, `--down`, `--warn`, `--text-3`,
+- Canvas colors come from the `--chart-*`, `--warn`, `--text-3`,
   `--on-color` tokens via `chartPalette()` in `lib/theme.ts` (a canvas cannot read CSS
   variables). Never hard-code chart colors; read `chartPalette()` at draw/apply time.
 - On theme change `Chart.tsx` re-applies layout/grid/crosshair/scale colors, recolors
   the price series and volume, and redraws alert lines, markers, and drawings. Chart
   plugins receive the new `theme`/`palette` through `update(ctx)` (or are remounted).
-- Up/down: `--up`/`--down`; volume uses `--chart-up-vol`/`--chart-down-vol`.
+- Up/down: `--chart-up`/`--chart-down`; volume uses `--chart-up-vol`/`--chart-down-vol`.
 - Indicator line colors (`lib/indicatorPalette.ts`) and drawing colors (`lib/drawings.ts`) are a
   data palette, readable on both themes; reuse them for new series.
 - Keep `attributionLogo: true` and the footer `<Attribution />`.

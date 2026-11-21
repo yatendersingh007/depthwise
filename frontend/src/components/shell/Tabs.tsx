@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { rovingIndex } from "@/lib/a11y";
 import type { PanelTab } from "@/lib/registry";
 
 /** One tab of a sidebar/dock, built-in or registered. */
@@ -26,6 +27,9 @@ export const fromRegistry = (tabs: readonly PanelTab[]): TabItem[] =>
 
 export const tabId = (scope: string, id: string) => `${scope}-tab-${id}`;
 export const panelId = (scope: string, id: string) => `${scope}-panel-${id}`;
+
+/** ARIA wiring for the panel of a `<SegTabs>` tab. */
+export const tabPanelProps = (scope: string, id: string) => ({ id: panelId(scope, id), role: "tabpanel", "aria-labelledby": tabId(scope, id) });
 
 /**
  * Marks which edges of a horizontally scrolling strip hide content (`data-fade`), and
@@ -142,5 +146,57 @@ export function TabPanels({ scope, items, selected, className }: { scope: string
         );
       })}
     </>
+  );
+}
+
+/**
+ * Compact segmented tabs (`.tester-tabs`) for switching views inside a panel, with
+ * WAI-ARIA tabs keyboard support. Pair the panel with `tabPanelProps(scope, selected)`.
+ */
+export function SegTabs<T extends string>({
+  scope,
+  label,
+  tabs,
+  selected,
+  onSelect,
+}: {
+  scope: string;
+  label: string;
+  tabs: readonly (readonly [id: T, title: ReactNode])[];
+  selected: T;
+  onSelect: (id: T) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const onKey = (e: KeyboardEvent) => {
+    const i = tabs.findIndex(([id]) => id === selected);
+    const to = rovingIndex(e.key, i, tabs.length, "horizontal") ?? rovingIndex(e.key, i, tabs.length, "vertical");
+    if (to == null) return;
+    e.preventDefault();
+    const [next] = tabs[to];
+    onSelect(next);
+    ref.current?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
+  };
+  return (
+    <div className="tester-tabs" role="tablist" aria-label={label} ref={ref} onKeyDown={onKey}>
+      {tabs.map(([id, title]) => {
+        const on = id === selected;
+        return (
+          <button
+            key={id}
+            type="button"
+            id={tabId(scope, id)}
+            data-tab={id}
+            role="tab"
+            aria-selected={on}
+            aria-controls={on ? panelId(scope, id) : undefined}
+            tabIndex={on ? 0 : -1}
+            className={on ? "active" : undefined}
+            onClick={() => onSelect(id)}
+          >
+            {title}
+          </button>
+        );
+      })}
+    </div>
   );
 }
