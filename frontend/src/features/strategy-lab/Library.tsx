@@ -4,14 +4,16 @@ import { useState } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { formatTime } from "@/lib/format";
 import type { StrategySource } from "@/lib/strategy/job";
-import { SCRIPT_TEMPLATE, SPEC_TEMPLATES } from "@/lib/strategy/templates";
-import { MAX_LIBRARY, currentSource, updatePrefs, type LabPrefs } from "./store";
+import { SCRIPT_TEMPLATE, SPEC_TEMPLATES, presetToSpec, type LegacyPreset } from "@/lib/strategy/templates";
+import { MAX_LIBRARY, currentSource, openPresetInLab, readAiStrategies, updatePrefs, type LabPrefs } from "./store";
 
 const load = (source: StrategySource) => updatePrefs(source.kind === "rules" ? { mode: "rules", spec: structuredClone(source.spec) } : { mode: "script", script: structuredClone(source.script) });
 
 /** Built-in templates plus the user's saved strategies (synced with their account like other settings). */
 export default function Library({ prefs }: { prefs: LabPrefs }) {
   const [name, setName] = useState("");
+  // Read when the library is opened, so strategies saved from the AI panel since show up.
+  const [aiSaved, setAiSaved] = useState<LegacyPreset[]>([]);
   const fallback = prefs.mode === "rules" ? prefs.spec.name : "My script";
   const save = () => {
     const label = (name.trim() || fallback).slice(0, 80);
@@ -21,7 +23,7 @@ export default function Library({ prefs }: { prefs: LabPrefs }) {
   };
 
   return (
-    <details className="lab-details lab-library">
+    <details className="lab-details lab-library" onToggle={(e) => e.currentTarget.open && setAiSaved(readAiStrategies())}>
       <summary>Templates &amp; saved strategies</summary>
       <div className="lab-library-body">
         <div className="lab-search-section">Templates</div>
@@ -35,6 +37,28 @@ export default function Library({ prefs }: { prefs: LabPrefs }) {
             Example script
           </button>
         </div>
+
+        {aiSaved.length > 0 && (
+          <>
+            <div className="lab-search-section">From the AI analyst</div>
+            <ul className="lab-saved">
+              {aiSaved.map((p, k) => {
+                const spec = presetToSpec(p);
+                return (
+                  <li key={`${spec.name}-${k}`}>
+                    <button type="button" className="lab-saved-load" onClick={() => openPresetInLab(p)} aria-label={`Open ${spec.name} in the rule builder`}>
+                      <span>{spec.name}</span>
+                      <em>
+                        Rules · {spec.direction === "both" ? "long & short" : "long only"}
+                        {p.feePct != null ? ` · ${p.feePct}% fee` : ""}
+                      </em>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
 
         <div className="lab-search-section">My strategies</div>
         <form

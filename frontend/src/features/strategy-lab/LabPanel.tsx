@@ -11,12 +11,12 @@ import { OVERLAY_ID } from "./constants";
 import { ProgressBar, Seg } from "./fields";
 import Library from "./Library";
 import OptimizerPanel from "./OptimizerPanel";
-import { MonthlyTable, StatsGrid, TradesTable } from "./Report";
+import { AssumptionsCard, EmptyRun, MonthlyTable, StatsGrid, TradesTable } from "./Report";
 import ResultChart from "./ResultChart";
 import RuleBuilder from "./RuleBuilder";
 import ScriptEditor from "./ScriptEditor";
 import SettingsPanel from "./SettingsPanel";
-import { currentSource, updatePrefs, useLab, type LabState } from "./store";
+import { currentSource, selectTrade, updatePrefs, useLab, type LabState } from "./store";
 import WalkForwardPanel from "./WalkForwardPanel";
 
 type View = "overview" | "trades" | "monthly" | "optimize" | "walk" | "log";
@@ -44,12 +44,17 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
     return () => window.clearTimeout(t);
   }, [autoKey]); // symbols and interval are part of autoKey
 
+  // A marker clicked on the chart opens the trade log at that trade.
+  useEffect(() => {
+    if (lab.selected?.from === "chart") setView("trades");
+  }, [lab.selected]);
+
   const done = backtest.status === "done" ? backtest : null;
   const multi = (done?.context.symbols.length ?? 1) > 1;
   const stale = done && (done.context.interval !== ws.interval || done.context.symbols.join() !== symbols.join());
   const views: { id: View; title: string }[] = [
     { id: "overview", title: "Overview" },
-    { id: "trades", title: `Trades${done ? ` (${done.value.result.trades.length})` : ""}` },
+    { id: "trades", title: `Trades${done ? ` (${done.value.result.trades.length + (done.value.result.open?.length ?? 0)})` : ""}` },
     { id: "monthly", title: "Monthly" },
     { id: "optimize", title: "Optimize" },
     { id: "walk", title: "Walk-forward" },
@@ -122,7 +127,12 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
             {symbols.join(", ")} · {intervalLabel(ws.interval)}
             {done &&
               !stale &&
-              ` · ${done.context.bars.toLocaleString()} bars · ${formatTime(done.context.first)} – ${formatTime(done.context.last)}${done.context.complete ? " (full history)" : ""}`}
+              ` · tested ${formatTime(done.context.first)} – ${formatTime(done.context.last)} · ${done.context.bars.toLocaleString()} bars${done.context.complete && !done.context.short ? " (full history)" : ""}`}
+            {done && !stale && done.context.short && (
+              <span className="badge badge-warn" title="The market has less history than the bar count you asked for">
+                Only {done.context.bars.toLocaleString()} of {done.context.requested.toLocaleString()} bars exist
+              </span>
+            )}
             {stale && <span className="badge badge-warn">results are for {done.context.symbols.join(", ")} · {intervalLabel(done.context.interval)}</span>}
           </span>
           <label className="lab-switch" title="Show entries and exits on the chart">
@@ -152,18 +162,22 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
           )}
         </div>
         <TabPanels scope={scope} items={items} selected={current} className="lab-view" />
-        <p className="tester-note">
-          Simulated on closed bars with no lookahead. Fills at {prefs.settings.fill === "close" ? "the signal bar's close" : "the next bar's open"}, {prefs.settings.commissionPct}% commission,{" "}
-          {prefs.settings.slippageBps} bps + {prefs.settings.slippageTicks} tick slippage. If a bar hits both stop and target, the stop is assumed first. Past results
-          don&apos;t predict future returns.
-        </p>
+        {(() => {
+          // One Assumptions card for the report on screen: the run behind the current view.
+          const task = current === "optimize" ? lab.optimize : current === "walk" ? lab.walk : backtest;
+          return task.status === "done" ? (
+            <AssumptionsCard items={task.context.assumptions} />
+          ) : (
+            <p className="tester-note">Simulated on closed bars with no lookahead. Each finished run lists its assumptions here. Past results don&apos;t predict future returns.</p>
+          );
+        })()}
       </div>
     </section>
   );
 }
 
 function BacktestView({ view, backtest, multi, onRun }: { view: View; backtest: LabState["backtest"]; multi: boolean; onRun: () => void }) {
-  const { prefs } = useLab();
+  const { prefs, selected } = useLab();
   if (backtest.status === "idle") {
     return (
       <div className="empty-state lab-empty">
@@ -204,7 +218,19 @@ function BacktestView({ view, backtest, multi, onRun }: { view: View; backtest: 
   const { result, metrics, logs } = backtest.value;
   const ctx = backtest.context;
   const fileName = `${ctx.symbols.join("-")}_${ctx.interval}_${source(prefs)}_trades.csv`;
-  if (view === "trades") return <TradesTable trades={result.trades} fileName={fileName} multi={multi} />;
+  if (view === "trades") {
+    return (
+      <TradesTable
+        trades={result.trades}
+        open={result.open}
+        fileName={fileName}
+        multi={multi}
+        assumptions={ctx.assumptions}
+        selected={selected}
+        onSelect={selectTrade}
+      />
+    );
+  }
   if (view === "monthly") return <MonthlyTable equity={result.equity} capital={result.capital} />;
   if (view === "log") {
     return logs.length ? (
@@ -215,6 +241,7 @@ function BacktestView({ view, backtest, multi, onRun }: { view: View; backtest: 
       <div className="empty-state">No log lines. Call ctx.log(…) in onBar to print values here (first 200 lines).</div>
     );
   }
+  if (metrics.trades === 0 && metrics.openTrades === 0) return <EmptyRun />;
   return (
     <div className="lab-overview">
       <StatsGrid m={metrics} />

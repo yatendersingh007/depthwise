@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { Icon } from "@/components/shell/Icon";
 import { registerChartPlugin, registerDockTab, registerOverlay } from "@/lib/registry";
-import { OVERLAY_ID } from "./constants";
+import { DOCK_TAB_ID, OVERLAY_ID } from "./constants";
 import { labMarkersPlugin } from "./markers";
 import { useLab } from "./store";
 import "./lab.css";
@@ -23,7 +23,7 @@ function StrategyLabTab() {
   return <LabPanel />;
 }
 
-registerDockTab({ id: "strategy-lab", order: 100, title: "Strategy Lab", icon: <Icon name="flask" />, badge: LabBadge, component: StrategyLabTab });
+registerDockTab({ id: DOCK_TAB_ID, order: 100, title: "Strategy Lab", icon: <Icon name="flask" />, badge: LabBadge, component: StrategyLabTab });
 
 registerOverlay({
   id: OVERLAY_ID,

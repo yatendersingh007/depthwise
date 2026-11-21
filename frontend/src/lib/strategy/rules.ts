@@ -1,5 +1,6 @@
 import type { Series } from "../indicators";
 import type { AssetData, EntryOrder, Level, Order, Strategy, TakeLevel } from "./engine";
+import { ruleReason } from "./describe";
 import { SeriesCache } from "./series";
 import type { Condition, ConditionGroup, RiskLevel, Side, StrategySpec } from "./spec";
 
@@ -50,6 +51,24 @@ function compileGroup(g: ConditionGroup, cache: SeriesCache): Test {
   return g.logic === "and" ? (i) => tests.every((t) => t(i)) : (i) => tests.some((t) => t(i));
 }
 
+/**
+ * A group's test plus the label of what fired on bar i: for an OR group, the
+ * first true branch; otherwise the whole group.
+ */
+interface Rule {
+  test: Test;
+  reason(i: number): string;
+}
+
+function compileRule(prefix: string, g: ConditionGroup | undefined, cache: SeriesCache): Rule | null {
+  if (!g || g.conditions.length === 0) return null;
+  const test = compileGroup(g, cache);
+  const whole = ruleReason(prefix, g);
+  if (g.logic !== "or" || g.conditions.length < 2) return { test, reason: () => whole };
+  const branches = g.conditions.map((c) => ({ test: compileCondition(c, cache), label: ruleReason(prefix, c) }));
+  return { test, reason: (i) => branches.find((b) => b.test(i))?.label ?? whole };
+}
+
 /** Resolves a percent / ATR level into an engine level at bar i (ATR distance is read on the signal bar). */
 function resolveLevel(l: RiskLevel, cache: SeriesCache, i: number): Exclude<Level, { kind: "price" }> | undefined {
   if (l.type === "percent") return { kind: "pct", value: l.value };
@@ -61,16 +80,15 @@ function resolveLevel(l: RiskLevel, cache: SeriesCache, i: number): Exclude<Leve
 export function specStrategy(spec: StrategySpec, assets: AssetData[]): Strategy {
   const compiled = assets.map((a) => {
     const cache = new SeriesCache(a.candles);
-    const group = (g?: ConditionGroup): Test | null => (g && g.conditions.length ? compileGroup(g, cache) : null);
     return {
       cache,
-      entry: { long: group(spec.entry.long), short: group(spec.entry.short) },
-      exit: { long: group(spec.exit.long), short: group(spec.exit.short) },
+      entry: { long: compileRule("Long entry", spec.entry.long, cache), short: compileRule("Short entry", spec.entry.short, cache) },
+      exit: { long: compileRule("Long exit", spec.exit.long, cache), short: compileRule("Short exit", spec.exit.short, cache) },
     };
   });
   const allowed = (side: Side) => spec.direction === "both" || spec.direction === side;
 
-  const entry = (side: Side, cache: SeriesCache, i: number): EntryOrder => {
+  const entry = (side: Side, cache: SeriesCache, i: number, reason: string): EntryOrder => {
     const { stopLoss, takeProfit, trailingStop } = spec.risk;
     let take: TakeLevel | undefined;
     if (takeProfit) take = takeProfit.type === "rr" ? { kind: "rr", value: takeProfit.value } : resolveLevel(takeProfit, cache, i);
@@ -81,21 +99,24 @@ export function specStrategy(spec: StrategySpec, assets: AssetData[]): Strategy 
       stop: stopLoss && resolveLevel(stopLoss, cache, i),
       take,
       trail: trailingStop && resolveLevel(trailingStop, cache, i),
+      reason,
     };
   };
 
   return {
     onBar({ asset, index: i, position }): Order | null {
       const c = compiled[asset];
-      const enter = (side: Side) => allowed(side) && !!c.entry[side]?.(i);
+      const enter = (side: Side) => allowed(side) && !!c.entry[side]?.test(i);
+      const open = (side: Side) => entry(side, c.cache, i, c.entry[side]!.reason(i));
       if (position) {
         const opposite: Side = position.side === "long" ? "short" : "long";
-        if (enter(opposite)) return entry(opposite, c.cache, i);
-        if (c.exit[position.side]?.(i)) return { type: "exit" };
+        if (enter(opposite)) return open(opposite);
+        const exit = c.exit[position.side];
+        if (exit?.test(i)) return { type: "exit", reason: exit.reason(i) };
         return null;
       }
-      if (enter("long")) return entry("long", c.cache, i);
-      if (enter("short")) return entry("short", c.cache, i);
+      if (enter("long")) return open("long");
+      if (enter("short")) return open("short");
       return null;
     },
   };

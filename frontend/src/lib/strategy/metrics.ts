@@ -1,8 +1,95 @@
-import type { EngineResult, EquityPoint, Trade } from "./engine";
+import type { Assumption } from "./assumptions";
+import { EXIT_LABELS } from "./describe";
+import type { EngineResult, EquityPoint, OpenTrade, Trade } from "./engine";
 
 const YEAR_SECONDS = 365.25 * 86400;
 
+/**
+ * Closed-trade statistics for one side (or both). Ratios are null when they are
+ * undefined (no trades), so the UI never shows NaN. `profitFactor` is Infinity
+ * only when there are winning trades and no losing ones.
+ */
+export interface TradeStats {
+  trades: number;
+  wins: number;
+  losses: number;
+  /** Percent of closed trades with a positive P&L; null without trades. */
+  winRate: number | null;
+  grossProfit: number;
+  grossLoss: number;
+  /** Sum of closed-trade P&L (after commission). */
+  netProfit: number;
+  profitFactor: number | null;
+  avgTradePct: number | null;
+  /** Average P&L per trade in quote currency. */
+  expectancy: number | null;
+  avgBarsInTrade: number | null;
+  maxConsecutiveWins: number;
+  maxConsecutiveLosses: number;
+  largestWin: number;
+  largestLoss: number;
+  /** Commission of these closed trades. */
+  fees: number;
+}
+
+export type SideKey = "all" | "long" | "short";
+
+/** Statistics of closed trades only; open positions are reported separately. */
+export function computeTradeStats(trades: readonly Trade[]): TradeStats {
+  let grossProfit = 0;
+  let grossLoss = 0;
+  let wins = 0;
+  let bars = 0;
+  let streakW = 0;
+  let streakL = 0;
+  let maxW = 0;
+  let maxL = 0;
+  let largestWin = 0;
+  let largestLoss = 0;
+  let pctSum = 0;
+  let fees = 0;
+  for (const t of [...trades].sort((a, b) => a.exitTime - b.exitTime)) {
+    bars += t.bars;
+    pctSum += t.pnlPct;
+    fees += t.fees;
+    if (t.pnl > 0) {
+      grossProfit += t.pnl;
+      wins++;
+      streakW++;
+      streakL = 0;
+      largestWin = Math.max(largestWin, t.pnl);
+    } else {
+      grossLoss -= t.pnl;
+      streakL++;
+      streakW = 0;
+      largestLoss = Math.min(largestLoss, t.pnl);
+    }
+    maxW = Math.max(maxW, streakW);
+    maxL = Math.max(maxL, streakL);
+  }
+  const count = trades.length;
+  return {
+    trades: count,
+    wins,
+    losses: count - wins,
+    winRate: count ? (wins / count) * 100 : null,
+    grossProfit,
+    grossLoss,
+    netProfit: grossProfit - grossLoss,
+    profitFactor: count === 0 ? null : grossLoss === 0 ? (grossProfit > 0 ? Infinity : null) : grossProfit / grossLoss,
+    avgTradePct: count ? pctSum / count : null,
+    expectancy: count ? (grossProfit - grossLoss) / count : null,
+    avgBarsInTrade: count ? bars / count : null,
+    maxConsecutiveWins: maxW,
+    maxConsecutiveLosses: maxL,
+    largestWin,
+    largestLoss,
+    fees,
+  };
+}
+
 export interface Metrics {
+  /** Change in equity over the run, open positions marked at the last close. */
   netProfit: number;
   netProfitPct: number;
   /** Compound annual growth rate, percent. Null for runs shorter than a day. */
@@ -16,17 +103,30 @@ export interface Metrics {
   maxDrawdownPct: number;
   /** Share of bars with a position open, percent. */
   exposurePct: number;
+  /** Closed trades (open positions are not counted here). */
   trades: number;
-  winRate: number;
-  profitFactor: number;
-  avgTradePct: number;
-  /** Average P&L per trade in quote currency. */
-  expectancy: number;
-  avgBarsInTrade: number;
+  wins: number;
+  losses: number;
+  /** Closed trades only; null without closed trades. */
+  winRate: number | null;
+  profitFactor: number | null;
+  avgTradePct: number | null;
+  /** Average P&L per closed trade in quote currency. */
+  expectancy: number | null;
+  avgBarsInTrade: number | null;
+  /** Positions still open after the last bar. */
+  openTrades: number;
+  /** Their unrealized P&L at the last close (net of entry commission). */
+  openPnl: number;
+  /** Realized P&L of the closed trades. */
+  closedPnl: number;
+  /** Closed-trade statistics for all trades and per side; long + short add up to all. */
+  sides: Record<SideKey, TradeStats>;
   maxConsecutiveWins: number;
   maxConsecutiveLosses: number;
   largestWin: number;
   largestLoss: number;
+  /** All commission paid, including the entry side of open positions. */
   fees: number;
   slippage: number;
   buyHoldPct: number;
@@ -88,34 +188,13 @@ export function computeMetrics(r: EngineResult, intervalSec: number): Metrics {
   const cagrPct = years >= 1 / 365 ? (final > 0 ? ((final / capital) ** (1 / years) - 1) * 100 : -100) : null;
   const calmar = cagrPct != null && maxDrawdownPct > 0 ? cagrPct / maxDrawdownPct : null;
 
-  let grossProfit = 0;
-  let grossLoss = 0;
-  let wins = 0;
-  let bars = 0;
-  let streakW = 0;
-  let streakL = 0;
-  let maxW = 0;
-  let maxL = 0;
-  let largestWin = 0;
-  let largestLoss = 0;
-  for (const t of [...trades].sort((a, b) => a.exitTime - b.exitTime)) {
-    bars += t.bars;
-    if (t.pnl > 0) {
-      grossProfit += t.pnl;
-      wins++;
-      streakW++;
-      streakL = 0;
-      largestWin = Math.max(largestWin, t.pnl);
-    } else {
-      grossLoss -= t.pnl;
-      streakL++;
-      streakW = 0;
-      largestLoss = Math.min(largestLoss, t.pnl);
-    }
-    maxW = Math.max(maxW, streakW);
-    maxL = Math.max(maxL, streakL);
-  }
-  const count = trades.length;
+  const all = computeTradeStats(trades);
+  const sides: Record<SideKey, TradeStats> = {
+    all,
+    long: computeTradeStats(trades.filter((t) => t.side === "long")),
+    short: computeTradeStats(trades.filter((t) => t.side === "short")),
+  };
+  const open = r.open ?? [];
   const bench = r.benchmark;
 
   return {
@@ -128,16 +207,22 @@ export function computeMetrics(r: EngineResult, intervalSec: number): Metrics {
     maxDrawdown,
     maxDrawdownPct,
     exposurePct: n ? (r.exposedBars / n) * 100 : 0,
-    trades: count,
-    winRate: count ? (wins / count) * 100 : 0,
-    profitFactor: grossLoss === 0 ? (grossProfit > 0 ? Infinity : 0) : grossProfit / grossLoss,
-    avgTradePct: count ? trades.reduce((s, t) => s + t.pnlPct, 0) / count : 0,
-    expectancy: count ? (grossProfit - grossLoss) / count : 0,
-    avgBarsInTrade: count ? bars / count : 0,
-    maxConsecutiveWins: maxW,
-    maxConsecutiveLosses: maxL,
-    largestWin,
-    largestLoss,
+    trades: all.trades,
+    wins: all.wins,
+    losses: all.losses,
+    winRate: all.winRate,
+    profitFactor: all.profitFactor,
+    avgTradePct: all.avgTradePct,
+    expectancy: all.expectancy,
+    avgBarsInTrade: all.avgBarsInTrade,
+    openTrades: open.length,
+    openPnl: open.reduce((s, t) => s + t.pnl, 0),
+    closedPnl: all.netProfit,
+    sides,
+    maxConsecutiveWins: all.maxConsecutiveWins,
+    maxConsecutiveLosses: all.maxConsecutiveLosses,
+    largestWin: all.largestWin,
+    largestLoss: all.largestLoss,
     fees: r.fees,
     slippage: r.slippage,
     buyHoldPct: bench.length ? (bench[bench.length - 1].value / capital - 1) * 100 : 0,
@@ -195,14 +280,87 @@ const csvCell = (v: string | number) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-/** Trades as CSV (ISO UTC times), one row per trade. */
-export function tradesToCsv(trades: Trade[]): string {
-  const head = ["#", "symbol", "side", "entry_time", "entry_price", "exit_time", "exit_price", "exit_reason", "qty", "pnl", "pnl_pct", "fees", "bars"];
-  const iso = (t: number) => new Date(t * 1000).toISOString();
-  const rows = trades.map((t, i) =>
-    [i + 1, t.symbol, t.side, iso(t.entryTime), t.entryPrice, iso(t.exitTime), t.exitPrice, t.exitReason, t.qty, t.pnl.toFixed(4), t.pnlPct.toFixed(4), t.fees.toFixed(4), t.bars]
-      .map(csvCell)
-      .join(","),
+const iso = (t: number) => new Date(t * 1000).toISOString();
+
+export interface CsvOptions {
+  /** Positions still open after the last bar, exported as rows with status "open". */
+  open?: readonly OpenTrade[];
+  /** Written first as "# label: value" lines (the run's Assumptions card). */
+  assumptions?: readonly Assumption[];
+}
+
+export const CSV_COLUMNS = [
+  "#",
+  "symbol",
+  "side",
+  "status",
+  "entry_time",
+  "entry_price",
+  "entry_reason",
+  "exit_time",
+  "exit_price",
+  "exit_reason",
+  "exit_detail",
+  "qty",
+  "pnl",
+  "pnl_pct",
+  "fees",
+  "bars",
+] as const;
+
+/** Label of the exit column for a position still open at the end. */
+export const OPEN_EXIT_LABEL = "Open (marked at last close)";
+
+/**
+ * Trades as CSV (ISO UTC times), one row per trade with every column, whatever
+ * the table shows. With `assumptions`, the file starts with one
+ * "# label: value" line per assumption. Open positions follow the closed
+ * trades with status "open"; their exit columns hold the last-close mark.
+ */
+export function tradesToCsv(trades: readonly Trade[], opts: CsvOptions = {}): string {
+  const head = opts.assumptions?.length
+    ? ["# Strategy Lab trade log", ...opts.assumptions.map((a) => `# ${a.label}: ${a.value.replace(/\s*\n\s*/g, " ")}`)]
+    : [];
+  const row = (cells: (string | number)[]) => cells.map(csvCell).join(",");
+  const closed = trades.map((t, i) =>
+    row([
+      i + 1,
+      t.symbol,
+      t.side,
+      "closed",
+      iso(t.entryTime),
+      t.entryPrice,
+      t.entryReason,
+      iso(t.exitTime),
+      t.exitPrice,
+      EXIT_LABELS[t.exitReason],
+      t.exitNote ?? "",
+      t.qty,
+      t.pnl.toFixed(4),
+      t.pnlPct.toFixed(4),
+      t.fees.toFixed(4),
+      t.bars,
+    ]),
   );
-  return [head.join(","), ...rows].join("\n");
+  const open = (opts.open ?? []).map((t, i) =>
+    row([
+      trades.length + i + 1,
+      t.symbol,
+      t.side,
+      "open",
+      iso(t.entryTime),
+      t.entryPrice,
+      t.entryReason,
+      iso(t.markTime),
+      t.markPrice,
+      OPEN_EXIT_LABEL,
+      "",
+      t.qty,
+      t.pnl.toFixed(4),
+      t.pnlPct.toFixed(4),
+      t.fees.toFixed(4),
+      t.bars,
+    ]),
+  );
+  return [...head, CSV_COLUMNS.join(","), ...closed, ...open].join("\n");
 }

@@ -1,12 +1,13 @@
 import { fetchHistory } from "@/lib/api";
 import { MAX_HISTORY_BARS } from "@/lib/backtest";
 import { estimateTickSize, type AssetData } from "@/lib/strategy/engine";
-import type { BacktestJob } from "@/lib/strategy/job";
+import { buildAssumptions, historyShortfall } from "@/lib/strategy/assumptions";
+import type { BacktestJob, StrategySource } from "@/lib/strategy/job";
 import { gridCombos } from "@/lib/strategy/optimizer";
 import { CancelledError, batchInWorkers, runInWorker, workerExecutor } from "@/lib/strategy/runner";
 import { parseStrategySpec } from "@/lib/strategy/spec";
 import { walkForward } from "@/lib/strategy/walkforward";
-import { INTERVAL_SECONDS, type Interval } from "@/lib/types";
+import { INTERVAL_SECONDS, intervalLabel, type Interval } from "@/lib/types";
 import { currentSource, getLabState, setTask, type LabSettings, type RunContext } from "./store";
 
 /** Per-symbol history cap in portfolio mode, to bound memory. */
@@ -26,6 +27,7 @@ async function loadAssets(symbols: string[], interval: Interval, settings: LabSe
   const cap = symbols.length > 1 ? PORTFOLIO_MAX_BARS : MAX_HISTORY_BARS;
   const bars = Math.min(settings.bars || cap, cap);
   const assets: AssetData[] = [];
+  const symbolsComplete: boolean[] = [];
   let complete = true;
   for (const symbol of symbols) {
     const key = `${symbol}:${interval}:${bars}`;
@@ -40,16 +42,58 @@ async function loadAssets(symbols: string[], interval: Interval, settings: LabSe
       if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
     }
     complete &&= hit.complete;
+    symbolsComplete.push(hit.complete);
     assets.push({ ...hit.asset, tickSize: settings.tickSize > 0 ? settings.tickSize : estimateTickSize(hit.asset.candles) });
   }
   const first = Math.min(...assets.map((a) => a.candles[0].time));
   const last = Math.max(...assets.map((a) => a.candles[a.candles.length - 1].time));
-  const context: RunContext = { symbols, interval, bars: Math.max(...assets.map((a) => a.candles.length)), first, last, complete };
-  return { assets, context };
+  const loaded = Math.max(...assets.map((a) => a.candles.length));
+  // A fixed bar count the history could not fill: warn. "All history" (0) never warns.
+  const requested = settings.bars > 0 ? bars : 0;
+  // In a portfolio, any symbol that ran out of history before the requested count counts.
+  const short = requested > 0 && assets.some((a, k) => historyShortfall(requested, a.candles.length, symbolsComplete[k]));
+  const base = { symbols, interval, bars: loaded, requested, maxBars: cap, first, last, complete, short };
+  return { assets, base };
+}
+
+/** The Assumptions card of a run: the settings and spec it used, plus what history was actually tested. */
+function assumptionsFor(base: Omit<RunContext, "assumptions">, settings: LabSettings, source: StrategySource, flattenFolds = false): RunContext {
+  const assumptions = buildAssumptions({
+    symbols: base.symbols,
+    interval: intervalLabel(base.interval),
+    capital: settings.capital,
+    commissionPct: settings.commissionPct,
+    slippageBps: settings.slippageBps,
+    slippageTicks: settings.slippageTicks,
+    fill: settings.fill,
+    spec: source.kind === "rules" ? source.spec : null,
+    requestedBars: base.requested,
+    maxBars: base.maxBars,
+    bars: base.bars,
+    first: base.first,
+    last: base.last,
+    complete: base.complete,
+    flattenFolds,
+  });
+  // The aggregate shortfall (any symbol) wins over the largest-symbol check inside buildAssumptions.
+  if (base.short) {
+    const row = assumptions.find((a) => a.key === "bars");
+    if (row && !row.warn) {
+      row.warn = true;
+      row.value = `${row.value}. At least one symbol has less history than requested`;
+    }
+  }
+  return { ...base, assumptions };
 }
 
 /** Builds the job for the strategy being edited, or throws a readable validation error. */
-async function prepare(symbols: string[], interval: Interval, signal: AbortSignal, onProgress: Progress): Promise<{ job: BacktestJob; context: RunContext }> {
+async function prepare(
+  symbols: string[],
+  interval: Interval,
+  signal: AbortSignal,
+  onProgress: Progress,
+  flattenFolds = false,
+): Promise<{ job: BacktestJob; context: RunContext }> {
   const prefs = getLabState().prefs;
   const source = currentSource(prefs);
   if (source.kind === "rules") {
@@ -57,7 +101,8 @@ async function prepare(symbols: string[], interval: Interval, signal: AbortSigna
     if (!parsed.ok) throw new Error(`Fix the strategy first: ${parsed.errors.slice(0, 3).join("; ")}`);
   } else if (!source.script.code.trim()) throw new Error("Write an onBar(ctx, ta) function first.");
   const s = prefs.settings;
-  const { assets, context } = await loadAssets(symbols, interval, s, signal, onProgress);
+  const { assets, base } = await loadAssets(symbols, interval, s, signal, onProgress);
+  const context = assumptionsFor(base, s, source, flattenFolds);
   return {
     job: {
       source,
@@ -125,7 +170,7 @@ export async function runWalkForward(symbols: string[], interval: Interval) {
   const ctrl = start("walk");
   const { ranges, metric, minTrades, folds, isPct } = getLabState().prefs;
   try {
-    const { job, context } = await prepare(symbols, interval, ctrl.signal, (done, total, label) => setTask("walk", { status: "loading", done, total, label }));
+    const { job, context } = await prepare(symbols, interval, ctrl.signal, (done, total, label) => setTask("walk", { status: "loading", done, total, label }), true);
     setTask("walk", { status: "running", done: 0, total: folds, label: "Walking forward" });
     const onFold = (done: number, total: number) => {
       if (!ctrl.signal.aborted) setTask("walk", { status: "running", done, total, label: "Walking forward" });

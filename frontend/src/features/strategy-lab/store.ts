@@ -6,7 +6,8 @@ import { RANK_METRICS, type RankMetric } from "@/lib/strategy/metrics";
 import type { ParamRange } from "@/lib/strategy/optimizer";
 import type { ScriptSource } from "@/lib/strategy/script";
 import { parseStrategySpec, type StrategySpec } from "@/lib/strategy/spec";
-import { DEFAULT_SPEC, SCRIPT_TEMPLATE } from "@/lib/strategy/templates";
+import type { Assumption } from "@/lib/strategy/assumptions";
+import { DEFAULT_SPEC, SCRIPT_TEMPLATE, parseLegacyPreset, presetToSpec, type LegacyPreset } from "@/lib/strategy/templates";
 import type { BatchRow, WalkForwardResult } from "@/lib/strategy/walkforward";
 import type { FillModel } from "@/lib/strategy/engine";
 import type { Interval } from "@/lib/types";
@@ -83,11 +84,29 @@ const DEFAULT_PREFS: LabPrefs = {
 export interface RunContext {
   symbols: string[];
   interval: Interval;
+  /** Bars loaded (largest symbol). */
   bars: number;
+  /** Bars asked for per symbol; 0 = all available history (up to `maxBars`). */
+  requested: number;
+  maxBars: number;
   first: number;
   last: number;
+  /** The loaded history reaches the market's first bar. */
   complete: boolean;
+  /** Fewer bars exist than were requested. */
+  short: boolean;
+  /** The run's Assumptions card (also the CSV header). */
+  assumptions: Assumption[];
 }
+
+/** A trade picked on the chart or in the trade log; `from` says where, so the other side can follow. */
+export interface TradeSelection {
+  key: string;
+  from: "chart" | "table";
+}
+
+/** Stable id of a trade (closed or open) within one run. */
+export const tradeKey = (t: { symbol: string; side: string; entryTime: number }) => `${t.symbol}:${t.side}:${t.entryTime}`;
 
 export type Task<T> =
   | { status: "idle" }
@@ -106,6 +125,7 @@ export interface LabState {
   backtest: Task<BacktestOutput>;
   optimize: Task<OptimizeValue>;
   walk: Task<WalkForwardResult>;
+  selected: TradeSelection | null;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -144,7 +164,13 @@ let syncHooked = false;
 
 function get(): LabState {
   if (!state) {
-    state = { prefs: typeof window === "undefined" ? DEFAULT_PREFS : readPrefs(), backtest: { status: "idle" }, optimize: { status: "idle" }, walk: { status: "idle" } };
+    state = {
+      prefs: typeof window === "undefined" ? DEFAULT_PREFS : readPrefs(),
+      backtest: { status: "idle" },
+      optimize: { status: "idle" },
+      walk: { status: "idle" },
+      selected: null,
+    };
     if (typeof window !== "undefined" && !syncHooked) {
       syncHooked = true;
       onRemoteStateApplied((keys) => {
@@ -180,7 +206,38 @@ export function updatePrefs(patch: Partial<LabPrefs> | ((p: LabPrefs) => Partial
 export const updateSettings = (patch: Partial<LabSettings>) => updatePrefs((p) => ({ settings: { ...p.settings, ...patch } }));
 
 export function setTask<K extends "backtest" | "optimize" | "walk">(key: K, task: LabState[K]) {
-  set({ [key]: task } as Partial<LabState>, false);
+  // A new backtest result drops the selection, whose trade may no longer exist.
+  set({ [key]: task, ...(key === "backtest" && task.status === "done" ? { selected: null } : {}) } as Partial<LabState>, false);
+}
+
+/** Selects a trade (or clears with null). */
+export const selectTrade = (selected: TradeSelection | null) => set({ selected }, false);
+
+/** Strategies the AI analyst saved (written by features/ai-analyst; read here to open them in the Lab). */
+export const AI_STRATEGIES_KEY = "tradeview:ai-strategies";
+
+/** Presets the AI analyst saved that are still valid. */
+export function readAiStrategies(): LegacyPreset[] {
+  const raw = loadJson<unknown>(AI_STRATEGIES_KEY, []);
+  return Array.isArray(raw) ? raw.map(parseLegacyPreset).filter((p): p is LegacyPreset => p !== null) : [];
+}
+
+/**
+ * Loads a preset (e.g. an AI analyst proposal) into the rule builder as a spec,
+ * carrying its commission into the settings. Returns false when it is not a
+ * valid preset. The caller opens the Strategy Lab tab.
+ */
+export function openPresetInLab(input: unknown): boolean {
+  const preset = parseLegacyPreset(input);
+  if (!preset) return false;
+  const parsed = parseStrategySpec(presetToSpec(preset));
+  if (!parsed.ok) return false;
+  updatePrefs((p) => ({
+    mode: "rules",
+    spec: parsed.spec,
+    settings: preset.feePct != null && preset.feePct >= 0 && preset.feePct <= 5 ? { ...p.settings, commissionPct: preset.feePct } : p.settings,
+  }));
+  return true;
 }
 
 /** The strategy currently being edited. */

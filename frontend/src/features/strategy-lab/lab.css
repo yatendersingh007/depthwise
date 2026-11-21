@@ -732,8 +732,118 @@
 @media (prefers-reduced-motion: reduce) {
   .lab-cond,
   .lab-progress .lab-indeterminate,
-  .lab-heat-cell {
+  .lab-heat-cell,
+  .lab-row-btn {
     animation: none;
     transition: none;
   }
+}
+
+/* Scorecard: All / Long / Short and metric groups */
+.lab-scorecard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding-top: var(--s-2);
+}
+.lab-scorecard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 12px;
+}
+.lab-stat-group h3 {
+  margin: var(--s-1) 12px 0;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+}
+
+/* Assumptions card */
+.lab-assumptions {
+  margin: 0 12px 10px;
+  flex-shrink: 0;
+}
+.lab-assumptions summary {
+  gap: var(--s-2);
+}
+.lab-assumptions dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+  padding: var(--s-1) var(--s-3) var(--s-2);
+  max-height: 32vh;
+  overflow-y: auto;
+}
+.lab-assumptions dt {
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+.lab-assumptions dd {
+  margin: 2px 0 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.lab-assumptions .warn dd {
+  color: var(--warn);
+}
+.lab-assumptions > .lab-hint {
+  margin: 0;
+  padding: 0 var(--s-3) var(--s-2);
+}
+
+/* Trade log rows */
+.lab-row-btn {
+  min-width: 32px;
+  min-height: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-2);
+  font: 600 var(--fs-xs) / 1 var(--font-mono-stack);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.lab-row-btn:hover {
+  background: var(--fill-hover);
+  color: var(--text);
+}
+.lab-row-btn[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background: var(--fill-active);
+  color: var(--text);
+}
+.trades tr.lab-selected td {
+  background: var(--fill-active);
+}
+.trades td.lab-reason {
+  max-width: 260px;
+  white-space: normal;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--text-2);
+}
+.trades td.lab-reason small {
+  display: block;
+  color: var(--text-3);
+}
+.lab-open-row td {
+  background: var(--fill-sunken);
+}
+
+/* Equity chart unit switch */
+.lab-chart-unit {
+  position: absolute;
+  top: 6px;
+  right: 72px;
+  z-index: 2;
 }
