@@ -1,0 +1,148 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Candle } from "../binance/rest.js";
+import type { StreamMessage } from "../binance/stream.js";
+import { openDatabase, type DatabaseSync } from "../db/index.js";
+import { usersRepo } from "../db/repos/users.js";
+import type { Notifier } from "./delivery/index.js";
+import { AlertEngine } from "./engine.js";
+import { alertsRepo, type AlertsRepo } from "./repo.js";
+import { alertInputSchema } from "./schema.js";
+
+let db: DatabaseSync;
+let repo: AlertsRepo;
+let userId: string;
+let listeners: Map<string, (m: StreamMessage) => void>;
+let deliver: ReturnType<typeof vi.fn>;
+let engine: AlertEngine;
+let now: number;
+
+const candle = (time: number, close: number): Candle => ({ time, open: close, high: close, low: close, close, volume: 1 });
+const history = Array.from({ length: 10 }, (_, i) => candle(i * 60, 90 + i * 0.1));
+
+const tick = (stream: string, time: number, close: number, closed = false) =>
+  listeners.get(stream)!({ type: "kline", stream, symbol: "BTCUSDT", interval: "1m", candle: candle(time, close), closed });
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+  db = openDatabase(":memory:");
+  repo = alertsRepo(db);
+  userId = usersRepo(db).create({ email: "a@example.com", displayName: "A" }).id;
+  listeners = new Map();
+  deliver = vi.fn(async () => ({ push: { ok: true, attempts: 1 } }));
+  now = 1_000_000_000;
+  engine = new AlertEngine({
+    repo,
+    notifier: { deliver } as unknown as Notifier,
+    subscribe: (stream, fn) => {
+      listeners.set(stream, fn);
+      return () => listeners.delete(stream);
+    },
+    loadHistory: async () => history.map((c) => ({ ...c })),
+    streamName: (s, i) => `${s.toLowerCase()}@kline_${i}`,
+    now: () => now,
+    log: { warn: () => {}, error: () => {} },
+  });
+});
+
+afterEach(() => {
+  engine.stop();
+  db.close();
+});
+
+const create = (over: object) =>
+  repo.create(
+    userId,
+    alertInputSchema.parse({ symbol: "BTCUSDT", interval: "1m", conditions: [{ kind: "price", op: "crosses_above", value: 100 }], ...over }),
+  );
+
+describe("AlertEngine", () => {
+  it("subscribes only while an alert needs the stream", async () => {
+    const a = create({});
+    engine.start();
+    expect([...listeners.keys()]).toEqual(["btcusdt@kline_1m"]);
+    engine.remove(a.id);
+    expect(listeners.size).toBe(0);
+    expect(engine.streamCount).toBe(0);
+  });
+
+  it("fires a once alert on the crossing tick, logs it and deactivates it", async () => {
+    const a = create({ name: "Breakout" });
+    engine.start();
+    await flush();
+    tick("btcusdt@kline_1m", 600, 99);
+    expect(deliver).not.toHaveBeenCalled();
+    tick("btcusdt@kline_1m", 600, 100.5);
+    await flush();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(deliver.mock.calls[0][0]).toMatchObject({ alert: { id: a.id }, price: 100.5 });
+
+    const stored = repo.get(a.id)!;
+    expect(stored).toMatchObject({ active: false, triggerCount: 1, lastTriggeredAt: now, lastBarTime: 600 });
+    const [event] = repo.events(userId, 10);
+    expect(event).toMatchObject({ alertId: a.id, alertName: "Breakout", price: 100.5, deliveries: { push: { ok: true } } });
+    expect(event.message).toContain("crossed above 100");
+
+    expect(listeners.size).toBe(0); // the fired alert released its stream
+  });
+
+  it("evaluates close alerts only on closed bars", async () => {
+    create({ evaluateOn: "close", triggerMode: "every_bar", conditions: [{ kind: "price", op: "above", value: 100 }] });
+    engine.start();
+    await flush();
+    tick("btcusdt@kline_1m", 600, 101);
+    expect(deliver).not.toHaveBeenCalled();
+    tick("btcusdt@kline_1m", 600, 101, true);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    now += 60_000;
+    tick("btcusdt@kline_1m", 660, 102, true);
+    expect(deliver).toHaveBeenCalledTimes(2);
+  });
+
+  it("every_time re-fires only after the condition resets", async () => {
+    create({ triggerMode: "every_time", conditions: [{ kind: "price", op: "above", value: 100 }] });
+    engine.start();
+    await flush();
+    tick("btcusdt@kline_1m", 600, 101);
+    now += 10_000;
+    tick("btcusdt@kline_1m", 600, 102);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    tick("btcusdt@kline_1m", 600, 99);
+    now += 10_000;
+    tick("btcusdt@kline_1m", 600, 101);
+    expect(deliver).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders message templates", async () => {
+    create({ message: "{{symbol}} hit {{price}} on {{interval}}" });
+    engine.start();
+    await flush();
+    tick("btcusdt@kline_1m", 600, 99);
+    tick("btcusdt@kline_1m", 600, 101);
+    expect(deliver.mock.calls[0][0].message).toBe("BTCUSDT hit 101 on 1m");
+  });
+
+  it("deactivates expired alerts instead of firing", async () => {
+    const a = create({ expiresAt: now + 1000 });
+    engine.start();
+    await flush();
+    now += 2000;
+    tick("btcusdt@kline_1m", 600, 101);
+    expect(deliver).not.toHaveBeenCalled();
+    expect(repo.get(a.id)!.active).toBe(false);
+    expect(listeners.size).toBe(0);
+  });
+
+  it("refresh picks up edits and re-arms", async () => {
+    const a = create({ conditions: [{ kind: "price", op: "above", value: 1000 }] });
+    engine.start();
+    await flush();
+    tick("btcusdt@kline_1m", 600, 101);
+    expect(deliver).not.toHaveBeenCalled();
+    repo.update(userId, a.id, alertInputSchema.parse({ symbol: "BTCUSDT", interval: "1m", conditions: [{ kind: "price", op: "above", value: 100 }] }), true);
+    engine.refresh(a.id);
+    await flush();
+    tick("btcusdt@kline_1m", 600, 101);
+    expect(deliver).toHaveBeenCalledTimes(1);
+  });
+});

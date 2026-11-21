@@ -1,0 +1,310 @@
+"use client";
+
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { testChannel } from "./api";
+import { AlertIcon } from "./icons";
+import { currentSubscription, disablePush, enablePush, pushSupport } from "./push";
+import { bumpPushDevices, errorMessage, loadChannels, patchChannels, useAlertChannels } from "./store";
+import type { Channel, ChannelsInfo, Delivery } from "./types";
+import type { ChannelsPatch } from "./api";
+import s from "./alerts.module.css";
+
+type Outcome = { ok: boolean; text: string } | null;
+
+/** Runs an async action and reports its outcome as text for an aria-live status line. */
+function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome>(null);
+  const run = async (fn: () => Promise<string>) => {
+    setBusy(true);
+    setOutcome(null);
+    try {
+      setOutcome({ ok: true, text: await fn() });
+    } catch (err) {
+      setOutcome({ ok: false, text: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, outcome, run };
+}
+
+const deliveryText = (d: Delivery) => {
+  if (!d.ok) throw new Error(d.error ?? "Not delivered");
+  return "Test sent. Check that it arrived.";
+};
+
+function Status({ outcome }: { outcome: Outcome }) {
+  return (
+    <p className={`${s.status} ${outcome ? (outcome.ok ? s.statusOk : s.statusErr) : ""}`} aria-live="polite">
+      {outcome?.text}
+    </p>
+  );
+}
+
+function ChannelCard({ title, badge, children }: { title: string; badge?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={s.card} aria-label={title}>
+      <div className={s.channelHead}>
+        <span>{title}</span>
+        {badge}
+      </div>
+      <div className={s.channelBody}>{children}</div>
+    </section>
+  );
+}
+
+function TestButton({ channel, disabled, onResult }: { channel: Channel; disabled?: boolean; onResult: ReturnType<typeof useAction> }) {
+  return (
+    <button type="button" className="btn small" disabled={disabled || onResult.busy} onClick={() => void onResult.run(async () => deliveryText(await testChannel(channel)))}>
+      <AlertIcon name="send" size={14} /> Test
+    </button>
+  );
+}
+
+/** A one-field form that saves a channel setting. */
+function SettingForm({
+  label,
+  type = "text",
+  initial,
+  placeholder,
+  toPatch,
+}: {
+  label: string;
+  type?: string;
+  initial: string;
+  placeholder?: string;
+  toPatch: (value: string) => ChannelsPatch;
+}) {
+  const id = useId();
+  const [value, setValue] = useState(initial);
+  const save = useAction();
+  useEffect(() => setValue(initial), [initial]);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void save.run(async () => {
+      await patchChannels(toPatch(value.trim()));
+      return "Saved.";
+    });
+  };
+  return (
+    <form onSubmit={submit} className={s.stack}>
+      <label className={s.label} htmlFor={id}>
+        {label}
+      </label>
+      <div className={s.inline}>
+        <input id={id} className="input" type={type} value={value} placeholder={placeholder} spellCheck={false} autoComplete="off" onChange={(e) => setValue(e.target.value)} />
+        <button type="submit" className="btn small" disabled={save.busy || value.trim() === initial}>
+          Save
+        </button>
+      </div>
+      <Status outcome={save.outcome} />
+    </form>
+  );
+}
+
+function PushCard({ info }: { info: ChannelsInfo }) {
+  const support = pushSupport();
+  const [subscribed, setSubscribed] = useState<boolean | null>(null);
+  const action = useAction();
+  const test = useAction();
+
+  useEffect(() => {
+    let live = true;
+    currentSubscription()
+      .then((sub) => live && setSubscribed(sub !== null))
+      .catch(() => live && setSubscribed(false));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const toggle = () =>
+    action.run(async () => {
+      if (subscribed) {
+        await disablePush();
+        setSubscribed(false);
+        bumpPushDevices(-1);
+        return "Push is off for this browser.";
+      }
+      await enablePush(info.vapidPublicKey);
+      setSubscribed(true);
+      bumpPushDevices(1);
+      return "Push is on for this browser.";
+    });
+
+  const badge =
+    subscribed == null ? (
+      <span className="skeleton skeleton-text" style={{ width: 54 }} />
+    ) : (
+      <span className={`badge ${subscribed ? "badge-up" : ""}`}>{subscribed ? "On here" : "Off here"}</span>
+    );
+
+  return (
+    <ChannelCard title="Browser push" badge={support === "supported" ? badge : undefined}>
+      {support === "supported" ? (
+        <>
+          <p>
+            Notifications from the server, even when TradeView is closed. {info.pushDevices > 0 ? `${info.pushDevices} browser${info.pushDevices === 1 ? "" : "s"} subscribed.` : "No browsers subscribed yet."}
+          </p>
+          <div className={s.inline}>
+            <button type="button" className={`btn small ${subscribed ? "" : "primary"}`} disabled={subscribed == null || action.busy} onClick={() => void toggle()}>
+              {subscribed ? "Turn off for this browser" : "Turn on for this browser"}
+            </button>
+            <TestButton channel="push" disabled={info.pushDevices === 0} onResult={test} />
+          </div>
+          <Status outcome={action.outcome ?? test.outcome} />
+        </>
+      ) : (
+        <p>{support === "insecure" ? "Push needs HTTPS (or localhost)." : "This browser does not support push notifications."}</p>
+      )}
+    </ChannelCard>
+  );
+}
+
+function TelegramCard({ info }: { info: ChannelsInfo }) {
+  const test = useAction();
+  if (!info.available.telegram) {
+    return (
+      <ChannelCard title="Telegram" badge={<span className="badge">Unavailable</span>}>
+        <p>Telegram is not set up on this server (it needs a TELEGRAM_BOT_TOKEN).</p>
+      </ChannelCard>
+    );
+  }
+  return (
+    <ChannelCard title="Telegram" badge={info.config.telegramChatId ? <span className="badge badge-up">Linked</span> : undefined}>
+      <p>
+        Send any message to {info.telegramBot ? <b>@{info.telegramBot}</b> : "the bot"}, then paste your chat id (a bot such as @userinfobot shows it).
+      </p>
+      <SettingForm label="Chat id" initial={info.config.telegramChatId ?? ""} placeholder="123456789" toPatch={(v) => ({ telegramChatId: v || null })} />
+      <div className={s.inline}>
+        <TestButton channel="telegram" disabled={!info.config.telegramChatId} onResult={test} />
+      </div>
+      <Status outcome={test.outcome} />
+    </ChannelCard>
+  );
+}
+
+function WebhookCard({ info }: { info: ChannelsInfo }) {
+  const test = useAction();
+  const secretAction = useAction();
+  const [reveal, setReveal] = useState(false);
+  if (!info.available.webhook) {
+    return (
+      <ChannelCard title="Webhook" badge={<span className="badge badge-accent">Pro</span>}>
+        <p>POST each firing as signed JSON to your own endpoint (bots, Discord, Zapier…). Available on the Pro plan.</p>
+      </ChannelCard>
+    );
+  }
+  const secret = info.config.webhookSecret;
+  return (
+    <ChannelCard title="Webhook" badge={info.config.webhookUrl ? <span className="badge badge-up">Set</span> : undefined}>
+      <p>
+        Each firing is POSTed as JSON, signed in <code>X-TradeView-Signature</code> (HMAC-SHA256 of <code>timestamp.body</code>, timestamp in{" "}
+        <code>X-TradeView-Timestamp</code>). Failed deliveries are retried. Private and local addresses are refused.
+      </p>
+      <SettingForm label="Endpoint URL" type="url" initial={info.config.webhookUrl ?? ""} placeholder="https://example.com/hook" toPatch={(v) => ({ webhookUrl: v || null })} />
+      <span className={s.label}>Signing secret</span>
+      <div className={s.inline}>
+        <code className={s.secret} aria-label={reveal ? "Signing secret" : "Signing secret (hidden)"}>
+          {reveal ? secret : "•".repeat(24)}
+        </code>
+        <button type="button" className="icon-btn small" aria-label={reveal ? "Hide secret" : "Show secret"} aria-pressed={reveal} title={reveal ? "Hide" : "Show"} onClick={() => setReveal(!reveal)}>
+          <AlertIcon name="eye" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn small"
+          aria-label="Copy secret"
+          title="Copy"
+          onClick={() =>
+            void secretAction.run(async () => {
+              await navigator.clipboard.writeText(secret);
+              return "Secret copied.";
+            })
+          }
+        >
+          <AlertIcon name="copy" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn small"
+          aria-label="Generate a new secret"
+          title="New secret"
+          disabled={secretAction.busy}
+          onClick={() =>
+            void secretAction.run(async () => {
+              await patchChannels({ rotateWebhookSecret: true });
+              return "New secret generated. Update your receiver.";
+            })
+          }
+        >
+          <AlertIcon name="refresh" />
+        </button>
+      </div>
+      <Status outcome={secretAction.outcome} />
+      <div className={s.inline}>
+        <TestButton channel="webhook" disabled={!info.config.webhookUrl} onResult={test} />
+      </div>
+      <Status outcome={test.outcome} />
+    </ChannelCard>
+  );
+}
+
+function EmailCard({ info }: { info: ChannelsInfo }) {
+  const test = useAction();
+  if (!info.available.email) {
+    return (
+      <ChannelCard title="Email" badge={<span className="badge">Unavailable</span>}>
+        <p>Email is not set up on this server (it needs an SMTP_URL).</p>
+      </ChannelCard>
+    );
+  }
+  return (
+    <ChannelCard title="Email">
+      <SettingForm label="Send to" type="email" initial={info.config.email ?? ""} placeholder={info.accountEmail} toPatch={(v) => ({ email: v || null })} />
+      <p>Leave empty to use your account email.</p>
+      <div className={s.inline}>
+        <TestButton channel="email" onResult={test} />
+      </div>
+      <Status outcome={test.outcome} />
+    </ChannelCard>
+  );
+}
+
+export default function ChannelsView() {
+  const { phase, info, error } = useAlertChannels();
+  useEffect(() => {
+    void loadChannels();
+  }, []);
+
+  if (!info) {
+    if (phase === "error") {
+      return (
+        <div className={s.view}>
+          <div className="empty-state" role="alert">
+            Couldn&apos;t load your channels. {error}{" "}
+            <button type="button" className="link-btn" onClick={() => void loadChannels()}>
+              Try again
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className={s.view} aria-busy="true" aria-label="Loading channels">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className={`skeleton ${s.skeletonCard}`} />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className={s.view}>
+      <PushCard info={info} />
+      <TelegramCard info={info} />
+      <WebhookCard info={info} />
+      <EmailCard info={info} />
+    </div>
+  );
+}

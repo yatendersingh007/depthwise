@@ -1,0 +1,279 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { Interval } from "../config.js";
+import type { Alert, AlertInput, Channel, Condition, TriggerMode } from "./schema.js";
+
+interface AlertRow {
+  id: string;
+  user_id: string;
+  name: string;
+  symbol: string;
+  interval: string;
+  conditions: string;
+  evaluate_on: string;
+  trigger_mode: string;
+  cooldown_sec: number;
+  channels: string;
+  message: string | null;
+  active: number;
+  expires_at: number | null;
+  last_triggered_at: number | null;
+  last_bar_time: number | null;
+  trigger_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+const toAlert = (r: AlertRow): Alert => ({
+  id: r.id,
+  userId: r.user_id,
+  name: r.name,
+  symbol: r.symbol,
+  interval: r.interval as Interval,
+  conditions: JSON.parse(r.conditions) as Condition[],
+  evaluateOn: r.evaluate_on === "close" ? "close" : "tick",
+  triggerMode: r.trigger_mode as TriggerMode,
+  cooldownSec: r.cooldown_sec,
+  channels: JSON.parse(r.channels) as Channel[],
+  message: r.message,
+  active: r.active === 1,
+  expiresAt: r.expires_at,
+  lastTriggeredAt: r.last_triggered_at,
+  lastBarTime: r.last_bar_time,
+  triggerCount: r.trigger_count,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export interface Delivery {
+  ok: boolean;
+  attempts: number;
+  error?: string;
+}
+
+export interface AlertEvent {
+  id: number;
+  alertId: string | null;
+  alertName: string;
+  symbol: string;
+  interval: string;
+  price: number;
+  message: string;
+  deliveries: Partial<Record<Channel, Delivery>>;
+  firedAt: number;
+}
+
+interface EventRow {
+  id: number;
+  alert_id: string | null;
+  alert_name: string;
+  symbol: string;
+  interval: string;
+  price: number;
+  message: string;
+  deliveries: string;
+  fired_at: number;
+}
+
+const toEvent = (r: EventRow): AlertEvent => ({
+  id: Number(r.id),
+  alertId: r.alert_id,
+  alertName: r.alert_name,
+  symbol: r.symbol,
+  interval: r.interval,
+  price: r.price,
+  message: r.message,
+  deliveries: JSON.parse(r.deliveries),
+  firedAt: r.fired_at,
+});
+
+export interface ChannelConfig {
+  telegramChatId: string | null;
+  webhookUrl: string | null;
+  /** HMAC key for the X-TradeView-Signature header; shown to its owner so they can verify payloads. */
+  webhookSecret: string;
+  /** Delivery address; null means the account email. */
+  email: string | null;
+}
+
+export interface PushSubscriptionRecord {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+const newSecret = () => randomBytes(24).toString("base64url");
+
+/** Data access for the alert tables (see migrations/002_server_alerts.sql). */
+export function alertsRepo(db: DatabaseSync) {
+  const cols = `id, user_id, name, symbol, interval, conditions, evaluate_on, trigger_mode, cooldown_sec, channels,
+    message, active, expires_at, last_triggered_at, last_bar_time, trigger_count, created_at, updated_at`;
+  const listByUser = db.prepare(`SELECT ${cols} FROM alerts WHERE user_id = ? ORDER BY created_at DESC`);
+  const listActive = db.prepare(`SELECT ${cols} FROM alerts WHERE active = 1`);
+  const one = db.prepare(`SELECT ${cols} FROM alerts WHERE id = ?`);
+  const countActive = db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE user_id = ? AND active = 1");
+  const insert = db.prepare(
+    `INSERT INTO alerts (id, user_id, name, symbol, interval, conditions, evaluate_on, trigger_mode, cooldown_sec,
+       channels, message, active, expires_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  // Editing re-arms the alert: firing state is reset so "once" can fire again.
+  const update = db.prepare(
+    `UPDATE alerts SET name = ?, symbol = ?, interval = ?, conditions = ?, evaluate_on = ?, trigger_mode = ?,
+       cooldown_sec = ?, channels = ?, message = ?, active = ?, expires_at = ?, updated_at = ?,
+       last_bar_time = NULL, last_triggered_at = CASE WHEN ? THEN NULL ELSE last_triggered_at END
+     WHERE id = ? AND user_id = ?`,
+  );
+  const setActive = db.prepare("UPDATE alerts SET active = ?, updated_at = ? WHERE id = ?");
+  const markFired = db.prepare(
+    `UPDATE alerts SET last_triggered_at = ?, last_bar_time = ?, trigger_count = trigger_count + 1,
+       active = CASE WHEN trigger_mode = 'once' THEN 0 ELSE active END, updated_at = ?
+     WHERE id = ?`,
+  );
+  const remove = db.prepare("DELETE FROM alerts WHERE id = ? AND user_id = ?");
+
+  const insertEvent = db.prepare(
+    `INSERT INTO alert_events (alert_id, user_id, alert_name, symbol, interval, price, message, fired_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const setDeliveries = db.prepare("UPDATE alert_events SET deliveries = ? WHERE id = ?");
+  const eventCols = "id, alert_id, alert_name, symbol, interval, price, message, deliveries, fired_at";
+  const eventsBefore = db.prepare(
+    `SELECT ${eventCols} FROM alert_events WHERE user_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+  );
+  const eventsAfter = db.prepare(`SELECT ${eventCols} FROM alert_events WHERE user_id = ? AND id > ? ORDER BY id ASC LIMIT ?`);
+  const clearEvents = db.prepare("DELETE FROM alert_events WHERE user_id = ?");
+  const pruneEvents = db.prepare(
+    `DELETE FROM alert_events WHERE user_id = ? AND id <= (
+       SELECT id FROM alert_events WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+  );
+
+  const getChannels = db.prepare("SELECT telegram_chat_id, webhook_url, webhook_secret, email FROM alert_channels WHERE user_id = ?");
+  const upsertChannels = db.prepare(
+    `INSERT INTO alert_channels (user_id, telegram_chat_id, webhook_url, webhook_secret, email, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET telegram_chat_id = excluded.telegram_chat_id, webhook_url = excluded.webhook_url,
+       webhook_secret = excluded.webhook_secret, email = excluded.email, updated_at = excluded.updated_at`,
+  );
+
+  const pushByUser = db.prepare("SELECT endpoint, p256dh, auth FROM alert_push_subscriptions WHERE user_id = ?");
+  const upsertPush = db.prepare(
+    `INSERT INTO alert_push_subscriptions (endpoint, user_id, p256dh, auth, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+       user_agent = excluded.user_agent`,
+  );
+  const removePush = db.prepare("DELETE FROM alert_push_subscriptions WHERE endpoint = ? AND user_id = ?");
+  const removePushAny = db.prepare("DELETE FROM alert_push_subscriptions WHERE endpoint = ?");
+
+  const getSetting = db.prepare("SELECT value FROM alert_settings WHERE key = ?");
+  const putSetting = db.prepare("INSERT INTO alert_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value");
+
+  const get = (id: string) => {
+    const r = one.get(id) as unknown as AlertRow | undefined;
+    return r && toAlert(r);
+  };
+
+  const channels = (userId: string): ChannelConfig => {
+    const r = getChannels.get(userId) as
+      | { telegram_chat_id: string | null; webhook_url: string | null; webhook_secret: string; email: string | null }
+      | undefined;
+    if (r) return { telegramChatId: r.telegram_chat_id, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, email: r.email };
+    const fresh: ChannelConfig = { telegramChatId: null, webhookUrl: null, webhookSecret: newSecret(), email: null };
+    upsertChannels.run(userId, null, null, fresh.webhookSecret, null, Date.now()); // keeps the secret stable
+    return fresh;
+  };
+
+  return {
+    list: (userId: string) => (listByUser.all(userId) as unknown as AlertRow[]).map(toAlert),
+    listActive: () => (listActive.all() as unknown as AlertRow[]).map(toAlert),
+    get,
+    /** The alert if it belongs to `userId`. */
+    getOwned(userId: string, id: string) {
+      const a = get(id);
+      return a && a.userId === userId ? a : undefined;
+    },
+    countActive: (userId: string) => Number((countActive.get(userId) as { n: number }).n),
+
+    create(userId: string, input: AlertInput): Alert {
+      const id = randomUUID();
+      const now = Date.now();
+      insert.run(
+        id,
+        userId,
+        input.name,
+        input.symbol,
+        input.interval,
+        JSON.stringify(input.conditions),
+        input.evaluateOn,
+        input.triggerMode,
+        input.cooldownSec,
+        JSON.stringify(input.channels),
+        input.message,
+        input.active ? 1 : 0,
+        input.expiresAt,
+        now,
+        now,
+      );
+      return get(id)!;
+    },
+
+    /** Replaces the editable fields. `rearm` clears the last trigger so a fired "once" alert can fire again. */
+    update(userId: string, id: string, input: AlertInput, rearm: boolean): Alert | undefined {
+      const changes = update.run(
+        input.name,
+        input.symbol,
+        input.interval,
+        JSON.stringify(input.conditions),
+        input.evaluateOn,
+        input.triggerMode,
+        input.cooldownSec,
+        JSON.stringify(input.channels),
+        input.message,
+        input.active ? 1 : 0,
+        input.expiresAt,
+        Date.now(),
+        rearm ? 1 : 0,
+        id,
+        userId,
+      ).changes;
+      return Number(changes) === 1 ? get(id) : undefined;
+    },
+
+    setActive: (id: string, active: boolean) => void setActive.run(active ? 1 : 0, Date.now(), id),
+    markFired: (id: string, at: number, barTime: number) => void markFired.run(at, barTime, at, id),
+    delete: (userId: string, id: string) => Number(remove.run(id, userId).changes) === 1,
+
+    addEvent(a: Alert, price: number, message: string, firedAt: number, keep = 500): number {
+      const id = Number(insertEvent.run(a.id, a.userId, a.name, a.symbol, a.interval, price, message, firedAt).lastInsertRowid);
+      pruneEvents.run(a.userId, a.userId, keep);
+      return id;
+    },
+    setDeliveries: (eventId: number, deliveries: AlertEvent["deliveries"]) => void setDeliveries.run(JSON.stringify(deliveries), eventId),
+    /** Newest first, older than `before` (an event id). */
+    events: (userId: string, limit: number, before = Number.MAX_SAFE_INTEGER) =>
+      (eventsBefore.all(userId, before, limit) as unknown as EventRow[]).map(toEvent),
+    /** Oldest first, newer than `after` (an event id): for polling. */
+    eventsSince: (userId: string, after: number, limit: number) =>
+      (eventsAfter.all(userId, after, limit) as unknown as EventRow[]).map(toEvent),
+    clearEvents: (userId: string) => void clearEvents.run(userId),
+
+    channels,
+    saveChannels(userId: string, c: ChannelConfig) {
+      upsertChannels.run(userId, c.telegramChatId, c.webhookUrl, c.webhookSecret, c.email, Date.now());
+    },
+    newWebhookSecret: newSecret,
+
+    pushSubscriptions: (userId: string) => pushByUser.all(userId) as unknown as PushSubscriptionRecord[],
+    savePush(userId: string, s: PushSubscriptionRecord, userAgent: string | undefined) {
+      upsertPush.run(s.endpoint, userId, s.p256dh, s.auth, userAgent?.slice(0, 200) ?? null, Date.now());
+    },
+    removePush: (userId: string, endpoint: string) => void removePush.run(endpoint, userId),
+    /** Drops a subscription the push service reported as gone. */
+    forgetPush: (endpoint: string) => void removePushAny.run(endpoint),
+
+    setting: (key: string) => (getSetting.get(key) as { value: string } | undefined)?.value,
+    putSetting: (key: string, value: string) => void putSetting.run(key, value),
+  };
+}
+
+export type AlertsRepo = ReturnType<typeof alertsRepo>;
