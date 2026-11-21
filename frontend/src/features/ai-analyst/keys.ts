@@ -1,7 +1,7 @@
 /**
- * Keyboard chord for the analyst's "Explain selection" range tool. Alt+E belongs to the Ellipse
- * drawing tool (features/drawings/tools.ts), so the analyst uses Alt+Q ("question"), which no
- * drawing tool or other shortcut in the app uses.
+ * Keyboard chord for the analyst's "Explain selection" range tool. E is the Ellipse drawing key
+ * (features/drawings/tools.ts) and Alt+K opens a price alert, so the analyst uses Alt+Q
+ * ("question"), which no drawing key or other chord in the app uses.
  */
 export const AI_RANGE_KEY = { code: "KeyQ", label: "Alt+Q" } as const;
 
