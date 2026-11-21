@@ -1,0 +1,16 @@
+import type { Request } from "express";
+import { rateLimit } from "../auth/rateLimit.js";
+import type { RateLimitSettings } from "../context.js";
+
+/** Venues return at most 1000 candles per upstream request, so a larger limit costs one unit per page. */
+const PAGE = 1000;
+
+/** Budget units a market-data request uses: one per upstream page a kline/delta read may trigger. */
+export function marketCost(req: Request): number {
+  const limit = Number(req.query.limit);
+  if (!/\/(klines|delta)$/.test(req.path) || !Number.isFinite(limit)) return 1;
+  return Math.max(1, Math.ceil(limit / PAGE));
+}
+
+export const marketLimit = (settings: RateLimitSettings) =>
+  rateLimit(settings, { cost: marketCost, message: "Too many market-data requests. Slow down and try again shortly." });

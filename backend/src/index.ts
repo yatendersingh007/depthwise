@@ -12,6 +12,7 @@ import {
   IS_PROD,
   JWT_SECRET,
   LOG_REQUESTS,
+  MARKET_RATE_LIMIT_PER_MIN,
   PORT,
   PUBLIC_API_URL,
   TRUST_PROXY,
@@ -44,7 +45,12 @@ const ctx: AppContext = {
   google: GOOGLE_OAUTH,
   devBilling: !IS_PROD,
   trustProxy: TRUST_PROXY,
-  http: { ...DEFAULT_HTTP_SETTINGS, hsts: IS_PROD, logRequests: LOG_REQUESTS },
+  http: {
+    ...DEFAULT_HTTP_SETTINGS,
+    hsts: IS_PROD,
+    logRequests: LOG_REQUESTS,
+    marketLimit: { windowMs: 60_000, max: MARKET_RATE_LIMIT_PER_MIN },
+  },
 };
 
 registerHubChannel("execution", executionChannel(ctx));

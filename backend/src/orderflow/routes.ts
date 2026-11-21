@@ -1,6 +1,9 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { INTERVALS, SYMBOL_RE } from "../config.js";
+import { sendUpstreamError } from "../exchanges/errors.js";
+import { getAdapter } from "../exchanges/index.js";
+import { isKnownSymbol } from "../exchanges/known.js";
 import { validationError } from "../http/validation.js";
 import { ORDERFLOW } from "./config.js";
 import { getDelta } from "./delta.js";
@@ -26,10 +29,10 @@ const BACKFILL_WAIT_MS = 12_000;
 
 const busy = (res: Response) => res.status(503).json({ error: "Order-flow capacity reached; try again shortly" });
 
-const upstreamError = (res: Response, err: unknown) => {
-  console.error("[orderflow]", err);
-  res.status(502).json({ error: err instanceof Error ? err.message : "Upstream error" });
-};
+const unknownSymbol = (res: Response) => res.status(400).json({ error: "Unknown symbol" });
+
+/** Order flow is tracked from Binance spot; made-up symbols must not take a tracker slot. */
+const isListed = (symbol: string) => isKnownSymbol(getAdapter("binance", "spot"), symbol);
 
 /**
  * GET /heatmap?symbol&since=ms     rolling depth-heatmap columns (live tracking starts on first request)
@@ -39,9 +42,10 @@ const upstreamError = (res: Response, err: unknown) => {
 export function orderflowRouter() {
   const r = Router();
 
-  r.get("/heatmap", (req, res) => {
+  r.get("/heatmap", async (req, res) => {
     const q = symbolQuery.safeParse(req.query);
     if (!q.success) return validationError(res, q.error);
+    if (!(await isListed(q.data.symbol))) return unknownSymbol(res);
     const tracker = heatmaps.touch(q.data.symbol);
     if (!tracker) return busy(res);
     res.json({
@@ -56,6 +60,7 @@ export function orderflowRouter() {
   r.get("/footprint", async (req, res) => {
     const q = symbolQuery.safeParse(req.query);
     if (!q.success) return validationError(res, q.error);
+    if (!(await isListed(q.data.symbol))) return unknownSymbol(res);
     const tracker = footprints.touch(q.data.symbol);
     if (!tracker) return busy(res);
     try {
@@ -64,7 +69,7 @@ export function orderflowRouter() {
       await Promise.race([tracker.backfill(), timeout]).finally(() => clearTimeout(timer));
       res.json({ symbol: q.data.symbol, retentionMs: ORDERFLOW.footprintRetentionMs, ...tracker.book.snapshot(q.data.since) });
     } catch (err) {
-      upstreamError(res, err);
+      sendUpstreamError(res, err);
     }
   });
 
@@ -75,7 +80,7 @@ export function orderflowRouter() {
     try {
       res.json(await getDelta(symbol, interval, { limit, startTime, endTime }));
     } catch (err) {
-      upstreamError(res, err);
+      sendUpstreamError(res, err);
     }
   });
 

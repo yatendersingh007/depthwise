@@ -32,6 +32,8 @@ export const ORDERFLOW = {
   largeQuantile: num(env.ORDERFLOW_LARGE_QUANTILE, 0.995, 0.9, 0.99999),
   /** Symbols tracked at once; idle ones are evicted first. */
   maxSymbols: num(env.ORDERFLOW_MAX_SYMBOLS, 8, 1, 100),
+  /** When at capacity, an idle symbol must be unused this long before another symbol may displace it. */
+  evictAfterMs: num(env.ORDERFLOW_EVICT_AFTER_SEC, 120, 0, 3600) * 1000,
   /** A symbol nobody watches is dropped after this long. */
   idleMs: num(env.ORDERFLOW_IDLE_MIN, 10, 1, 24 * 60) * 60_000,
   /** Live footprint updates are pushed at most this often. */

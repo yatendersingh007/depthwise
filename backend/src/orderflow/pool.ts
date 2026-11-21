@@ -12,14 +12,19 @@ export interface PoolOptions {
   max: number;
   /** An item without subscribers is disposed after this long without use. */
   idleMs: number;
+  /**
+   * When full, an idle item is only evicted once unused for this long, so a client cycling through
+   * symbols cannot keep displacing trackers that other users are actively polling. Default 0.
+   */
+  evictAfterMs?: number;
   now?: () => number;
 }
 
 /**
  * Per-symbol live trackers, created on demand. WebSocket subscribers hold a
  * reference (acquire/release); REST reads only touch an item, which keeps it
- * for `idleMs`. When full, the least recently used idle item is evicted; if
- * every item is in use the request is refused (null).
+ * for `idleMs`. When full, the least recently used idle item is evicted (if
+ * unused for `evictAfterMs`); otherwise the request is refused (null).
  */
 export class TrackerPool<T extends Disposable> {
   private slots = new Map<string, Slot<T>>();
@@ -82,9 +87,11 @@ export class TrackerPool<T extends Disposable> {
   }
 
   private evictOne(): boolean {
+    const cutoff = this.now() - (this.opts.evictAfterMs ?? 0);
     let victim: [string, Slot<T>] | null = null;
     for (const entry of this.slots) {
-      if (entry[1].refs === 0 && (!victim || entry[1].lastUsed < victim[1].lastUsed)) victim = entry;
+      const [, slot] = entry;
+      if (slot.refs === 0 && slot.lastUsed <= cutoff && (!victim || slot.lastUsed < victim[1].lastUsed)) victim = entry;
     }
     if (victim) this.drop(...victim);
     return victim != null;

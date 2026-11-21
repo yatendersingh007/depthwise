@@ -1,13 +1,20 @@
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
 import type { RateLimitSettings } from "../context.js";
 
 const SWEEP_AT = 5000;
 
+export interface RateLimitOptions {
+  /** How many units of the budget a request uses (default 1), e.g. upstream pages it can trigger. */
+  cost?: (req: Request) => number;
+  message?: string;
+}
+
 /**
- * In-memory sliding-window limiter keyed by client IP: at most `max` requests in any
+ * In-memory sliding-window limiter keyed by client IP: at most `max` request units in any
  * `windowMs`. Per-process only, which is enough for a single API instance.
  */
-export function rateLimit({ windowMs, max }: RateLimitSettings): RequestHandler {
+export function rateLimit({ windowMs, max }: RateLimitSettings, opts: RateLimitOptions = {}): RequestHandler {
+  const message = opts.message ?? "Too many attempts. Try again later.";
   const hits = new Map<string, number[]>();
 
   const sweep = (now: number) => {
@@ -21,13 +28,15 @@ export function rateLimit({ windowMs, max }: RateLimitSettings): RequestHandler 
     if (hits.size > SWEEP_AT) sweep(now);
     const key = req.ip ?? "unknown";
     const recent = (hits.get(key) ?? []).filter((t) => t > now - windowMs);
-    if (recent.length >= max) {
+    const units = Math.ceil(opts.cost?.(req) ?? 1);
+    const cost = Number.isFinite(units) ? Math.min(Math.max(1, units), max) : 1;
+    if (recent.length + cost > max) {
       hits.set(key, recent);
       res.setHeader("Retry-After", String(Math.ceil((recent[0] + windowMs - now) / 1000)));
-      res.status(429).json({ error: "Too many attempts. Try again later." });
+      res.status(429).json({ error: message });
       return;
     }
-    recent.push(now);
+    for (let i = 0; i < cost; i++) recent.push(now);
     hits.set(key, recent);
     next();
   };

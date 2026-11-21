@@ -11,8 +11,8 @@ class Item {
 
 let now = 0;
 const pools: TrackerPool<Item>[] = [];
-const makePool = (max = 2) => {
-  const pool = new TrackerPool((s) => new Item(s), { max, idleMs: 1000, now: () => now });
+const makePool = (max = 2, evictAfterMs?: number) => {
+  const pool = new TrackerPool((s) => new Item(s), { max, idleMs: 1000, evictAfterMs, now: () => now });
   pools.push(pool);
   return pool;
 };
@@ -58,5 +58,16 @@ describe("TrackerPool", () => {
     expect(a.disposed).toBe(true);
     pool.acquire("CCCUSDT");
     expect(pool.touch("DDDUSDT")).toBeNull();
+  });
+
+  it("does not let a new symbol displace a recently used idle tracker", () => {
+    const pool = makePool(1, 300);
+    const a = pool.touch("AAAUSDT")!;
+    now = 100;
+    expect(pool.touch("BBBUSDT")).toBeNull();
+    expect(a.disposed).toBe(false);
+    now = 300;
+    expect(pool.touch("BBBUSDT")).not.toBeNull();
+    expect(a.disposed).toBe(true);
   });
 });

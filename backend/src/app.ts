@@ -9,6 +9,7 @@ import { isDatabaseHealthy } from "./db/index.js";
 import { executionRouter } from "./execution/index.js";
 import { errorHandler, notFound } from "./http/errors.js";
 import { limitRequestSize } from "./http/limits.js";
+import { marketLimit } from "./http/marketLimit.js";
 import { requireAllowedOrigin } from "./http/origin.js";
 import { requestContext } from "./http/requestLog.js";
 import { securityHeaders } from "./http/security.js";
@@ -48,9 +49,11 @@ export function createApp(ctx: AppContext) {
   app.use("/api/ai", aiRouter(ctx));
   app.use("/api/execution", executionRouter(ctx));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
-  app.use("/api/markets", marketsRouter());
-  app.use("/api/orderflow", orderflowRouter());
-  app.use("/api", market);
+  // One shared per-IP budget: these proxies need no login and each call can spend upstream weight.
+  const marketBudget = marketLimit(http.marketLimit);
+  app.use("/api/markets", marketBudget, marketsRouter());
+  app.use("/api/orderflow", marketBudget, orderflowRouter());
+  app.use("/api", marketBudget, market);
 
   app.use(notFound);
   app.use(errorHandler);

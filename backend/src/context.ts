@@ -28,6 +28,8 @@ export interface HttpSettings {
   logRequests: boolean;
   maxBodyBytes: number;
   maxUrlLength: number;
+  /** Per-IP budget for the anonymous market-data and order-flow proxies (see http/marketLimit.ts). */
+  marketLimit: RateLimitSettings;
 }
 
 /** Everything a router needs; built once in index.ts (or per test). */
@@ -52,4 +54,5 @@ export const DEFAULT_HTTP_SETTINGS: HttpSettings = {
   // Largest legitimate body is a cloud-sync value (256 KB) plus its envelope.
   maxBodyBytes: 512 * 1024,
   maxUrlLength: 8 * 1024,
+  marketLimit: { windowMs: 60_000, max: 600 },
 };

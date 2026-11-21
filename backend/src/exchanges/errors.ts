@@ -3,10 +3,16 @@ import { UpstreamError } from "./http.js";
 
 /**
  * Responds to a failed upstream call: 451 + code "region_blocked" when the venue refuses this
- * server's location, 400 when the venue rejected the request (bad symbol), else 502.
+ * server's location, 400 when the venue rejected the request (bad symbol), 503 + Retry-After while
+ * the venue is throttling this server, else 502.
  */
 export function sendUpstreamError(res: Response, err: unknown) {
   if (err instanceof UpstreamError) {
+    if (err.retryAfterMs !== undefined) {
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))));
+      res.status(503).json({ error: err.message, code: "upstream_throttled", venue: err.venue });
+      return;
+    }
     if (err.regionBlocked) {
       res.status(451).json({ error: err.message, code: "region_blocked", venue: err.venue });
       return;

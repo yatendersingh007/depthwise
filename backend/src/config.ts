@@ -67,3 +67,6 @@ export const WS_MAX_CLIENTS = envInt(env.WS_MAX_CLIENTS, 5000);
 
 /** Concurrent WebSocket connections from one client address (one browser opens a single socket). */
 export const WS_MAX_CLIENTS_PER_IP = envInt(env.WS_MAX_CLIENTS_PER_IP, 20);
+
+/** Per-IP requests per minute to the public market-data and order-flow proxies (kline pages count separately). */
+export const MARKET_RATE_LIMIT_PER_MIN = envInt(env.MARKET_RATE_LIMIT_PER_MIN, 600);
