@@ -31,7 +31,7 @@ Update this file at the end of every version or major workflow.
 | V3 | 2026-11-20 | `bb95489` | Chart types incl. Heikin Ashi, log/% scale, 14 timeframes, scroll-back history, more drawing tools, undo/redo, order book + trades, paper trading, deep backtesting (200k bars). |
 | Analysis | 2026-11-21 | — | Live comparison with TradingView, market research, gap analysis doc (link above). |
 | V4 | 2026-11-21 | `515ac7d`, fix `eafcf61`, merged to `main` | Glass UI + every build point from the gap analysis (see "V4 workflow"). |
-| V5 | 2026-11-22 | `v5-ux-polish` (in progress) | Fixes from the UX notes and gap check (see "V5 workflow"). |
+| V5 | 2026-11-22 | `v5-ux-polish` (not merged to `main` yet) | Fixes from the UX notes and gap check: all 31 P0 and 95 of 108 P1 items met (see "V5 workflow" and "V5 results"). |
 
 ## Tools and skills used
 
@@ -48,7 +48,7 @@ Update this file at the end of every version or major workflow.
 | `find-skills` / skills.sh | Discovering the UI/UX skills. |
 | Claude Docs connector | The gap-analysis document. |
 | Web research agent | TradingView pricing, reviews, competitors, licensing. |
-| Vitest | Unit tests (559 at V4). |
+| Vitest | Unit tests (559 at V4, 896 in 92 files at V5). |
 
 User design references (data only, never executed): `C:\Users\yaten\Downloads\design-refs\xanalyst-lease-ui-source` (consolidates dashboard v2, login form v7, upload button, svg animations): capsule sidebar, glass login card, Plus Jakarta Sans, micro-animations.
 
@@ -104,3 +104,58 @@ Several Claude sessions work on this project. Rules used so far:
 - AI billing: server key + credits only, or also bring-your-own-key.
 - Data plan: India-first or global; are TradingView widgets acceptable for non-crypto markets; bring-your-own-broker.
 - Payment provider (e.g. Stripe) and password reset / email verification.
+
+## V5 results (run `wf_c9d2ab59-1c9`)
+
+**How the run went.** Under low memory (about 0.4 GB free, with the dev servers on 3000/4000 kept running), two wave-1 agents failed to spawn and the run was interrupted. Batch 4 phase 2 had been stopped mid-way and was committed as a WIP (`fb8605d`). On resume, the remaining agents ran, one agent finished Batch 4 phase 2 (`272148b`), and the merges went in one at a time. Every agent ran both typechecks and `npx vitest run` before it finished. No agent ran `next build` or `npm install`. Only the runtime QA agent started servers, on its own ports.
+
+**What each batch delivered** (merged into `v5-ux-polish`):
+
+| Batch | Commits | Delivered |
+|---|---|---|
+| 1 Replay core | `8a9fdf0` (merge `a516bc9`) | Rewind replaces "Bar replay". A rewound cell is cut off from live candles, order lines, alerts and the error banner, and history is refetched on exit. Our own countdown tag (progress bar + ▲/▼). "Rewind · time UTC" badge. PNG footer with wordmark, OHLC, UTC time and the Lightweight Charts credit. UTC `formatTime`. Results card on every exit. Grids open to 8 with no lock. Link-group sync moved into the chain chip. Tests (a)-(e) in `layouts-replay.test.ts`. |
+| 2 Licensing and plans | `6ad69e2` (merge `8f3493f`) | Bybit/OKX behind `ENABLE_NONCOMMERCIAL_VENUES`. Per-adapter attribution and a footer built from the sources on screen. "Not affiliated" note. Neutral metadata. TOKEN badge for index-like tickers. Feed stamps on hub and REST. LIVE/DELAYED badge in MarketBadges, watchlist and derivatives. Free plan has 8 charts. Prices hidden in production. LockBadge passes the amount. |
+| 3 Drawings | `507c15d`, phase 2 `dd025d0` | Own single-key keymap with a rebind sheet (?). Groups Lines / Levels & Fibs / Shapes & Marks / Notes / Trade planner. One planner tool and card with risk sizing. Theme data colours. Canvas controls popover (Snap, Sticky, scoped hide/lock, Clear that keeps locked drawings). Shift+click measure. Visible close buttons. 24 px caret. `hit.test.ts`. Keys ignored inside panels. Bell off during Rewind. |
+| 4 Alerts and screener | `0712f63`, `272148b` | Trigger segment (Once / Each candle / On candle close / Every tick). Single-brace tokens. One alert list with status chips. Permission asked only on request. Live-price refPrice. Alt+K and right-click "Alert at <price>", tick-rounded. Unseen-firing badge. Notification deep link `?symbol=`. Screener renamed to scans. Stale badge and backoff. Three-state sort. between/outside. Chips. Virtual rows. Scroll keep and flash. Draft undo. Rename. Esc layers in OverlayHost. |
+| 5a Indicators and AI | `5433973`, `da05205`, `fb52c6d`, `5425df3` | No indicator cap (notice at 25). Ranked search. Favorites section. "#2" instances. More menu. Per-output style. Cancel/Apply. Inline validation. Template rename. Pane headers, saved pane heights, indicator undo. Snap to indicator values. Analyst naming and model id kept on the server. Alt+Q range tool. Visible range and indicators in context. "Data used" footer. Disabled composer with Sign in. Saved draft. AI drawing proposals. |
+| 5b Strategy Lab | `dc79315`, `33f2615` | Open positions reported as open. Entry reasons. Assumptions card and CSV block. Requested-bars warning. Zero-trade empty state. n/N win rate. All/Long/Short split. %/currency equity. Trade log (sort, columns, MFE/MAE, jump to chart). Marker click. Parity test against the old presets. `openInStrategyLab` hand-off helper. |
+| 6a Platform | `0e66361`, `40396fc` | Hub merge (alerts, order flow, AI market data through the hub and breaker). Shared `providers/budget.ts`. `polling.ts`. SQLite candle cache (`007_candles.sql`). Per-source entitlements. Hub auth (`WS_REQUIRE_AUTH`). `DISABLED_SOURCES` kill switch. Feed badges in the header quote and chart legend. DEPLOY.md notes. |
+
+**Review and fix rounds.** Round 1: compliance 7 (`0e9864d`), runtime 12 (`4283f6e`, including future Strategy Lab markers during Rewind), correctness 5 (`e58088e`, including a stale cached alert price). Round 2: compliance (`696d658`: new Analyst icon, Rewind keys `,` `.` K in the keymap, Shift+I for the indicator picker), runtime (`c4e6be6`: drawings after the replay cursor hidden, phone rail, phone credit line), correctness (`b3cc4d3`: kill switch covers every Binance path).
+
+**Tests.** 559 at V4. 651 after Batch 4 phase 2. 843-856 after the wave-1 merges. 863 → 877 → 887 through round 1. **896 tests in 92 files at the end.** Both typechecks are clean.
+
+**Re-score.** `../tradeview-research/gap-check/STATUS-v5.md`: P0 31/31 met. P1: 95 met, 3 partial, 0 missing, 10 deferred.
+
+**Deferred.**
+- Batch 6b, waiting for a user decision: CoinMarketCap overview, Fear & Greed and GDELT news, FX/metals/macro sources, Coinalyze derivatives aggregates, TradingView widgets (India, US/Global, economic calendar) and their CSP test.
+- Other deferred items:
+  - data-step-2 (upstream token hook and binary frames).
+  - The OKX feed-drop bug (OKX is off by default).
+  - screener-20 (waits on column sets, P2 screener-9).
+  - ai-17 wire-up: the AI strategy card does not call `openInStrategyLab` yet.
+  - The RSI axis label overlap still needs a browser look.
+  - Manual removal of the leftover local BTCUSDT 105,480 alert.
+- Not updated in this version: `frontend/DESIGN.md` (data and link tokens) and the P2 backlog in GAPS.md section 4.
+- Not checked in a browser after the final round:
+  - countdown on 1H
+  - Rewind badge
+  - PNG footer
+  - LIVE badges
+  - phone bottom sheet
+  - +Indicators snap
+
+**Decisions made in V5.**
+- Our own names and keys:
+  - "Rewind", "Scans", "Analyst", "Explain selection", "Trade planner", "Snap".
+  - Alt+K for alerts, Alt+Q for the AI range.
+  - Single-key drawing tools, rebindable.
+- The free tier is never walled on layouts or indicator count.
+- Paid prices stay hidden in production until data licences exist.
+- A rewound chart never shows live data or takes live actions.
+
+**Decisions pending for the owner.**
+- Batch 6b: are third-party providers (CMC, Coinalyze, GDELT, macro) and TradingView widgets acceptable, and India-first or global?
+- Written Binance confirmation before any real billing (data-lic-14), and a payment provider.
+- Merge `v5-ux-polish` to `main` after a browser pass.
+- Product name, and the AI billing model (server credits only, or BYOK as well).

@@ -21,7 +21,16 @@ npm run dev
 - **Charts:** candles, hollow candles, bars, line, area or Heikin Ashi, plus volume. 14 timeframes from 1m
   to 1M (favorites as buttons, the rest in the ▾ menu). Linear, log or % price scale (% is the change from
   the first visible bar). Older candles load automatically as you scroll back. Symbol search (Ctrl+K),
-  live watchlist.
+  live watchlist. Tickers that reuse a stock index or fund name (SPX, NDX, SPY, QQQ…) carry a TOKEN badge.
+- **Data freshness:** every streamed or fetched number says how fresh it is. A feed badge (LIVE, DELAYED,
+  EOD, DAILY REF or CLOSED) sits next to the header quote, in the chart legend, on watchlist rows and on the
+  derivatives snapshot ("snapshot hh:mm"). A feed that stops updating loses its LIVE badge after a few
+  seconds. The backend stamps every socket message and REST payload with `source`, `feed`, `delaySec` and
+  `asOf`. A rewound chart shows no feed badge, because its candles are historical.
+- **Keyboard:** press `?` for the shortcuts sheet. It lists every chart key (drawing tools, Rewind, the
+  indicator picker, the alert key) and lets you rebind them. Chart keys act on the focused chart only, and
+  they pause while you type or work in a panel, dialog or menu. They are our own map, not another
+  product's.
 - **Layouts:** 1, 2 (side by side or stacked), 3, 4, 6 or 8 charts, each with its own symbol, timeframe, chart
   type, scale and indicators. Click a chart to focus it; the toolbar edits the focused chart. The Layouts menu
   (top bar) saves named layouts (create, rename, duplicate, delete, switch; they auto-save and sync to your
@@ -88,8 +97,12 @@ npm run dev
   browser and are checked while the page is open (toast, chime, browser notification). Signed in, alerts run
   on the server around the clock: price crosses / above / below, % move over N bars, RSI levels and crosses,
   SMA/EMA crosses, MACD signal crosses and Bollinger band touches, combined with AND (up to 5 conditions),
-  checked on every tick or on bar close, firing once, once per bar or every time (with cooldown and optional
-  expiry). Deliveries go to browser push (service worker, works with the tab closed), Telegram, a signed
+  with one trigger choice: Once, Each candle, On candle close or Every tick (with a cooldown and optional
+  expiry). Messages can use `{symbol}`, `{price}`, `{interval}` and `{time}`. The manager is one searchable
+  list with status chips (Active, Paused, Triggered, Expired), and History and Channels open from its
+  header. Alerts set from a chart take their direction from the live price, never from a rewound bar, and
+  the bell tool is off on a rewound chart. The browser asks for notification permission only when you turn
+  notifications on. Deliveries go to browser push (service worker, works with the tab closed), Telegram, a signed
   webhook (Pro) or email, and every firing is kept in the History view with its delivery results.
 - **Order book & trades** (sidebar): top bid/ask levels with depth bars and the spread, plus a live
   recent-trades feed. Click a price to load it into the paper-trading ticket.
@@ -105,14 +118,11 @@ npm run dev
   loss. Positions, stops, targets and working orders appear as lines on the chart; drag a line to move it,
   click its × to cancel or close. Positions, orders and history tables with live P&L. Orders are checked
   against the live price (about once a second) only while the page is open.
-- **Strategy tester** (bottom bar): MA crossover, RSI reversal, MACD signal cross and Bollinger reversal,
-  long-only or long & short, with commission and stop loss / take profit. History from 1,000 bars up to
-  "All history" (deep backtest: the pair's full history, capped at 200,000 bars, loaded in parallel with
-  a progress bar; e.g. BTC 1H since 2017 is ~81,000 bars).
-  Signals are taken on a bar's close and filled at the next bar's open (no look-ahead, no slippage).
-  Shows net profit vs buy & hold, win rate, profit factor, max drawdown, an equity curve, the trade
-  list, and entry/exit markers on the chart.
-- **Strategy Lab** (bottom bar, expandable to full screen): the upgraded tester.
+- **Strategy Lab** (bottom bar, expandable to full screen). It replaced the old strategy tester, whose four
+  presets (MA crossover, RSI reversal, MACD signal cross, Bollinger reversal) are now built-in templates.
+  A parity test shows they produce the same trades as the old engine. History runs from 1,000 bars up to
+  "All history" (the pair's full history, capped at 200,000 bars, loaded in parallel with a progress bar).
+  If the pair has fewer bars than you asked for, a warning says "Only N of M bars exist".
   - *Rules*: a no-code builder. Entry/exit conditions compare prices, constants and indicators (SMA, EMA,
     RSI, MACD, Bollinger, ATR, Stoch RSI, VWAP, highest/lowest, ROC, each with an optional "bars ago") with
     crosses above/below, >, <, ≥, ≤ or rising/falling for N bars, in nested AND/OR groups; long, short or
@@ -129,33 +139,55 @@ npm run dev
   - *Optimizer*: grid search over up to 3 parameters on parallel workers, ranked by a chosen metric,
     with a heatmap for 2 parameters; *walk-forward* analysis with rolling in/out-of-sample windows.
   - *Portfolio*: up to 8 symbols sharing one cash account and equity curve.
-  - *Report*: net profit, CAGR, Sharpe, Sortino, Calmar, max drawdown, exposure, win rate, profit
-    factor, expectancy, average bars in trade, max consecutive wins/losses; equity and drawdown chart;
-    monthly returns table; trade list with CSV export. The four classic presets are built-in templates;
-    strategies can be saved to a personal library (synced when signed in).
+  - *Report*: net profit, CAGR, Sharpe, Sortino, Calmar, max drawdown, exposure, win rate (as a percent
+    and as wins/trades), profit factor, expectancy, fees paid, average bars in trade and max consecutive
+    wins/losses. Each metric is split All / Long / Short. A position still open on the last bar is reported
+    as open, with open P&L and an open-trade count, and stays out of win rate, profit factor and streaks.
+    A run with no trades shows an empty state instead of zero tiles. The report also has an equity and
+    drawdown chart in currency or percent, and a monthly returns table.
+  - *Assumptions card*: every report lists what the result depends on: market, starting capital, position
+    size, exits, commission, slippage, fill timing, the intrabar rule, how a position open at the end is
+    treated, and the requested and tested ranges and bars used (times in UTC).
+    The CSV export starts with the same assumptions block.
+  - *Trade log*: sortable columns, a column chooser, entry and exit reasons (the rule that fired), duration,
+    MFE/MAE, fees and cumulative P&L. Rows are keyboard-reachable. Selecting a row scrolls the chart to that
+    trade, and clicking a marker on the chart selects its row. During a Rewind, markers after the replay
+    cursor are hidden.
+  - Strategies can be saved to a personal library (synced when signed in).
 
 - **Screener** (bottom bar, or full view): every Binance USDT spot pair with price, 24h change and volume,
   24h volatility, RSI(14) and EMA(20/50) trend on 1h and 4h, distance from the 24h high/low, a volume-spike
   ratio and a 24h sparkline. Sort any column, filter by name, use the presets (top gainers, oversold RSI,
-  volume spikes, near 24h high) or build your own conditions and save them as screens (synced to your
-  account when signed in). Click a row (or Enter) to load the pair on the focused chart; ☆ or W adds it to
+  volume spikes, near 24h high) or build your own conditions (≥, ≤, between, outside; fields grouped
+  Momentum / Volatility / Liquidity), shown as removable chips above the table, with undo and redo while
+  you edit. Save them as scans, which you can rename and which sync to your account when signed in. Rows
+  are virtualized. A background refresh keeps your scroll position and briefly flashes the cells that
+  changed. A badge shows how old the data is: it turns to "Stale" after two missed refreshes, and on
+  errors it shows the time of the last good data while retrying with backoff (30 s up to 5 min). Click a row (or Enter) to load the pair on the focused chart; ☆ or W adds it to
   the watchlist. The backend computes everything in the background within a Binance request-weight budget
   and serves the cached result instantly.
 - **Analyst** (sidebar "AI" tab, needs an account and `ANTHROPIC_API_KEY` on the backend): ask about
-  the chart in plain language. Pick a range with the rail's range tool (Alt+Q, drag across bars) or
-  "Visible range" and ask "Explain this move", or "Describe this setup". Answers stream as Markdown and
+  the chart in plain language. Pick a range with "Explain selection" on the rail (Alt+Q, ignored while
+  typing; drag across bars) or "Visible range" and ask "Explain this move", or "Describe this setup",
+  which sends the visible range and the indicators on the chart. Answers stream as Markdown and
   are grounded in tool calls on our own data (candles, indicators with the chart's formulas, order book,
-  perp funding and open interest, Strategy Lab backtests), never invented numbers. "Alert me when…"
-  and "build a strategy that…" come back as cards you confirm (alerts go to the Alerts panel; strategies
-  can be backtested on the current chart, saved or copied as StrategySpec JSON). One credit per question
-  from the plan's monthly allowance. Analysis, not financial advice.
+  perp funding and open interest, Strategy Lab backtests), never invented numbers. Each answer ends with a
+  "Data used" line (symbol, timeframe, range, tools). "Alert me when…", "build a strategy that…" and
+  requests for levels or lines come back as cards you confirm: alerts go to the Alerts panel; strategies can be
+  backtested on the current chart, saved or copied as StrategySpec JSON; drawing proposals show a ghost
+  preview with Apply / Discard and can be undone. "New chat" clears the thread. Signed out, the composer
+  stays visible but disabled with a Sign in button, and an unsent draft survives a reload. The panel is
+  called "Analyst" everywhere; the model id stays on the server. One credit per question from the plan's
+  monthly allowance. Analysis, not financial advice.
 
 - **Accounts and plans:** email + password or Google sign-in. Signed in, layouts, drawings, indicator
-  templates, watchlists, alerts, the paper account, tester and Strategy Lab settings and screens sync to the
+  templates, watchlists, alerts, the paper account, Strategy Lab settings and screener scans sync to the
   server (see *Accounts and cloud sync*); signed out, everything stays in the browser's localStorage. The
-  free plan is generous (unlimited indicators, up to 4 charts per layout, 20 server alerts, 25 AI questions
-  a month); Pro adds 6/8-chart layouts, portfolio backtests, webhooks, more alerts and AI credits. Locked
-  controls show an inline "Pro" badge that opens the plans view.
+  free plan is generous: unlimited indicators (a notice at 25 per chart suggests hiding some, nothing is
+  blocked), every layout up to 8 charts, 20 server alerts and 25 AI questions a month. Pro adds portfolio
+  backtests, webhooks, longer order-flow history, more alerts and more AI credits. Locked controls show an
+  inline "Pro" badge that opens the plans view, which names the plan that covers the locked feature. Paid
+  prices are hidden in production builds until data licences are on record (`SHOW_PLAN_PRICES`).
 
 ## Architecture
 
@@ -182,9 +214,21 @@ endpoints) with ref-counted topics: the first browser subscriber triggers a subs
 an unsubscribe. Bybit and OKX books are kept locally from snapshot + deltas. Order book, trade, ticker and
 liquidation streams are coalesced and forwarded at most every 250 ms. Region blocks (HTTP 451/403) are
 reported as `451 { code: "region_blocked" }` on REST and an `upstream` message on the socket.
-Server modules can share Binance spot streams too (topics are ref-counted) and add their own socket
-channels with `registerChannel()` in `ws/hub.ts`: the order-flow trackers (`backend/src/orderflow`) keep
-a bounded rolling heatmap and 1-minute footprint bars per watched symbol.
+Server modules share the same hub: server alerts, the order-flow trackers and the Analyst's market data
+all subscribe through `ws/hub.ts` and the venue adapters, so they share one upstream socket and one circuit
+breaker per venue. Modules add their own socket channels with `registerChannel()`; the order-flow trackers
+(`backend/src/orderflow`) keep a bounded rolling heatmap and 1-minute footprint bars per watched symbol.
+
+The data platform lives in `backend/src/providers/`. `budget.ts` is a shared request budget per provider,
+with per-minute and per-day windows and priority classes; a call that does not fit fails with
+`budget_exhausted`. `polling.ts` is a polling topic source for REST-only providers. `candleCache.ts` is a
+SQLite candle cache (migration `007_candles.sql`): closed bars are stored once and served from the database
+(`Cache-Control: immutable`), and a request for the latest bars asks the venue only for the tail.
+Every venue declares its attribution, freshness (`feed`, `delaySec`) and whether commercial use is allowed
+(`exchanges/types.ts`). Plans carry per-source entitlements (`plans.ts`, `entitled()`). Two switches gate
+venues at runtime: `ENABLE_NONCOMMERCIAL_VENUES` (Bybit and OKX, off by default) and the `DISABLED_SOURCES`
+kill switch, which stops a source on every REST route and socket channel and drops its live subscriptions
+within 30 s.
 Indicators are computed client-side: pure math in `frontend/src/lib/indicators/` (unit-tested), the
 library of definitions in `lib/indicatorCatalog.ts`, per-chart instances in `lib/indicatorModel.ts`, and
 series built by `lib/plots.ts`; the picker, legend, anchoring and volume profile are `src/features/indicators/`.
@@ -203,13 +247,14 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | Endpoint | Description |
 | --- | --- |
 | Market ids | `symbol` is plain for Binance spot (`BTCUSDT`) or qualified: `BYBIT:BTCUSDT`, `OKX:ETHUSDT.P` (`.P` = perpetual), `BINANCE:BTCUSDT.P`. Plain symbols also accept `&exchange=binance\|bybit\|okx&market=spot\|perp`. Responses use the qualified id |
-| `GET /api/klines?symbol=BTCUSDT&interval=1h&limit=500` | Historical candles (`1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d 3d 1w 1M`); `limit` up to 5000, paged from Binance 1000 at a time. Optional `endTime` (ms) returns the latest candles up to it; `startTime` (ms) reads forwards from it |
+| Freshness | Every REST payload and socket message carries `source`, `feed` (`live`, `delayed`, `eod`, `daily_ref`, `closed`), `delaySec` and `asOf`. A disabled or non-commercial venue answers `400 { code: "venue_disabled" }` |
+| `GET /api/klines?symbol=BTCUSDT&interval=1h&limit=500` | Historical candles, served from the SQLite candle cache where closed bars are cached (`1m 3m 5m 15m 30m 1h 2h 4h 6h 12h 1d 3d 1w 1M`); `limit` up to 5000, paged from Binance 1000 at a time. Optional `endTime` (ms) returns the latest candles up to it; `startTime` (ms) reads forwards from it |
 | `GET /api/symbols?quote=USDT[&exchange=bybit&market=perp]` | Tradable pairs of one venue and market (cached 1h) |
 | `GET /api/tickers?symbols=BTCUSDT,BYBIT:ETHUSDT.P` | 24h ticker snapshot (any mix of venues) |
 | `GET /api/depth?symbol=BTCUSDT&limit=20` | Order book snapshot (base-asset sizes on every venue) |
 | `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent trades, oldest first |
 | `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?, exchange?, market?}`; order flow (Binance spot): `channel:"heatmap"\|"footprint"`; Binance USD-M only: `channel:"mark"` (mark/index/funding, 1s) and `channel:"liquidations"` (`symbol` or `"ALL"`). rejected frames get `{type:"error", code, error}` (max 200 streams per connection by default). See `backend/src/ws/protocol.ts` |
-| `GET /api/markets/exchanges` | Supported venues, markets and their intervals |
+| `GET /api/markets/exchanges` | Enabled venues and markets with their intervals, `attribution { text, url }`, `feed` and `delaySec` |
 | `GET /api/markets/derivs/summary?symbol=BTCUSDT` | Binance USD-M mark/index price, funding (current + next time), open interest (+24h change), long/short ratios |
 | `GET /api/markets/derivs/funding?symbol=BTCUSDT&limit=100` | Settled funding rates, oldest first (`startTime`/`endTime` optional) |
 | `GET /api/markets/derivs/oi?symbol=BTCUSDT&period=1h&limit=200` | Open-interest history (`5m`…`1d`, last 30 days) |
@@ -234,7 +279,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `PUT /api/state/:key` | `{ value, version }`; optimistic concurrency (409 with `current` on mismatch), 256 KB per key |
 | `DELETE /api/state/:key[?version=n]` | Removes a key |
 | `GET /api/ai/status` | `{ enabled, signedIn, credits }` for the Analyst (the model id stays on the server) |
-| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range? } }` → `text/event-stream` (`meta`, `text`, `tool`, `proposal`, `notice`, `done` / `error`); signed in, 1 credit, per-user rate limit (402 when credits run out, 503 when not configured) |
+| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range?, visible?, indicators? } }` → `text/event-stream` (`meta`, `text`, `tool`, `proposal`, `notice`, `done` / `error`); signed in, 1 credit, per-user rate limit (402 when credits run out, 503 when not configured) |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
 | `GET /api/alerts` | Server alerts with `usage: { active, limit }` and the channels `available` to the user |
 | `POST /api/alerts` / `PUT /api/alerts/:id` | Create / replace an alert (`symbol`, `interval`, `conditions[]`, `evaluateOn`, `triggerMode`, `cooldownSec`, `channels[]`, `message`, `expiresAt`, `active`); editing re-arms it |
@@ -301,7 +346,6 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `AI_MODEL` | `claude-opus-5-5` |
 | `AI_EFFORT` | `medium` (`low` … `max`) |
 | `AI_RATE_PER_MINUTE` | `6` chat requests per user per minute |
-| `BINANCE_FAPI` | `https://fapi.binance.com` (perp funding / open interest for the AI tools) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
 | `ORDERFLOW_HEATMAP_BUCKET_MS` / `ORDERFLOW_HEATMAP_RETENTION_MIN` | `5000` / `240` (heatmap column width and history kept per symbol) |
 | `ORDERFLOW_HEATMAP_STEP_BPS` / `ORDERFLOW_HEATMAP_MAX_ROWS` | `1` / `400` (price bucket in basis points, rows per column) |
@@ -311,6 +355,9 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `ORDERFLOW_MAX_SYMBOLS` / `ORDERFLOW_IDLE_MIN` | `8` / `10` (symbols tracked at once; an unwatched symbol is dropped after this many minutes) |
 | `ORDERFLOW_EVICT_AFTER_SEC` | `120` (at capacity, how long a symbol must be idle before another may displace it) |
 | `SCREENER_WEIGHT_PER_MIN` | `900` Binance request weight per minute for the screener refresher (minimum 200) |
+| `WS_REQUIRE_AUTH` | unset; `1` refuses WebSocket connections without a signed-in session (charts then need an account) |
+| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s |
+| `SHOW_PLAN_PRICES` (backend) / `NEXT_PUBLIC_SHOW_PLAN_PRICES` (frontend) | unset: paid prices are hidden in production builds (development always shows them) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 | `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
 | `MARKET_RATE_LIMIT_PER_MIN` | `600` requests per minute per client address to the public market-data and order-flow routes (a kline/delta read counts once per 1000 candles) |
