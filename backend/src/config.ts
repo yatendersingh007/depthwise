@@ -83,3 +83,20 @@ export const WS_MAX_CLIENTS_PER_IP = envInt(env.WS_MAX_CLIENTS_PER_IP, 20);
 
 /** Per-IP requests per minute to the public market-data and order-flow proxies (kline pages count separately). */
 export const MARKET_RATE_LIMIT_PER_MIN = envInt(env.MARKET_RATE_LIMIT_PER_MIN, 600);
+
+// ---- Data licensing ----
+
+const truthy = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";
+
+/**
+ * Bybit and OKX license their public market data for personal, non-commercial use only, so they
+ * stay off unless ENABLE_NONCOMMERCIAL_VENUES is set (local development only). Read on every call
+ * so tests can toggle it.
+ */
+export const noncommercialVenuesEnabled = (): boolean => truthy(process.env.ENABLE_NONCOMMERCIAL_VENUES);
+
+/**
+ * Whether /api/plans lists paid prices. Off in production until data licences are on record
+ * (SHOW_PLAN_PRICES=1 turns it on); development backends always list them.
+ */
+export const showPlanPrices = (): boolean => process.env.NODE_ENV !== "production" || truthy(process.env.SHOW_PLAN_PRICES);

@@ -4,13 +4,52 @@
  * suffix for linear perpetuals ("BYBIT:BTCUSDT", "OKX:ETHUSDT.P"). Every
  * component can keep treating symbols as opaque strings.
  */
-export const EXCHANGES = [
-  { id: "binance", label: "Binance", short: "BINANCE" },
-  { id: "bybit", label: "Bybit", short: "BYBIT" },
-  { id: "okx", label: "OKX", short: "OKX" },
+
+/**
+ * Every venue the backend knows, with the credit line its data must carry. `commercialUse` is
+ * false when the venue's terms allow personal or non-commercial use only (Bybit, OKX): those are
+ * hidden unless NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES is set for a local development build, to
+ * match the backend's ENABLE_NONCOMMERCIAL_VENUES gate.
+ */
+export const ALL_EXCHANGES = [
+  {
+    id: "binance",
+    label: "Binance",
+    short: "BINANCE",
+    commercialUse: true,
+    attribution: { text: "Binance public market data", url: "https://developers.binance.com/docs/binance-spot-api-docs" },
+  },
+  {
+    id: "bybit",
+    label: "Bybit",
+    short: "BYBIT",
+    commercialUse: false,
+    attribution: { text: "Bybit public market data", url: "https://bybit-exchange.github.io/docs/" },
+  },
+  {
+    id: "okx",
+    label: "OKX",
+    short: "OKX",
+    commercialUse: false,
+    attribution: { text: "OKX public market data", url: "https://www.okx.com/docs-v5/en/" },
+  },
 ] as const;
 
-export type ExchangeId = (typeof EXCHANGES)[number]["id"];
+export type ExchangeId = (typeof ALL_EXCHANGES)[number]["id"];
+export type ExchangeInfo = (typeof ALL_EXCHANGES)[number];
+
+const truthy = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";
+
+/** Development builds only: also offer the non-commercial venues (Bybit, OKX). Off by default. */
+export const NONCOMMERCIAL_VENUES_ENABLED = truthy(process.env.NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES);
+
+/** The venues a build offers: licensed ones, plus non-commercial ones when the flag is on. */
+export const exchangesFor = (noncommercial: boolean): readonly ExchangeInfo[] => ALL_EXCHANGES.filter((e) => e.commercialUse || noncommercial);
+
+/** Venues users can pick in this build. */
+export const EXCHANGES: readonly ExchangeInfo[] = exchangesFor(NONCOMMERCIAL_VENUES_ENABLED);
+
+export const exchangeInfo = (id: ExchangeId): ExchangeInfo => ALL_EXCHANGES.find((e) => e.id === id) ?? ALL_EXCHANGES[0];
 
 export const MARKET_TYPES = [
   { id: "spot", label: "Spot" },
@@ -27,7 +66,7 @@ export interface MarketRef {
 }
 
 const QUALIFIED = /^(?:([A-Z]+):)?([A-Z0-9]{2,20})(\.P)?$/;
-const isExchange = (v: string): v is ExchangeId => EXCHANGES.some((e) => e.id === v);
+const isExchange = (v: string): v is ExchangeId => ALL_EXCHANGES.some((e) => e.id === v);
 
 export function parseSymbol(id: string): MarketRef {
   const m = QUALIFIED.exec(id.toUpperCase());
@@ -54,7 +93,7 @@ export function splitPair(symbol: string): { base: string; quote: string } {
 export const baseOf = (id: string) => splitPair(id).base;
 export const quoteOf = (id: string) => splitPair(id).quote || "USDT";
 
-export const exchangeLabel = (id: ExchangeId) => EXCHANGES.find((e) => e.id === id)?.label ?? id;
+export const exchangeLabel = (id: ExchangeId) => ALL_EXCHANGES.find((e) => e.id === id)?.label ?? id;
 
 /** "Bybit Perp", "Binance Spot". */
 export function venueLabel(id: string) {
@@ -64,3 +103,109 @@ export function venueLabel(id: string) {
 
 /** The Binance USD-M perpetual that derivatives data for this market comes from. */
 export const perpSymbolOf = (id: string) => parseSymbol(id).symbol;
+
+/** Distinct venues behind a set of market ids, in catalogue order (for the attribution footer). */
+export function venuesOf(ids: Iterable<string>): ExchangeInfo[] {
+  const seen = new Set<ExchangeId>();
+  for (const id of ids) if (id) seen.add(parseSymbol(id).exchange);
+  return ALL_EXCHANGES.filter((e) => seen.has(e.id));
+}
+
+/**
+ * The venues whose data is on screen: the visible chart cells, the focused chart and the
+ * watchlist. Binance is always included, because the screener, derivatives panel and order flow
+ * read Binance data whatever the charts show.
+ */
+export function sourcesOnScreen(screen: { charts?: readonly string[]; focused?: string; watchlist?: readonly string[] }): ExchangeInfo[] {
+  return venuesOf(["BTCUSDT", ...(screen.charts ?? []), screen.focused ?? "", ...(screen.watchlist ?? [])]);
+}
+
+// ---- Freshness ----------------------------------------------------------------------------
+
+/** How fresh a number is; mirrors the backend's FeedStamp (backend/src/exchanges/types.ts). */
+export type Feed = "live" | "delayed" | "eod" | "daily_ref" | "closed";
+
+export interface FeedMeta {
+  feed: Feed;
+  /** Seconds behind real time (0 when live). */
+  delaySec: number;
+  /** When the server produced the value (ms). */
+  asOf: number;
+}
+
+const FEEDS: readonly Feed[] = ["live", "delayed", "eod", "daily_ref", "closed"];
+
+/** The freshness fields of a WS message or REST payload, or null when it carries none. */
+export function feedMetaOf(v: unknown): FeedMeta | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.feed !== "string" || !(FEEDS as readonly string[]).includes(o.feed) || typeof o.asOf !== "number") return null;
+  return { feed: o.feed as Feed, delaySec: typeof o.delaySec === "number" ? o.delaySec : 0, asOf: o.asOf };
+}
+
+/** A live value with no update for this long is no longer shown as LIVE. */
+export const LIVE_STALE_MS = 5 * 60_000;
+
+export interface FeedBadge {
+  /** Short badge text, e.g. "LIVE", "DELAYED 15M". */
+  text: string;
+  tone: "live" | "delayed" | "closed";
+  /** Full sentence for the tooltip and screen readers. */
+  title: string;
+}
+
+/** "14:05 UTC". */
+export function utcClock(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+}
+
+const agoText = (ms: number) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.round(ms / 60_000)}m`);
+
+/**
+ * The freshness badge for a value: LIVE, DELAYED (with its lag), EOD, DAILY REF or CLOSED.
+ * A live value that has not updated for LIVE_STALE_MS is shown as delayed, with its age.
+ */
+export function feedBadge(meta: FeedMeta, now: number): FeedBadge {
+  const age = Math.max(0, now - meta.asOf);
+  const at = utcClock(meta.asOf);
+  switch (meta.feed) {
+    case "live":
+      return age > LIVE_STALE_MS
+        ? { text: "DELAYED", tone: "delayed", title: `No update for ${agoText(age)} (last at ${at})` }
+        : { text: "LIVE", tone: "live", title: `Streaming as it trades. Last update ${at}` };
+    case "delayed": {
+      const mins = Math.max(1, Math.round(meta.delaySec / 60));
+      return { text: `DELAYED ${mins}M`, tone: "delayed", title: `Delayed ${mins} minutes. As of ${at}` };
+    }
+    case "eod":
+      return { text: "EOD", tone: "delayed", title: `End-of-day value as of ${at}` };
+    case "daily_ref":
+      return { text: "DAILY REF", tone: "delayed", title: `Daily reference value as of ${at}` };
+    case "closed":
+      return { text: "CLOSED", tone: "closed", title: `Market closed. Last value ${at}` };
+  }
+}
+
+/** "Snapshot 14:05 UTC": the label for a polled value that is not streaming. */
+export const snapshotLabel = (asOf: number) => `Snapshot ${utcClock(asOf)}`;
+
+// ---- Look-alike tickers ---------------------------------------------------------------------
+
+/**
+ * Index and fund names that crypto venues reuse for tokens. SPX on a crypto venue is a token, not
+ * the S&P 500; SPYB, QQQB and XSPY are tokenised products, not the funds themselves.
+ */
+const INDEX_LIKE = new Set(["SPX", "SPX500", "NDX", "NAS100", "DJI", "DJIA", "US30", "RUT", "VIX", "SPY", "QQQ", "IWM", "NIFTY", "SENSEX"]);
+
+/** Whether a pair's base asset shares its name with a stock index or fund (so it needs a token label). */
+export function isIndexLikeTicker(id: string): boolean {
+  const base = baseOf(id).toUpperCase();
+  if (INDEX_LIKE.has(base)) return true;
+  // Tokenised wrappers: a leading X (XSPY) or a trailing B (SPYB, QQQB) around an index or fund name.
+  const core = base.replace(/^X(?=[A-Z]{3})/, "").replace(/(?<=[A-Z]{3})B$/, "");
+  return core !== base && INDEX_LIKE.has(core);
+}
+
+/** Tooltip for the token label on index-like tickers. */
+export const INDEX_LIKE_NOTE = "Crypto token. Not the stock index or fund with a similar name.";

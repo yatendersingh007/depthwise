@@ -13,7 +13,7 @@ import styles from "./markets.module.css";
 const COLOR: Record<ExchangeId, string> = { binance: styles.binance, bybit: styles.bybit, okx: styles.okx };
 const LADDER = 10;
 
-/** One asset across Binance, Bybit and OKX: 24h volume by venue and the merged order book. */
+/** One asset across every enabled venue: 24h volume by venue and the merged order book. Development builds only (see index.tsx). */
 export default function VenuesPanel() {
   const ws = useWorkspace();
   const { base, quote } = splitPair(ws.symbol);
@@ -26,7 +26,7 @@ export default function VenuesPanel() {
       <div className={styles.head}>
         <div className={styles.title}>
           <span>{base}</span>
-          <small>across Binance · Bybit · OKX</small>
+          <small>across {EXCHANGES.map((e) => e.label).join(" · ")}</small>
         </div>
       </div>
 

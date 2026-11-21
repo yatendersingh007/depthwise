@@ -32,3 +32,18 @@ export function ago(ms: number, now: number) {
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   return `${Math.floor(s / 3600)}h`;
 }
+
+/** The mark stream counts as live while its last message is younger than this. */
+export const MARK_LIVE_MS = 30_000;
+
+export type DerivsFreshness = { kind: "live"; asOf: number } | { kind: "snapshot"; asOf: number } | null;
+
+/**
+ * Freshness of the derivatives panel: live while the mark stream keeps updating, otherwise a
+ * snapshot stamped with when the polled summary was produced.
+ */
+export function derivsFreshness(summaryAsOf: number | null | undefined, markAt: number | null | undefined, now: number): DerivsFreshness {
+  if (markAt != null && now - markAt < MARK_LIVE_MS) return { kind: "live", asOf: markAt };
+  if (summaryAsOf != null) return { kind: "snapshot", asOf: summaryAsOf };
+  return null;
+}

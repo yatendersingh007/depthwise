@@ -22,6 +22,8 @@ export interface DerivSummary {
   openInterestChange24h: number | null;
   longShort: RatioPoint | null;
   topTraders: RatioPoint | null;
+  /** When the server built this summary (ms); absent from older servers. */
+  asOf?: number;
 }
 
 export interface FundingPoint {

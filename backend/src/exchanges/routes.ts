@@ -15,7 +15,8 @@ import {
 } from "./binanceFutures.js";
 import { sendUpstreamError } from "./errors.js";
 import { memo } from "./http.js";
-import { ADAPTERS } from "./index.js";
+import { enabledAdapters, feedStamp, PROVIDERS } from "./index.js";
+import { noncommercialVenuesEnabled } from "../config.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE } from "./symbols.js";
 import { isMarket } from "./types.js";
 
@@ -50,8 +51,14 @@ export function marketsRouter() {
     }
   };
 
+  // Venues this server serves, each with the credit line and freshness its data must be shown with.
   r.get("/exchanges", (_req, res) => {
-    res.json(ADAPTERS.map(({ exchange, market, label, intervals }) => ({ exchange, market, label, intervals })));
+    res.json(
+      enabledAdapters().map(({ exchange, market, label, intervals }) => {
+        const p = PROVIDERS[exchange];
+        return { exchange, market, label, intervals, attribution: p.attribution, feed: p.feed, delaySec: p.delaySec };
+      }),
+    );
   });
 
   // ---- Derivatives (Binance USD-M perpetuals) ----
@@ -72,6 +79,7 @@ export function marketsRouter() {
         const oiNow = oi.status === "fulfilled" ? oi.value.openInterest : null;
         const dayAgo = oiHist.status === "fulfilled" ? oiHist.value[0]?.openInterest : undefined;
         return {
+          ...feedStamp("binance"),
           ...premium,
           openInterest: oiNow,
           openInterestValue: oiNow != null ? oiNow * premium.markPrice : null,
@@ -152,6 +160,9 @@ export function marketsRouter() {
   });
 
   // ---- Cross-venue aggregates ----
+  // They compare Binance with Bybit and OKX, whose data is non-commercial only, so they exist
+  // only on servers started with ENABLE_NONCOMMERCIAL_VENUES.
+  if (!noncommercialVenuesEnabled()) return r;
 
   const asset = (v: unknown, def?: string) => {
     const s = typeof v === "string" ? v.toUpperCase() : def;

@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { binanceStream } from "../binance/stream.js";
-import { getAdapter } from "../exchanges/index.js";
+import { feedStamp, getAdapter } from "../exchanges/index.js";
 import { isKnownSymbol } from "../exchanges/known.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.js";
 import type { Channel, ExchangeId, MarketType, StreamMessage, TopicSource, UpstreamStatus } from "../exchanges/types.js";
@@ -98,10 +98,12 @@ function attach(source: TopicSource) {
     const entry = entries.get(key);
     if (!entry) return;
     const { stream: _stream, ...rest } = msg;
+    // Every relayed message says where it came from and how fresh it is (source, feed, delaySec, asOf).
+    const stamp = feedStamp(entry.exchange);
     const payload =
       rest.type === "ticker"
-        ? { ...rest, ticker: { ...rest.ticker, symbol: entry.clientSymbol }, exchange: entry.exchange, market: entry.market }
-        : { ...rest, symbol: entry.clientSymbol, exchange: entry.exchange, market: entry.market };
+        ? { ...rest, ticker: { ...rest.ticker, symbol: entry.clientSymbol }, exchange: entry.exchange, market: entry.market, ...stamp }
+        : { ...rest, symbol: entry.clientSymbol, exchange: entry.exchange, market: entry.market, ...stamp };
     const data = JSON.stringify(payload);
     for (const ws of entry.clients) send(ws, data);
   });

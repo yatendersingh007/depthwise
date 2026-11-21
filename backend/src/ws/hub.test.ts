@@ -82,7 +82,16 @@ describe("ws hub", () => {
 
     upstream.emit("message", { type: "ticker", stream: "btcusdt@miniTicker", ticker: { symbol: "BTCUSDT", price: 1 } });
     await until(() => a.frames.length === 1 && b.frames.length === 1);
-    expect(a.frames[0]).toEqual({ type: "ticker", ticker: { symbol: "BTCUSDT", price: 1 }, exchange: "binance", market: "spot" });
+    expect(a.frames[0]).toEqual({
+      type: "ticker",
+      ticker: { symbol: "BTCUSDT", price: 1 },
+      exchange: "binance",
+      market: "spot",
+      source: "binance",
+      feed: "live",
+      delaySec: 0,
+      asOf: expect.any(Number),
+    });
 
     a.ws.send(JSON.stringify({ op: "unsub", channel: "ticker", symbol: "BTCUSDT" }));
     await new Promise((r) => setTimeout(r, 30));
@@ -257,5 +266,48 @@ describe("ws hub", () => {
     expect(a.frames.filter((f) => f.type === "fullfeed")).toHaveLength(1);
     a.ws.close();
     await until(() => stop.mock.calls.length === 1);
+  });
+
+  it("stamps every ticker and kline message with its source, feed and asOf", async () => {
+    await start();
+    const a = await connect();
+    a.ws.send(sub("BTCUSDT"));
+    a.ws.send(JSON.stringify({ op: "sub", channel: "kline", symbol: "BTCUSDT", interval: "1h" }));
+    await until(() => upstream.subscribe.mock.calls.length === 2);
+    const before = Date.now();
+    upstream.emit("message", { type: "ticker", stream: "btcusdt@miniTicker", ticker: { symbol: "BTCUSDT", price: 2 } });
+    upstream.emit("message", {
+      type: "kline",
+      stream: "btcusdt@kline_1h",
+      symbol: "BTCUSDT",
+      interval: "1h",
+      candle: { time: 1, open: 1, high: 1, low: 1, close: 1, volume: 1 },
+      closed: false,
+    });
+    await until(() => a.frames.length === 2);
+    expect(a.frames.map((f) => f.type).sort()).toEqual(["kline", "ticker"]);
+    for (const f of a.frames) {
+      expect(f).toMatchObject({ source: "binance", feed: "live", delaySec: 0 });
+      expect(f.asOf).toBeGreaterThanOrEqual(before);
+      expect(f.asOf).toBeLessThanOrEqual(Date.now());
+    }
+    a.ws.close();
+  });
+
+  it("refuses Bybit and OKX streams while non-commercial venues are off", async () => {
+    const saved = process.env.ENABLE_NONCOMMERCIAL_VENUES;
+    delete process.env.ENABLE_NONCOMMERCIAL_VENUES;
+    try {
+      await start();
+      const { ws, frames } = await connect();
+      ws.send(sub("BYBIT:BTCUSDT"));
+      ws.send(sub("OKX:BTCUSDT.P"));
+      await until(() => frames.length === 2);
+      for (const f of frames) expect(f).toMatchObject({ type: "error", code: "subscription_failed", error: expect.stringMatching(/not available/) });
+      expect(upstream.subscribe).not.toHaveBeenCalled();
+      ws.close();
+    } finally {
+      if (saved !== undefined) process.env.ENABLE_NONCOMMERCIAL_VENUES = saved;
+    }
   });
 });

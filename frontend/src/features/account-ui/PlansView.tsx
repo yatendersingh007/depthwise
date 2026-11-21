@@ -3,13 +3,13 @@
 import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { usePlans } from "@/hooks/usePlans";
-import { ACCOUNT_OVERLAY, FEATURE_LABELS, grants } from "@/lib/account";
+import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { ApiError } from "@/lib/api";
 import { devUpgrade, type Plan, type PlanId, type PlanLimits } from "@/lib/auth";
 import type { OverlayProps } from "@/lib/registry";
 import { useWorkspace } from "@/lib/workspace";
 import { toFormError } from "./api";
-import { planRows } from "./planCopy";
+import { focusSentence, isPaidPlan, planRows, priceLabel, SHOW_PLAN_PRICES, sortPlans, type CataloguePlan } from "./planCopy";
 import { AccountIcon } from "./icons";
 import styles from "./account.module.css";
 
@@ -25,7 +25,9 @@ export default function PlansView({ data }: OverlayProps) {
   const ws = useWorkspace();
   const [busy, setBusy] = useState<PlanId | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const focus = (data as { feature?: Feature } | null)?.feature;
+  const focusData = data as { feature?: Feature; amount?: number } | null;
+  const focus = focusData?.feature;
+  const focusAmount = typeof focusData?.amount === "number" && focusData.amount > 0 ? focusData.amount : 1;
 
   const switchTo = async (plan: Plan) => {
     setBusy(plan.id);
@@ -35,8 +37,8 @@ export default function PlansView({ data }: OverlayProps) {
       await auth.refresh();
       ws.notify({
         kind: "fill",
-        title: plan.priceUsdMonthly > 0 ? `You're on ${plan.name}` : `Switched to ${plan.name}`,
-        body: plan.priceUsdMonthly > 0 ? "New limits apply right away." : "Cancelled. Nothing else to do.",
+        title: isPaidPlan(plan) ? `You're on ${plan.name}` : `Switched to ${plan.name}`,
+        body: isPaidPlan(plan) ? "New limits apply right away." : "Cancelled. Nothing else to do.",
       });
     } catch (err) {
       setActionError(err instanceof ApiError && err.status === 404 ? "Plan switching is turned off on this server." : toFormError(err).message);
@@ -68,13 +70,14 @@ export default function PlansView({ data }: OverlayProps) {
     );
   }
 
-  const sorted = [...plans].sort((a, b) => a.priceUsdMonthly - b.priceUsdMonthly);
+  // The catalogue may carry `priceUsdMonthly: null` for paid plans while prices are unlisted.
+  const catalogue = plans as readonly (Plan & CataloguePlan)[];
+  const sorted = sortPlans(catalogue);
   const currentId = auth.status === "authenticated" ? auth.user?.plan : null;
-  const unlocking = focus ? sorted.find((p) => grants(p.limits[focus])) : undefined;
 
   const cta = (plan: Plan) => {
     if (auth.status !== "authenticated") {
-      const free = plan.priceUsdMonthly === 0;
+      const free = !isPaidPlan(plan);
       return (
         <button
           className={`btn ${free ? "" : "primary"} ${styles.planCta}`}
@@ -92,7 +95,7 @@ export default function PlansView({ data }: OverlayProps) {
         </span>
       );
     }
-    const upgrade = plan.priceUsdMonthly > 0;
+    const upgrade = isPaidPlan(plan);
     if (!DEV_BILLING) {
       return (
         <button className={`btn ${styles.planCta}`} disabled>
@@ -112,13 +115,14 @@ export default function PlansView({ data }: OverlayProps) {
       {focus && (
         <p className={styles.plansFocus}>
           <AccountIcon name="sparkle" size={14} />
-          {FEATURE_LABELS[focus]} {unlocking ? `is included in ${unlocking.name}.` : "isn't available on any plan yet."}
+          {focusSentence(catalogue, focus, focusAmount, currentId)}
         </p>
       )}
 
       <div className={styles.planGrid}>
         {sorted.map((plan) => {
-          const featured = plan.priceUsdMonthly > 0;
+          const featured = isPaidPlan(plan);
+          const price = priceLabel(plan, SHOW_PLAN_PRICES);
           return (
             <section
               key={plan.id}
@@ -133,8 +137,8 @@ export default function PlansView({ data }: OverlayProps) {
                   {plan.name}
                 </h3>
                 <p className={styles.planPrice}>
-                  <span className="num">${plan.priceUsdMonthly}</span>
-                  <span>{plan.priceUsdMonthly > 0 ? "/ month" : "forever"}</span>
+                  {price.amount && <span className="num">{price.amount}</span>}
+                  <span>{price.note}</span>
                 </p>
               </header>
               <ul className={styles.planRows}>

@@ -1,6 +1,6 @@
 /**
  * Plans and their entitlements. The free tier is deliberately generous (unlimited indicators,
- * 4-chart layouts, server alerts); Pro adds capacity and power features. `null` means unlimited.
+ * every chart layout up to 8 charts, server alerts); Pro adds capacity and power features. `null` means unlimited.
  * Features enforce these through `limitsFor(user.plan)`.
  */
 export const PLAN_IDS = ["free", "pro"] as const;
@@ -41,7 +41,8 @@ export const PLANS: Record<PlanId, Plan> = {
     name: "Free",
     priceUsdMonthly: 0,
     limits: {
-      charts: 4,
+      // Layouts are never walled: the largest grid has 8 cells.
+      charts: 8,
       indicatorsPerChart: null,
       serverAlerts: 20,
       webhooks: false,

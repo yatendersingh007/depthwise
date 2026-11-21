@@ -15,7 +15,7 @@ describe("auth", () => {
     expect(res.status).toBe(201);
     expect(res.body.user).toMatchObject({ email: "trader@example.com", displayName: "Trader", plan: "free" });
     expect(res.body.user.passwordHash).toBeUndefined();
-    expect(res.body.plan.limits.charts).toBe(4);
+    expect(res.body.plan.limits.charts).toBe(8);
     const cookie = res.headers.get("set-cookie") ?? "";
     expect(cookie).toMatch(/^tv_session=/);
     expect(cookie).toMatch(/HttpOnly/i);

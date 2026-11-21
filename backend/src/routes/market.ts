@@ -1,15 +1,19 @@
 import { Router, type Request, type Response } from "express";
 import { isInterval } from "../config.js";
-import { getAdapter } from "../exchanges/index.js";
+import { feedStamp, getAdapter, isVenueEnabled, PROVIDERS } from "../exchanges/index.js";
 import { sendUpstreamError } from "../exchanges/errors.js";
 import { parseMarketRef, qualify, refKey } from "../exchanges/symbols.js";
-import { isExchange, isMarket, type MarketRef } from "../exchanges/types.js";
+import { isExchange, isMarket, type ExchangeId, type MarketRef } from "../exchanges/types.js";
 
 /**
  * Market data from any supported venue. Every endpoint takes a `symbol` that
  * is either plain (BTCUSDT, plus optional `exchange` / `market` query params,
  * default Binance spot) or qualified (BYBIT:BTCUSDT, OKX:ETHUSDT.P).
  * Responses use the qualified id, which is plain for Binance spot.
+ *
+ * Venues whose terms allow only non-commercial use (Bybit, OKX) are refused unless the server runs
+ * with ENABLE_NONCOMMERCIAL_VENUES. Every response says how fresh it is: object payloads carry
+ * `source`, `feed`, `delaySec` and `asOf`; array payloads send the same as X-Data-* headers.
  */
 export const market = Router();
 
@@ -23,10 +27,28 @@ const clamp = (v: unknown, def: number, max: number) => Math.min(Math.max(Number
 
 const refFrom = (req: Request, raw: unknown = req.query.symbol): MarketRef | null => parseMarketRef(raw, req.query.exchange, req.query.market);
 
+/** Answers 400 for a venue that is switched off on this server. */
+function venueDisabled(res: Response, exchange: ExchangeId) {
+  res.status(400).json({ error: `${PROVIDERS[exchange].label} data is not available on this server`, code: "venue_disabled" });
+}
+
 function requireRef(req: Request, res: Response): MarketRef | null {
   const ref = refFrom(req);
-  if (!ref) res.status(400).json({ error: "Invalid symbol, exchange or market" });
+  if (!ref) {
+    res.status(400).json({ error: "Invalid symbol, exchange or market" });
+    return null;
+  }
+  if (!isVenueEnabled(ref.exchange)) {
+    venueDisabled(res, ref.exchange);
+    return null;
+  }
   return ref;
+}
+
+/** Freshness headers for array payloads (an array has no room for the stamp). */
+function stampHeaders(res: Response, exchange: ExchangeId) {
+  const s = feedStamp(exchange);
+  res.set({ "X-Data-Source": s.source, "X-Data-Feed": s.feed, "X-Data-Delay": String(s.delaySec), "X-Data-As-Of": String(s.asOf) });
 }
 
 // GET /api/symbols?quote=USDT[&exchange=bybit][&market=perp]
@@ -37,6 +59,7 @@ market.get("/symbols", async (req: Request, res: Response) => {
     res.status(400).json({ error: "Invalid exchange or market" });
     return;
   }
+  if (!isVenueEnabled(exchange)) return venueDisabled(res, exchange);
   try {
     const quote = typeof req.query.quote === "string" ? req.query.quote.toUpperCase() : undefined;
     const all = await getAdapter(exchange, mk).symbols();
@@ -60,19 +83,20 @@ market.get("/klines", async (req: Request, res: Response) => {
     res.status(400).json({ error: "Invalid symbol or interval" });
     return;
   }
+  if (!isVenueEnabled(ref.exchange)) return venueDisabled(res, ref.exchange);
   const adapter = getAdapter(ref.exchange, ref.market);
   if (!adapter.intervals.includes(interval)) {
     res.status(400).json({ error: `${adapter.label} has no ${interval} candles` });
     return;
   }
   try {
-    res.json(
-      await adapter.klines(ref.symbol, interval, {
+    const candles = await adapter.klines(ref.symbol, interval, {
         limit: clamp(req.query.limit, 500, 5000),
         startTime: msParam(req.query.startTime),
         endTime: msParam(req.query.endTime),
-      }),
-    );
+      });
+    stampHeaders(res, ref.exchange);
+    res.json(candles);
   } catch (err) {
     sendUpstreamError(res, err);
   }
@@ -83,7 +107,7 @@ market.get("/tickers", async (req: Request, res: Response) => {
   const refs = String(req.query.symbols ?? "")
     .split(",")
     .map((s) => refFrom(req, s.trim()))
-    .filter((r): r is MarketRef => r != null)
+    .filter((r): r is MarketRef => r != null && isVenueEnabled(r.exchange))
     .slice(0, 100);
   const groups = new Map<string, MarketRef[]>();
   for (const r of refs) {
@@ -95,7 +119,8 @@ market.get("/tickers", async (req: Request, res: Response) => {
       [...groups.values()].map(async (group) => {
         const { exchange, market: mk } = group[0];
         const tickers = await getAdapter(exchange, mk).tickers(group.map((r) => r.symbol));
-        return tickers.map((t) => ({ ...t, symbol: qualify({ exchange, market: mk, symbol: t.symbol }) }));
+        const stamp = feedStamp(exchange);
+        return tickers.map((t) => ({ ...t, symbol: qualify({ exchange, market: mk, symbol: t.symbol }), ...stamp }));
       }),
     );
     res.json(lists.flat());
@@ -109,7 +134,9 @@ market.get("/trades", async (req: Request, res: Response) => {
   const ref = requireRef(req, res);
   if (!ref) return;
   try {
-    res.json(await getAdapter(ref.exchange, ref.market).trades(ref.symbol, clamp(req.query.limit, 50, 500)));
+    const trades = await getAdapter(ref.exchange, ref.market).trades(ref.symbol, clamp(req.query.limit, 50, 500));
+    stampHeaders(res, ref.exchange);
+    res.json(trades);
   } catch (err) {
     sendUpstreamError(res, err);
   }
@@ -122,7 +149,7 @@ market.get("/depth", async (req: Request, res: Response) => {
   const limit = [5, 10, 20, 50, 100].find((n) => n >= clamp(req.query.limit, 20, 100)) ?? 20;
   try {
     const d = await getAdapter(ref.exchange, ref.market).depth(ref.symbol, limit);
-    res.json({ bids: d.bids.slice(0, limit), asks: d.asks.slice(0, limit) });
+    res.json({ bids: d.bids.slice(0, limit), asks: d.asks.slice(0, limit), ...feedStamp(ref.exchange) });
   } catch (err) {
     sendUpstreamError(res, err);
   }

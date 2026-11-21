@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { WS_URL } from "@/lib/api";
+import { feedMetaOf, type FeedMeta } from "@/lib/markets";
 import type { BookLevel, Candle, Interval, MarketTrade, ServerMessage, Ticker } from "@/lib/types";
 
 type Status = "connecting" | "open" | "closed";
@@ -172,8 +173,11 @@ export function useKlineStream(
   );
 }
 
-/** Live 24h mini-ticker updates for a list of symbols. */
-export function useTickerStream(symbols: string[], onTicker: (t: Ticker) => void) {
+/**
+ * Live 24h mini-ticker updates for a list of symbols. `meta` is the message's freshness stamp
+ * (source feed and asOf, sent by the hub on every message), or null from an older server.
+ */
+export function useTickerStream(symbols: string[], onTicker: (t: Ticker, meta: FeedMeta | null) => void) {
   const cb = useRef(onTicker);
   cb.current = onTicker;
   const key = symbols.join(",");
@@ -183,7 +187,7 @@ export function useTickerStream(symbols: string[], onTicker: (t: Ticker) => void
       .filter(Boolean)
       .map((symbol) =>
         getSocket().subscribe({ channel: "ticker", symbol }, (msg) => {
-          if (msg.type === "ticker") cb.current(msg.ticker);
+          if (msg.type === "ticker") cb.current(msg.ticker, feedMetaOf(msg));
         }),
       );
     return () => offs.forEach((off) => off());

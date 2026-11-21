@@ -1,6 +1,6 @@
-import { getAdapter } from "./index.js";
+import { enabledExchanges, getAdapter } from "./index.js";
 import { UpstreamError } from "./http.js";
-import { EXCHANGES, type ExchangeId, type Level, type MarketType } from "./types.js";
+import { type ExchangeId, type Level, type MarketType } from "./types.js";
 
 /** Why a venue is missing from an aggregate. */
 export interface VenueError {
@@ -39,10 +39,10 @@ export interface AggregateVolume {
   time: number;
 }
 
-/** 24h quote volume of BASE/QUOTE on every venue and market, largest first. */
+/** 24h quote volume of BASE/QUOTE on every enabled venue and market, largest first. */
 export async function aggregateVolume(base: string, quote: string): Promise<AggregateVolume> {
   const symbol = `${base}${quote}`;
-  const jobs = EXCHANGES.flatMap((exchange) =>
+  const jobs = enabledExchanges().flatMap((exchange) =>
     (["spot", "perp"] as const).map(async (market): Promise<VenueVolume> => {
       const row = { exchange, market, symbol, price: null, changePct: null, quoteVolume: 0, share: 0 };
       try {
@@ -153,11 +153,11 @@ export interface AggregateDepth extends MergedBook {
   time: number;
 }
 
-/** The order books of BASE/QUOTE on Binance, Bybit and OKX merged into one. */
+/** The order books of BASE/QUOTE on every enabled venue merged into one. */
 export async function aggregateDepth(base: string, quote: string, market: MarketType, depth: number, step?: number): Promise<AggregateDepth> {
   const symbol = `${base}${quote}`;
   const results = await Promise.all(
-    EXCHANGES.map(async (exchange) => {
+    enabledExchanges().map(async (exchange) => {
       try {
         const d = await getAdapter(exchange, market).depth(symbol, 200);
         return { exchange, ok: true as const, book: { exchange, ...d } };
