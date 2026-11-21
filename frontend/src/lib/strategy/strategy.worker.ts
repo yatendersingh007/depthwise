@@ -1,4 +1,5 @@
 import { runJob } from "./job";
+import { functionPrototypes, lockDown } from "./lockdown";
 import { applyParams } from "./optimizer";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 import type { FunctionConstructorLike } from "./script";
@@ -6,8 +7,7 @@ import type { BatchRow } from "./walkforward";
 
 /**
  * Strategy worker. User scripts run here, so before handling a request the
- * global scope is locked down: network, storage, nested workers, messaging
- * and the code-generating constructors are removed, after the engine has
+ * global scope is locked down (see lockdown.ts), after the engine has
  * captured what it needs. Dynamic `import()` is syntax and can't be removed;
  * the worker script's own CSP (next.config.ts) denies it and every other
  * request. The main thread also enforces a time limit by terminating the
@@ -18,69 +18,13 @@ type Scope = { postMessage(message: unknown): void; onmessage: ((e: MessageEvent
 const scope = globalThis as unknown as Scope;
 const post = scope.postMessage.bind(scope) as (message: WorkerResponse) => void;
 const SafeFunction = Function as unknown as FunctionConstructorLike;
-
-const BLOCKED = [
-  "fetch",
-  "fetchLater",
-  "XMLHttpRequest",
-  "WebSocket",
-  "WebSocketStream",
-  "WebTransport",
-  "EventSource",
-  "Notification",
-  "reportError",
-  "WebAssembly",
-  "importScripts",
-  "indexedDB",
-  "caches",
-  "cookieStore",
-  "BroadcastChannel",
-  "Worker",
-  "SharedWorker",
-  "MessageChannel",
-  "postMessage",
-  "navigator",
-  "eval",
-  "Function",
-  "setTimeout",
-  "setInterval",
-  "queueMicrotask",
-  "requestAnimationFrame",
-];
-
-function lockDown() {
-  const g = globalThis as Record<string, unknown>;
-  for (const name of BLOCKED) {
-    // Walk the prototype chain too (WorkerGlobalScope keeps most APIs on prototypes).
-    for (let o: object | null = g; o; o = Object.getPrototypeOf(o)) {
-      try {
-        delete (o as Record<string, unknown>)[name];
-      } catch {
-        // non-configurable: shadowed below
-      }
-    }
-    try {
-      Object.defineProperty(g, name, { value: undefined, writable: false, configurable: false });
-    } catch {
-      // already non-configurable
-    }
-  }
-  // `(function(){}).constructor` and friends would otherwise hand back a Function constructor.
-  const protos = [Function.prototype, Object.getPrototypeOf(async function () {}), Object.getPrototypeOf(function* () {}), Object.getPrototypeOf(async function* () {})];
-  for (const proto of protos) {
-    try {
-      Object.defineProperty(proto, "constructor", { value: undefined, writable: false, configurable: false });
-    } catch {
-      // ignore
-    }
-  }
-}
+const PROTOS = functionPrototypes();
 
 scope.onmessage = (e) => {
   const req = e.data;
   scope.onmessage = null;
-  lockDown();
   try {
+    lockDown(globalThis, PROTOS);
     if (req.kind === "run") {
       post({ kind: "result", output: runJob(req.job, SafeFunction) });
     } else {

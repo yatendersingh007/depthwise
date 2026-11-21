@@ -11,7 +11,8 @@
   min-height: min(60dvh, 560px);
 }
 .ix-picker-sub {
-  margin: -6px 0 0;
+  margin: 0;
+  line-height: 1.4;
   color: var(--text-3);
   font-size: var(--fs-xs);
   font-weight: 600;

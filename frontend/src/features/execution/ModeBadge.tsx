@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useAuth } from "@/hooks/useAuth";
 import { useWorkspace } from "@/lib/workspace";
 import type { Environment } from "./api";
 import type { ConfirmData } from "./ConfirmDialog";
-import { currentMode, isConnected, setExecHost, useExec } from "./store";
+import { currentMode, isConnected, setExecHost, setExecSession, useExec } from "./store";
 
 export const DOCK_TAB_ID = "live-trading";
 export const EXCHANGES_OVERLAY_ID = "exchanges";
@@ -33,6 +34,7 @@ export function LiveTabBadge() {
 export function ModeBadge() {
   const ws = useWorkspace();
   const s = useExec();
+  const auth = useAuth().status;
   const wsRef = useRef(ws);
   wsRef.current = ws;
 
@@ -43,6 +45,8 @@ export function ModeBadge() {
     });
     return () => setExecHost(null);
   }, []);
+
+  useEffect(() => setExecSession(auth), [auth]);
 
   if (!isConnected(s)) return null;
   const mode = currentMode(s);

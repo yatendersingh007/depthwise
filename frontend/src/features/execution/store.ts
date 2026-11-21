@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { ApiError, WS_URL } from "@/lib/api";
-import { getSyncState, subscribeSyncState } from "@/lib/cloudSync";
+import type { AuthStatus } from "@/hooks/useAuth";
 import * as api from "./api";
 import type { Balance, Environment, ExecOrder, ExecutionStatus, SymbolRules } from "./api";
 
@@ -81,9 +81,38 @@ export const hasKeyFor = (s: ExecState, env: Environment) => !!s.status?.keys.so
 export const isConnected = (s: ExecState = state) => s.phase === "ready" && hasKeyFor(s, currentMode(s));
 
 // --- Loading -------------------------------------------------------------------------
-export async function refreshStatus() {
+/** The app's session, fed by the always-mounted badge; the status API is only asked once signed in. */
+let session: AuthStatus = "loading";
+let statusRequest: Promise<void> | null = null;
+
+export function setExecSession(next: AuthStatus) {
+  if (next === session) return;
+  session = next;
+  if (stopWatching) void refreshStatus();
+}
+
+function markSignedOut() {
+  closeSocket();
+  set({ phase: "signed-out", error: null, status: null, balances: null, orders: null });
+}
+
+/** Re-reads the execution status; concurrent calls share one request. */
+export function refreshStatus(): Promise<void> {
+  if (session === "loading") return Promise.resolve();
+  if (session === "anonymous") {
+    markSignedOut();
+    return Promise.resolve();
+  }
+  statusRequest ??= loadStatus().finally(() => {
+    statusRequest = null;
+  });
+  return statusRequest;
+}
+
+async function loadStatus() {
   try {
     const status = await api.fetchStatus();
+    if (session !== "authenticated") return markSignedOut();
     set({ phase: "ready", status, error: null });
     if (isConnected()) {
       openSocket();
@@ -93,9 +122,9 @@ export async function refreshStatus() {
       set({ balances: null, orders: null, accountError: null });
     }
   } catch (err) {
+    if (session !== "authenticated" || (err instanceof ApiError && err.status === 401)) return markSignedOut();
     closeSocket();
-    const signedOut = err instanceof ApiError && err.status === 401;
-    set({ phase: signedOut ? "signed-out" : "error", error: signedOut ? null : errorText(err), status: null, balances: null, orders: null });
+    set({ phase: "error", error: errorText(err), status: null, balances: null, orders: null });
   }
 }
 
@@ -283,21 +312,12 @@ let stopWatching: (() => void) | null = null;
 
 function start() {
   void refreshStatus();
-  // Signing in or out (cloud sync starts/stops) and returning to the tab re-check the session.
-  let syncOn = getSyncState().status !== "off";
-  const offSync = subscribeSyncState(() => {
-    const on = getSyncState().status !== "off";
-    if (on !== syncOn) {
-      syncOn = on;
-      void refreshStatus();
-    }
-  });
+  // Signing in or out (setExecSession) and returning to the tab re-check the status.
   const onVisible = () => {
     if (document.visibilityState === "visible") void refreshStatus();
   };
   document.addEventListener("visibilitychange", onVisible);
   stopWatching = () => {
-    offSync();
     document.removeEventListener("visibilitychange", onVisible);
     closeSocket();
   };

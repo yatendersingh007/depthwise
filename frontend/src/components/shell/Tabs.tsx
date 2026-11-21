@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { PanelTab } from "@/lib/registry";
 
 /** One tab of a sidebar/dock, built-in or registered. */
@@ -28,6 +28,40 @@ export const tabId = (scope: string, id: string) => `${scope}-tab-${id}`;
 export const panelId = (scope: string, id: string) => `${scope}-panel-${id}`;
 
 /**
+ * Marks which edges of a horizontally scrolling strip hide content (`data-fade`), and
+ * lets a vertical wheel scroll it sideways.
+ */
+function useOverflowFade(ref: RefObject<HTMLElement | null>, itemCount: number) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      const start = el.scrollLeft > 1;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      const fade = start && end ? "both" : start ? "start" : end ? "end" : null;
+      if (fade) el.dataset.fade = fade;
+      else delete el.dataset.fade;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    const resize = new ResizeObserver(update);
+    resize.observe(el);
+    for (const child of el.children) resize.observe(child);
+    el.addEventListener("scroll", update, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: false });
+    update();
+    return () => {
+      resize.disconnect();
+      el.removeEventListener("scroll", update);
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, [ref, itemCount]);
+}
+
+/**
  * Pill tab strip (WAI-ARIA tabs: arrow keys move, Home/End jump).
  * `toggle` lets a click on the selected tab deselect it (the dock collapses).
  */
@@ -47,6 +81,16 @@ export function TabStrip({
   toggle?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  useOverflowFade(ref, items.length);
+  // Keep the selected tab visible inside the strip (without scrolling the page).
+  useEffect(() => {
+    const strip = ref.current;
+    const tab = selected ? strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(selected)}"]`) : null;
+    if (!strip || !tab) return;
+    const left = tab.offsetLeft; // .pill-tabs is the offset parent
+    if (left < strip.scrollLeft) strip.scrollLeft = left;
+    else if (left + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = left + tab.offsetWidth - strip.clientWidth;
+  }, [selected]);
   const onKey = (e: KeyboardEvent) => {
     const i = items.findIndex((t) => t.id === (document.activeElement as HTMLElement)?.dataset.tab);
     if (i < 0) return;

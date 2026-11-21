@@ -566,6 +566,7 @@ input[type="checkbox"] {
 
 /* ---------- Pill tabs ---------- */
 .pill-tabs {
+  position: relative;
   display: flex;
   gap: 3px;
   padding: 3px;
@@ -578,6 +579,16 @@ input[type="checkbox"] {
 }
 .pill-tabs::-webkit-scrollbar {
   display: none;
+}
+/* Fade the edge(s) that hide more tabs (data-fade is set by TabStrip; only the mask's alpha matters). */
+.pill-tabs[data-fade="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.pill-tabs[data-fade="start"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+.pill-tabs[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
 }
 .pill-tab {
   display: inline-flex;
@@ -817,6 +828,7 @@ input[type="checkbox"] {
 /* Toolbar (inside the top bar) */
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   flex: 1;
@@ -887,9 +899,9 @@ input[type="checkbox"] {
 .indicator-menu {
   position: relative;
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--s-2);
-  min-width: 0;
 }
 .chart-type-menu {
   position: relative;
@@ -1261,7 +1273,9 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
   padding: var(--s-2);
   border-radius: 26px;
 }
@@ -1270,6 +1284,7 @@ input[type="checkbox"] {
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
 }
 
 /* Empty / loading / skeleton states */
@@ -1680,8 +1695,9 @@ input[type="checkbox"] {
 }
 .dock-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-2);
+  gap: 2px var(--s-2);
   padding: 6px;
   min-width: 0;
 }
@@ -1695,9 +1711,11 @@ input[type="checkbox"] {
 
 .attribution {
   display: flex;
+  flex: 1 0 auto;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 2px 6px;
+  max-width: 100%;
   margin-left: auto;
   padding: 0 8px;
   font-size: var(--fs-2xs);
@@ -2303,6 +2321,12 @@ input[type="checkbox"] {
     width: 34px;
     height: 34px;
   }
+  .topbar-end {
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
+  }
   .toolbar .layouts,
   .toolbar .layouts + .divider {
     display: none;
@@ -2310,6 +2334,7 @@ input[type="checkbox"] {
   .rail {
     position: static;
     flex-direction: row;
+    min-width: 0;
     max-height: none;
     padding: 6px 10px;
     border-radius: var(--r-pill);
@@ -2321,6 +2346,7 @@ input[type="checkbox"] {
   }
   .draw-bar,
   .rail-group {
+    flex: none;
     flex-direction: row;
   }
   .rail-group {

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTickerStream } from "@/hooks/useMarketSocket";
 import { formatTime } from "@/lib/format";
+import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { useOverlays } from "@/lib/registry";
 import { useWorkspace } from "@/lib/workspace";
 import { fetchHistory, type Balance, type ExecOrder } from "./api";
@@ -47,7 +48,7 @@ export default function LivePanel() {
     );
   }
   if (s.phase === "signed-out") {
-    const account = overlays.find((o) => o.id === "account");
+    const account = overlays.find((o) => o.id === ACCOUNT_OVERLAY.signIn);
     return (
       <div className="exec-state">
         <div className="empty-state">

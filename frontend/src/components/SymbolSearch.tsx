@@ -85,11 +85,10 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
-  // Ctrl/Cmd+K or "/" opens search.
+  // Ctrl/Cmd+K opens search ("/" belongs to the indicator picker).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.tagName === "INPUT";
-      if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing)) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         openSearch();
       }
