@@ -37,6 +37,10 @@ const PATHS = {
   ),
   layers: <path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8zM3.5 12l8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5" />,
   chevron: <path d="m6 9 6 6 6-6" />,
+  /** Counter-clockwise arrow: restore defaults. */
+  reset: <path d="M5 9.5A7.5 7.5 0 1 1 4.6 14M5 4.5v5h5" />,
+  /** Three stacked bars: the legend row's overflow menu. */
+  more: <path d="M7 7.5h10M7 12h10M7 16.5h10" />,
 } satisfies Record<string, ReactNode>;
 
 export type GlyphName = keyof typeof PATHS;

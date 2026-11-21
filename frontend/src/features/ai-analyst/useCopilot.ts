@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api";
 import { loadJson, saveJson } from "@/lib/storage";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import type { Interval } from "@/lib/types";
-import { fetchAiStatus, streamChat, type AiStatus, type ChatStreamEvent, type Credits } from "./api";
+import { fetchAiStatus, streamChat, type AiStatus, type ChatContext, type ChatStreamEvent, type Credits } from "./api";
 import { isProposal, type Proposal } from "./spec";
 import type { RangeSelection } from "./store";
 
@@ -28,17 +28,37 @@ export interface ProposalItem {
   state: "pending" | "accepted" | "dismissed";
 }
 
+/** What an answer was based on, shown under it ("data used"). */
+export interface DataUsed {
+  symbol: string;
+  interval: Interval;
+  /** A selected range (open times of first and last bar, and its bar count). */
+  range?: { from: number; to: number; bars: number };
+  /** The bars on screen were sent (open times of first and last bar). */
+  visible?: { from: number; to: number };
+  /** Legend labels of the indicators that were on the chart. */
+  indicators?: string[];
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   /** The chart range a user message was asked about. */
   range?: Pick<RangeSelection, "from" | "to" | "bars" | "interval">;
+  /** Assistant answers: the chart data the request carried. */
+  used?: DataUsed;
   tools?: ToolActivity[];
   proposals?: ProposalItem[];
   notices?: string[];
   error?: string;
   streaming?: boolean;
+}
+
+/** Extra chart context for one request. */
+export interface SendExtras {
+  visible?: { from: number; to: number };
+  indicators?: string[];
 }
 
 export type StatusState = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; status: AiStatus };
@@ -53,7 +73,7 @@ function restore(): ChatMessage[] {
     .map((m) => ({ ...m, streaming: false, proposals: m.proposals?.filter((p) => isProposal(p.proposal)) }));
 }
 
-function errorMessage(err: unknown): string {
+export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 401) return "Your session ended. Sign in again to use the AI analyst.";
     return err.message;
@@ -62,7 +82,23 @@ function errorMessage(err: unknown): string {
   return "Something went wrong. Try again.";
 }
 
-/** Conversation state, streaming and persistence for the AI Copilot panel. */
+/** The request context and the matching "data used" record for one question. */
+export function buildContext(symbol: string, interval: Interval, range: RangeSelection | null, extras: SendExtras = {}): { context: ChatContext; used: DataUsed } {
+  const useRange = range && range.symbol === symbol && range.interval === interval ? range : null;
+  const indicators = extras.indicators ?? [];
+  const context: ChatContext = { symbol, interval, indicators };
+  const used: DataUsed = { symbol, interval, indicators };
+  if (useRange) {
+    context.range = { from: useRange.from, to: useRange.to };
+    used.range = { from: useRange.from, to: useRange.to, bars: useRange.bars };
+  } else if (extras.visible) {
+    context.visible = { ...extras.visible };
+    used.visible = { ...extras.visible };
+  }
+  return { context, used };
+}
+
+/** Conversation state, streaming and persistence for the AI analyst panel. */
 export function useCopilot(symbol: string, interval: Interval) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hydrated, setHydrated] = useState(false);
@@ -137,18 +173,19 @@ export function useCopilot(symbol: string, interval: Interval) {
     [patch, setCredits],
   );
 
+  /** Sends a question with the chart context; returns false when it could not start (empty, or an answer is streaming). */
   const send = useCallback(
-    async (prompt: string, range: RangeSelection | null) => {
+    async (prompt: string, range: RangeSelection | null, extras: SendExtras = {}): Promise<boolean> => {
       const text = prompt.trim();
-      if (!text || abortRef.current) return;
-      const useRange = range && range.symbol === symbol && range.interval === interval ? range : null;
+      if (!text || abortRef.current) return false;
+      const { context, used } = buildContext(symbol, interval, range, extras);
       const user: ChatMessage = {
         id: uid(),
         role: "user",
         content: text.slice(0, MAX_CONTENT),
-        range: useRange ? { from: useRange.from, to: useRange.to, bars: useRange.bars, interval: useRange.interval } : undefined,
+        range: used.range ? { ...used.range, interval } : undefined,
       };
-      const assistant: ChatMessage = { id: uid(), role: "assistant", content: "", streaming: true };
+      const assistant: ChatMessage = { id: uid(), role: "assistant", content: "", streaming: true, used };
       const history = messagesRef.current
         .filter((m) => m.content.trim() && !m.error)
         .slice(-HISTORY_TURNS)
@@ -159,44 +196,60 @@ export function useCopilot(symbol: string, interval: Interval) {
 
       const ctrl = new AbortController();
       abortRef.current = ctrl;
-      try {
-        await streamChat(
-          {
-            messages: [...history, { role: "user", content: user.content }],
-            context: { symbol, interval, range: useRange ? { from: useRange.from, to: useRange.to } : undefined },
-          },
-          (e) => apply(assistant.id, e),
-          ctrl.signal,
-        );
-      } catch (err) {
-        if (ctrl.signal.aborted) {
-          patch(assistant.id, (m) => ({ ...m, notices: [...(m.notices ?? []), "Stopped."] }));
-        } else {
-          patch(assistant.id, (m) => ({ ...m, error: errorMessage(err) }));
-          if (err instanceof ApiError && (err.status === 401 || err.status === 402 || err.status === 503)) void loadStatus();
+      void (async () => {
+        try {
+          await streamChat({ messages: [...history, { role: "user", content: user.content }], context }, (e) => apply(assistant.id, e), ctrl.signal);
+        } catch (err) {
+          if (ctrl.signal.aborted) {
+            patch(assistant.id, (m) => ({ ...m, notices: [...(m.notices ?? []), "Stopped."] }));
+          } else {
+            patch(assistant.id, (m) => ({ ...m, error: errorMessage(err) }));
+            if (err instanceof ApiError && (err.status === 401 || err.status === 402 || err.status === 503)) void loadStatus();
+          }
+        } finally {
+          if (abortRef.current === ctrl) abortRef.current = null;
+          patch(assistant.id, (m) => ({ ...m, streaming: false }));
         }
-      } finally {
-        abortRef.current = null;
-        patch(assistant.id, (m) => ({ ...m, streaming: false }));
-      }
+      })();
+      return true;
     },
     [symbol, interval, apply, patch, loadStatus],
   );
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
-  /** Removes a failed exchange and asks again. */
+  /** The question a failed answer was for (so Retry, or "Edit question", keeps the exact prompt). */
+  const questionFor = useCallback((assistantId: string): ChatMessage | null => {
+    const list = messagesRef.current;
+    const i = list.findIndex((m) => m.id === assistantId);
+    const question = list[i - 1];
+    return i >= 1 && question?.role === "user" ? question : null;
+  }, []);
+
+  /**
+   * Asks a failed question again with the same text and the same chart context. The failed
+   * exchange is replaced only once the new request can start, so nothing is lost if it can't.
+   */
   const retry = useCallback(
     (assistantId: string, range: RangeSelection | null) => {
+      if (abortRef.current) return;
       const list = messagesRef.current;
       const i = list.findIndex((m) => m.id === assistantId);
-      const question = list[i - 1];
-      if (i < 1 || question?.role !== "user") return;
-      setMessages(list.slice(0, i - 1));
-      messagesRef.current = list.slice(0, i - 1);
-      void send(question.content, range);
+      const question = questionFor(assistantId);
+      if (!question) return;
+      const failed = list[i];
+      // The same range as the first attempt, while the chart still shows that symbol and timeframe.
+      const sameChart = failed.used?.symbol === symbol && failed.used?.interval === interval;
+      const original: RangeSelection | null =
+        question.range && sameChart
+          ? { symbol, interval, from: question.range.from, to: question.range.to, bars: question.range.bars, changePct: 0, high: 0, low: 0 }
+          : range;
+      const remaining = list.filter((m) => m.id !== question.id && m.id !== assistantId);
+      messagesRef.current = remaining;
+      setMessages(remaining);
+      void send(question.content, original, { visible: failed.used?.visible, indicators: failed.used?.indicators });
     },
-    [send],
+    [send, questionFor, symbol, interval],
   );
 
   const setProposalState = useCallback(
@@ -211,5 +264,5 @@ export function useCopilot(symbol: string, interval: Interval) {
   }, []);
 
   const streaming = messages.some((m) => m.streaming);
-  return { messages, status, streaming, send, stop, retry, clear, setProposalState, reloadStatus: loadStatus };
+  return { messages, status, streaming, send, stop, retry, questionFor, clear, setProposalState, reloadStatus: loadStatus };
 }

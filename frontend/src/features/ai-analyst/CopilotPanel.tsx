@@ -1,9 +1,15 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { formatPct, formatTime } from "@/lib/format";
+import { instanceLabels } from "@/lib/indicatorModel";
+import { loadJson, saveJson } from "@/lib/storage";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
+import { contextIndicators } from "./api";
+import { dataUsedLine } from "./dataUsed";
 import { AiIcon } from "./icons";
 import { Markdown } from "./Markdown";
 import { AlertCard, StrategyCard } from "./ProposalCards";
@@ -13,30 +19,72 @@ import { useCopilot, type ChatMessage } from "./useCopilot";
 import styles from "./ai.module.css";
 
 const DISCLAIMER = "AI analysis of market data, not financial advice. It can be wrong; verify before you trade.";
+/** The unsent question survives a sign-in gate, an error and a reload. */
+const DRAFT_KEY = "tradeview:ai-draft";
+const MAX_DRAFT = 4000;
 
-/** The AI Copilot sidebar panel: conversation, suggested prompts, chart context and composer. */
-export default function CopilotPanel() {
+/** The AI analyst sidebar panel: conversation, suggested prompts, chart context and composer. */
+export default function AnalystPanel() {
   const ws = useWorkspace();
+  const auth = useAuth();
   const { symbol, interval } = ws;
   const { selecting, selection, request } = useCopilotStore();
   const copilot = useCopilot(symbol, interval);
-  const { messages, status, streaming, send } = copilot;
-  const [draft, setDraft] = useState("");
+  const { messages, status, streaming, send, reloadStatus } = copilot;
+  const [draft, setDraftState] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
+  // Restore the unsent draft after mount; keep it saved as it changes.
+  useEffect(() => {
+    const saved = loadJson<unknown>(DRAFT_KEY, "");
+    if (typeof saved === "string" && saved) setDraftState(saved.slice(0, MAX_DRAFT));
+  }, []);
+  const setDraft = (text: string) => {
+    setDraftState(text);
+    saveJson(DRAFT_KEY, text);
+  };
+
+  // Signing in or out elsewhere (the account menu, another tab's session) rechecks the analyst's status.
+  const userId = auth.user?.id ?? null;
+  const firstAuth = useRef(true);
+  useEffect(() => {
+    if (firstAuth.current) {
+      firstAuth.current = false;
+      return;
+    }
+    void reloadStatus();
+  }, [userId, reloadStatus]);
+
   const range = selection && selection.symbol === symbol && selection.interval === interval ? selection : null;
-  const ready = status.kind === "ready" && status.status.enabled && status.status.signedIn;
+  const enabled = status.kind === "ready" && status.status.enabled;
+  const signedIn = status.kind === "ready" && status.status.signedIn;
+  const ready = enabled && signedIn;
   const credits = status.kind === "ready" ? status.status.credits : null;
   const outOfCredits = credits != null && credits.remaining <= 0;
   const canSend = ready && !streaming && !outOfCredits;
 
-  // A prompt requested from the chart hint ("Explain move") is sent once the panel can.
+  /** Legend labels of the indicators drawn on the chart (sent with every question). */
+  const labels = instanceLabels(ws.indicators);
+  const indicators = contextIndicators(ws.indicators.filter((i) => i.visible).map((i) => labels.get(i.id) ?? i.type));
+
+  /** The bars currently on screen, or undefined before the chart mounts. */
+  const visibleBars = () => {
+    const handle = ws.chart;
+    const visible = handle?.chart.timeScale().getVisibleLogicalRange();
+    if (!handle || !visible || handle.symbol !== symbol || handle.interval !== interval) return undefined;
+    const picked = selectRange(handle.candles(), visible.from, visible.to, handle.symbol, handle.interval);
+    return picked ? { from: picked.from, to: picked.to } : undefined;
+  };
+
+  // A prompt requested from the chart hint ("Explain selection") is sent once the panel can.
   useEffect(() => {
     if (!request || !canSend) return;
     clearRequest(request.id);
-    void send(request.prompt, range);
+    void send(request.prompt, range, { indicators });
+    // indicators are read at send time; re-running for a new label list would resend.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, canSend, send, range]);
 
   useLayoutEffect(() => {
@@ -44,10 +92,10 @@ export default function CopilotPanel() {
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
-  const submit = (text = draft) => {
+  const submit = (text = draft, withVisible = false) => {
     if (!canSend || !text.trim()) return;
-    void send(text, range);
-    setDraft("");
+    void send(text, range, { indicators, visible: withVisible && !range ? visibleBars() : undefined });
+    if (text === draft) setDraft("");
     stick.current = true;
   };
 
@@ -76,6 +124,12 @@ export default function CopilotPanel() {
     if (picked) setSelection(picked);
   };
 
+  const newChat = () => {
+    copilot.clear();
+    setSelection(null);
+    inputRef.current?.focus();
+  };
+
   const base = symbol.replace(/(USDT|USDC|FDUSD|BUSD|BTC|ETH)$/, "") || symbol;
   const tf = intervalLabel(interval);
 
@@ -86,8 +140,8 @@ export default function CopilotPanel() {
           <AiIcon name="spark" size={16} />
         </span>
         <div className={styles.titles}>
-          <span className={styles.title}>AI Copilot</span>
-          <span className={styles.subtitle}>{status.kind === "ready" ? status.status.model : "Claude"}</span>
+          <span className={styles.title}>AI Analyst</span>
+          <span className={styles.subtitle}>Reads this chart&apos;s market data</span>
         </div>
         {credits && (
           <span
@@ -97,11 +151,15 @@ export default function CopilotPanel() {
             <span className="num">{credits.remaining}</span> / <span className="num">{credits.limit}</span> credits
           </span>
         )}
-        {messages.length > 0 && (
-          <button className="icon-btn ghost small" onClick={copilot.clear} aria-label="Clear conversation" title="Clear conversation">
-            <AiIcon name="trash" size={16} />
-          </button>
-        )}
+        <button
+          type="button"
+          className="btn small"
+          onClick={newChat}
+          disabled={messages.length === 0 && !range}
+          title="Start a new conversation (clears the thread and the selected range)"
+        >
+          <AiIcon name="trash" size={14} /> New chat
+        </button>
       </header>
 
       <p className={styles.disclaimer}>{DISCLAIMER}</p>
@@ -113,19 +171,20 @@ export default function CopilotPanel() {
         {range ? (
           <span className={styles.rangeChip}>
             <span>
-              <span className="num">{range.bars}</span> bars{" "}
+              <span className="num">{range.bars}</span> bars · <span className="num">{formatTime(range.from)}</span> →{" "}
+              <span className="num">{formatTime(range.to)}</span>{" "}
               <span className={`num ${range.changePct >= 0 ? "up" : "down"}`}>{formatPct(range.changePct)}</span>
             </span>
-            <button onClick={() => setSelection(null)} aria-label="Clear selected range" title="Clear selected range">
+            <button type="button" onClick={() => setSelection(null)} aria-label="Clear selected range" title="Clear selected range">
               <AiIcon name="trash" size={13} />
             </button>
           </span>
         ) : (
           <>
-            <button className={styles.ctxAction} aria-pressed={selecting} onClick={() => setSelecting(!selecting)} title="Drag across the chart (Alt+E)">
+            <button type="button" className={styles.ctxAction} aria-pressed={selecting} onClick={() => setSelecting(!selecting)} title="Explain selection: drag across the chart (Alt+Q)">
               <AiIcon name="range" size={14} /> {selecting ? "Selecting…" : "Select range"}
             </button>
-            <button className={styles.ctxAction} onClick={pickVisibleRange} disabled={!ws.chart} title="Use the bars currently on screen">
+            <button type="button" className={styles.ctxAction} onClick={pickVisibleRange} disabled={!ws.chart} title="Use the bars currently on screen">
               Visible range
             </button>
           </>
@@ -134,7 +193,7 @@ export default function CopilotPanel() {
 
       <Body
         status={status}
-        onRetryStatus={() => void copilot.reloadStatus()}
+        onRetryStatus={() => void reloadStatus()}
         empty={messages.length === 0}
         welcome={
           <Welcome
@@ -142,7 +201,7 @@ export default function CopilotPanel() {
             hasRange={Boolean(range)}
             rangeLabel={range ? `${range.bars} bars from ${formatTime(range.from)}` : null}
             onExplain={() => (range ? submit(EXPLAIN_PROMPT) : setSelecting(true))}
-            onDescribe={() => submit(range ? DESCRIBE_PROMPT : `Describe the current setup on ${symbol} ${tf}: trend, momentum, volatility and key levels.`)}
+            onDescribe={() => submit(range ? DESCRIBE_PROMPT : `Describe the current setup on ${symbol} ${tf}: trend, momentum, volatility and key levels.`, true)}
             onAlert={() => prefill(`Alert me when ${base} `)}
             onStrategy={() => prefill(`Build and backtest a strategy for ${symbol} ${tf} that `)}
             onFlow={() => submit(`What do funding, open interest and the order book say about ${symbol} right now?`)}
@@ -164,6 +223,10 @@ export default function CopilotPanel() {
               key={m.id}
               m={m}
               onRetry={() => copilot.retry(m.id, range)}
+              onEdit={() => {
+                const q = copilot.questionFor(m.id);
+                if (q) prefill(q.content);
+              }}
               onProposal={(pid, state) => copilot.setProposalState(m.id, pid, state)}
               canRetry={canSend}
             />
@@ -175,11 +238,24 @@ export default function CopilotPanel() {
         {streaming ? "The analyst is answering." : messages.length ? "Answer ready." : ""}
       </p>
 
-      {ready && (
+      {enabled && (
         <>
-          {outOfCredits && credits && (
+          {!signedIn && (
             <div className={styles.notice} role="status">
-              You&apos;ve used this month&apos;s AI credits. They reset on {new Date(credits.resetsAt).toLocaleDateString()}.
+              <span>Sign in to ask the analyst. Questions use monthly credits from your plan. Anything you&apos;ve typed is kept.</span>
+              <span className={styles.gateActions}>
+                <button type="button" className="btn small primary" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.signIn, { mode: "signin" })}>
+                  Sign in
+                </button>
+                <button type="button" className="btn small" onClick={() => void reloadStatus()}>
+                  I&apos;ve signed in
+                </button>
+              </span>
+            </div>
+          )}
+          {signedIn && outOfCredits && credits && (
+            <div className={styles.notice} role="status">
+              You&apos;ve used this month&apos;s AI credits. They reset on {new Date(credits.resetsAt).toLocaleDateString()}. Your question is kept until then.
             </div>
           )}
           <div className={styles.composer}>
@@ -188,24 +264,27 @@ export default function CopilotPanel() {
               className={styles.input}
               rows={1}
               value={draft}
-              maxLength={4000}
-              placeholder={range ? "Ask about the selected range…" : `Ask about ${symbol}…`}
+              maxLength={MAX_DRAFT}
+              placeholder={range ? `Ask about the selected ${range.bars} bars on ${symbol} · ${tf}…` : `Ask about ${symbol} · ${tf}…`}
               aria-label="Message the AI analyst"
+              aria-describedby={!signedIn || outOfCredits ? undefined : "ai-composer-hint"}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKey}
-              disabled={outOfCredits}
+              disabled={!signedIn || outOfCredits}
             />
             {streaming ? (
-              <button className={`${styles.send} ${styles.stop}`} onClick={copilot.stop} aria-label="Stop answering" title="Stop">
+              <button type="button" className={`${styles.send} ${styles.stop}`} onClick={copilot.stop} aria-label="Stop answering" title="Stop">
                 <AiIcon name="stop" size={16} />
               </button>
             ) : (
-              <button className={styles.send} onClick={() => submit()} disabled={!canSend || !draft.trim()} aria-label="Send" title="Send (Enter)">
+              <button type="button" className={styles.send} onClick={() => submit()} disabled={!canSend || !draft.trim()} aria-label="Send" title="Send (Enter)">
                 <AiIcon name="send" size={16} />
               </button>
             )}
           </div>
-          <span className={styles.hint}>Enter to send · Shift+Enter for a new line · each question uses 1 credit</span>
+          <span id="ai-composer-hint" className={styles.hint}>
+            Enter to send · Shift+Enter for a new line · each question uses 1 credit
+          </span>
         </>
       )}
     </div>
@@ -227,7 +306,7 @@ function Body({
 }) {
   if (status.kind === "loading") {
     return (
-      <div className={styles.skeletonStack} aria-busy="true" aria-label="Loading AI Copilot">
+      <div className={styles.skeletonStack} aria-busy="true" aria-label="Loading the AI analyst">
         <span className="skeleton skeleton-text" style={{ width: "60%" }} />
         <span className={`skeleton ${styles.skeletonBlock}`} />
         <span className={`skeleton ${styles.skeletonBlock}`} />
@@ -240,7 +319,7 @@ function Body({
       <div className="empty-state" role="alert">
         Couldn&apos;t reach the AI service: {status.message}
         <div style={{ marginTop: "var(--s-3)" }}>
-          <button className="btn small" onClick={onRetryStatus}>
+          <button type="button" className="btn small" onClick={onRetryStatus}>
             Try again
           </button>
         </div>
@@ -254,18 +333,7 @@ function Body({
       </div>
     );
   }
-  if (!status.status.signedIn) {
-    return (
-      <div className="empty-state">
-        Sign in to use the AI analyst. Questions use monthly credits from your plan, so it needs an account.
-        <div style={{ marginTop: "var(--s-3)" }}>
-          <button className="btn small" onClick={onRetryStatus}>
-            I&apos;ve signed in
-          </button>
-        </div>
-      </div>
-    );
-  }
+  // Signed out: the suggestions stay visible (disabled) and the gate sits inline above the composer.
   return empty ? <div className={styles.log}>{welcome}</div> : <>{children}</>;
 }
 
@@ -280,8 +348,8 @@ function Welcome(p: {
   onFlow: () => void;
 }) {
   const items = [
-    { title: "Explain this move", hint: p.rangeLabel ?? "Select a range on the chart first", run: p.onExplain, armsTool: !p.hasRange },
-    { title: "Describe this setup", hint: "Trend, momentum, volatility and key levels", run: p.onDescribe },
+    { title: "Explain selection", hint: p.rangeLabel ?? "Select a range on the chart first", run: p.onExplain, armsTool: !p.hasRange },
+    { title: "Describe this setup", hint: "Uses the bars on screen and your indicators", run: p.onDescribe },
     { title: "Create an alert", hint: "“Alert me when BTC breaks the weekly high”", run: p.onAlert },
     { title: "Build a strategy", hint: "Turn an idea into rules and backtest it", run: p.onStrategy },
     { title: "Funding & order book", hint: "Perp funding, open interest and book depth", run: p.onFlow },
@@ -293,7 +361,7 @@ function Welcome(p: {
       </p>
       <div className={styles.suggestions}>
         {items.map((s) => (
-          <button key={s.title} className={styles.suggestion} onClick={s.run} disabled={p.disabled && !s.armsTool}>
+          <button type="button" key={s.title} className={styles.suggestion} onClick={s.run} disabled={p.disabled && !s.armsTool}>
             <AiIcon name="spark" size={16} />
             <span>
               <b>{s.title}</b>
@@ -309,11 +377,13 @@ function Welcome(p: {
 function Message({
   m,
   onRetry,
+  onEdit,
   onProposal,
   canRetry,
 }: {
   m: ChatMessage;
   onRetry: () => void;
+  onEdit: () => void;
   onProposal: (id: string, state: "accepted" | "dismissed") => void;
   canRetry: boolean;
 }) {
@@ -370,13 +440,22 @@ function Message({
       {m.error && (
         <div className={styles.error} role="alert">
           <span>{m.error}</span>
-          {canRetry && (
-            <button className="btn small" onClick={onRetry}>
+          {canRetry ? (
+            <button type="button" className="btn small" onClick={onRetry} title="Ask the same question again">
               Retry
+            </button>
+          ) : (
+            <button type="button" className="btn small" onClick={onEdit} title="Put this question back in the message box">
+              Edit question
             </button>
           )}
         </div>
       )}
+      {m.used && !m.streaming && (m.content || m.tools?.length) ? (
+        <p className={styles.used}>
+          <span className={styles.usedLabel}>Data used</span> {dataUsedLine(m.used, m.tools)}
+        </p>
+      ) : null}
     </article>
   );
 }

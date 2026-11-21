@@ -80,6 +80,21 @@ export const alertProposalSchema = z.object({
 
 export type AlertProposal = z.infer<typeof alertProposalSchema>;
 
+const rangeSchema = z
+  .object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative() })
+  .refine((r) => r.from <= r.to, "Range start must be before its end");
+
+/** Indicators listed in the chart context; more than this are cut, not rejected, by the client. */
+export const MAX_CONTEXT_INDICATORS = 40;
+
+/** An indicator label from the chart legend: short, plain characters only (it lands inside the model's context). */
+const indicatorLabelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^[\w .,%/+()#:&-]+$/, "Indicator labels use letters, digits and simple punctuation");
+
 /** POST /api/ai/chat body. Prior turns are plain text; tool traffic is never replayed. */
 export const chatBodySchema = z.object({
   messages: z
@@ -91,10 +106,11 @@ export const chatBodySchema = z.object({
     symbol: symbolSchema,
     interval: intervalSchema,
     /** A chart range the user selected, unix seconds (open times of the first and last bar). */
-    range: z
-      .object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative() })
-      .refine((r) => r.from <= r.to, "Range start must be before its end")
-      .optional(),
+    range: rangeSchema.optional(),
+    /** The bars on screen ("Describe this setup" without a selection); candles are re-read server-side. */
+    visible: rangeSchema.optional(),
+    /** Labels of the indicators drawn on the chart, e.g. "EMA 50", "RSI 14". */
+    indicators: z.array(indicatorLabelSchema).max(MAX_CONTEXT_INDICATORS).optional(),
   }),
 });
 

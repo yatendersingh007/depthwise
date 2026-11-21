@@ -543,3 +543,177 @@
   font-size: var(--fs-2xs);
   color: var(--text-3);
 }
+
+/* Soft performance note (no hard cap): non-blocking, with Hide some / Dismiss. */
+.ix-soft-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0 0 var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+.ix-soft-actions {
+  display: inline-flex;
+  gap: var(--s-1);
+  margin-left: auto;
+}
+
+/* Search match highlighting. */
+.ix-hit {
+  background: none;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* Inline validation. */
+.ix-field-error {
+  display: block;
+  margin-top: 2px;
+  color: var(--down);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+.ix-number {
+  flex-direction: column;
+  align-items: stretch;
+}
+.ix-number-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.ix-number input[aria-invalid="true"] {
+  border-color: var(--down);
+}
+
+/* Per-output appearance rows. */
+.ix-output {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  font-size: var(--fs-sm);
+}
+.ix-output + .ix-output {
+  border-top: 1px solid var(--border);
+}
+.ix-output-name {
+  display: inline-flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-weight: 600;
+}
+.ix-output-color input {
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-xs);
+  background: none;
+  cursor: pointer;
+}
+.ix-output-field select {
+  min-height: 24px;
+  font-size: var(--fs-xs);
+}
+.ix-output-opacity {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+}
+.ix-output-opacity input {
+  width: 72px;
+}
+.ix-output :disabled {
+  opacity: 0.5;
+}
+
+/* Cancel / Apply for a settings session. */
+.ix-editor-commit {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--border);
+}
+
+/* Legend "more" menu. */
+.ix-legend-row {
+  position: relative;
+}
+.ix-legend-row.menu-open .ix-legend-tools {
+  opacity: 1;
+}
+.ix-more-menu {
+  top: calc(100% + 4px);
+  left: auto;
+  right: 0;
+  width: 240px;
+  padding: 6px;
+}
+.ix-more-menu .menu-row {
+  min-height: 32px;
+  font-size: var(--fs-sm);
+}
+.ix-more-menu .menu-row:disabled {
+  color: var(--text-3);
+  cursor: default;
+}
+.ix-more-menu .menu-row:disabled:hover {
+  background: none;
+}
+
+/* Template rename. */
+.ix-template-rename {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+}
+.ix-template-rename .input {
+  flex: 1 1 140px;
+}
+.ix-template-rename .ix-field-error {
+  flex-basis: 100%;
+}
+
+/*
+ * Pane header controls (for pane headers when they are built): the same pattern as legend rows.
+ * Hidden until hover, shown on keyboard focus inside and always on touch devices.
+ */
+.ix-pane-head .ix-pane-tools {
+  display: flex;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.ix-pane-head:hover .ix-pane-tools,
+.ix-pane-head:focus-within .ix-pane-tools {
+  opacity: 1;
+}
+@media (hover: none) {
+  .ix-pane-head .ix-pane-tools {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ix-legend-tools,
+  .ix-pane-head .ix-pane-tools {
+    transition: none;
+  }
+}

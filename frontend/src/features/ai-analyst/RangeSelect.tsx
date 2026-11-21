@@ -6,6 +6,7 @@ import { useChartInstance } from "@/lib/chartPluginHost";
 import { formatPct } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
 import { AiIcon } from "./icons";
+import { AI_RANGE_KEY, isRangeToolChord } from "./keys";
 import { QUICK_RANGE_BARS, requestPrompt, selectLastBars, selectRange, setSelecting, setSelection, useCopilotStore } from "./store";
 import styles from "./ai.module.css";
 
@@ -13,14 +14,14 @@ export const AI_TAB_ID = "ai-copilot";
 export const EXPLAIN_PROMPT = "Explain this move.";
 export const DESCRIBE_PROMPT = "Describe the setup in the selected range and what it means for the current picture.";
 
-/** Rail button that arms the range-select tool (Alt+E; Esc cancels). */
+/** Rail button that arms the "Explain selection" range tool (Alt+Q, ignored while typing; Esc cancels). */
 export function RangeTool() {
   const { selecting } = useCopilotStore();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && selecting) setSelecting(false);
-      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyE") {
+      if (isRangeToolChord(e)) {
         e.preventDefault();
         setSelecting(!selecting);
       }
@@ -33,8 +34,8 @@ export function RangeTool() {
     <button
       className="rail-btn"
       aria-pressed={selecting}
-      aria-label="Select a range for the AI analyst (Alt+E)"
-      title="Explain a range with AI (Alt+E)"
+      aria-label={`Explain selection: pick a chart range for the AI analyst (${AI_RANGE_KEY.label})`}
+      title={`Explain selection (${AI_RANGE_KEY.label})`}
       onClick={() => setSelecting(!selecting)}
     >
       <AiIcon name="range" />
@@ -104,14 +105,18 @@ export function RangeSelectOverlay() {
     setDrag(null);
     if (l0 == null || l1 == null) return;
     const picked = selectRange(cell.candles(), l0, l1, cell.symbol, cell.interval);
-    if (picked) setSelection(picked);
-    else ws.notify({ kind: "error", title: "Range too short", body: "Drag across at least two bars." });
+    if (picked) {
+      setSelection(picked);
+      ws.openSidebarTab(AI_TAB_ID);
+    } else ws.notify({ kind: "error", title: "Range too short", body: "Drag across at least two bars." });
   };
 
   const pickLast = (n: number) => {
     const picked = selectLastBars(cell.candles(), n, cell.symbol, cell.interval);
-    if (picked) setSelection(picked);
-    else ws.notify({ kind: "error", title: "Not enough bars", body: "Wait for the chart to load, then try again." });
+    if (picked) {
+      setSelection(picked);
+      ws.openSidebarTab(AI_TAB_ID);
+    } else ws.notify({ kind: "error", title: "Not enough bars", body: "Wait for the chart to load, then try again." });
   };
 
   const band = matches && !selecting ? bandFor(cell, selection.from, selection.to) : null;
@@ -153,7 +158,7 @@ export function RangeSelectOverlay() {
             <b className="num">{selection.bars}</b> bars <b className={`num ${selection.changePct >= 0 ? "up" : "down"}`}>{formatPct(selection.changePct)}</b>
           </span>
           <button className="hint-btn neutral" onClick={() => ask(EXPLAIN_PROMPT)}>
-            <AiIcon name="spark" size={14} /> Explain move
+            <AiIcon name="spark" size={14} /> Explain selection
           </button>
           <button className="hint-btn neutral" onClick={() => ask(DESCRIBE_PROMPT)}>
             Describe

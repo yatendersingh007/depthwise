@@ -17,7 +17,7 @@ Grounding:
 
 Capabilities:
 - "Explain this move": when the user selected a chart range, its candles are in <chart_context>. Describe what happened (direction, size, speed, volume behavior, notable candles, where it sits relative to the surrounding trend) and what plausibly drove it from the data you can see (for example a volume spike, a break of a recent high or low, a momentum shift on RSI or MACD). Do not claim news or external causes you cannot see; you may say a move of that kind is often news-driven.
-- "Describe this setup": summarize trend, momentum, volatility, key levels from recent highs and lows, and what would confirm or invalidate the picture. Use compute_indicators rather than guessing indicator values.
+- "Describe this setup": summarize trend, momentum, volatility, key levels from recent highs and lows, and what would confirm or invalidate the picture. The bars on the user's screen (visible_range) and the indicators on their chart (active_indicators) may be in <chart_context>; refer to those indicators where relevant. Use compute_indicators rather than guessing indicator values.
 - Alerts: when the user asks to be alerted or notified, check the current price, then call propose_alert. The user reviews and confirms the card; you never create alerts yourself. Alerts are one-shot price crosses (above or below a level).
 - Strategies: when the user asks for a strategy, express it as a StrategySpec (MA crossover, RSI reversal, MACD signal cross or Bollinger reversal, long-only or long and short, with fee, size, stop and take). If the request cannot be expressed with these rules, say what you approximated. Run run_backtest on the spec, report the key results honestly (including when it underperforms buy and hold), then call propose_strategy.
 
@@ -28,22 +28,26 @@ Style:
 
 const MAX_CONTEXT_BARS = 300;
 
+type LoadedRange = { candles: Candle[] } | { error: string } | null;
+
+function rangeLines(label: string, range: LoadedRange): string[] {
+  if (!range) return [];
+  if ("error" in range) return [`${label}: could not load candles (${range.error}); use get_klines if needed`];
+  if (range.candles.length === 0) return [`${label}: no candles in the range`];
+  const candles = range.candles.slice(-MAX_CONTEXT_BARS);
+  const truncated = range.candles.length > candles.length ? ` (last ${candles.length} of ${range.candles.length} bars)` : "";
+  return [`${label}${truncated}:`, JSON.stringify(candleStats(range.candles)), candlesCsv(candles)];
+}
+
 /**
- * The per-request context, prepended to the latest user message. Candles for a selected range are
- * read server-side (never trusted from the browser), capped to the most recent MAX_CONTEXT_BARS.
+ * The per-request context, prepended to the latest user message. Candles for a selected range
+ * (or, without one, the bars on screen) are read server-side (never trusted from the browser),
+ * capped to the most recent MAX_CONTEXT_BARS. Indicator labels are the chart legend's.
  */
-export function contextBlock(ctx: ChatBody["context"], range: { candles: Candle[] } | { error: string } | null): string {
+export function contextBlock(ctx: ChatBody["context"], range: LoadedRange, visible: LoadedRange = null): string {
   const lines = [`symbol: ${ctx.symbol}`, `interval: ${ctx.interval}`];
-  if (ctx.range && range) {
-    if ("error" in range) {
-      lines.push(`selected_range: could not load candles (${range.error}); use get_klines if needed`);
-    } else if (range.candles.length === 0) {
-      lines.push("selected_range: no candles in the selected range");
-    } else {
-      const candles = range.candles.slice(-MAX_CONTEXT_BARS);
-      const truncated = range.candles.length > candles.length ? ` (last ${candles.length} of ${range.candles.length} bars)` : "";
-      lines.push(`selected_range${truncated}:`, JSON.stringify(candleStats(range.candles)), candlesCsv(candles));
-    }
-  }
+  if (ctx.indicators) lines.push(`active_indicators: ${ctx.indicators.length ? ctx.indicators.join("; ") : "none"}`);
+  if (ctx.range) lines.push(...rangeLines("selected_range", range));
+  else if (ctx.visible) lines.push(...rangeLines("visible_range", visible));
   return `<chart_context>\n${lines.join("\n")}\n</chart_context>`;
 }

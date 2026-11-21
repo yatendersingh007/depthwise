@@ -10,23 +10,39 @@ export interface Credits {
   resetsAt: number;
 }
 
+/** GET /api/ai/status. The server never sends its model id. */
 export interface AiStatus {
   enabled: boolean;
-  model: string;
   signedIn: boolean;
   credits: Credits | null;
 }
 
 export const fetchAiStatus = (signal?: AbortSignal) => apiRequest<AiStatus>("/api/ai/status", { signal });
 
+export interface ChatContext {
+  symbol: string;
+  interval: Interval;
+  /** A selected chart range (open times of the first and last bar). */
+  range?: { from: number; to: number };
+  /** The bars on screen, for "Describe this setup" without a selection. */
+  visible?: { from: number; to: number };
+  /** Legend labels of the indicators drawn on the chart. */
+  indicators?: string[];
+}
+
 export interface ChatRequest {
   messages: { role: "user" | "assistant"; content: string }[];
-  context: { symbol: string; interval: Interval; range?: { from: number; to: number } };
+  context: ChatContext;
 }
+
+/** Mirrors the backend's indicator label check (backend/src/ai/schemas.ts) so a label never fails the request. */
+const LABEL_RE = /^[\w .,%/+()#:&-]{1,60}$/;
+export const MAX_CONTEXT_INDICATORS = 40;
+export const contextIndicators = (labels: readonly string[]) => labels.map((l) => l.trim()).filter((l) => LABEL_RE.test(l)).slice(0, MAX_CONTEXT_INDICATORS);
 
 /** Events of POST /api/ai/chat (backend/src/ai/routes.ts). */
 export type ChatStreamEvent =
-  | { type: "meta"; model: string; credits: Credits }
+  | { type: "meta"; credits: Credits }
   | { type: "text"; delta: string }
   | { type: "tool"; id: string; name: string; status: "running" | "done" | "error"; summary?: string }
   | { type: "proposal"; proposal: Proposal }

@@ -11,7 +11,8 @@ export interface AiSettings extends ChatSettings {
 
 /**
  * Env: ANTHROPIC_API_KEY, AI_MODEL (default claude-opus-5-5), AI_EFFORT (default medium),
- * AI_RATE_PER_MINUTE (default 6).
+ * AI_RATE_PER_MINUTE (default 6). All of it is server-side configuration: none of these values
+ * (the model id included) is ever sent to the browser by /api/ai/status or the chat stream.
  */
 export function aiSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): AiSettings {
   const effort = EFFORTS.find((e) => e === env.AI_EFFORT) ?? "medium";
