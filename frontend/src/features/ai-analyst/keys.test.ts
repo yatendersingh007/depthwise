@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TOOLS } from "@/features/drawings/tools";
+import { ALERT_KEY, TOOLS, isAlertKey } from "@/features/drawings/tools";
 import { AI_RANGE_KEY, isRangeToolChord, isTypingTarget } from "./keys";
 
 const chord = (code: string, target: unknown = { tagName: "BODY" }, mods: Partial<{ alt: boolean; shift: boolean; ctrl: boolean; meta: boolean }> = {}) => ({
@@ -35,5 +35,16 @@ describe("analyst range-tool chord", () => {
     const taken = TOOLS.filter((t) => t.key && !t.key.shift).map((t) => t.key!.code);
     expect(taken).toContain("KeyE");
     expect(taken).not.toContain(AI_RANGE_KEY.code);
+  });
+
+  it("is not the alert chord, and neither chord fires the other", () => {
+    expect(ALERT_KEY.code).not.toBe(AI_RANGE_KEY.code);
+    expect(isRangeToolChord(chord(ALERT_KEY.code))).toBe(false);
+    expect(isAlertKey(chord(AI_RANGE_KEY.code))).toBe(false);
+  });
+
+  it("ignores Alt+E, the old chord, inside and outside fields", () => {
+    expect(isRangeToolChord(chord("KeyE", { tagName: "INPUT" }))).toBe(false);
+    expect(isRangeToolChord(chord("KeyE", { tagName: "CANVAS" }))).toBe(false);
   });
 });
