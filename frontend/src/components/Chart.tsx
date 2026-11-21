@@ -28,10 +28,11 @@ import {
 import { fetchKlines, fetchOlderKlines } from "@/lib/api";
 import { ChartFeed } from "@/lib/chartFeed";
 import type { Trade } from "@/lib/backtest";
-import { drawnIndicators, getCanvasModes, useCanvasModes } from "@/lib/canvasModes";
+import { drawnIndicators, getCanvasModes, indicatorsEditable, useCanvasModes } from "@/lib/canvasModes";
 import { OrderLineLayer, type OrderLine } from "@/lib/drawings";
 import { compact, formatPct, formatPrice, precisionFor } from "@/lib/format";
-import type { IndicatorInstance } from "@/lib/indicatorModel";
+import { DEFAULT_TOP_MARGIN, legendTopMargin, paneLayout, withPaneStretches, type IndicatorInstance } from "@/lib/indicatorModel";
+import { emptyHistory, record, redoStep, undoStep } from "@/features/indicators/history";
 import { COLORS, indicatorPlots, lineOptions, plotSignature as signatureOf, type Plot } from "@/lib/plots";
 import { findBar, heikinAshi, heikinAshiBar, isLineType } from "@/lib/series";
 import {
@@ -43,7 +44,7 @@ import {
   type ScaleMode,
 } from "@/lib/types";
 import { useKlineStream } from "@/hooks/useMarketSocket";
-import { ChartOverlays, useChartPluginHost, type ChartCellState } from "@/lib/chartPluginHost";
+import { ChartOverlays, useChartPluginHost, type ChartCellState, type PaneSlot } from "@/lib/chartPluginHost";
 import { chartPalette, useTheme } from "@/lib/theme";
 import { useChartHost } from "@/lib/workspace";
 
@@ -219,6 +220,19 @@ export default function Chart(props: Props) {
   const [historyReload, setHistoryReload] = useState(0);
   /** Panes on the chart, so overlays can make room above the time axis when sub-panes exist. */
   const [paneCount, setPaneCount] = useState(1);
+  /** Indicator panes below the price pane: group key and chart pane index (pane headers read it). */
+  const [paneSlots, setPaneSlots] = useState<readonly PaneSlot[]>([]);
+  const slotsRef = useRef<readonly PaneSlot[]>([]);
+  /** A pane shown at nearly full height ("main" or a group key); not saved. */
+  const [maximized, setMaximized] = useState<string | null>(null);
+  const maximizedRef = useRef<string | null>(null);
+  maximizedRef.current = maximized;
+  /** Undo/redo of this chart's indicator list (features/indicators/history). */
+  const historyRef = useRef(emptyHistory());
+  const [, setHistoryVersion] = useState(0);
+  const prevIndicators = useRef(indicators);
+  /** A list handed up by undo/redo: its arrival must not be recorded as a new step. */
+  const replayedList = useRef<readonly IndicatorInstance[] | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const legendRef = useRef<HTMLDivElement>(null);
   const theme = useTheme();
@@ -237,8 +251,45 @@ export default function Chart(props: Props) {
     candles: () => shown(),
     indicators,
     setIndicators: (list) => live.current.onIndicatorsChange(list),
+    panes: paneSlots,
+    maximizedPane: maximized,
+    setMaximizedPane: setMaximized,
+    indicatorHistory: {
+      canUndo: historyRef.current.past.length > 0,
+      canRedo: historyRef.current.future.length > 0,
+      undo: () => stepHistory("undo"),
+      redo: () => stepHistory("redo"),
+    },
   };
   const plugins = useChartPluginHost(cell, (list) => replaceShown(list));
+
+  /** Undo or redo one indicator change; refused (with the lock notice from page.tsx) while indicators are locked. */
+  function stepHistory(kind: "undo" | "redo") {
+    const present = live.current.indicators;
+    const step = kind === "undo" ? undoStep(historyRef.current, present) : redoStep(historyRef.current, present);
+    if (!step) return;
+    if (!indicatorsEditable(getCanvasModes())) {
+      live.current.onIndicatorsChange([...present]); // shows the "locked" notice, changes nothing
+      return;
+    }
+    historyRef.current = step.history;
+    replayedList.current = step.list;
+    setHistoryVersion((v) => v + 1);
+    live.current.onIndicatorsChange(step.list as IndicatorInstance[]);
+  }
+
+  // Every new indicator list is one undo step, whoever made it (legend, pane headers, picker, a pane resize).
+  useEffect(() => {
+    const prev = prevIndicators.current;
+    prevIndicators.current = indicators;
+    if (prev === indicators) return;
+    if (replayedList.current === indicators) {
+      replayedList.current = null;
+      return;
+    }
+    historyRef.current = record(historyRef.current, prev);
+    setHistoryVersion((v) => v + 1);
+  }, [indicators]);
   usePublishFocusedChart(active, cell);
 
   /** What is on screen: a plugin's replacement candles, else the loaded history. */
@@ -312,6 +363,34 @@ export default function Chart(props: Props) {
     mainRef.current?.applyOptions({ priceFormat: priceFormat(precisionRef.current) });
   };
 
+  /** Stretch factors of the price pane and every indicator pane: saved heights, collapsed panes, a maximized pane. */
+  const applyPaneLayout = () => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const all = chart.panes();
+    const slots = slotsRef.current;
+    const height = all.reduce((sum, p) => sum + p.getHeight(), 0) || containerRef.current?.clientHeight || 600;
+    const layout = paneLayout(live.current.indicators, slots.map((s) => s.group), maximizedRef.current, height);
+    all[0]?.setStretchFactor(layout.main);
+    slots.forEach((s, k) => all[s.index]?.setStretchFactor(layout.panes[k]));
+  };
+  const applyPaneLayoutRef = useRef(applyPaneLayout);
+  applyPaneLayoutRef.current = applyPaneLayout;
+
+  /** After a separator drag: keep the new pane heights with the indicators (saved through page.tsx). */
+  const savePaneHeights = () => {
+    const chart = chartRef.current;
+    const slots = slotsRef.current;
+    if (!chart || slots.length === 0 || maximizedRef.current || !indicatorsEditable(getCanvasModes())) return;
+    const all = chart.panes();
+    const factors = { main: all[0]?.getStretchFactor() ?? 0, panes: slots.map((s) => all[s.index]?.getStretchFactor() ?? 0) };
+    const list = live.current.indicators;
+    const next = withPaneStretches(list, slots.map((s) => s.group), factors);
+    if (next !== list) live.current.onIndicatorsChange([...next]);
+  };
+  const savePaneHeightsRef = useRef(savePaneHeights);
+  savePaneHeightsRef.current = savePaneHeights;
+
   /** Puts a plugin's candles on screen (null: the loaded history again). */
   const replaceShown = (list: readonly Candle[] | null) => {
     const { reloadHistory } = feed.setOverride(list);
@@ -340,7 +419,7 @@ export default function Chart(props: Props) {
         panes: { enableResize: true },
       },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { scaleMargins: { top: 0.08, bottom: 0.25 } },
+      rightPriceScale: { scaleMargins: { top: DEFAULT_TOP_MARGIN, bottom: 0.25 } },
       timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6 },
     });
     chart.applyOptions(themeOptions());
@@ -382,9 +461,12 @@ export default function Chart(props: Props) {
       x >= 0 && y >= 0 && x <= chart.timeScale().width() && y <= chart.panes()[0].getHeight();
 
     let gesture = false;
+    /** A press on the chart (it may be a pane separator drag). */
+    let chartPress = false;
 
     const onPointerDown = (e: PointerEvent) => {
       const p = live.current;
+      chartPress = e.button === 0;
       const pt = local(e);
       if (e.button !== 0 || !inPricePane(pt)) return;
       const oh = layer.hit(pt.x, pt.y);
@@ -412,6 +494,8 @@ export default function Chart(props: Props) {
     };
 
     const onPointerUp = () => {
+      if (chartPress && !orderDragRef.current) savePaneHeightsRef.current();
+      chartPress = false;
       gesture = false;
       const od = orderDragRef.current;
       if (!od) return;
@@ -421,6 +505,7 @@ export default function Chart(props: Props) {
     };
 
     const onPointerCancel = () => {
+      chartPress = false;
       gesture = false;
       orderDragRef.current = null;
       sync();
@@ -573,6 +658,7 @@ export default function Chart(props: Props) {
     // Same set of series (e.g. older bars were prepended): just refresh their data.
     if (signature === plotSignature.current) {
       for (const p of plots) plotSeries.current[p.id]?.setData(plotData(candles, p));
+      applyPaneLayout();
       return;
     }
 
@@ -610,10 +696,22 @@ export default function Chart(props: Props) {
       plotPanes.current[p.id] = pane;
     }
 
-    // Main pane gets most of the height; indicator panes share the rest.
-    chart.panes().forEach((p, i) => !reserved.has(p) && p.setStretchFactor(i === 0 ? 3 : 1));
+    // Price pane gets most of the height; indicator panes use their saved weights (paneLayout).
+    const slots = [...panes].map(([group, index]) => ({ group, index }));
+    slotsRef.current = slots;
+    setPaneSlots((old) => (JSON.stringify(old) === JSON.stringify(slots) ? old : slots));
+    applyPaneLayout();
     setPaneCount(chart.panes().length);
   }, [indicators, dataVersion, indicatorsHidden]);
+
+  // A maximized pane that no longer exists is forgotten; maximize/restore re-applies the weights.
+  useEffect(() => {
+    if (maximized && maximized !== "main" && !paneSlots.some((s) => s.group === maximized)) {
+      setMaximized(null);
+      return;
+    }
+    applyPaneLayoutRef.current();
+  }, [maximized, paneSlots]);
 
   // --- Order lines -----------------------------------------------------------------
   const orderKey = orderLines.map((l) => `${l.id}:${l.price}:${l.label}:${l.color}`).join("|");
@@ -698,11 +796,40 @@ export default function Chart(props: Props) {
     const wrap = wrapRef.current;
     const el = legendRef.current;
     if (!wrap || !el) return;
-    const apply = () => wrap.style.setProperty("--legend-h", `${el.offsetHeight}px`);
-    apply();
+    let topMargin = 0;
+    const apply = () => {
+      wrap.style.setProperty("--legend-h", `${el.offsetHeight}px`);
+      // The legend stack (OHLC row + indicator rows) floats over the price pane's top-left corner:
+      // keep that much room above the highest candle so it does not cover bars (runtime-ix-legend-overlap).
+      const stack = wrap.querySelector<HTMLElement>(":scope > .ix-legend");
+      const bottom = Math.max(el.offsetTop + el.offsetHeight, stack ? stack.offsetTop + stack.offsetHeight : 0);
+      const paneH = chartRef.current?.panes()[0]?.getHeight() ?? 0;
+      const margin = legendTopMargin(bottom, paneH);
+      if (Math.abs(margin - topMargin) < 0.005) return;
+      topMargin = margin;
+      chartRef.current?.priceScale("right").applyOptions({ scaleMargins: { top: margin, bottom: 0.25 } });
+    };
     const ro = new ResizeObserver(apply);
     ro.observe(el);
-    return () => ro.disconnect();
+    ro.observe(wrap);
+    // The indicator legend is a chart overlay that mounts and unmounts on its own.
+    let watched: Element | null = null;
+    const rewatch = () => {
+      const stack = wrap.querySelector(":scope > .ix-legend");
+      if (stack !== watched) {
+        if (watched) ro.unobserve(watched);
+        if (stack) ro.observe(stack);
+        watched = stack;
+      }
+      apply();
+    };
+    rewatch();
+    const mo = new MutationObserver(rewatch);
+    mo.observe(wrap, { childList: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
   }, [hasLegend]);
 
   return (

@@ -27,6 +27,19 @@ export interface ChartCellState {
   /** This cell's indicator instances and a setter (chart overlays such as the indicator legend use them). */
   indicators: readonly IndicatorInstance[];
   setIndicators: (indicators: IndicatorInstance[]) => void;
+  /** Indicator panes below the price pane, top to bottom (pane headers are drawn over them). */
+  panes: readonly PaneSlot[];
+  /** The pane shown at nearly full height ("main" = the price pane, or a pane group), or null. Not saved. */
+  maximizedPane: string | null;
+  setMaximizedPane: (group: string | null) => void;
+  /** Undo/redo of this cell's indicator changes (every source: legend, pane headers, picker, resizes). */
+  indicatorHistory: { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void };
+}
+
+/** One indicator pane: its group key (resolvePanes; the owning instance id) and its chart pane index. */
+export interface PaneSlot {
+  group: string;
+  index: number;
 }
 
 interface Mounted {

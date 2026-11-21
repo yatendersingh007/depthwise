@@ -41,6 +41,18 @@ const PATHS = {
   reset: <path d="M5 9.5A7.5 7.5 0 1 1 4.6 14M5 4.5v5h5" />,
   /** Three stacked bars: the legend row's overflow menu. */
   more: <path d="M7 7.5h10M7 12h10M7 16.5h10" />,
+  /** Pane headers: move the pane up / down. */
+  paneUp: <path d="M12 18.5v-12M7 11l5-5 5 5" />,
+  paneDown: <path d="M12 5.5v12M7 13l5 5 5-5" />,
+  /** Collapse a pane to its header strip; expand it again. */
+  paneCollapse: <path d="M5 8.5h14M8 13.5l4 3.5 4-3.5" />,
+  paneExpand: <path d="M5 16.5h14M8 11.5l4-3.5 4 3.5" />,
+  /** Maximize a pane over the others; restore the split. */
+  paneMax: <path d="M5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4" />,
+  paneRestore: <path d="M9 5v4H5M19 9h-4V5M15 19v-4h4M5 15h4v4" />,
+  /** Undo / redo the last indicator change. */
+  undo: <path d="M9 7.5 5 11.5l4 4M5.5 11.5H15a4 4 0 0 1 0 8h-2" />,
+  redo: <path d="m15 7.5 4 4-4 4M18.5 11.5H9a4 4 0 0 0 0 8h2" />,
 } satisfies Record<string, ReactNode>;
 
 export type GlyphName = keyof typeof PATHS;

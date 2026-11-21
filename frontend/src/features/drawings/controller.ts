@@ -80,6 +80,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       interactive: st.tool === "cursor",
       editing: ed && !ed.isNew ? ed.draft.id : null,
       allHidden: getCanvasModes().hidden.drawings,
+      ghosts: st.ghost && st.ghost.symbol === ctx.symbol && !getCanvasModes().hidden.drawings ? st.ghost.drawings : [],
     });
     el.classList.toggle("drawing", st.tool !== "cursor");
   };

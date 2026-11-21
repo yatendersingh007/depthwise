@@ -40,6 +40,13 @@ export interface IndicatorInstance {
   pane?: PaneChoice;
   /** Per-output appearance overrides. */
   outputs?: Record<string, OutputStyle>;
+  /**
+   * Height weight of the lower pane this instance owns (the instance a pane is keyed by, see
+   * resolvePanes); the price pane weighs PRICE_PANE_STRETCH. Saved when a pane separator is dragged.
+   */
+  paneStretch?: number;
+  /** The lower pane this instance owns is collapsed to its header strip. */
+  paneCollapsed?: boolean;
 }
 
 export const LINE_WIDTHS: readonly LineWidth[] = [1, 2, 3, 4];
@@ -115,6 +122,18 @@ export function sanitizeOutputStyles(raw: unknown): Record<string, OutputStyle> 
   return Object.keys(out).length ? out : undefined;
 }
 
+/** Weight of the price pane; lower panes default to 1. */
+export const PRICE_PANE_STRETCH = 3;
+const MIN_STRETCH = 0.1;
+const MAX_STRETCH = 30;
+
+/** A stored pane weight, clamped and rounded; undefined when unusable. */
+export function sanitizeStretch(v: unknown): number | undefined {
+  const n = typeof v === "number" ? v : NaN;
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return Math.round(Math.min(MAX_STRETCH, Math.max(MIN_STRETCH, n)) * 1000) / 1000;
+}
+
 const isPane = (v: unknown): v is PaneChoice => v === "main" || v === "own" || (typeof v === "string" && /^with:[\w-]{1,40}$/.test(v));
 
 /** Validates one stored instance; null when it can't be used (unknown type, wrong shape). */
@@ -125,6 +144,7 @@ export function sanitizeInstance(raw: unknown): IndicatorInstance | null {
   if (!def) return null;
   const width = Number(r.lineWidth);
   const outputs = sanitizeOutputStyles(r.outputs);
+  const stretch = sanitizeStretch(r.paneStretch);
   return {
     id: typeof r.id === "string" && /^[\w-]{1,40}$/.test(r.id) ? r.id : newInstanceId(),
     type: def.type,
@@ -134,6 +154,8 @@ export function sanitizeInstance(raw: unknown): IndicatorInstance | null {
     visible: r.visible !== false,
     ...(isPane(r.pane) ? { pane: r.pane } : {}),
     ...(outputs ? { outputs } : {}),
+    ...(stretch != null ? { paneStretch: stretch } : {}),
+    ...(r.paneCollapsed === true ? { paneCollapsed: true } : {}),
   };
 }
 
@@ -290,4 +312,117 @@ export function resolvePanes(list: readonly IndicatorInstance[]): Map<string, st
   }
   // Keep list order (Map insertion order decides pane order).
   return new Map(drawn.map((i) => [i.id, groups.get(i.id)!]));
+}
+
+// --- Lower panes: order, height, collapse ------------------------------------------------
+
+/** One lower pane: its group key (the owning instance id, see resolvePanes) and the instances drawn in it. */
+export interface PaneGroup {
+  group: string;
+  ids: string[];
+}
+
+/** The lower panes of a list, top to bottom (the price pane is not included). */
+export function paneGroups(list: readonly IndicatorInstance[]): PaneGroup[] {
+  const out = new Map<string, string[]>();
+  for (const [id, group] of resolvePanes(list)) {
+    if (group === "main") continue;
+    const ids = out.get(group) ?? [];
+    ids.push(id);
+    out.set(group, ids);
+  }
+  return [...out].map(([group, ids]) => ({ group, ids }));
+}
+
+/**
+ * Moves a lower pane one step up (-1) or down (1). Pane order is the order in which panes first
+ * appear in the list, so the instances of the two swapped panes trade list slots; every other
+ * instance (price-pane overlays, hidden ones) keeps its place. An impossible move returns a copy.
+ */
+export function movePane(list: readonly IndicatorInstance[], group: string, by: -1 | 1): IndicatorInstance[] {
+  const groups = paneGroups(list);
+  const i = groups.findIndex((g) => g.group === group);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= groups.length) return [...list];
+  const order = [...groups];
+  [order[i], order[j]] = [order[j], order[i]];
+  const inPane = new Set(groups.flatMap((g) => g.ids));
+  const byId = new Map(list.map((x) => [x.id, x]));
+  const queue = order.flatMap((g) => g.ids.map((id) => byId.get(id)!));
+  return list.map((x) => (inPane.has(x.id) ? queue.shift()! : x));
+}
+
+/** Removes every instance drawn in a lower pane (the pane's delete button). */
+export function removePane(list: readonly IndicatorInstance[], group: string): IndicatorInstance[] {
+  const ids = paneGroups(list).find((g) => g.group === group)?.ids ?? [];
+  return ids.reduce<IndicatorInstance[]>((acc, id) => removeInstance(acc, id), [...list]);
+}
+
+/** Sets or clears a pane's collapsed flag (kept on the owning instance). */
+export const setPaneCollapsed = (list: readonly IndicatorInstance[], group: string, collapsed: boolean) =>
+  list.map((i) => (i.id === group ? { ...i, paneCollapsed: collapsed || undefined } : i));
+
+/** Height of a collapsed (or, while another pane is maximized, squeezed) pane: room for its header. */
+export const COLLAPSED_PANE_PX = 26;
+
+/**
+ * Stretch factors for the price pane and each lower pane. Collapsed panes, and every pane but the
+ * maximized one, get a weight that makes them about COLLAPSED_PANE_PX tall in `height` px.
+ */
+export function paneLayout(
+  list: readonly IndicatorInstance[],
+  groups: readonly string[],
+  maximized: string | null,
+  height: number,
+): { main: number; panes: number[] } {
+  const byId = new Map(list.map((i) => [i.id, i]));
+  const max = maximized === "main" || (maximized != null && groups.includes(maximized)) ? maximized : null;
+  const squeezed = (g: string) => (max ? g !== max : g !== "main" && byId.get(g)?.paneCollapsed === true);
+  const weight = (g: string) => (g === "main" ? PRICE_PANE_STRETCH : (byId.get(g)?.paneStretch ?? 1));
+  const all = ["main", ...groups];
+  const open = all.filter((g) => !squeezed(g));
+  // Everything squeezed (all lower panes collapsed and the price pane is never collapsed): no-op guard.
+  const openSum = open.reduce((s, g) => s + weight(g), 0) || 1;
+  const n = all.length - open.length;
+  const room = height - n * COLLAPSED_PANE_PX;
+  const small = room > COLLAPSED_PANE_PX ? (COLLAPSED_PANE_PX * openSum) / room : openSum * 0.05;
+  const factor = (g: string) => (squeezed(g) ? small : weight(g));
+  return { main: factor("main"), panes: groups.map(factor) };
+}
+
+/**
+ * Pane weights read back from the chart after a separator drag, as patches for the owning
+ * instances (normalized so the price pane weighs PRICE_PANE_STRETCH). Collapsed panes are skipped,
+ * and unchanged weights (within 2%) give no patch. Returns the same list when nothing changed.
+ */
+export function withPaneStretches(list: readonly IndicatorInstance[], groups: readonly string[], factors: { main: number; panes: number[] }): readonly IndicatorInstance[] {
+  if (!(factors.main > 0)) return list;
+  const next = new Map<string, number>();
+  groups.forEach((g, k) => {
+    const inst = list.find((i) => i.id === g);
+    const f = factors.panes[k];
+    if (!inst || inst.paneCollapsed || !(f > 0)) return;
+    const stretch = sanitizeStretch((f / factors.main) * PRICE_PANE_STRETCH);
+    const old = inst.paneStretch ?? 1;
+    if (stretch != null && Math.abs(stretch - old) / old > 0.02) next.set(g, stretch);
+  });
+  if (next.size === 0) return list;
+  return list.map((i) => (next.has(i.id) ? { ...i, paneStretch: next.get(i.id) } : i));
+}
+
+// --- Legend room ----------------------------------------------------------------------------
+
+/** Room above the highest candle, as a share of the price pane, when no legend needs more. */
+export const DEFAULT_TOP_MARGIN = 0.08;
+/** The legend never claims more than this share of the price pane (with many indicators, rows may then cover bars). */
+export const MAX_TOP_MARGIN = 0.3;
+
+/**
+ * Top scale margin of the price pane that keeps candles below the legend stack (OHLC row and
+ * indicator rows) whose bottom edge sits `legendBottom` px into a `paneHeight` px pane.
+ */
+export function legendTopMargin(legendBottom: number, paneHeight: number): number {
+  if (!(paneHeight > 0)) return DEFAULT_TOP_MARGIN;
+  const share = (legendBottom + 6) / paneHeight;
+  return Math.round(Math.min(MAX_TOP_MARGIN, Math.max(DEFAULT_TOP_MARGIN, share)) * 1000) / 1000;
 }

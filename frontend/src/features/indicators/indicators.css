@@ -717,3 +717,89 @@
     transition: none;
   }
 }
+
+/* ---------- Pane headers (one slim strip per indicator pane) ---------- */
+.ix-pane-heads {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+.ix-pane-head {
+  position: absolute;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 96px);
+  min-height: 22px;
+  padding: 0 2px 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--chart-bg) 78%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: auto;
+  font-size: var(--fs-xs);
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out);
+}
+.ix-pane-head:hover,
+.ix-pane-head:focus-within {
+  background: var(--glass-2);
+  border-color: var(--border);
+}
+.ix-pane-title {
+  overflow: hidden;
+  color: var(--text-2);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ix-pane-head.is-collapsed .ix-pane-title {
+  color: var(--text-3);
+}
+/* Same reveal pattern as the legend rows: on hover, on keyboard focus, and always on touch screens. */
+.ix-pane-tools {
+  display: flex;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.ix-pane-head:hover .ix-pane-tools,
+.ix-pane-head:focus-within .ix-pane-tools,
+.ix-pane-head.is-collapsed .ix-pane-tools {
+  opacity: 1;
+}
+@media (hover: none) {
+  .ix-pane-tools {
+    opacity: 1;
+  }
+}
+.ix-tool:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ix-tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ix-tool:disabled:hover {
+  background: none;
+  color: var(--text-3);
+}
+.ix-legend-bar {
+  display: inline-flex;
+  gap: 1px;
+  pointer-events: auto;
+}
+@media (max-width: 640px) {
+  .ix-pane-head {
+    max-width: calc(100% - 64px);
+  }
+  .ix-pane-head .ix-tool {
+    width: 28px;
+    height: 28px;
+  }
+}

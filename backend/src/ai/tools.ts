@@ -6,10 +6,12 @@ import { runBacktest } from "./quant/backtest.js";
 import { atr, bollinger, ema, macd, rsi, sma, stochRsi, vwap, type Series } from "./quant/indicators.js";
 import {
   alertProposalSchema,
+  drawingProposalSchema,
   intervalSchema,
   strategySpecSchema,
   symbolSchema,
   type AlertProposal,
+  type DrawingProposal,
   type StrategySpec,
 } from "./schemas.js";
 
@@ -19,7 +21,7 @@ import {
  * JSON strings; `summary` is a one-line description for the UI's tool activity chips.
  */
 
-export type Proposal = { kind: "alert"; data: AlertProposal } | { kind: "strategy"; data: StrategySpec };
+export type Proposal = { kind: "alert"; data: AlertProposal } | { kind: "strategy"; data: StrategySpec } | { kind: "drawings"; data: DrawingProposal };
 
 export interface ToolOutcome {
   content: string;
@@ -336,7 +338,21 @@ const proposeStrategy = tool({
   },
 });
 
-const TOOLS = [getKlines, computeIndicators, getOrderbookSummary, getFundingOi, runBacktestTool, proposeAlert, proposeStrategy];
+const proposeDrawings = tool({
+  name: "propose_drawings",
+  description:
+    "Propose lines and zones to draw on the user's chart (support and resistance levels, trend lines, ranges). Use this when the user asks you to mark, draw or show levels. Every time and price must come from get_klines or the chart context. The user previews them on the chart and applies or discards them; nothing is drawn until they apply.",
+  schema: drawingProposalSchema,
+  async run(data) {
+    return {
+      content: JSON.stringify({ status: "proposed", count: data.drawings.length, note: PROPOSAL_NOTE }),
+      summary: `Proposed ${data.drawings.length} drawing${data.drawings.length === 1 ? "" : "s"}: ${data.title}`,
+      proposal: { kind: "drawings", data },
+    };
+  },
+});
+
+const TOOLS = [getKlines, computeIndicators, getOrderbookSummary, getFundingOi, runBacktestTool, proposeAlert, proposeStrategy, proposeDrawings];
 const BY_NAME = new Map<string, ToolSpec<z.ZodType>>(TOOLS.map((t) => [t.name, t as unknown as ToolSpec<z.ZodType>]));
 
 function inputSchema(schema: z.ZodType): BetaTool.InputSchema {

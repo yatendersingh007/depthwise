@@ -25,7 +25,7 @@ describe("tool definitions", () => {
     const names = TOOL_DEFINITIONS.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length);
     expect(names).toEqual(
-      expect.arrayContaining(["get_klines", "compute_indicators", "get_orderbook_summary", "get_funding_oi", "run_backtest", "propose_alert", "propose_strategy"]),
+      expect.arrayContaining(["get_klines", "compute_indicators", "get_orderbook_summary", "get_funding_oi", "run_backtest", "propose_alert", "propose_strategy", "propose_drawings"]),
     );
     for (const t of TOOL_DEFINITIONS) {
       expect(t.input_schema.type).toBe("object");
@@ -120,6 +120,32 @@ describe("executeTool", () => {
     const strategy = await executeTool("propose_strategy", { spec: withoutVersion }, deps);
     expect(strategy.proposal?.kind).toBe("strategy");
     expect(strategy.proposal?.data).toEqual(SPEC); // version defaults to 1
+  });
+
+  it("propose_drawings validates kinds and point counts (ai-15)", async () => {
+    const input = {
+      symbol: "btcusdt",
+      title: "Key levels",
+      drawings: [
+        { kind: "hline", points: [{ time: 1_700_000_000, price: 105_000 }], label: "Support" },
+        { kind: "trend", points: [{ time: 1_700_000_000, price: 100_000 }, { time: 1_700_360_000, price: 104_000 }] },
+      ],
+    };
+    const ok = await executeTool("propose_drawings", input, deps);
+    expect(ok.isError).toBeFalsy();
+    expect(ok.proposal?.kind).toBe("drawings");
+    expect(ok.proposal?.data).toMatchObject({ symbol: "BTCUSDT", title: "Key levels" });
+    expect(JSON.parse(ok.content)).toMatchObject({ status: "proposed", count: 2 });
+
+    const bad = (patch: object) => executeTool("propose_drawings", { ...input, ...patch }, deps);
+    // A trend line needs two points, an hline one.
+    expect((await bad({ drawings: [{ kind: "trend", points: [{ time: 1, price: 1 }] }] })).isError).toBe(true);
+    expect((await bad({ drawings: [{ kind: "hline", points: [{ time: 1, price: 1 }, { time: 2, price: 2 }] }] })).isError).toBe(true);
+    // Unknown kinds, negative prices, empty and oversized sets are rejected.
+    expect((await bad({ drawings: [{ kind: "pitchfork", points: [{ time: 1, price: 1 }] }] })).isError).toBe(true);
+    expect((await bad({ drawings: [{ kind: "hline", points: [{ time: 1, price: -5 }] }] })).isError).toBe(true);
+    expect((await bad({ drawings: [] })).isError).toBe(true);
+    expect((await bad({ drawings: Array.from({ length: 9 }, () => input.drawings[0]) })).isError).toBe(true);
   });
 });
 

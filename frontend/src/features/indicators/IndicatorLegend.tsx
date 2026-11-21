@@ -12,6 +12,8 @@ import {
   duplicateInstance,
   instanceLabels,
   moveInstance,
+  movePane,
+  paneGroups,
   removeInstance,
   resolvePanes,
   restoreInstance,
@@ -22,6 +24,7 @@ import { computeInstance } from "@/lib/plots";
 import { useWorkspace } from "@/lib/workspace";
 import { Glyph } from "./icons";
 import InstanceEditor from "./InstanceEditor";
+import { indicatorUndoKeys } from "./PaneHeaders";
 import { safely } from "./safely";
 import { requestAnchor, toggleFavorite, useIndicatorPrefs } from "./store";
 
@@ -138,7 +141,8 @@ export default function IndicatorLegend() {
     return () => document.removeEventListener("mousedown", onDown);
   }, [menuFor]);
 
-  if (!cell || count === 0) return null;
+  if (!cell || (count === 0 && !cell.indicatorHistory.canUndo)) return null;
+  const history = cell.indicatorHistory;
   const list = cell.indicators;
   const set = (next: IndicatorInstance[]) => cell.setIndicators(next);
   const candles = cell.candles();
@@ -146,6 +150,15 @@ export default function IndicatorLegend() {
   const editingInst = editing ? list.find((i) => i.id === editing) : undefined;
   const labels = instanceLabels(list);
   const panes = resolvePanes(list);
+
+  /** The lower pane an instance is drawn in, for the settings' "Pane order" buttons. */
+  const groups = paneGroups(list);
+  const paneOf = (id: string) => {
+    const index = groups.findIndex((g) => g.ids.includes(id));
+    if (index < 0 || locked) return undefined;
+    const group = groups[index].group;
+    return { index, count: groups.length, move: (by: -1 | 1) => set(movePane(live.current?.indicators ?? list, group, by)) };
+  };
 
   const openEdit = (inst: IndicatorInstance, trigger: HTMLElement) => {
     if (editing === inst.id) return endEdit("apply");
@@ -169,21 +182,47 @@ export default function IndicatorLegend() {
   };
 
   return (
-    <div className="ix-legend">
-      <button
-        type="button"
-        className="ix-legend-toggle"
-        aria-expanded={!collapsed}
-        onClick={() => setCollapsed((c) => !c)}
-        title={collapsed ? "Show indicator legend" : "Hide indicator legend"}
-      >
-        <Glyph name="layers" size={13} />
-        <span>{count}</span>
-        <span className={`ix-chevron ${collapsed ? "" : "open"}`} aria-hidden>
-          <Glyph name="chevron" size={12} />
-        </span>
-        <span className="sr-only">indicators</span>
-      </button>
+    <div className="ix-legend" data-panel="indicators" onKeyDown={(e) => indicatorUndoKeys(e, history)}>
+      <span className="ix-legend-bar">
+        <button
+          type="button"
+          className="ix-legend-toggle"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed((c) => !c)}
+          title={collapsed ? "Show indicator legend" : "Hide indicator legend"}
+        >
+          <Glyph name="layers" size={13} />
+          <span>{count}</span>
+          <span className={`ix-chevron ${collapsed ? "" : "open"}`} aria-hidden>
+            <Glyph name="chevron" size={12} />
+          </span>
+          <span className="sr-only">indicators</span>
+        </button>
+        {(history.canUndo || history.canRedo) && (
+          <>
+            <button
+              type="button"
+              className="ix-tool"
+              disabled={!history.canUndo || locked}
+              onClick={history.undo}
+              aria-label="Undo indicator change"
+              title={locked ? LOCKED_TIP : "Undo indicator change (Ctrl+Z here)"}
+            >
+              <Glyph name="undo" size={14} />
+            </button>
+            <button
+              type="button"
+              className="ix-tool"
+              disabled={!history.canRedo || locked}
+              onClick={history.redo}
+              aria-label="Redo indicator change"
+              title={locked ? LOCKED_TIP : "Redo indicator change (Ctrl+Y here)"}
+            >
+              <Glyph name="redo" size={14} />
+            </button>
+          </>
+        )}
+      </span>
       {!collapsed && (hiddenAll || locked) && (
         <p className="ix-legend-note" role="status">
           {hiddenAll && locked ? "Indicators hidden and locked" : hiddenAll ? "Indicators hidden" : "Indicators locked"} from Canvas controls
@@ -347,6 +386,7 @@ export default function IndicatorLegend() {
             }}
             onCancel={() => endEdit("cancel")}
             onApply={() => endEdit("apply")}
+            pane={paneOf(editingInst.id)}
           />
         </div>
       )}

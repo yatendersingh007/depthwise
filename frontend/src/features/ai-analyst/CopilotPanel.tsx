@@ -12,7 +12,7 @@ import { contextIndicators } from "./api";
 import { dataUsedLine } from "./dataUsed";
 import { AiIcon } from "./icons";
 import { Markdown } from "./Markdown";
-import { AlertCard, StrategyCard } from "./ProposalCards";
+import { AlertCard, DrawingsCard, StrategyCard } from "./ProposalCards";
 import { DESCRIBE_PROMPT, EXPLAIN_PROMPT } from "./RangeSelect";
 import { clearRequest, selectRange, setSelecting, setSelection, useCopilotStore } from "./store";
 import { useCopilot, type ChatMessage } from "./useCopilot";
@@ -433,6 +433,8 @@ function Message({
       {m.proposals?.map((p) =>
         p.proposal.kind === "alert" ? (
           <AlertCard key={p.id} data={p.proposal.data} state={p.state} onState={(s) => s !== "pending" && onProposal(p.id, s)} />
+        ) : p.proposal.kind === "drawings" ? (
+          <DrawingsCard key={p.id} data={p.proposal.data} state={p.state} onState={(s) => s !== "pending" && onProposal(p.id, s)} />
         ) : (
           <StrategyCard key={p.id} spec={p.proposal.data} state={p.state} onState={(s) => s !== "pending" && onProposal(p.id, s)} />
         ),

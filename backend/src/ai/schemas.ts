@@ -3,7 +3,7 @@ import { INTERVALS, SYMBOL_RE } from "../config.js";
 
 /**
  * Shapes the AI analyst exchanges with the model and the browser. The frontend mirrors
- * StrategySpec and AlertProposal in frontend/src/features/ai-analyst/spec.ts.
+ * StrategySpec, AlertProposal and DrawingProposal in frontend/src/features/ai-analyst/spec.ts.
  */
 
 export const symbolSchema = z
@@ -79,6 +79,42 @@ export const alertProposalSchema = z.object({
 });
 
 export type AlertProposal = z.infer<typeof alertProposalSchema>;
+
+/** Drawing kinds the analyst may propose, with how many anchor points each takes. */
+export const DRAWING_KINDS = {
+  hline: 1,
+  trend: 2,
+  ray: 2,
+  rect: 2,
+  priceRange: 2,
+} as const;
+
+export type DrawingKind = keyof typeof DRAWING_KINDS;
+
+const anchorSchema = z.object({
+  time: z.number().int().nonnegative().describe("Bar open time, unix seconds (UTC), taken from a tool result or the chart context"),
+  price: z.number().positive(),
+});
+
+const proposedDrawingSchema = z
+  .object({
+    kind: z
+      .enum(Object.keys(DRAWING_KINDS) as [DrawingKind, ...DrawingKind[]])
+      .describe('"hline" = horizontal level (1 point); "trend" = trend line, "ray" = ray from the first point through the second, "rect" = zone between two corners, "priceRange" = measured price range (2 points each)'),
+    points: z.array(anchorSchema).min(1).max(2),
+    label: z.string().trim().max(40).optional().describe('Short caption shown on the chart, e.g. "Support" or "Range high"'),
+  })
+  .refine((d) => d.points.length === DRAWING_KINDS[d.kind], { message: "Wrong number of points for this drawing kind (hline 1, the others 2)", path: ["points"] });
+
+/** Lines and zones the analyst suggests drawing; the user previews them and applies or discards. */
+export const drawingProposalSchema = z.object({
+  symbol: symbolSchema,
+  title: z.string().trim().min(1).max(60).describe('What the set shows, e.g. "Key levels from the last 200 bars"'),
+  note: z.string().trim().max(200).optional().describe("Why these levels matter, one sentence"),
+  drawings: z.array(proposedDrawingSchema).min(1).max(8),
+});
+
+export type DrawingProposal = z.infer<typeof drawingProposalSchema>;
 
 const rangeSchema = z
   .object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative() })

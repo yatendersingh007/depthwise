@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { addDrawings, clearGhost, removeDrawings, showGhost, useDrawings } from "@/features/drawings/store";
 import { fetchKlines, fetchTickers } from "@/lib/api";
 import { runBacktest, type BacktestStats } from "@/lib/backtest";
 import { formatPct, formatPrice } from "@/lib/format";
@@ -8,7 +9,8 @@ import { loadJson, saveJson } from "@/lib/storage";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { AiIcon } from "./icons";
-import { describeParams, strategyLabel, toBacktestSettings, type AlertProposal, type StrategySpec } from "./spec";
+import { KIND_LABELS, pricesOf, proposalDrawings } from "./drawingProposal";
+import { describeParams, strategyLabel, toBacktestSettings, type AlertProposal, type DrawingProposal, type StrategySpec } from "./spec";
 import type { ProposalItem } from "./useCopilot";
 import styles from "./ai.module.css";
 
@@ -46,8 +48,8 @@ export function AlertCard({ data, state, onState }: { data: AlertProposal; state
   const distance = last ? ((data.price - last) / last) * 100 : null;
 
   const create = () => {
-    // add() derives the direction from the reference price; pick one that keeps the proposed side.
-    ws.alerts.add(data.symbol, data.price, data.direction === "above" ? data.price : Number.POSITIVE_INFINITY);
+    // The proposed side is passed as is; the live price only matters for the "would fire now" note.
+    void ws.alerts.add(data.symbol, data.price, last ?? data.price, { direction: data.direction });
     ws.notify({ kind: "fill", title: "Alert created", body: `${data.symbol} ${data.direction} ${formatPrice(data.price)}` });
     onState("accepted");
   };
@@ -184,6 +186,94 @@ export function StrategyCard({ spec, state, onState }: { spec: StrategySpec; sta
         </span>
       )}
       {state === "dismissed" && <span className={styles.dismissed}>Dismissed</span>}
+    </section>
+  );
+}
+
+/**
+ * Lines and zones the analyst suggests (ai-15). "Preview" paints them translucent and dashed on the
+ * chart; "Apply" adds them to the symbol's drawings as one undoable step, tagged AI in the
+ * Drawings list; "Discard" drops the card. Nothing is drawn until the user applies.
+ */
+export function DrawingsCard({ data, state, onState }: { data: DrawingProposal; state: CardState; onState: (s: CardState) => void }) {
+  const ws = useWorkspace();
+  const key = `ai-${useId().replace(/[^\w-]/g, "")}`;
+  const { ghost } = useDrawings();
+  const previewing = ghost?.key === key;
+  /** Ids of the drawings this card added (for "Remove from chart"); lost on reload, when undo or the Drawings list remain. */
+  const [added, setAdded] = useState<string[]>([]);
+  const elsewhere = ws.symbol !== data.symbol;
+
+  // The preview never outlives the card or its pending state.
+  useEffect(() => () => clearGhost(key), [key]);
+  useEffect(() => {
+    if (state !== "pending") clearGhost(key);
+  }, [state, key]);
+
+  const togglePreview = () => {
+    if (previewing) return clearGhost(key);
+    if (elsewhere) ws.setSymbol(data.symbol);
+    showGhost(data.symbol, key, proposalDrawings(data, key));
+  };
+
+  const apply = () => {
+    clearGhost(key);
+    setAdded(addDrawings(data.symbol, proposalDrawings(data, key)));
+    ws.notify({ kind: "fill", title: "Drawings added", body: `${data.drawings.length} on ${data.symbol}. Ctrl+Z on the chart undoes it.` });
+    onState("accepted");
+  };
+
+  const removeAdded = () => {
+    const n = removeDrawings(data.symbol, added);
+    setAdded([]);
+    ws.notify({ kind: "fill", title: "Drawings removed", body: n ? `${n} removed from ${data.symbol}.` : "They were already gone." });
+  };
+
+  return (
+    <section className={styles.card} aria-label={`Proposed drawings: ${data.title}`}>
+      <div className={styles.cardHead}>
+        <span className={styles.cardKind}>Drawings</span>
+        <span className={styles.cardTitle}>{data.title}</span>
+      </div>
+      {data.note && <p className={styles.cardNote}>{data.note}</p>}
+      <div className={styles.facts} role="list" aria-label="Proposed drawings">
+        {data.drawings.map((d, i) => (
+          <div key={i} role="listitem" className={styles.fact}>
+            <span>{d.label ? `${KIND_LABELS[d.kind]}: ${d.label}` : KIND_LABELS[d.kind]}</span>
+            <b className="num">{pricesOf(d).map((p) => formatPrice(p)).join(" – ")}</b>
+          </div>
+        ))}
+      </div>
+      {elsewhere && state === "pending" && <p className={styles.cardNote}>For {data.symbol}; Preview switches the focused chart to it.</p>}
+      {state === "pending" && (
+        <div className={styles.actions}>
+          <button className="btn small" aria-pressed={previewing} onClick={togglePreview}>
+            {previewing ? "Hide preview" : "Preview on chart"}
+          </button>
+          <button className="btn small primary" onClick={apply}>
+            Apply
+          </button>
+          <button className="btn small" onClick={() => onState("dismissed")}>
+            Discard
+          </button>
+        </div>
+      )}
+      {state === "accepted" && (
+        <div className={styles.actions}>
+          <span className={styles.done}>
+            <AiIcon name="check" size={14} /> Added to {data.symbol}, tagged AI
+          </span>
+          {added.length > 0 && (
+            <button className="link-btn" onClick={removeAdded}>
+              Remove from chart
+            </button>
+          )}
+          <button className="link-btn" onClick={() => ws.openSidebarTab("drawings")}>
+            View drawings
+          </button>
+        </div>
+      )}
+      {state === "dismissed" && <span className={styles.dismissed}>Discarded</span>}
     </section>
   );
 }

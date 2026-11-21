@@ -85,6 +85,11 @@ export default function DrawingsPanel() {
                 <ToolIcon tool={d.type} size={16} />
                 <span className={styles.swatchDot} style={{ background: styleOf(d).color }} aria-hidden />
                 <span className={styles.rowLabel}>{drawingName(d)}</span>
+                {d.source === "ai" && (
+                  <span className="badge" title="Added from an AI analyst proposal">
+                    AI
+                  </span>
+                )}
               </button>
               <span className={styles.rowActions}>
                 <button className="icon-btn ghost small" aria-label={d.hidden ? "Show" : "Hide"} title={d.hidden ? "Show" : "Hide"} aria-pressed={!!d.hidden} onClick={() => toggle(d, "hidden")}>

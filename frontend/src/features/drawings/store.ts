@@ -50,11 +50,16 @@ export interface DrawingsState {
   future: DrawingMap[];
   tool: Tool;
   prefs: Prefs;
+  /**
+   * Drawings proposed but not applied (an AI analyst proposal being previewed): painted translucent
+   * on charts of `symbol`, never hit, saved or part of undo.
+   */
+  ghost: { symbol: string; key: string; drawings: Drawing[] } | null;
 }
 
 const DEFAULT_GROUP_TOOL = Object.fromEntries(GROUPS.map((g) => [g.id, TOOLS.find((t) => t.group === g.id && !t.hidden)!.id])) as Record<GroupId, DrawingType>;
 export const DEFAULT_PREFS: Prefs = { snap: "off", sticky: false, plannerSide: "long", keymap: {}, sizing: null, groupTool: DEFAULT_GROUP_TOOL };
-const INITIAL: DrawingsState = { ready: false, dropped: 0, present: {}, past: [], future: [], tool: "cursor", prefs: DEFAULT_PREFS };
+const INITIAL: DrawingsState = { ready: false, dropped: 0, present: {}, past: [], future: [], tool: "cursor", prefs: DEFAULT_PREFS, ghost: null };
 
 let state = INITIAL;
 const listeners = new Set<() => void>();
@@ -214,7 +219,7 @@ export function clearDrawings(symbol: string, includeLocked: boolean, allLocked 
 
 /** Adds an unlocked, visible copy of `d` at `points` and returns it. */
 export function cloneDrawing(symbol: string, d: Drawing, points: Drawing["points"]): Drawing {
-  const { locked: _locked, hidden: _hidden, ...rest } = d;
+  const { locked: _locked, hidden: _hidden, source: _source, ...rest } = d;
   const copy: Drawing = { ...rest, id: uid(), points };
   commitDrawings(symbol, [...drawingsFor(symbol), copy]);
   return copy;
@@ -230,6 +235,39 @@ export function redo() {
   settlePreview();
   if (state.future.length === 0) return;
   setPresent(state.future[0], { past: [...state.past, state.present], future: state.future.slice(1) });
+}
+
+// --- Proposed drawings (preview, apply, discard) -------------------------------------------
+
+/** Previews proposed drawings on `symbol`'s charts; `key` names the proposal (one preview at a time). */
+export function showGhost(symbol: string, key: string, drawings: Drawing[]) {
+  set({ ...state, ghost: { symbol, key, drawings } });
+}
+
+/** Ends the preview of proposal `key` (any preview when omitted). */
+export function clearGhost(key?: string) {
+  if (!state.ghost || (key && state.ghost.key !== key)) return;
+  set({ ...state, ghost: null });
+}
+
+/**
+ * Adds drawings to `symbol` as one undoable step, each with a fresh id (a proposal can be applied
+ * again after an undo without clashing). Returns the ids added.
+ */
+export function addDrawings(symbol: string, drawings: Drawing[]): string[] {
+  const added = drawings.map((d) => ({ ...d, id: uid() }));
+  commitDrawings(symbol, [...drawingsFor(symbol), ...added]);
+  return added.map((d) => d.id);
+}
+
+/** Removes the given drawings from `symbol` as one undoable step (locked ones stay). Returns how many went. */
+export function removeDrawings(symbol: string, ids: readonly string[]): number {
+  const drop = new Set(ids);
+  const list = drawingsFor(symbol);
+  const keep = list.filter((d) => !drop.has(d.id) || d.locked);
+  if (keep.length === list.length) return 0;
+  commitDrawings(symbol, keep);
+  return list.length - keep.length;
 }
 
 /** Arms a tool. `remember` (default) makes it what its rail group button arms next. */

@@ -35,6 +35,8 @@ interface Props {
   onApply?: () => void;
   /** Whether anything changed since editing began (enables Cancel's "restore" meaning). */
   dirty?: boolean;
+  /** The instance's lower pane: its position (0 = top) among `paneCount` panes, and a mover. Omitted on the price pane. */
+  pane?: { index: number; count: number; move: (by: -1 | 1) => void };
 }
 
 const PLOT_LABELS: Record<PlotKind, string> = { line: "Line", step: "Step", histogram: "Columns", dots: "Dots" };
@@ -53,7 +55,7 @@ function toHex6(color: string): string | null {
 }
 
 /** Inputs, style, per-output appearance and pane of one indicator instance. */
-export default function InstanceEditor({ instance, all, onChange, onRemove, onPickAnchor, onCancel, onApply, dirty }: Props) {
+export default function InstanceEditor({ instance, all, onChange, onRemove, onPickAnchor, onCancel, onApply, dirty, pane }: Props) {
   const def = indicatorDef(instance.type);
   const uid = useId();
   const paramsKey = JSON.stringify(instance.params);
@@ -148,6 +150,21 @@ export default function InstanceEditor({ instance, all, onChange, onRemove, onPi
               ))}
             </select>
           </label>
+          {pane && pane.count > 1 && (
+            <div className="field">
+              <span id={`${uid}-order`}>
+                Pane order <span className="num">{pane.index + 1}</span> of <span className="num">{pane.count}</span>
+              </span>
+              <span className="seg" role="group" aria-labelledby={`${uid}-order`}>
+                <button type="button" disabled={pane.index === 0} onClick={() => pane.move(-1)} aria-label="Move pane up">
+                  <Glyph name="paneUp" size={14} /> Up
+                </button>
+                <button type="button" disabled={pane.index === pane.count - 1} onClick={() => pane.move(1)} aria-label="Move pane down">
+                  <Glyph name="paneDown" size={14} /> Down
+                </button>
+              </span>
+            </div>
+          )}
         </fieldset>
       )}
 

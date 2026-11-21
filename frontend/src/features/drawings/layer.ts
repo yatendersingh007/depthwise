@@ -31,6 +31,8 @@ export interface LayerState {
   editing: string | null;
   /** Rail "hide all": nothing is painted or hit. */
   allHidden: boolean;
+  /** Proposed drawings being previewed (AI analyst): painted translucent and dashed, never hit. */
+  ghosts: Drawing[];
 }
 
 export interface LayerHelpers {
@@ -48,13 +50,16 @@ export interface DrawingHit {
   part: Part;
 }
 
+/** Opacity of previewed (proposed, not applied) drawings. */
+const GHOST_ALPHA = 0.55;
+
 const PRICE_AXIS_TYPES = new Set(["hline", "hray", "cross", "priceLabel"]);
 const TIME_AXIS_TYPES = new Set(["vline", "cross"]);
 
 /** Series primitive that paints every drawing of one chart on its price pane. Interaction lives in controller.ts. */
 export class DrawingsLayer implements ISeriesPrimitive<Time> {
   private param: SeriesAttachedParameter<Time> | null = null;
-  private state: LayerState = { drawings: [], preview: null, selected: null, hovered: null, interactive: true, editing: null, allHidden: false };
+  private state: LayerState = { drawings: [], preview: null, selected: null, hovered: null, interactive: true, editing: null, allHidden: false, ghosts: [] };
   private readonly views: readonly IPrimitivePaneView[];
   private priceViews: readonly ISeriesPrimitiveAxisView[] = [];
   private timeViews: readonly ISeriesPrimitiveAxisView[] = [];
@@ -194,6 +199,12 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
       for (const d of this.visible()) {
         ctx.save();
         paintDrawing(ctx, d, v, { selected: d.id === selected, hovered: d.id === hovered && this.state.interactive });
+        ctx.restore();
+      }
+      for (const g of this.state.ghosts) {
+        ctx.save();
+        ctx.globalAlpha = GHOST_ALPHA;
+        paintDrawing(ctx, { ...g, dash: "dashed" }, v, { selected: false, hovered: false });
         ctx.restore();
       }
       if (preview) {

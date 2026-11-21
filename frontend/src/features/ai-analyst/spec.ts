@@ -40,7 +40,33 @@ export interface AlertProposal {
   note?: string;
 }
 
-export type Proposal = { kind: "alert"; data: AlertProposal } | { kind: "strategy"; data: StrategySpec };
+/** Drawing kinds the analyst can propose and their anchor counts (mirrors backend DRAWING_KINDS). */
+export const DRAWING_KINDS = { hline: 1, trend: 2, ray: 2, rect: 2, priceRange: 2 } as const;
+export type DrawingKind = keyof typeof DRAWING_KINDS;
+
+export interface ProposedDrawing {
+  kind: DrawingKind;
+  points: { time: number; price: number }[];
+  label?: string;
+}
+
+/** Lines and zones to preview on the chart, then apply (one undoable step, tagged AI) or discard. */
+export interface DrawingProposal {
+  symbol: string;
+  title: string;
+  note?: string;
+  drawings: ProposedDrawing[];
+}
+
+export type Proposal = { kind: "alert"; data: AlertProposal } | { kind: "strategy"; data: StrategySpec } | { kind: "drawings"; data: DrawingProposal };
+
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** True for a drawing the chart can show: a known kind with the right number of finite points. */
+export function isProposedDrawing(v: unknown): v is ProposedDrawing {
+  if (!isObj(v) || typeof v.kind !== "string" || !(v.kind in DRAWING_KINDS) || !Array.isArray(v.points)) return false;
+  return v.points.length === DRAWING_KINDS[v.kind as DrawingKind] && v.points.every((p) => isObj(p) && isNum(p.time) && isNum(p.price) && p.price > 0);
+}
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const STRATEGY_KEYS = new Set<string>(STRATEGIES.map((s) => s.value));
@@ -48,6 +74,8 @@ const STRATEGY_KEYS = new Set<string>(STRATEGIES.map((s) => s.value));
 export function isProposal(v: unknown): v is Proposal {
   if (!isObj(v) || !isObj(v.data)) return false;
   if (v.kind === "alert") return typeof v.data.symbol === "string" && typeof v.data.price === "number";
+  if (v.kind === "drawings")
+    return typeof v.data.symbol === "string" && typeof v.data.title === "string" && Array.isArray(v.data.drawings) && v.data.drawings.length > 0 && v.data.drawings.every(isProposedDrawing);
   if (v.kind === "strategy") return typeof v.data.strategy === "string" && STRATEGY_KEYS.has(v.data.strategy) && isObj(v.data.params);
   return false;
 }

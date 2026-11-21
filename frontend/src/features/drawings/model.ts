@@ -74,6 +74,8 @@ export interface Drawing {
   sizing?: PositionSizing;
   locked?: boolean;
   hidden?: boolean;
+  /** Who made it: "ai" for drawings applied from an AI analyst proposal (tagged in the object list). */
+  source?: "ai";
 }
 
 /** Risk-based sizing of a trade planner: risk is a % of the account or a fixed amount. */
@@ -126,6 +128,7 @@ export function normalizeDrawing(raw: unknown): Drawing | null {
   if (sizing) d.sizing = sizing;
   if (raw.locked === true) d.locked = true;
   if (raw.hidden === true) d.hidden = true;
+  if (raw.source === "ai") d.source = "ai";
   return d;
 }
 
