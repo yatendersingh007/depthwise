@@ -8,29 +8,49 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
 
 /**
  * Renders the open registered overlay. Modal and sheet variants get the glass
- * chrome, Escape/backdrop to close, a focus trap, and focus restore on close.
+ * chrome; every variant (bare included) gets Escape to close, initial focus, a
+ * focus trap, and focus restore on close.
  */
 export default function OverlayHost({ open, onClose }: { open: { id: string; data: unknown } | null; onClose: () => void }) {
   const overlays = useOverlays();
   const entry = open ? overlays.find((o) => o.id === open.id) : undefined;
   const cardRef = useRef<HTMLDivElement>(null);
   const variant = entry?.variant ?? "modal";
+  // Last focus outside any overlay: autoFocus inside a body moves focus before the effect below runs.
+  const opener = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement && !e.target.closest("[data-overlay-root]")) opener.current = e.target;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
 
   useEffect(() => {
     if (!entry) return;
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = opener.current?.isConnected ? opener.current : null;
     const card = cardRef.current;
-    (card?.querySelector<HTMLElement>("[autofocus]") ?? card?.querySelector<HTMLElement>(FOCUSABLE) ?? card)?.focus();
+    // React's autoFocus focuses during commit without leaving an attribute, so respect focus already inside.
+    // Bare bodies sit in a display:contents wrapper, which cannot take focus; fall back to their dialog.
+    if (!card?.contains(document.activeElement))
+      (card?.querySelector<HTMLElement>("[autofocus]") ??
+      card?.querySelector<HTMLElement>(FOCUSABLE) ??
+      card?.querySelector<HTMLElement>('[role="dialog"]') ??
+      card)?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();
       } else if (e.key === "Tab" && card) {
-        const items = [...card.querySelectorAll<HTMLElement>(FOCUSABLE)];
+        const items = [...card.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
         if (items.length === 0) return;
         const first = items[0];
         const last = items[items.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        if (!card.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -48,10 +68,16 @@ export default function OverlayHost({ open, onClose }: { open: { id: string; dat
 
   if (!entry || !open) return null;
   const Body = entry.component;
-  if (variant === "bare") return <Body data={open.data} close={onClose} />;
+  if (variant === "bare") {
+    return (
+      <div ref={cardRef} data-overlay-root="" style={{ display: "contents" }}>
+        <Body data={open.data} close={onClose} />
+      </div>
+    );
+  }
 
   return (
-    <div className={`overlay-backdrop overlay-${variant}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`overlay-backdrop overlay-${variant}`} data-overlay-root="" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={cardRef} className={`glass overlay-card overlay-card-${variant}`} role="dialog" aria-modal="true" aria-labelledby="overlay-title" tabIndex={-1}>
         <header className="overlay-head">
           <h2 id="overlay-title">{entry.title}</h2>

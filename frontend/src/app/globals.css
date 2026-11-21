@@ -30,6 +30,8 @@
   --text-2: #a4acc1;
   --text-3: #6c7691;
   --on-color: #ffffff;
+  /* Ink for text/icons on --accent-gradient (>= 4.6:1 at both stops, both themes) */
+  --on-accent: #1a0306;
   /* Ink for text on solid --up / --down fills (>= 4.5:1 in each theme) */
   --on-up: #04140d;
   --on-down: #1a0306;
@@ -352,7 +354,7 @@ kbd {
 .btn.primary {
   background: var(--accent-gradient);
   border-color: transparent;
-  color: var(--on-color);
+  color: var(--on-accent);
   box-shadow: var(--accent-glow);
 }
 .btn.primary:hover:not(:disabled) {
@@ -476,11 +478,11 @@ kbd {
   border-radius: var(--r-pill);
   font: 600 var(--fs-2xs) / 17px var(--font-mono-stack);
   text-align: center;
-  color: var(--text-3);
+  color: var(--text-2);
   background: var(--fill-hover);
 }
 .count.accent {
-  color: var(--on-color);
+  color: var(--on-accent);
   background: var(--accent-gradient);
 }
 
@@ -665,7 +667,7 @@ input[type="checkbox"] {
   width: 38px;
   height: 38px;
   border-radius: var(--r-md);
-  color: var(--on-color);
+  color: var(--on-accent);
   background: var(--accent-gradient);
   box-shadow: var(--accent-glow);
 }
@@ -1300,7 +1302,7 @@ input[type="checkbox"] {
 /* Empty / loading / skeleton states */
 .empty-state {
   padding: 22px 16px;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   text-align: center;
   line-height: 1.55;

@@ -18,6 +18,27 @@ export function rovingIndex(key: string, current: number, count: number, axis: "
   return to == null ? null : (to + count) % count;
 }
 
+/** Key of the item that owns a roving list's single tab stop: the remembered one while it still exists, else the first. */
+export function rovingStop<K>(keys: readonly K[], remembered: K | null): K | null {
+  return remembered != null && keys.includes(remembered) ? remembered : (keys[0] ?? null);
+}
+
+/**
+ * onKeyDown for a roving list whose items carry `data-rove={group}` and `data-key`; the items may span
+ * several containers under `scope`. Moves focus and reports the new stop key.
+ */
+export function roveKeys(scope: string, group: string, setStop: (key: string) => void) {
+  return (e: KeyboardEvent<HTMLElement>) => {
+    const root = e.currentTarget.closest(scope) ?? e.currentTarget;
+    const items = [...root.querySelectorAll<HTMLElement>(`[data-rove="${group}"]`)];
+    const to = rovingIndex(e.key, items.indexOf(document.activeElement as HTMLElement), items.length);
+    if (to == null) return;
+    e.preventDefault();
+    setStop(items[to].dataset.key ?? "");
+    items[to].focus();
+  };
+}
+
 const MENU_ITEMS = '[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])';
 
 /** Up/Down/Home/End between the items of a `role="menu"` (WAI-ARIA menu pattern). Attach to the menu's onKeyDown. */

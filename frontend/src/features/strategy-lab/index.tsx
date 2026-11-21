@@ -31,7 +31,7 @@ registerOverlay({
   variant: "bare",
   component: function ExpandedLab({ close }) {
     return (
-      <div className="lab-overlay" role="dialog" aria-modal="true" aria-label="Strategy Lab" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="lab-overlay" role="dialog" aria-modal="true" aria-label="Strategy Lab" tabIndex={-1} onMouseDown={(e) => e.target === e.currentTarget && close()}>
         <div className="glass lab-overlay-card">
           <LabPanel expanded />
         </div>

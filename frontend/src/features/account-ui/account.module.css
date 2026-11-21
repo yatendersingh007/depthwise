@@ -7,7 +7,7 @@
   flex: none;
   border-radius: 50%;
   background: var(--accent-gradient);
-  color: var(--on-color);
+  color: var(--on-accent);
   font-weight: 800;
   letter-spacing: 0.02em;
   line-height: 1;
@@ -239,7 +239,7 @@
   width: var(--chip);
   height: var(--chip);
   background: var(--accent-gradient);
-  color: var(--on-color);
+  color: var(--on-accent);
   translate: 0 0;
   transition: translate var(--dur-3) var(--ease-out);
   animation: chipFloat 3.2s var(--ease-out) infinite alternate;
@@ -555,7 +555,7 @@
   margin-bottom: 8px;
   border-radius: 50%;
   background: var(--accent-gradient);
-  color: var(--on-color);
+  color: var(--on-accent);
   box-shadow: var(--accent-glow);
   animation: markIn var(--dur-3) var(--ease-spring);
 }

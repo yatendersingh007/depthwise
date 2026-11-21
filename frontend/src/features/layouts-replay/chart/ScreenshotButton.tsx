@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { menuKeys } from "@/lib/a11y";
 import { useWorkspace } from "@/lib/workspace";
 import { FIcon } from "../icons";
 import { chartCells } from "../layouts/cells";
@@ -14,6 +15,14 @@ export default function ScreenshotButton() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // The trigger is disabled while a capture runs, so focus returns to it once it is enabled again.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (busy || !refocus.current) return;
+    refocus.current = false;
+    triggerRef.current?.focus();
+  }, [busy]);
   const handle = ws.chart;
   const multi = ws.grid ? gridCount(ws.grid.layout) > 1 : false;
 
@@ -32,6 +41,7 @@ export default function ScreenshotButton() {
 
   const run = async (what: "download" | "copy", scope: "chart" | "layout") => {
     setOpen(false);
+    triggerRef.current?.focus();
     const shots = scope === "chart" ? focusedShot() : layoutShots();
     if (shots.length === 0) {
       ws.notify({ kind: "error", title: "Screenshot", body: "The chart is still loading. Try again in a moment." });
@@ -49,6 +59,7 @@ export default function ScreenshotButton() {
     } catch (err) {
       ws.notify({ kind: "error", title: "Screenshot failed", body: err instanceof Error ? err.message : String(err) });
     } finally {
+      refocus.current = true;
       setBusy(false);
     }
   };
@@ -56,6 +67,7 @@ export default function ScreenshotButton() {
   return (
     <div className="lr-menu" ref={ref}>
       <button
+        ref={triggerRef}
         className="icon-btn"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -67,7 +79,7 @@ export default function ScreenshotButton() {
         <FIcon name="camera" />
       </button>
       {open && (
-        <div className="dropdown lr-shot-pop" role="menu" aria-label="Screenshot">
+        <div className="dropdown lr-shot-pop" role="menu" aria-label="Screenshot" onKeyDown={menuKeys}>
           <button role="menuitem" className="menu-row" onClick={() => void run("download", "chart")} autoFocus>
             <FIcon name="download" size={16} /> Download chart image
           </button>

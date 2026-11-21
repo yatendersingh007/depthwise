@@ -24,7 +24,7 @@
   border-radius: var(--r-sm);
   background: var(--accent-gradient);
   box-shadow: var(--accent-glow);
-  color: var(--on-color);
+  color: var(--on-accent);
 }
 .brand :global(.icon) {
   animation: twinkle 3.2s var(--ease-out) infinite;
@@ -584,7 +584,7 @@
   flex: none;
   border-radius: var(--r-pill);
   background: var(--accent-gradient);
-  color: var(--on-color);
+  color: var(--on-accent);
   box-shadow: var(--accent-glow);
   transition: transform var(--dur-2) var(--ease-spring), opacity var(--dur-1) var(--ease-out);
 }

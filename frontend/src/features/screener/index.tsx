@@ -3,11 +3,11 @@ import { ScreenerIcon } from "./icons";
 import { SCREENER_ID, ScreenerPanel } from "./ScreenerPanel";
 import styles from "./screener.module.css";
 
-/** Full-screen variant: the host handles Esc and focus restore; this renders the backdrop and card. */
+/** Full-screen variant: the host handles Esc, focus trap and focus restore; this renders the backdrop and card. */
 function ScreenerFullView({ close }: OverlayProps) {
   return (
     <div className={`overlay-backdrop ${styles.fullBackdrop}`} onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className={`glass ${styles.fullCard}`} role="dialog" aria-modal="true" aria-label="Screener">
+      <div className={`glass ${styles.fullCard}`} role="dialog" aria-modal="true" aria-label="Screener" tabIndex={-1}>
         <ScreenerPanel onClose={close} />
       </div>
     </div>

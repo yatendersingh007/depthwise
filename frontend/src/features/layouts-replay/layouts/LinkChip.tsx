@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { focusMenuItem, menuKeys } from "@/lib/a11y";
 import { FIcon } from "../icons";
 import { useDismiss } from "../ui";
 import { LINK_GROUPS, LINK_NAMES, activeLayout, type LinkGroup } from "./model";
@@ -13,6 +14,11 @@ export default function LinkChip({ cell }: { cell: number }) {
   const setLink = useSetLink();
   const [open, setOpen] = useState(false);
   const ref = useDismiss(open, () => setOpen(false));
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) focusMenuItem(menuRef.current);
+  }, [open]);
   if (!layouts) return null;
   const group = activeLayout(layouts).links[cell] ?? null;
   const label = group ? `Linked: ${LINK_NAMES[group]} group` : "Not linked";
@@ -20,13 +26,15 @@ export default function LinkChip({ cell }: { cell: number }) {
   const choose = (g: LinkGroup | null) => {
     setLink(cell, g);
     setOpen(false);
+    triggerRef.current?.focus();
   };
 
   return (
     <div className="lr-link" ref={ref}>
       <button
+        ref={triggerRef}
         className={`lr-link-btn ${group ? `lr-g${group}` : ""}`}
-        aria-haspopup="true"
+        aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Chart ${cell + 1} link group. ${label}`}
         title={label}
@@ -36,7 +44,7 @@ export default function LinkChip({ cell }: { cell: number }) {
         {group && <span className="lr-link-num">{group}</span>}
       </button>
       {open && (
-        <div className="dropdown lr-link-pop" role="menu" aria-label="Link group">
+        <div ref={menuRef} className="dropdown lr-link-pop" role="menu" aria-label="Link group" onKeyDown={menuKeys}>
           {LINK_GROUPS.map((g) => (
             <button key={g} role="menuitemradio" aria-checked={group === g} className={`menu-row ${group === g ? "active" : ""}`} onClick={() => choose(g)}>
               <span className={`lr-swatch lr-g${g}`} aria-hidden />

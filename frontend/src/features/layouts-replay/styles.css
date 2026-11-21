@@ -392,12 +392,12 @@
   height: 36px;
   background: var(--accent-gradient);
   border-color: transparent;
-  color: var(--on-color);
+  color: var(--on-accent);
   box-shadow: var(--accent-glow);
 }
 .lr-play:hover:not(:disabled) {
   background: var(--accent-gradient);
-  color: var(--on-color);
+  color: var(--on-accent);
 }
 .lr-speeds button {
   min-width: 34px;

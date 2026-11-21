@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rovingIndex } from "./a11y";
+import { rovingIndex, rovingStop } from "./a11y";
 
 describe("rovingIndex", () => {
   it("moves and wraps on the axis keys", () => {
@@ -24,5 +24,20 @@ describe("rovingIndex", () => {
     expect(rovingIndex("Enter", 0, 3)).toBeNull();
     expect(rovingIndex("ArrowRight", 0, 3)).toBeNull();
     expect(rovingIndex("ArrowDown", 0, 0)).toBeNull();
+  });
+});
+
+describe("rovingStop", () => {
+  it("keeps the remembered stop while it is still listed", () => {
+    expect(rovingStop(["a", "b", "c"], "b")).toBe("b");
+  });
+
+  it("falls back to the first item when the remembered one is gone or unset", () => {
+    expect(rovingStop(["a", "b"], "z")).toBe("a");
+    expect(rovingStop(["a", "b"], null)).toBe("a");
+  });
+
+  it("is null for an empty list", () => {
+    expect(rovingStop([], "a")).toBeNull();
   });
 });

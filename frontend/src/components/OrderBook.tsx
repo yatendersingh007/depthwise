@@ -6,6 +6,7 @@ import { compact, formatClock, formatPrice, formatQty, precisionFor } from "@/li
 import type { BookLevel, MarketTrade } from "@/lib/types";
 import { useDepthStream, useTradeStream } from "@/hooks/useMarketSocket";
 import { baseOf, quoteOf } from "@/lib/markets";
+import { roveKeys, rovingStop } from "@/lib/a11y";
 
 interface Props {
   symbol: string;
@@ -33,6 +34,8 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
   const [book, setBook] = useState<{ symbol: string; bids: BookLevel[]; asks: BookLevel[] } | null>(null);
   const [trades, setTrades] = useState<{ symbol: string; list: MarketTrade[] }>({ symbol, list: [] });
   const [error, setError] = useState<string | null>(null);
+  const [bookKey, setBookKey] = useState<string | null>(null);
+  const [tradeKey, setTradeKey] = useState<string | null>(null);
   // Levels per side that fit without a clipped row (both sides get the same height).
   const sideRef = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(10);
@@ -80,19 +83,33 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
   const base = baseOf(symbol);
   const quote = quoteOf(symbol);
 
-  const level = (r: Row, side: "bid" | "ask") => (
-    <button
-      key={`${side}${r.price}`}
-      className={`ob-row ${side}`}
-      onClick={() => onPickPrice?.(r.price)}
-      title="Use this price in the order ticket"
-      style={{ "--depth": `${(r.cum / maxCum) * 100}%` } as React.CSSProperties}
-    >
-      <span className="ob-price">{formatPrice(r.price)}</span>
-      <span>{formatQty(r.qty)}</span>
-      <span>{compact(r.price * r.qty)}</span>
-    </button>
-  );
+  // One tab stop for the whole book and one for the trades list; arrows move between rows.
+  const askRows = [...asks].reverse();
+  const bookStop = rovingStop([...askRows.map((r) => `ask${r.price}`), ...bids.map((r) => `bid${r.price}`)], bookKey);
+  const tradeStop = rovingStop(tradeList.map((t) => `t${t.id}`), tradeKey);
+  const bookKeys = roveKeys(".orderbook", "book", setBookKey);
+
+  const level = (r: Row, side: "bid" | "ask") => {
+    const key = `${side}${r.price}`;
+    return (
+      <button
+        key={key}
+        className={`ob-row ${side}`}
+        data-rove="book"
+        data-key={key}
+        tabIndex={key === bookStop ? 0 : -1}
+        onFocus={() => setBookKey(key)}
+        onClick={() => onPickPrice?.(r.price)}
+        title="Use this price in the order ticket"
+        aria-label={`${side === "ask" ? "Ask" : "Bid"} ${formatPrice(r.price)}, ${formatQty(r.qty)} ${base}. Use in order ticket`}
+        style={{ "--depth": `${(r.cum / maxCum) * 100}%` } as React.CSSProperties}
+      >
+        <span className="ob-price">{formatPrice(r.price)}</span>
+        <span>{formatQty(r.qty)}</span>
+        <span>{compact(r.price * r.qty)}</span>
+      </button>
+    );
+  };
 
   return (
     <div className="orderbook">
@@ -103,8 +120,8 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
       </div>
       {error && !current && <div className="empty-state">Couldn&apos;t load the order book: {error}</div>}
       {!error && !current && <div className="empty-state">Loading order book…</div>}
-      <div className="ob-asks" ref={sideRef}>
-        {[...asks].reverse().map((r) => level(r, "ask"))}
+      <div className="ob-asks" ref={sideRef} role="group" aria-label="Asks. Arrow keys move through the book, Enter uses the price in the order ticket" onKeyDown={bookKeys}>
+        {askRows.map((r) => level(r, "ask"))}
       </div>
       <div className="ob-mid">
         <b className={last ? (last.sell ? "down" : "up") : ""}>{last ? formatPrice(last.price) : "—"}</b>
@@ -114,7 +131,9 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
           </span>
         )}
       </div>
-      <div className="ob-bids">{bids.map((r) => level(r, "bid"))}</div>
+      <div className="ob-bids" role="group" aria-label="Bids" onKeyDown={bookKeys}>
+        {bids.map((r) => level(r, "bid"))}
+      </div>
 
       <div className="ob-section">Recent trades</div>
       <div className="ob-head">
@@ -122,9 +141,19 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
         <span>Amount ({base})</span>
         <span>Time</span>
       </div>
-      <div className="ob-trades">
+      <div className="ob-trades" role="group" aria-label="Recent trades. Arrow keys move, Enter uses the price in the order ticket" onKeyDown={roveKeys(".ob-trades", "trades", setTradeKey)}>
         {tradeList.map((t) => (
-          <button key={t.id} className="ob-row trade" onClick={() => onPickPrice?.(t.price)} title="Use this price in the order ticket">
+          <button
+            key={t.id}
+            className="ob-row trade"
+            data-rove="trades"
+            data-key={`t${t.id}`}
+            tabIndex={`t${t.id}` === tradeStop ? 0 : -1}
+            onFocus={() => setTradeKey(`t${t.id}`)}
+            onClick={() => onPickPrice?.(t.price)}
+            title="Use this price in the order ticket"
+            aria-label={`${t.sell ? "Sell" : "Buy"} ${formatPrice(t.price)}, ${formatQty(t.qty)} ${base} at ${formatClock(t.time)}. Use in order ticket`}
+          >
             <span className={t.sell ? "down" : "up"}>{formatPrice(t.price)}</span>
             <span>{formatQty(t.qty)}</span>
             <span className="muted">{formatClock(t.time)}</span>
