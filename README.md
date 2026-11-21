@@ -71,7 +71,11 @@ npm run dev
   funding per bar and open interest under every chart.
 - **Venues** (sidebar): the focused asset across Binance, Bybit and OKX: 24h volume by venue and market,
   and one order book merged from all three venues (bucketed by price, each level split by venue).
-- **Alerts:** bell tool (Alt+A) and click a price, or use the Alerts tab. Signed out, alerts live in the
+- **Alerts:** over a chart press Alt+K for an alert at the crosshair price, right-click the chart or its
+  price scale for "Alert at <price>" (Shift+F10 from the keyboard), or pick the bell tool and click a price;
+  each opens a short prefilled sheet with the chart's symbol and interval and a tick-rounded level. Press ?
+  for every shortcut. New firings show as a count on the Alerts tab and its History view until History is
+  opened, and clicking an alert notification opens the chart on that symbol. Signed out, alerts live in the
   browser and are checked while the page is open (toast, chime, browser notification). Signed in, alerts run
   on the server around the clock: price crosses / above / below, % move over N bars, RSI levels and crosses,
   SMA/EMA crosses, MACD signal crosses and Bollinger band touches, combined with AND (up to 5 conditions),

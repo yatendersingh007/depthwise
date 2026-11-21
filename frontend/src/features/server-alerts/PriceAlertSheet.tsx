@@ -7,7 +7,7 @@ import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { EDITOR_OVERLAY_ID, type EditorData } from "./AlertEditor";
 import { newAlertInput } from "./describe";
-import { directionFor, levelStep, levelText, type PriceAlertDraft } from "./level";
+import { alertLevel, directionFor, levelStep, levelText, type PriceAlertDraft } from "./level";
 import { useSession } from "./session";
 import s from "./alerts.module.css";
 
@@ -46,18 +46,21 @@ export default function PriceAlertSheet({ data, close }: OverlayProps) {
     e.preventDefault();
     if (!valid || saving) return;
     setSaving(true);
-    const where = await ws.alerts.add(symbol, level, refPrice, { interval, direction });
+    // A typed level is snapped to the tick too, so it is a price the market can print.
+    const final = alertLevel(symbol, level);
+    const where = await ws.alerts.add(symbol, final, refPrice, { interval, direction });
     ws.notify({
       kind: "fill",
       title: "Alert set",
-      body: `${symbol} ${VERB[direction].toLowerCase()} ${formatPrice(level)}. ${where === "server" ? "It runs on the server, even with this tab closed." : "Checked while TradeView is open in this browser."}`,
+      body: `${symbol} ${VERB[direction].toLowerCase()} ${formatPrice(final)}. ${where === "server" ? "It runs on the server, even with this tab closed." : "Checked while TradeView is open in this browser."}`,
     });
     close();
   }
 
   const moreOptions = () => {
-    const input = newAlertInput(symbol, interval, level);
-    input.conditions = [{ kind: "price", op: direction === "above" ? "crosses_above" : "crosses_below", value: level }];
+    const final = alertLevel(symbol, level);
+    const input = newAlertInput(symbol, interval, final);
+    input.conditions = [{ kind: "price", op: direction === "above" ? "crosses_above" : "crosses_below", value: final }];
     ws.openOverlay(EDITOR_OVERLAY_ID, { draft: input, price: refPrice } satisfies EditorData);
   };
 
