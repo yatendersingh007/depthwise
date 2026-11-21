@@ -120,11 +120,27 @@ export function venueLabel(id: string) {
 /** The Binance USD-M perpetual that derivatives data for this market comes from. */
 export const perpSymbolOf = (id: string) => parseSymbol(id).symbol;
 
-/** Distinct venues behind a set of market ids, in catalogue order (for the attribution footer). */
-export function venuesOf(ids: Iterable<string>): ExchangeInfo[] {
+/**
+ * Distinct venues behind a set of market ids, in catalogue order (for the attribution footer).
+ * Only venues this build offers count: a symbol saved before a venue was switched off gets no data,
+ * so it is not credited.
+ */
+export function venuesOf(ids: Iterable<string>, offered: readonly ExchangeInfo[] = EXCHANGES): ExchangeInfo[] {
   const seen = new Set<ExchangeId>();
   for (const id of ids) if (id) seen.add(parseSymbol(id).exchange);
-  return ALL_EXCHANGES.filter((e) => seen.has(e.id));
+  return offered.filter((e) => seen.has(e.id));
+}
+
+/**
+ * A saved market id moved onto a venue this build offers: a symbol on a switched-off venue
+ * (e.g. "BYBIT:BTCUSDT.P" from before the venue gate) becomes the Binance market of the same
+ * pair and type. Ids on offered venues, and unparseable ones, are returned unchanged.
+ */
+export function toOfferedVenue(id: string, offered: readonly ExchangeInfo[] = EXCHANGES): string {
+  if (isWidgetOnly(id)) return id;
+  const ref = parseSymbol(id);
+  if (offered.some((e) => e.id === ref.exchange) || !QUALIFIED.test(id.toUpperCase())) return id;
+  return qualify({ ...ref, exchange: "binance" });
 }
 
 /**
@@ -132,8 +148,11 @@ export function venuesOf(ids: Iterable<string>): ExchangeInfo[] {
  * watchlist. Binance is always included, because the screener, derivatives panel and order flow
  * read Binance data whatever the charts show.
  */
-export function sourcesOnScreen(screen: { charts?: readonly string[]; focused?: string; watchlist?: readonly string[] }): ExchangeInfo[] {
-  return venuesOf(["BTCUSDT", ...(screen.charts ?? []), screen.focused ?? "", ...(screen.watchlist ?? [])]);
+export function sourcesOnScreen(
+  screen: { charts?: readonly string[]; focused?: string; watchlist?: readonly string[] },
+  offered: readonly ExchangeInfo[] = EXCHANGES,
+): ExchangeInfo[] {
+  return venuesOf(["BTCUSDT", ...(screen.charts ?? []), screen.focused ?? "", ...(screen.watchlist ?? [])], offered);
 }
 
 // ---- Freshness ----------------------------------------------------------------------------

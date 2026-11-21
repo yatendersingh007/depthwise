@@ -9,7 +9,9 @@ import {
   LIVE_STALE_MS,
   snapshotLabel,
   sourcesOnScreen,
+  toOfferedVenue,
   venueLabel,
+  venuesOf,
 } from "../../lib/markets";
 import { derivsFreshness, MARK_LIVE_MS } from "./format";
 
@@ -36,8 +38,31 @@ describe("attribution sources", () => {
   it("credits Binance always and each other venue on screen once", () => {
     expect(sourcesOnScreen({}).map((s) => s.id)).toEqual(["binance"]);
     expect(
-      sourcesOnScreen({ charts: ["BTCUSDT", "BYBIT:ETHUSDT", "BYBIT:SOLUSDT.P"], focused: "BTCUSDT", watchlist: ["OKX:XRPUSDT"] }).map((s) => s.id),
+      sourcesOnScreen(
+        { charts: ["BTCUSDT", "BYBIT:ETHUSDT", "BYBIT:SOLUSDT.P"], focused: "BTCUSDT", watchlist: ["OKX:XRPUSDT"] },
+        exchangesFor(true),
+      ).map((s) => s.id),
     ).toEqual(["binance", "bybit", "okx"]);
+  });
+
+  it("does not credit a switched-off venue named by an old saved symbol", () => {
+    expect(sourcesOnScreen({ charts: ["BYBIT:BTCUSDT"], watchlist: ["OKX:XRPUSDT"] }).map((s) => s.id)).toEqual(["binance"]);
+    expect(venuesOf(["BYBIT:BTCUSDT"]).map((s) => s.id)).toEqual([]);
+  });
+});
+
+describe("saved symbols on switched-off venues", () => {
+  it("moves them to the Binance market of the same pair and type", () => {
+    expect(toOfferedVenue("BYBIT:BTCUSDT")).toBe("BTCUSDT");
+    expect(toOfferedVenue("OKX:ETHUSDT.P")).toBe("BINANCE:ETHUSDT.P");
+  });
+
+  it("leaves offered venues, widget-only and odd ids alone", () => {
+    expect(toOfferedVenue("BTCUSDT")).toBe("BTCUSDT");
+    expect(toOfferedVenue("BINANCE:SOLUSDT.P")).toBe("BINANCE:SOLUSDT.P");
+    expect(toOfferedVenue("BYBIT:BTCUSDT", exchangesFor(true))).toBe("BYBIT:BTCUSDT");
+    expect(toOfferedVenue("NASDAQ:AAPL")).toBe("NASDAQ:AAPL");
+    expect(toOfferedVenue("not a symbol")).toBe("not a symbol");
   });
 });
 

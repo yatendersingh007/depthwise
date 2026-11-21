@@ -176,7 +176,7 @@ Entries sort by `order` (default 100; built-ins come first). Ids must be unique.
 
 ```ts
 registerSidebarTab(tab: PanelTab): () => void   // right sidebar, after Watchlist/Alerts/Order book
-registerDockTab(tab: PanelTab): () => void      // bottom dock, after Strategy Tester/Paper Trading
+registerDockTab(tab: PanelTab): () => void      // bottom dock, after Strategy Lab/Paper Trading
 registerTopBarAction(a: TopBarAction): () => void
 registerRailGroup(g: RailGroup): () => void
 registerOverlay(o: Overlay): () => void

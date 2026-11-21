@@ -52,6 +52,8 @@ export default function ScriptEditor({ script, onChange, onRun }: { script: Scri
         autoCapitalize="off"
         autoComplete="off"
         rows={14}
+        // Esc arms the "Tab leaves" hatch rather than closing an overlay around the Lab.
+        data-esc-layer=""
         onKeyDown={onKey}
         onBlur={(e) => delete e.currentTarget.dataset.escaped}
         onChange={(e) => onChange({ ...script, code: e.target.value })}

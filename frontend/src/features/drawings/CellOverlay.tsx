@@ -458,7 +458,7 @@ function PlannerSizing({ d, set }: { d: Drawing; set: (patch: Partial<Drawing>) 
             />
           </label>
           <div className={`seg ${styles.miniSeg}`} role="group" aria-label="Risk unit">
-            <button className={sizing.mode === "pct" ? "on" : ""} aria-pressed={sizing.mode === "pct"} title="Percent of account" onClick={() => apply({ ...sizing, mode: "pct", risk: Math.min(sizing.risk, 100) })}>
+            <button className={sizing.mode === "pct" ? "on" : ""} aria-pressed={sizing.mode === "pct"} aria-label="Risk as percent of account" title="Percent of account" onClick={() => apply({ ...sizing, mode: "pct", risk: Math.min(sizing.risk, 100) })}>
               %
             </button>
             <button className={sizing.mode === "amount" ? "on" : ""} aria-pressed={sizing.mode === "amount"} title="Fixed amount" onClick={() => apply({ ...sizing, mode: "amount" })}>

@@ -2,7 +2,9 @@ import express, { Router } from "express";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import type { User } from "../db/repos/users.js";
+import { showPlanPrices } from "../config.js";
 import { planFor } from "../plans.js";
+import { toPublicPlan } from "../publicPlan.js";
 import { validationError } from "../http/validation.js";
 import { googleRouter } from "./google.js";
 import { createAuthMiddleware } from "./middleware.js";
@@ -20,8 +22,11 @@ const registerBody = z.object({
 
 const loginBody = z.object({ email, password: z.string().min(1).max(200) });
 
-/** The account payload returned by register, login and me. */
-export const accountJson = (user: User) => ({ user, plan: planFor(user.plan) });
+/**
+ * The account payload returned by register, login and me. The plan gets the same price masking and
+ * venue filtering as the public catalogue (GET /api/plans).
+ */
+export const accountJson = (user: User) => ({ user, plan: toPublicPlan(planFor(user.plan), showPlanPrices()) });
 
 const isUniqueViolation = (err: unknown) => err instanceof Error && /UNIQUE constraint failed/.test(err.message);
 

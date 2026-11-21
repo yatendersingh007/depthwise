@@ -5,20 +5,18 @@ import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import type { AppContext } from "../context.js";
 import { validationError } from "../http/validation.js";
 import { showPlanPrices } from "../config.js";
-import { PLAN_IDS, PLANS, type Plan } from "../plans.js";
+import { PLAN_IDS, PLANS } from "../plans.js";
+import { toPublicPlan, type PublicPlan } from "../publicPlan.js";
 
-/** A catalogue entry; `priceUsdMonthly` is null while paid prices are unlisted. */
-export type PublicPlan = Omit<Plan, "priceUsdMonthly"> & { priceUsdMonthly: number | null };
+export type { PublicPlan };
 
 /**
  * The public catalogue, cheapest first. With `showPrices` off, paid plans list no price: the
- * product must not advertise a paid tier until its market-data licences are on record.
+ * product must not advertise a paid tier until its market-data licences are on record. Sources for
+ * venues switched off on this server (non-commercial venues, DISABLED_SOURCES) are not listed.
  */
 export function publicPlans(showPrices: boolean): PublicPlan[] {
-  return PLAN_IDS.map((id) => {
-    const plan = PLANS[id];
-    return showPrices || plan.priceUsdMonthly === 0 ? plan : { ...plan, priceUsdMonthly: null };
-  });
+  return PLAN_IDS.map((id) => toPublicPlan(PLANS[id], showPrices));
 }
 
 /** GET /api/plans — public plan catalogue with limits (paid prices hidden in production, see config.showPlanPrices). */

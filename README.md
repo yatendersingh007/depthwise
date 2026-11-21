@@ -1,8 +1,10 @@
 # TradeView
 
-TradingView-style crypto charting app. Next.js + TypeScript frontend, Node.js (Express + ws) backend,
-TradingView Lightweight Charts™, public market data from Binance (spot and USD-M futures), Bybit and OKX
-(no API keys).
+A crypto charting app. Next.js + TypeScript frontend, Node.js (Express + ws) backend, charts drawn with
+the open-source Lightweight Charts™ library (see Attribution), public market data from Binance (spot and
+USD-M futures), no API keys. Bybit and OKX adapters exist for development only and are off by default
+(see "Non-commercial venues" below). TradeView is not affiliated with or endorsed by any exchange; the page
+footer says so next to the data credits.
 
 ## Run
 
@@ -66,16 +68,18 @@ npm run dev
   nudge the selection (Shift: ×10), Ctrl+D clones, Delete removes, Esc cancels, Ctrl+Z / Ctrl+Y undo and
   redo. The Drawings sidebar tab lists them with show/hide, lock and delete. Drawings are saved per symbol,
   stay in place across timeframes and sync to your account when signed in.
-- **Exchanges & markets:** symbol search (Ctrl+K) picks the exchange (Binance, Bybit, OKX) and market
-  (spot or USDT perpetual); badges mark non-default venues everywhere a symbol is shown. Charts, watchlist,
-  order book, device alerts and paper trading work on any of them (Bybit has no 3D bars; server alerts run on Binance spot).
+- **Exchanges & markets:** symbol search (Ctrl+K) picks the market (spot or USDT perpetual) on Binance.
+  In a development build with the non-commercial venue flag on, it also offers Bybit and OKX; badges then
+  mark non-default venues everywhere a symbol is shown, and charts, watchlist, order book, device alerts
+  and paper trading work on any of them (Bybit has no 3D bars; server alerts run on Binance spot).
 - **Derivatives** (sidebar): funding rate with a countdown ring, APR and the last 30 settlements, mark/index
   price and basis, open interest with its 24h change and sparkline, long/short ratios (all accounts and top
   traders), and a live liquidations feed (pair or whole market, size filter) with size bubbles and a
   15-minute bubble timeline. Data comes from Binance USD-M for the focused pair. Optional chart panes show
   funding per bar and open interest under every chart.
-- **Venues** (sidebar): the focused asset across Binance, Bybit and OKX: 24h volume by venue and market,
-  and one order book merged from all three venues (bucketed by price, each level split by venue).
+- **Venues** (sidebar, development builds with the non-commercial venue flag only): the focused asset
+  across Binance, Bybit and OKX: 24h volume by venue and market, and one order book merged from all three
+  venues (bucketed by price, each level split by venue).
 - **Alerts:** over a chart press Alt+K for an alert at the crosshair price, right-click the chart or its
   price scale for "Alert at <price>" (Shift+F10 from the keyboard), or pick the bell tool and click a price;
   each opens a short prefilled sheet with the chart's symbol and interval and a tick-rounded level. Press ?
@@ -137,11 +141,11 @@ npm run dev
   account when signed in). Click a row (or Enter) to load the pair on the focused chart; ☆ or W adds it to
   the watchlist. The backend computes everything in the background within a Binance request-weight budget
   and serves the cached result instantly.
-- **AI Copilot** (sidebar "AI" tab, needs an account and `ANTHROPIC_API_KEY` on the backend): ask about
-  the chart in plain language. Pick a range with the rail's range tool (Alt+E, drag across bars) or
+- **Analyst** (sidebar "AI" tab, needs an account and `ANTHROPIC_API_KEY` on the backend): ask about
+  the chart in plain language. Pick a range with the rail's range tool (Alt+Q, drag across bars) or
   "Visible range" and ask "Explain this move", or "Describe this setup". Answers stream as Markdown and
   are grounded in tool calls on our own data (candles, indicators with the chart's formulas, order book,
-  perp funding and open interest, Strategy Tester backtests), never invented numbers. "Alert me when…"
+  perp funding and open interest, Strategy Lab backtests), never invented numbers. "Alert me when…"
   and "build a strategy that…" come back as cards you confirm (alerts go to the Alerts panel; strategies
   can be backtested on the current chart, saved or copied as StrategySpec JSON). One credit per question
   from the plan's monthly allowance. Analysis, not financial advice.
@@ -159,12 +163,12 @@ npm run dev
                       ┌──────────────────────── backend (Express 5 + ws, :4000) ───────────────────────┐
  browser (Next.js)    │                                                                                │
  ──REST /api/*──────▶ │ market routes ─▶ exchange adapters ──REST──────────────▶ Binance spot / USD-M  │
- ──WS /ws───────────▶ │ ws/hub (ref-counted topics) ─▶ one upstream WS per venue ─▶ Bybit, OKX         │
+ ──WS /ws───────────▶ │ ws/hub (ref-counted topics) ─▶ one upstream WS per venue ─▶ Bybit, OKX (dev)   │
                       │   ├─ orderflow trackers (heatmap, footprint)                                   │
                       │   ├─ alert engine ─▶ delivery: Web Push · Telegram · webhook · email (SMTP)    │
                       │   └─ execution channel ◀─ Binance user-data stream (testnet by default)        │
  ──/api/auth, state──▶│ auth (JWT cookie + sessions), cloud sync, plans                                │
- ──/api/ai/chat─────▶ │ AI Copilot (tool loop) ─────────────────────────────────▶ Anthropic API       │
+ ──/api/ai/chat─────▶ │ Analyst (tool loop) ────────────────────────────────────▶ Anthropic API       │
                       │ screener (background, weight-budgeted)                                         │
                       │                          SQLite (node:sqlite): users, sessions, state, alerts, │
                       │                          deliveries, encrypted API keys, AI usage              │
@@ -229,7 +233,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/state` | All synced state for the signed-in user |
 | `PUT /api/state/:key` | `{ value, version }`; optimistic concurrency (409 with `current` on mismatch), 256 KB per key |
 | `DELETE /api/state/:key[?version=n]` | Removes a key |
-| `GET /api/ai/status` | `{ enabled, model, signedIn, credits }` for the AI Copilot |
+| `GET /api/ai/status` | `{ enabled, signedIn, credits }` for the Analyst (the model id stays on the server) |
 | `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range? } }` → `text/event-stream` (`meta`, `text`, `tool`, `proposal`, `notice`, `done` / `error`); signed in, 1 credit, per-user rate limit (402 when credits run out, 503 when not configured) |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
 | `GET /api/alerts` | Server alerts with `usage: { active, limit }` and the channels `available` to the user |
@@ -253,7 +257,7 @@ stays in localStorage as before.
 
 ### AI analyst
 
-`backend/src/ai/` runs the Copilot on the Anthropic SDK: a streamed tool loop (`chat.ts`) with adaptive
+`backend/src/ai/` runs the Analyst on the Anthropic SDK: a streamed tool loop (`chat.ts`) with adaptive
 thinking, server-side refusal fallback, and prompt caching on the frozen system prompt + tool definitions
 (`prompt.ts`, `tools.ts`). Tools read Binance through `marketData.ts` and compute with `quant/`, ports of the
 frontend indicator and backtest math so quoted numbers match the chart. Alert and strategy proposals are
@@ -285,6 +289,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `BINANCE_FUTURES_REST` / `BINANCE_FUTURES_WS` | `https://fapi.binance.com` / `wss://fstream.binance.com` (base; `/public` and `/market` streams are appended) |
 | `BYBIT_REST` / `BYBIT_WS` | `https://api.bybit.com` / `wss://stream.bybit.com/v5/public` |
 | `OKX_REST` / `OKX_WS` | `https://www.okx.com` / `wss://ws.okx.com:8443/ws/v5` |
+| `ENABLE_NONCOMMERCIAL_VENUES` (backend) / `NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES` (frontend) | unset: Bybit and OKX are not served, offered or listed as plan sources (see below) |
 | `NEXT_PUBLIC_API_URL` (frontend) | `http://localhost:4000` |
 | `FRONTEND_ORIGIN` | `http://localhost:3000` (comma-separated; CORS with credentials + CSRF origin check) |
 | `DATA_DIR` | `backend/data` |
@@ -292,7 +297,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `JWT_SECRET` | required in production; in development one is generated in `$DATA_DIR/.jwt-secret` |
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
-| `ANTHROPIC_API_KEY` | unset (AI Copilot off, with a clear message in the panel) |
+| `ANTHROPIC_API_KEY` | unset (Analyst off, with a clear message in the panel) |
 | `AI_MODEL` | `claude-opus-5-5` |
 | `AI_EFFORT` | `medium` (`low` … `max`) |
 | `AI_RATE_PER_MINUTE` | `6` chat requests per user per minute |
@@ -342,7 +347,7 @@ backtests and the screener work out of the box). Set these to turn on the rest:
 | Feature | Variables |
 | --- | --- |
 | Production sessions | `JWT_SECRET` (32+ chars), `NODE_ENV=production`, `FRONTEND_ORIGIN`, `PUBLIC_API_URL`, `TRUST_PROXY` behind a proxy |
-| AI Copilot | `ANTHROPIC_API_KEY` |
+| Analyst | `ANTHROPIC_API_KEY` |
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | Email alerts / confirmation links | `SMTP_URL`, `SMTP_FROM` |
 | Telegram alerts | `TELEGRAM_BOT_TOKEN` |
@@ -384,6 +389,15 @@ If binance.com is blocked in your region, use the market-data-only mirrors:
 `BINANCE_REST=https://data-api.binance.vision` and `BINANCE_WS=wss://data-stream.binance.vision/stream`.
 Binance USD-M futures (derivatives data) and Bybit refuse some regions; the UI then shows the venue's
 region-block message and the other venues keep working.
+
+## Non-commercial venues
+
+Bybit and OKX license their public market data for personal, non-commercial use only, so this product
+does not serve them by default. Setting `ENABLE_NONCOMMERCIAL_VENUES=1` (backend) and
+`NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES=1` (frontend) turns them on for local development; never set
+them on a public or paid deployment. With the flags off, the backend refuses their data
+(`venue_disabled`), `/api/plans` and the account payload list only Binance as a source, and symbols saved
+on those venues reopen on the matching Binance market.
 
 ## Attribution
 

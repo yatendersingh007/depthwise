@@ -23,7 +23,7 @@ import { useToasts } from "@/hooks/useToasts";
 import { useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
 import { fetchTickers } from "@/lib/api";
 import { formatPct, formatPrice } from "@/lib/format";
-import { feedMetaOf, type FeedMeta } from "@/lib/markets";
+import { feedMetaOf, toOfferedVenue, type FeedMeta } from "@/lib/markets";
 import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
 import type { OrderLine } from "@/lib/drawings";
@@ -97,7 +97,8 @@ function restoreCharts(s: Partial<Saved>): ChartConfig[] {
     const c = saved[i] ?? (i === 0 && s.symbol ? { symbol: s.symbol, interval: s.interval, indicators: s.indicators } : undefined);
     if (!c) return null;
     return {
-      symbol: typeof c.symbol === "string" ? c.symbol : def.symbol,
+      // Symbols saved on a venue this build no longer offers move to the Binance market.
+      symbol: typeof c.symbol === "string" ? toOfferedVenue(c.symbol) : def.symbol,
       interval: isInterval(c.interval) ? c.interval : def.interval,
       indicators: migrateIndicators(c.indicators),
       chartType: isChartType(c.chartType) ? c.chartType : def.chartType,
@@ -152,7 +153,11 @@ export default function Home() {
       setCharts(restoreCharts(s));
       setLayout(savedLayout);
       setActive(savedActive);
-      setWatchlist(Array.isArray(s.watchlist) ? s.watchlist : DEFAULT_WATCHLIST);
+      setWatchlist(
+        Array.isArray(s.watchlist)
+          ? [...new Set(s.watchlist.filter((x): x is string => typeof x === "string").map((x) => toOfferedVenue(x)))]
+          : DEFAULT_WATCHLIST,
+      );
       setSideTab(typeof s.sideTab === "string" ? s.sideTab : "watchlist");
       setBottom(typeof s.bottom === "string" ? s.bottom : s.bottom === undefined && s.testerOpen ? "strategy-lab" : null);
       return Math.max(0, Math.min(savedActive, LAYOUTS.find((l) => l.value === savedLayout)!.count - 1));

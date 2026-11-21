@@ -94,6 +94,7 @@ export default function Toolbar(p: Props) {
         <button
           className={`tf ${p.scale === "percent" ? "active" : ""}`}
           title="Percent scale: % change from the first visible bar"
+          aria-label="Percent scale"
           aria-pressed={p.scale === "percent"}
           onClick={() => p.onScale(p.scale === "percent" ? "normal" : "percent")}
         >

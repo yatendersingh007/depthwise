@@ -58,7 +58,7 @@ export default function ShortcutsSheet() {
                       className={`${styles.keyBtn} ${listening === r.action ? styles.keyListening : ""}`}
                       aria-pressed={listening === r.action}
                       aria-label={listening === r.action ? `Press a new key for ${r.label}` : `Change the key for ${r.label}, now ${r.keys || "none"}`}
-                      data-esc-layer
+                      data-esc-layer={listening === r.action ? "" : undefined}
                       onClick={() => {
                         setNote("");
                         setListening(listening === r.action ? null : r.action!);

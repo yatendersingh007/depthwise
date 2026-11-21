@@ -91,7 +91,8 @@ export default function Templates({ onApplied, onBrowse }: { onApplied: (r: AddR
           {templates.map((t) => (
             <li key={t.id} className="ix-template-row">
               {renaming?.id === t.id ? (
-                <form className="ix-template-rename" onSubmit={submitRename}>
+                // data-esc-layer: Esc cancels the rename instead of closing the Indicators overlay.
+                <form className="ix-template-rename" onSubmit={submitRename} data-esc-layer="">
                   <label className="sr-only" htmlFor={`ix-rename-${t.id}`}>
                     New name for {t.name}
                   </label>
