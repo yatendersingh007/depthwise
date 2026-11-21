@@ -18,6 +18,9 @@ export const isInterval = (v: unknown): v is Interval =>
 
 export const SYMBOL_RE = /^[A-Z0-9]{2,20}$/;
 
+/** Binance request weight per minute the screener's background refresher may spend (IP limit is 6000). */
+export const SCREENER_WEIGHT_PER_MIN = Math.max(200, Number(env.SCREENER_WEIGHT_PER_MIN) || 900);
+
 // ---- Platform: accounts, database, sync ----
 
 export const IS_PROD = env.NODE_ENV === "production";

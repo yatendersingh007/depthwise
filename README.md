@@ -46,6 +46,14 @@ npm run dev
   Shows net profit vs buy & hold, win rate, profit factor, max drawdown, an equity curve, the trade
   list, and entry/exit markers on the chart.
 
+- **Screener** (bottom bar, or full view): every Binance USDT spot pair with price, 24h change and volume,
+  24h volatility, RSI(14) and EMA(20/50) trend on 1h and 4h, distance from the 24h high/low, a volume-spike
+  ratio and a 24h sparkline. Sort any column, filter by name, use the presets (top gainers, oversold RSI,
+  volume spikes, near 24h high) or build your own conditions and save them as screens (synced to your
+  account when signed in). Click a row (or Enter) to load the pair on the focused chart; ☆ or W adds it to
+  the watchlist. The backend computes everything in the background within a Binance request-weight budget
+  and serves the cached result instantly.
+
 Settings, drawings, alerts, the paper account and tester settings are saved in the browser's localStorage.
 
 ## Architecture
@@ -77,6 +85,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/depth?symbol=BTCUSDT&limit=20` | Order book snapshot |
 | `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent aggregate trades |
 | `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?}` |
+| `GET /api/screener` | Screener metrics for all USDT spot pairs from the background cache, with `updatedAt`, warm-up `coverage` and the request `budget`. The refresher starts on the first request, stops after 10 idle minutes, and spends at most `SCREENER_WEIGHT_PER_MIN` (default 900) Binance weight per minute |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie |
 | `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |

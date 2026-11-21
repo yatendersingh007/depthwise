@@ -6,6 +6,7 @@ import { isDatabaseHealthy } from "./db/index.js";
 import { requireAllowedOrigin } from "./http/origin.js";
 import { market } from "./routes/market.js";
 import { devBillingRouter, plansRouter } from "./routes/plans.js";
+import { screenerRouter } from "./screener/routes.js";
 import { stateRouter } from "./routes/state.js";
 
 /** Body-parser and other errors that carry an HTTP status (e.g. 413 payload too large, 400 bad JSON). */
@@ -35,6 +36,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/auth", authRouter(ctx));
   app.use("/api/state", stateRouter(ctx));
   app.use("/api/plans", plansRouter());
+  app.use("/api/screener", screenerRouter());
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   app.use("/api", market);
 
