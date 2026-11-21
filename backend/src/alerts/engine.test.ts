@@ -4,7 +4,7 @@ import type { StreamMessage } from "../binance/stream.js";
 import { openDatabase, type DatabaseSync } from "../db/index.js";
 import { usersRepo } from "../db/repos/users.js";
 import type { Notifier } from "./delivery/index.js";
-import { AlertEngine } from "./engine.js";
+import { AlertEngine, renderMessage } from "./engine.js";
 import { alertsRepo, type AlertsRepo } from "./repo.js";
 import { alertInputSchema } from "./schema.js";
 
@@ -122,6 +122,15 @@ describe("AlertEngine", () => {
     expect(deliver.mock.calls[0][0].message).toBe("BTCUSDT hit 101 on 1m");
   });
 
+  it("renders single-brace message tokens on a live firing", async () => {
+    create({ message: "{symbol} hit {price} on {interval}" });
+    engine.start();
+    await flush();
+    tick("btcusdt@kline_1m", 600, 99);
+    tick("btcusdt@kline_1m", 600, 101);
+    expect(deliver.mock.calls[0][0].message).toBe("BTCUSDT hit 101 on 1m");
+  });
+
   it("deactivates expired alerts instead of firing", async () => {
     const a = create({ expiresAt: now + 1000 });
     engine.start();
@@ -144,5 +153,35 @@ describe("AlertEngine", () => {
     await flush();
     tick("btcusdt@kline_1m", 600, 101);
     expect(deliver).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("renderMessage", () => {
+  const alert = { symbol: "ETHUSDT", interval: "4h" as const, message: null as string | null };
+  const ev = { price: 3210.5, readings: ["Price 3,210.5 crossed above 3,200"] };
+  const firedAt = Date.UTC(2026, 10, 22, 9, 5);
+
+  it("fills {symbol} {price} {interval} {time}", () => {
+    expect(renderMessage({ ...alert, message: "{symbol} at {price} on {interval} · {time}" }, ev, firedAt)).toBe(
+      "ETHUSDT at 3,210.5 on 4h · 2026-11-22 09:05 UTC",
+    );
+  });
+
+  it("tolerates spaces inside the braces", () => {
+    expect(renderMessage({ ...alert, message: "{ symbol } { price }" }, ev, firedAt)).toBe("ETHUSDT 3,210.5");
+  });
+
+  it("still accepts the legacy double-brace form", () => {
+    expect(renderMessage({ ...alert, message: "{{symbol}} {{ price }} {{interval}} {{time}}" }, ev, firedAt)).toBe(
+      "ETHUSDT 3,210.5 4h 2026-11-22 09:05 UTC",
+    );
+  });
+
+  it("leaves unknown tokens alone", () => {
+    expect(renderMessage({ ...alert, message: "{volume} {{foo}}" }, ev, firedAt)).toBe("{volume} {{foo}}");
+  });
+
+  it("sends the readings when there is no custom message", () => {
+    expect(renderMessage(alert, ev, firedAt)).toBe("ETHUSDT 4h: Price 3,210.5 crossed above 3,200");
   });
 });

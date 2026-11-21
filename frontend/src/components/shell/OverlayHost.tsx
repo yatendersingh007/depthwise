@@ -6,6 +6,26 @@ import { Icon } from "./Icon";
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** Marks an inner layer (an inline form, a menu, a search box) that handles Escape itself. */
+export const ESC_LAYER_ATTR = "data-esc-layer";
+
+/**
+ * Whether Escape should close the whole overlay. Not when the key comes from inside an inner
+ * `[data-esc-layer]` (that layer closes first, e.g. the "Save as…" name form), nor when
+ * something already handled it.
+ */
+export function escClosesOverlay(e: { key: string; defaultPrevented: boolean; target: EventTarget | null }): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented) return false;
+  const t = e.target as { closest?: (sel: string) => unknown } | null;
+  return !(t && typeof t.closest === "function" && t.closest(`[${ESC_LAYER_ATTR}]`));
+}
+
+/** The title an overlay opens with: `data.overlayTitle` when the opener gives one, else the registered title. */
+export function overlayTitle(registered: string, data: unknown): string {
+  const t = (data as { overlayTitle?: unknown } | null | undefined)?.overlayTitle;
+  return typeof t === "string" && t.trim() ? t : registered;
+}
+
 /**
  * Renders the open registered overlay. Modal and sheet variants get the glass
  * chrome; every variant (bare included) gets Escape to close, initial focus, a
@@ -40,6 +60,8 @@ export default function OverlayHost({ open, onClose }: { open: { id: string; dat
       card)?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // An inner layer gets the key first and closes only itself.
+        if (!escClosesOverlay(e)) return;
         e.stopPropagation();
         onClose();
       } else if (e.key === "Tab" && card) {
@@ -80,7 +102,7 @@ export default function OverlayHost({ open, onClose }: { open: { id: string; dat
     <div className={`overlay-backdrop overlay-${variant}`} data-overlay-root="" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={cardRef} className={`glass overlay-card overlay-card-${variant}`} role="dialog" aria-modal="true" aria-labelledby="overlay-title" tabIndex={-1}>
         <header className="overlay-head">
-          <h2 id="overlay-title">{entry.title}</h2>
+          <h2 id="overlay-title">{overlayTitle(entry.title, open.data)}</h2>
           <button className="icon-btn ghost" onClick={onClose} aria-label="Close">
             <Icon name="close" />
           </button>

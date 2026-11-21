@@ -1,6 +1,6 @@
 import { formatPrice } from "@/lib/format";
 import type { Interval } from "@/lib/types";
-import type { AlertInput, Channel, Condition, ConditionKind, LevelOp, TriggerMode } from "./types";
+import type { AlertInput, Channel, Condition, ConditionKind, EvaluateOn, LevelOp, ServerAlert, TriggerMode } from "./types";
 
 /** Labels, defaults and summaries shared by the alert list and the editor. */
 
@@ -21,11 +21,122 @@ export const LEVEL_OP_LABEL: Record<LevelOp, string> = {
   below: "is below",
 };
 
-export const TRIGGER_LABEL: Record<TriggerMode, string> = {
+/**
+ * When an alert fires, as one choice. Each maps to the server's (triggerMode, evaluateOn) pair:
+ * once → fires the first time and switches off; each_candle → at most once per candle, checked
+ * live; candle_close → checked when each candle closes; every_tick → each time the conditions
+ * turn true again, with an optional cooldown.
+ */
+export type FireMode = "once" | "each_candle" | "candle_close" | "every_tick";
+
+export const FIRE_MODES: FireMode[] = ["once", "each_candle", "candle_close", "every_tick"];
+
+export const FIRE_LABEL: Record<FireMode, string> = {
   once: "Once",
-  every_bar: "Once per bar",
-  every_time: "Every time",
+  each_candle: "Each candle",
+  candle_close: "On candle close",
+  every_tick: "Every tick",
 };
+
+export const FIRE_HINT: Record<FireMode, string> = {
+  once: "Fires the first time the conditions hold, then switches itself off.",
+  each_candle: "Fires at most once per candle, as soon as the conditions hold.",
+  candle_close: "Checks when each candle closes: slower, but fewer false signals.",
+  every_tick: "Fires each time the conditions turn true again. Use a cooldown to limit repeats.",
+};
+
+/** The fire mode a stored alert shows as. */
+export function fireModeOf(a: Pick<AlertInput, "triggerMode" | "evaluateOn">): FireMode {
+  if (a.triggerMode === "once") return "once";
+  if (a.evaluateOn === "close") return "candle_close";
+  return a.triggerMode === "every_bar" ? "each_candle" : "every_tick";
+}
+
+/**
+ * The (triggerMode, evaluateOn, cooldownSec) to store for a fire mode. "Once" checks price-only
+ * alerts live and indicator alerts on candle close (an indicator on the forming candle repaints).
+ * The cooldown is kept only for "Every tick".
+ */
+export function fireModeFields(
+  mode: FireMode,
+  a: Pick<AlertInput, "conditions" | "cooldownSec">,
+): { triggerMode: TriggerMode; evaluateOn: EvaluateOn; cooldownSec: number } {
+  switch (mode) {
+    case "once":
+      return { triggerMode: "once", evaluateOn: a.conditions.every((c) => c.kind === "price") ? "tick" : "close", cooldownSec: 0 };
+    case "each_candle":
+      return { triggerMode: "every_bar", evaluateOn: "tick", cooldownSec: 0 };
+    case "candle_close":
+      return { triggerMode: "every_bar", evaluateOn: "close", cooldownSec: 0 };
+    case "every_tick":
+      return { triggerMode: "every_time", evaluateOn: "tick", cooldownSec: a.cooldownSec };
+  }
+}
+
+/** Where an alert stands, in words (shown next to the on/off switch). */
+export type AlertStatus = "active" | "paused" | "triggered" | "expired";
+
+export const STATUS_LABEL: Record<AlertStatus, string> = {
+  active: "Active",
+  paused: "Paused",
+  triggered: "Triggered",
+  expired: "Expired",
+};
+
+type StatusFields = Pick<ServerAlert, "active" | "expiresAt" | "triggerMode" | "lastTriggeredAt">;
+
+export function alertStatus(a: StatusFields, now = Date.now()): AlertStatus {
+  if (a.expiresAt != null && a.expiresAt <= now) return "expired";
+  if (a.active) return "active";
+  // A "once" alert switches itself off when it fires.
+  if (a.triggerMode === "once" && a.lastTriggeredAt != null) return "triggered";
+  return "paused";
+}
+
+/** A device alert is waiting until it fires once. */
+export const localStatus = (a: { triggeredAt?: number }): AlertStatus => (a.triggeredAt != null ? "triggered" : "active");
+
+/** While a Rewind session is loading or playing, new alerts can't be typed in (they'd sit next to replayed prices). */
+export const rewindBlocksAlerts = (s: { phase: string } | null | undefined): boolean => s != null && (s.phase === "loading" || s.phase === "active");
+
+export type StatusFilter = "all" | AlertStatus;
+export const STATUS_FILTERS: StatusFilter[] = ["all", "active", "paused", "triggered", "expired"];
+export const FILTER_LABEL: Record<StatusFilter, string> = { all: "All", ...STATUS_LABEL };
+
+/** Case-insensitive match on the symbol and the alert's name. */
+export const matchesQuery = (a: { symbol: string; name?: string }, query: string) => {
+  const q = query.trim().toLowerCase();
+  return q === "" || a.symbol.toLowerCase().includes(q) || (a.name ?? "").toLowerCase().includes(q);
+};
+
+/** Alerts shown for a status chip and a search query. */
+export function filterAlerts<T extends StatusFields & { symbol: string; name: string }>(alerts: T[], filter: StatusFilter, query: string, now = Date.now()): T[] {
+  return alerts.filter((a) => (filter === "all" || alertStatus(a, now) === filter) && matchesQuery(a, query));
+}
+
+/** Count per status chip. */
+export function statusCounts(alerts: StatusFields[], now = Date.now()): Record<StatusFilter, number> {
+  const out: Record<StatusFilter, number> = { all: alerts.length, active: 0, paused: 0, triggered: 0, expired: 0 };
+  for (const a of alerts) out[alertStatus(a, now)]++;
+  return out;
+}
+
+/** Tokens a custom message can use; the server fills them in when the alert fires. */
+export const MESSAGE_TOKENS = ["symbol", "price", "interval", "time"] as const;
+export type MessageToken = (typeof MESSAGE_TOKENS)[number];
+
+const TOKEN_RE = /\{\{\s*(symbol|interval|price|time)\s*\}\}|\{\s*(symbol|interval|price|time)\s*\}/g;
+
+/** The message as it would read with these values (mirrors renderMessage in backend/src/alerts/engine.ts). */
+export function previewMessage(message: string, values: Record<MessageToken, string>): string {
+  return message.replace(TOKEN_RE, (_, legacy: string | undefined, key: string | undefined) => values[(legacy ?? key) as MessageToken]);
+}
+
+/** `text` with `{token}` put at the caret (or over the selection), and the caret after it. */
+export function insertToken(text: string, token: MessageToken, start = text.length, end = start): { text: string; caret: number } {
+  const piece = `{${token}}`;
+  return { text: text.slice(0, start) + piece + text.slice(end), caret: start + piece.length };
+}
 
 export const CHANNEL_LABEL: Record<Channel, string> = {
   push: "Browser push",

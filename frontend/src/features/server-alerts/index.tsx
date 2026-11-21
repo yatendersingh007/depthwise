@@ -10,5 +10,5 @@ import PriceAlertSheet from "./PriceAlertSheet";
  * Chart gestures (bell click, alert shortcut, "Alert at <price>") open the short prefilled
  * sheet, openOverlay(PRICE_ALERT_SHEET_ID, PriceAlertDraft).
  */
-registerOverlay({ id: EDITOR_OVERLAY_ID, title: "Server alert", variant: "sheet", component: AlertEditor });
+registerOverlay({ id: EDITOR_OVERLAY_ID, title: "Alert", variant: "sheet", component: AlertEditor });
 registerOverlay({ id: PRICE_ALERT_SHEET_ID, title: "New price alert", variant: "sheet", component: PriceAlertSheet });

@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { COLUMNS } from "./columns";
-import type { Screen, SortKey } from "./screens";
+import { anchoredScrollTop, changedCells, rowWindow, type CellValues, type Screen, type SortKey } from "./screens";
 import type { ScreenerRow } from "./types";
 import styles from "./screener.module.css";
 
-const PAGE = 150;
+/** Fixed row height (px), matched by `.row` in screener.module.css; the body is windowed on it. */
+export const ROW_H = 37;
 
 interface Props {
   rows: readonly ScreenerRow[];
@@ -21,28 +22,103 @@ interface Props {
 }
 
 /**
- * Sortable results table. Rows use a roving tab stop: Tab enters the table once, arrows / Home /
- * End move between rows, Enter loads the pair on the chart, W toggles the watchlist.
+ * Sortable results table. Only the rows in view (plus a margin) are rendered, so "every USDT
+ * pair" stays light. Rows use a roving tab stop: Tab enters the table once, arrows / Home / End /
+ * Page keys move between rows, Enter loads the pair on the chart, W toggles the watchlist. A
+ * background refresh keeps the focused or selected row where it was on screen and briefly marks
+ * the cells whose value changed.
  */
 export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPick, watchlist, onToggleWatch }: Props) {
-  const [limit, setLimit] = useState(PAGE);
   const [focusSym, setFocusSym] = useState<string | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const [view, setView] = useState({ top: 0, height: 600 });
+  const pendingFocus = useRef<string | null>(null);
 
   const columns = useMemo(() => COLUMNS.filter((c) => !c.optional || allRows.some(c.optional)), [allRows]);
-  const visible = rows.slice(0, limit);
+  const symbols = useMemo(() => rows.map((r) => r.symbol), [rows]);
+
+  // Track the scroll position and viewport height for windowing.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const read = () => setView({ top: el.scrollTop, height: el.clientHeight });
+    read();
+    el.addEventListener("scroll", read, { passive: true });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(read) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", read);
+      ro?.disconnect();
+    };
+  }, []);
+
+  // A refresh that reorders rows keeps the focused (or selected) row at the same place on screen.
+  const prevSymbols = useRef<readonly string[]>(symbols);
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    const prev = prevSymbols.current;
+    prevSymbols.current = symbols;
+    if (!el || prev === symbols) return;
+    const focusInside = bodyRef.current?.contains(document.activeElement) ?? false;
+    const anchor = focusInside ? focusSym : symbols.includes(activeSymbol) ? activeSymbol : null;
+    const next = anchoredScrollTop(prev, symbols, anchor, el.scrollTop, ROW_H);
+    if (next !== el.scrollTop) {
+      el.scrollTop = next;
+      setView({ top: el.scrollTop, height: el.clientHeight });
+      if (focusInside && anchor) pendingFocus.current = anchor;
+    }
+  }, [symbols, focusSym, activeSymbol]);
+
+  // Cells whose value changed since the previous snapshot flash once.
+  const sortKeys = useMemo(() => columns.flatMap((c) => (c.sort ? [c.sort] : [])), [columns]);
+  const prevValues = useRef<CellValues>(new Map());
+  const [flash, setFlash] = useState<{ gen: number; cells: Set<string> }>({ gen: 0, cells: new Set() });
+  useEffect(() => {
+    const { changed, next } = changedCells(prevValues.current, allRows, sortKeys);
+    prevValues.current = next;
+    if (changed.size > 0) setFlash((f) => ({ gen: f.gen + 1, cells: changed }));
+  }, [allRows, sortKeys]);
+  // Forget the marks once the flash is over, so rows scrolled back into view don't flash again.
+  useEffect(() => {
+    if (flash.cells.size === 0) return;
+    const t = setTimeout(() => setFlash((f) => ({ gen: f.gen, cells: new Set() })), 1500);
+    return () => clearTimeout(t);
+  }, [flash]);
+
+  const { start, end } = rowWindow(view.top, view.height, ROW_H, rows.length);
+  const visible = rows.slice(start, end);
   const tabStop = visible.some((r) => r.symbol === focusSym) ? focusSym : visible[0]?.symbol;
 
+  // Focus a row once it is rendered (after scrolling it into the window).
+  useLayoutEffect(() => {
+    const sym = pendingFocus.current;
+    if (!sym) return;
+    const el = bodyRef.current?.querySelector<HTMLElement>(`tr[data-sym="${sym}"]`);
+    if (el) {
+      pendingFocus.current = null;
+      el.focus({ preventScroll: true });
+    }
+  });
+
   const focusRow = (i: number) => {
-    const target = visible[Math.max(0, Math.min(visible.length - 1, i))];
-    if (!target) return;
+    const idx = Math.max(0, Math.min(rows.length - 1, i));
+    const target = rows[idx];
+    const el = wrapRef.current;
+    if (!target || !el) return;
+    // Keep the row inside the viewport, below the sticky header.
+    const head = el.querySelector("thead")?.getBoundingClientRect().height ?? ROW_H;
+    const rowTop = idx * ROW_H;
+    if (rowTop < el.scrollTop) el.scrollTop = rowTop;
+    else if (rowTop + ROW_H > el.scrollTop + el.clientHeight - head) el.scrollTop = rowTop + ROW_H - el.clientHeight + head;
+    setView({ top: el.scrollTop, height: el.clientHeight });
     setFocusSym(target.symbol);
-    bodyRef.current?.querySelector<HTMLElement>(`tr[data-sym="${target.symbol}"]`)?.focus();
+    pendingFocus.current = target.symbol;
   };
 
   const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, i: number, symbol: string) => {
     if (e.target !== e.currentTarget) return;
-    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: visible.length - 1, PageDown: i + 10, PageUp: i - 10 }[e.key];
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: rows.length - 1, PageDown: i + 10, PageUp: i - 10 }[e.key];
     if (to != null) {
       e.preventDefault();
       focusRow(to);
@@ -57,12 +133,13 @@ export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPic
 
   const ariaSort = (key?: SortKey) => (key && sort.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined);
   const arrow = (key?: SortKey) => (key && sort.key === key ? (sort.dir === "asc" ? "▲" : "▼") : "");
+  const span = columns.length + 2;
 
   return (
-    <div className={`trades ${styles.tableWrap}`}>
-      <table className={styles.table}>
+    <div ref={wrapRef} className={`trades ${styles.tableWrap}`}>
+      <table className={styles.table} aria-rowcount={rows.length + 1}>
         <thead>
-          <tr>
+          <tr aria-rowindex={1}>
             <th className={styles.starCol}>
               <span className="sr-only">Watchlist</span>
             </th>
@@ -85,7 +162,13 @@ export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPic
           </tr>
         </thead>
         <tbody ref={bodyRef}>
-          {visible.map((r, i) => {
+          {start > 0 && (
+            <tr className={styles.spacer} aria-hidden style={{ height: start * ROW_H }}>
+              <td colSpan={span} />
+            </tr>
+          )}
+          {visible.map((r, j) => {
+            const i = start + j;
             const watched = watchlist.includes(r.symbol);
             const isActive = r.symbol === activeSymbol;
             const stop = r.symbol === tabStop;
@@ -93,12 +176,13 @@ export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPic
               <tr
                 key={r.symbol}
                 data-sym={r.symbol}
+                aria-rowindex={i + 2}
                 className={`${styles.row} ${isActive ? styles.rowActive : ""}`}
                 tabIndex={stop ? 0 : -1}
                 aria-current={isActive ? "true" : undefined}
                 aria-label={`${r.base} / USDT. Enter to load on the chart, W to ${watched ? "remove from" : "add to"} the watchlist`}
                 onClick={() => onPick(r.symbol)}
-                onFocus={() => setFocusSym(r.symbol)}
+                onFocus={(e) => e.target === e.currentTarget && setFocusSym(r.symbol)}
                 onKeyDown={(e) => onRowKey(e, i, r.symbol)}
               >
                 <td className={styles.starCol}>
@@ -120,21 +204,24 @@ export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPic
                   <b>{r.base}</b>
                   <small className="muted">/USDT</small>
                 </td>
-                {columns.map((c) => (
-                  <td key={c.id} className={c.numeric ? "num-col" : undefined}>
-                    {c.render(r)}
-                  </td>
-                ))}
+                {columns.map((c) => {
+                  const changed = c.sort != null && flash.cells.has(`${r.symbol}|${c.sort}`);
+                  return (
+                    <td key={changed ? `${c.id}:${flash.gen}` : c.id} className={`${c.numeric ? "num-col" : ""} ${changed ? styles.flash : ""}`}>
+                      {c.render(r)}
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}
+          {end < rows.length && (
+            <tr className={styles.spacer} aria-hidden style={{ height: (rows.length - end) * ROW_H }}>
+              <td colSpan={span} />
+            </tr>
+          )}
         </tbody>
       </table>
-      {rows.length > limit && (
-        <button className={`btn small ${styles.more}`} onClick={() => setLimit(rows.length)}>
-          Show all {rows.length} pairs
-        </button>
-      )}
     </div>
   );
 }
