@@ -36,7 +36,7 @@ paint by `lib/themeBoot.ts`, changed with `setTheme()` from `lib/theme.ts`, read
 | `--border` / `--border-strong` | Hairlines; hover/floating borders |
 | `--highlight` | Inner top highlight (`box-shadow`) on glass |
 | `--scrim` | Modal backdrop |
-| `--text` / `--text-2` / `--text-3` | Primary, secondary, tertiary text (all meet 4.5:1 on glass for their sizes except `--text-3`, which is for labels ≥ 11px bold/uppercase and hints) |
+| `--text` / `--text-2` / `--text-3` | Primary, secondary, tertiary text; all three meet 4.5:1 on `--bg` and both glass levels in both themes (dark `--text-3` #808aa6, light #626a79), so `--text-3` is safe for small labels, suffixes and hints |
 | `--on-color` | White for knobs/marks on saturated non-semantic fills (not for text on the accent gradient) |
 | `--on-accent` | Dark ink for text and icons on `--accent-gradient` (primary buttons, accent counts, brand marks); ≥ 4.5:1 across the whole gradient in both themes |
 | `--on-up` / `--on-down` | Text on solid `--up` / `--down` fills (Buy/Sell buttons, side toggles, live badge); dark ink in the dark theme, white in the light one, ≥ 4.5:1 |

@@ -72,6 +72,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
   };
   const saveActive = () => update((st) => ({ ...st, saved: st.saved.map((s) => (s.id === st.activeId ? { ...s, ...st.draft } : s)) }));
   const remove = (s: Screen) => {
+    if (!window.confirm(`Delete the screen “${s.name}”?`)) return;
     update((st) => ({
       ...st,
       saved: st.saved.filter((x) => x.id !== s.id),

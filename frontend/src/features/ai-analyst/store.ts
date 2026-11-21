@@ -76,3 +76,11 @@ export function selectRange(candles: readonly Candle[], i0: number, i1: number, 
     low: Math.min(...bars.map((c) => c.low)),
   };
 }
+
+/** Quick-pick sizes offered next to the drag gesture (keyboard and single-pointer path). */
+export const QUICK_RANGE_BARS = [20, 50, 100] as const;
+
+/** The last `n` bars (clamped to what is loaded), or null when fewer than two bars exist. */
+export function selectLastBars(candles: readonly Candle[], n: number, symbol: string, interval: Interval): RangeSelection | null {
+  return selectRange(candles, candles.length - n, candles.length - 1, symbol, interval);
+}

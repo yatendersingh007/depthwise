@@ -28,7 +28,7 @@
   /* Text */
   --text: #e9edf6;
   --text-2: #a4acc1;
-  --text-3: #6c7691;
+  --text-3: #808aa6;
   --on-color: #ffffff;
   /* Ink for text/icons on --accent-gradient (>= 4.6:1 at both stops, both themes) */
   --on-accent: #1a0306;
@@ -135,7 +135,7 @@
   --scrim: rgba(18, 19, 22, 0.28);
   --text: #121316;
   --text-2: #4c5364;
-  --text-3: #6f7685;
+  --text-3: #626a79;
   --accent: #c2410c;
   --accent-soft: rgba(244, 63, 94, 0.1);
   --accent-glow: 0 8px 22px rgba(244, 63, 94, 0.25);

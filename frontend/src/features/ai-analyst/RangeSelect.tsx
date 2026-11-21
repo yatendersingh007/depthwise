@@ -6,7 +6,7 @@ import { useChartInstance } from "@/lib/chartPluginHost";
 import { formatPct } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
 import { AiIcon } from "./icons";
-import { requestPrompt, selectRange, setSelecting, setSelection, useCopilotStore } from "./store";
+import { QUICK_RANGE_BARS, requestPrompt, selectLastBars, selectRange, setSelecting, setSelection, useCopilotStore } from "./store";
 import styles from "./ai.module.css";
 
 export const AI_TAB_ID = "ai-copilot";
@@ -108,6 +108,12 @@ export function RangeSelectOverlay() {
     else ws.notify({ kind: "error", title: "Range too short", body: "Drag across at least two bars." });
   };
 
+  const pickLast = (n: number) => {
+    const picked = selectLastBars(cell.candles(), n, cell.symbol, cell.interval);
+    if (picked) setSelection(picked);
+    else ws.notify({ kind: "error", title: "Not enough bars", body: "Wait for the chart to load, then try again." });
+  };
+
   const band = matches && !selecting ? bandFor(cell, selection.from, selection.to) : null;
   const ask = (prompt: string) => {
     requestPrompt(prompt);
@@ -130,8 +136,14 @@ export function RangeSelectOverlay() {
         </div>
       )}
       {selecting && !drag && (
-        <div className="chart-hint" role="status">
-          Drag across the bars to analyze · Esc to cancel
+        <div className={`chart-hint selection ${styles.rangeHint} ${styles.pickHint}`} role="group" aria-label="Select a range to analyze">
+          <span>Drag across the bars, or pick</span>
+          {QUICK_RANGE_BARS.map((n, i) => (
+            <button key={n} autoFocus={i === 0} className="hint-btn neutral" onClick={() => pickLast(n)} aria-label={`Select the last ${n} bars`}>
+              Last {n}
+            </button>
+          ))}
+          <span>· Esc to cancel</span>
         </div>
       )}
       {band && <div className={styles.band} style={band} />}

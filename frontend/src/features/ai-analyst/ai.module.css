@@ -638,6 +638,10 @@
 .rangeHint b {
   font-weight: 700;
 }
+/* Sits above the drag capture layer so the quick picks stay clickable. */
+.pickHint {
+  z-index: 8;
+}
 .rangeStat {
   color: var(--text-2);
   margin-right: 4px;

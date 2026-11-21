@@ -66,7 +66,9 @@ export default function Library({ prefs }: { prefs: LabPrefs }) {
                   className="icon-btn small ghost"
                   aria-label={`Delete ${s.name}`}
                   title="Delete"
-                  onClick={() => updatePrefs((p) => ({ library: p.library.filter((x) => x.id !== s.id) }))}
+                  onClick={() => {
+                    if (window.confirm(`Delete the strategy “${s.name}”?`)) updatePrefs((p) => ({ library: p.library.filter((x) => x.id !== s.id) }));
+                  }}
                 >
                   <Icon name="close" size={14} />
                 </button>

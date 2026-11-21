@@ -88,7 +88,9 @@ export default function ServerAlertCard({ alert: a, onSelect }: { alert: ServerA
             aria-label={`Delete ${a.name}`}
             title="Delete"
             disabled={busy}
-            onClick={() => void run(() => removeServerAlert(a.id), "Couldn't delete the alert")}
+            onClick={() => {
+              if (window.confirm(`Delete the alert “${a.name}”? This can't be undone.`)) void run(() => removeServerAlert(a.id), "Couldn't delete the alert");
+            }}
           >
             <AlertIcon name="trash" />
           </button>

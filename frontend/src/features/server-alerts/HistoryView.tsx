@@ -25,6 +25,7 @@ function ServerHistory({ onSelect }: { onSelect: (symbol: string) => void }) {
   }, []);
 
   const clear = async () => {
+    if (!window.confirm("Clear all alert history? This can't be undone.")) return;
     try {
       await clearHistory();
     } catch (err) {
