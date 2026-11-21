@@ -17,10 +17,10 @@ export const DRAWING_TYPES = [
   "hray",
   "vline",
   "cross",
-  // Channels and pitchforks
+  // Channels and forks
   "channel",
   "pitchfork",
-  // Fibonacci and Gann
+  // Fib levels and fans
   "fib",
   "fibExt",
   "fibChannel",
@@ -38,7 +38,7 @@ export const DRAWING_TYPES = [
   "callout",
   "priceLabel",
   "note",
-  // Measuring and positions
+  // Ranges and the trade planner (long and short sides)
   "priceRange",
   "dateRange",
   "measure",
@@ -59,6 +59,7 @@ export interface Drawing {
   id: string;
   type: DrawingType;
   points: Anchor[];
+  /** A data-palette token ("data-1".."data-8", follows the theme) or a hex color from older saves. */
   color?: string;
   /** Line width in px (text tools: size step 1–4). */
   width?: number;
@@ -114,7 +115,8 @@ export function normalizeDrawing(raw: unknown): Drawing | null {
   const points = Array.isArray(raw.points) ? (raw.points.every(isAnchor) ? (raw.points as Anchor[]) : null) : legacyPoints(raw);
   if (!points || points.length === 0) return null;
   const d: Drawing = { id: raw.id, type: raw.type, points: points.map((p) => ({ time: p.time, price: p.price })) };
-  if (typeof raw.color === "string" && /^#[0-9a-f]{6}$/i.test(raw.color)) d.color = raw.color;
+  // A data-palette token ("data-3", follows the theme) or a legacy hex color.
+  if (typeof raw.color === "string" && /^(#[0-9a-f]{6}|data-[1-8])$/i.test(raw.color)) d.color = raw.color.startsWith("#") ? raw.color : raw.color.toLowerCase();
   if (isNum(raw.width)) d.width = Math.min(8, Math.max(1, raw.width));
   if (DASHES.includes(raw.dash as LineDash)) d.dash = raw.dash as LineDash;
   if (isNum(raw.fill)) d.fill = Math.min(1, Math.max(0, raw.fill));

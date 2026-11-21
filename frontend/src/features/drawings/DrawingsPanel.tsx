@@ -6,7 +6,8 @@ import { cellFor, useCellUi } from "./cell";
 import { ToolIcon, UiIcon } from "./icons";
 import type { Drawing } from "./model";
 import { commitDrawings, removeDrawing, updateDrawing, useDrawings } from "./store";
-import { drawingName, styleOf } from "./tools";
+import { resolveKeymap } from "./shortcuts";
+import { drawingName, shortcutLabel, styleOf } from "./tools";
 import styles from "./drawings.module.css";
 
 /** Count of drawings on the focused symbol (sidebar tab badge). */
@@ -18,7 +19,10 @@ export function DrawingsBadge() {
 
 /** Object list of the focused symbol's drawings: select, show/hide, lock, delete. */
 export default function DrawingsPanel() {
-  const { ready, dropped, present } = useDrawings();
+  const { ready, dropped, present, prefs } = useDrawings();
+  const keymap = resolveKeymap(prefs.keymap);
+  const trendKey = shortcutLabel(keymap.trend);
+  const fibKey = shortcutLabel(keymap.fib);
   const modes = useCanvasModes();
   const ws = useWorkspace();
   const cell = ws.chart ? cellFor(ws.chart.chart) : null;
@@ -30,7 +34,7 @@ export default function DrawingsPanel() {
   const showAll = () => commitDrawings(ws.symbol, list.map(({ hidden: _hidden, ...d }) => d));
 
   return (
-    <div className={styles.panel}>
+    <div className={styles.panel} data-panel="drawings">
       <div className={styles.panelHead}>
         <span className={styles.panelTitle}>Drawings on {ws.symbol}</span>
         {anyHidden && (
@@ -60,7 +64,9 @@ export default function DrawingsPanel() {
         </div>
       ) : list.length === 0 ? (
         <div className="empty-state">
-          No drawings on {ws.symbol} yet. Pick a tool in the left rail (Alt+T for a trend line, Alt+F for a Fib) and click the chart.
+          No drawings on {ws.symbol} yet. Pick a tool in the left rail and click the chart
+          {trendKey || fibKey ? `, or focus the chart and press ${[trendKey && `${trendKey} for a trend line`, fibKey && `${fibKey} for a Fib`].filter(Boolean).join(" or ")}` : ""}.
+          Press ? for every key.
         </div>
       ) : (
         <ul className={styles.list} aria-label={`Drawings on ${ws.symbol}`}>

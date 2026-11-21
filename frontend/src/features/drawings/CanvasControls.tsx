@@ -15,44 +15,36 @@ import {
   type HideScope,
   type LockScope,
 } from "@/lib/canvasModes";
-import { isTyping } from "./coords";
+import { useWorkspace } from "@/lib/workspace";
 import { UiIcon } from "./icons";
-import { HIDE_ALL_KEY, isHideAllKey, shortcutLabel } from "./tools";
+import { resolveKeymap } from "./shortcuts";
+import { SNAP_LABELS, SNAP_MODES, clearCounts, clearDrawings, setPrefs, useDrawings } from "./store";
+import { shortcutLabel } from "./tools";
 import styles from "./drawings.module.css";
 
-function useHideAllShortcut() {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!isHideAllKey(e) || isTyping(e.target)) return;
-      e.preventDefault();
-      toggleHidden("all");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-}
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /**
- * One rail button for canvas-wide visibility and editing: hide drawings,
- * indicators or positions & orders, and lock drawings or indicators, each on
- * its own or all at once. Toggling back restores everything as it was, since
- * only a flag changes.
+ * One rail button for everything canvas-wide: snap strength, sticky tool,
+ * hide and lock by scope (drawings, indicators, positions & orders), and
+ * clearing the symbol's drawings with a live count. Toggling hide or lock
+ * back restores everything as it was, since only a flag changes.
  */
 export default function CanvasControls() {
   const modes = useCanvasModes();
+  const { prefs } = useDrawings();
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
-  useHideAllShortcut();
 
   const anyOn = Object.values(modes.hidden).some(Boolean) || Object.values(modes.locked).some(Boolean);
-  const summary = canvasModesSummary(modes);
+  const summary = [canvasModesSummary(modes), `Snap ${SNAP_LABELS[prefs.snap].toLowerCase()}`, prefs.sticky ? "Sticky tool on" : ""].filter(Boolean).join(". ");
 
   return (
     <>
       <button
         ref={btnRef}
         className={`rail-btn ${anyOn ? "active" : ""}`}
-        title={`Canvas controls: hide and lock (${shortcutLabel(HIDE_ALL_KEY)} hides everything). ${summary}`}
+        title={`Canvas controls: snap, sticky tool, hide, lock and clear. ${summary}`}
         aria-label={`Canvas controls. ${summary}`}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -75,16 +67,23 @@ export default function CanvasControls() {
 
 function Popover({ anchor, onClose }: { anchor: RefObject<HTMLButtonElement | null>; onClose: (refocus: boolean) => void }) {
   const modes = useCanvasModes();
+  const { prefs, present } = useDrawings();
+  const ws = useWorkspace();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [includeLocked, setIncludeLocked] = useState(false);
+  const keymap = resolveKeymap(prefs.keymap);
 
   const place = useCallback(() => {
+    const phone = window.matchMedia("(max-width: 640px)").matches;
+    setSheet(phone);
     const a = anchor.current?.getBoundingClientRect();
     const menu = ref.current;
-    if (!a || !menu) return;
+    if (phone || !a || !menu) return setPos(null);
     const w = menu.offsetWidth;
     const h = menu.offsetHeight;
-    const below = a.right + w + 16 > window.innerWidth || window.matchMedia("(max-width: 640px)").matches;
+    const below = a.right + w + 16 > window.innerWidth;
     let left = below ? a.left : a.right + 12;
     let top = below ? a.bottom + 8 : a.top - 6;
     left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
@@ -118,31 +117,93 @@ function Popover({ anchor, onClose }: { anchor: RefObject<HTMLButtonElement | nu
     onClose(true);
   };
 
+  const list = present[ws.symbol] ?? [];
+  const counts = clearCounts(list, includeLocked, modes.locked.drawings);
+  const clear = () => {
+    const removed = clearDrawings(ws.symbol, includeLocked, modes.locked.drawings);
+    if (removed === 0) return;
+    const kept = counts.keep ? ` Kept ${plural(counts.keep, "locked drawing")}.` : "";
+    ws.notify({ kind: "fill", title: "Drawings removed", body: `Removed ${plural(removed, "drawing")} on ${ws.symbol}.${kept} Press Ctrl+Z to bring them back.` });
+  };
+  const snapKey = shortcutLabel(keymap.snap);
+  const stickyKey = shortcutLabel(keymap.sticky);
+  const hideKey = shortcutLabel(keymap.hideAll);
+
   return createPortal(
     <div
       ref={ref}
-      className={`dropdown ${styles.flyout} ${styles.canvasPop}`}
+      className={`dropdown ${styles.flyout} ${styles.canvasPop} ${sheet ? styles.sheet : ""}`}
       role="dialog"
       aria-label="Canvas controls"
       data-esc-layer
-      style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
+      style={sheet ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
       onKeyDown={onKeyDown}
     >
-      <div className={styles.canvasHead}>
+      <div className={styles.flyoutHead}>
         <span className={styles.flyoutTitle}>Canvas controls</span>
         <button className="icon-btn ghost small" aria-label="Close canvas controls" title="Close (Esc)" onClick={() => onClose(true)}>
           <Icon name="close" size={14} />
         </button>
       </div>
+
+      <section className={styles.scopeSection} aria-label="Snap">
+        <div className={styles.scopeTitle}>Snap to candles</div>
+        <div className={styles.scopeChips} role="group" aria-label="Snap strength">
+          {SNAP_MODES.map((m) => (
+            <button
+              key={m}
+              type="button"
+              className={`${styles.scopeChip} ${prefs.snap === m ? styles.scopeOn : ""}`}
+              aria-pressed={prefs.snap === m}
+              aria-label={`Snap ${SNAP_LABELS[m].toLowerCase()}`}
+              onClick={() => setPrefs({ snap: m })}
+            >
+              {SNAP_LABELS[m]}
+            </button>
+          ))}
+        </div>
+        <p className={styles.scopeHint}>
+          Soft snaps only near a bar&apos;s open, high, low or close; Hard always does. Hold Ctrl to flip it while placing.{snapKey ? ` ${snapKey} cycles.` : ""}
+        </p>
+      </section>
+
+      <section className={styles.scopeSection} aria-label="Sticky tool">
+        <div className={styles.scopeChips}>
+          <button
+            type="button"
+            className={`${styles.scopeChip} ${prefs.sticky ? styles.scopeOn : ""}`}
+            aria-pressed={prefs.sticky}
+            onClick={() => setPrefs({ sticky: !prefs.sticky })}
+          >
+            <UiIcon name="sticky" size={14} /> Sticky tool
+          </button>
+        </div>
+        <p className={styles.scopeHint}>Keep the tool after each drawing; Esc goes back to the cursor.{stickyKey ? ` Key: ${stickyKey}.` : ""}</p>
+      </section>
+
       <ScopeRow
         title="Hide"
-        hint={`${shortcutLabel(HIDE_ALL_KEY)} hides or shows everything`}
+        hint={hideKey ? `${hideKey} on the chart hides or shows everything` : "Hiding only changes visibility; nothing is deleted"}
         scopes={HIDE_SCOPES}
         flags={modes.hidden}
         verb="Hide"
         onToggle={(s) => toggleHidden(s)}
       />
       <ScopeRow title="Lock" hint="Locked items can't be moved, edited or removed" scopes={LOCK_SCOPES} flags={modes.locked} verb="Lock" onToggle={(s) => toggleLocked(s)} />
+
+      <section className={styles.scopeSection} aria-label="Clear drawings">
+        <div className={styles.scopeTitle}>Clear {ws.symbol}</div>
+        <label className={styles.checkRow}>
+          <input type="checkbox" checked={includeLocked} onChange={(e) => setIncludeLocked(e.target.checked)} />
+          Include locked drawings
+        </label>
+        <button type="button" className={`btn small ${styles.clearBtn}`} disabled={counts.remove === 0} onClick={clear}>
+          <UiIcon name="trash" size={14} /> Remove {plural(counts.remove, "drawing")}
+        </button>
+        <p className={styles.scopeHint} aria-live="polite">
+          {list.length === 0 ? `No drawings on ${ws.symbol}.` : counts.keep ? `${plural(counts.keep, "locked drawing")} will stay.` : "Ctrl+Z brings them back."}
+        </p>
+      </section>
     </div>,
     document.body,
   );

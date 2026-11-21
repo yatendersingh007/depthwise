@@ -2,28 +2,30 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "@/components/shell/Icon";
 import { rewindOwnsCell, useReplay } from "@/features/layouts-replay/replay/store";
 import { useWorkspace } from "@/lib/workspace";
-import { isTyping } from "./coords";
+import { isTyping, undoOwnedElsewhere } from "./coords";
 import CanvasControls from "./CanvasControls";
-import { ToolIcon, UiIcon } from "./icons";
-import { commitDrawings, getDrawingsState, redo, setPrefs, setTool, undo, useDrawings } from "./store";
-import { SHORTCUTS_KEY, SHORTCUTS_OVERLAY_ID } from "./shortcuts";
-import { ALERT_KEY, GROUPS, MAGNET_KEY, TOOLS, shortcutLabel, toolDef, toolsIn, type GroupId } from "./tools";
+import { GroupIcon, ToolIcon, UiIcon } from "./icons";
+import { redo, setTool, undo, useDrawings, getDrawingsState } from "./store";
+import { SHORTCUTS_KEY, SHORTCUTS_OVERLAY_ID, resolveKeymap, type ResolvedKeymap } from "./shortcuts";
+import { ALERT_KEY, GROUPS, isPlanner, shortcutLabel, toolDef, toolsIn, type GroupId } from "./tools";
 import styles from "./drawings.module.css";
 
-const titled = (label: string, key?: { code: string; shift?: boolean }) => (key ? `${label} (${shortcutLabel(key)})` : label);
+/** True on the phone layout, where flyouts open as a bottom sheet. */
+const isPhone = () => typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches;
 
 /**
- * Global drawing shortcuts: Alt+key arms a tool, Esc disarms, Ctrl+Z / Ctrl+Y undo and redo, Alt+G magnet,
- * ? opens the shortcuts sheet. The alert shortcut is handled by the focused chart (controller.ts), which
- * knows the crosshair price.
+ * Global drawing keys: Esc disarms, Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) undo and redo, ? opens the
+ * shortcuts sheet. Tool keys are single keys handled by the focused chart (controller.ts), which
+ * also handles the alert chord, since it knows the crosshair price.
  */
 function useShortcuts(openSheet: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e.target)) return;
-      const { tool, prefs } = getDrawingsState();
+      const { tool } = getDrawingsState();
       if (e.key === "Escape") {
         if (tool !== "cursor") setTool("cursor");
         return;
@@ -34,18 +36,12 @@ function useShortcuts(openSheet: () => void) {
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.altKey) {
-        const k = e.key.toLowerCase();
-        if (k === "z" && !e.shiftKey) undo();
-        else if (k === "y" || (k === "z" && e.shiftKey)) redo();
-        else return;
-        e.preventDefault();
-        return;
-      }
-      if (!e.altKey || mod) return;
-      const match = TOOLS.find((t) => t.key && t.key.code === e.code && !!t.key.shift === e.shiftKey);
-      if (match) setTool(tool === match.id ? "cursor" : match.id);
-      else if (e.code === MAGNET_KEY.code && !e.shiftKey) setPrefs({ magnet: !prefs.magnet });
+      if (!mod || e.altKey) return;
+      // A panel with its own undo (or any panel, dialog or menu) keeps Ctrl+Z for itself.
+      if (e.defaultPrevented || undoOwnedElsewhere(e.target)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) undo();
+      else if (k === "y" || (k === "z" && e.shiftKey)) redo();
       else return;
       e.preventDefault();
     };
@@ -54,9 +50,9 @@ function useShortcuts(openSheet: () => void) {
   }, [openSheet]);
 }
 
-/** The drawing tools in the capsule rail: cursor, six tool groups with flyouts, alert, toggles, history. */
+/** The drawing tools in the capsule rail: cursor, five tool groups with flyouts, alert, canvas controls, history. */
 export default function RailTools() {
-  const { tool, prefs, present, past, future } = useDrawings();
+  const { tool, prefs, past, future } = useDrawings();
   const ws = useWorkspace();
   const [open, setOpen] = useState<GroupId | null>(null);
   // The bell stays off on a rewound chart: its prices are history, alerts run on the live feed.
@@ -66,18 +62,13 @@ export default function RailTools() {
   openRef.current = openOverlay;
   const openSheet = useCallback(() => openRef.current(SHORTCUTS_OVERLAY_ID), []);
   useShortcuts(openSheet);
-
-  const symbolDrawings = present[ws.symbol] ?? [];
-  const clear = () => {
-    commitDrawings(ws.symbol, []);
-    ws.notify({ kind: "fill", title: "Drawings removed", body: `Removed ${symbolDrawings.length} on ${ws.symbol}. Press Ctrl+Z to bring them back.` });
-  };
+  const keymap = resolveKeymap(prefs.keymap);
 
   return (
     <>
       <button
         className={`rail-btn ${tool === "cursor" ? "active" : ""}`}
-        title="Cursor (Esc)"
+        title="Cursor (Esc). Shift+click the chart to measure"
         aria-label="Cursor"
         aria-pressed={tool === "cursor"}
         onClick={() => setTool("cursor")}
@@ -85,7 +76,7 @@ export default function RailTools() {
         <UiIcon name="cursor" />
       </button>
       {GROUPS.map((g) => (
-        <ToolGroup key={g.id} group={g.id} label={g.label} open={open === g.id} onOpen={(o) => setOpen(o ? g.id : null)} />
+        <ToolGroup key={g.id} group={g.id} label={g.label} keymap={keymap} open={open === g.id} onOpen={(o) => setOpen(o ? g.id : null)} />
       ))}
       <button
         className={`rail-btn ${tool === "alert" ? "active" : ""}`}
@@ -98,15 +89,6 @@ export default function RailTools() {
         <UiIcon name="alert" />
       </button>
       <div className="draw-sep" />
-      <button
-        className="rail-btn"
-        title={`${titled("Magnet: snap to open, high, low, close", MAGNET_KEY)}. Hold Ctrl to invert while drawing`}
-        aria-label="Magnet mode"
-        aria-pressed={prefs.magnet}
-        onClick={() => setPrefs({ magnet: !prefs.magnet })}
-      >
-        <UiIcon name="magnet" />
-      </button>
       <CanvasControls />
       <div className="draw-sep" />
       <button className="rail-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={past.length === 0} onClick={undo}>
@@ -115,24 +97,17 @@ export default function RailTools() {
       <button className="rail-btn" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={future.length === 0} onClick={redo}>
         <UiIcon name="redo" />
       </button>
-      <button
-        className="rail-btn draw-btn danger"
-        title={`Remove all drawings on ${ws.symbol}`}
-        aria-label={`Remove all drawings on ${ws.symbol}`}
-        disabled={symbolDrawings.length === 0}
-        onClick={clear}
-      >
-        <UiIcon name="trash" />
-      </button>
     </>
   );
 }
 
-function ToolGroup({ group, label, open, onOpen }: { group: GroupId; label: string; open: boolean; onOpen: (open: boolean) => void }) {
+function ToolGroup({ group, label, keymap, open, onOpen }: { group: GroupId; label: string; keymap: ResolvedKeymap; open: boolean; onOpen: (open: boolean) => void }) {
   const { tool, prefs } = useDrawings();
   const armed = tool !== "cursor" && tool !== "alert" && toolDef(tool).group === group ? toolDef(tool) : null;
   const active = armed != null;
-  const shown = armed ?? toolDef(prefs.groupTool[group]);
+  // The face is the group's own icon; the click arms the group's last tool (named in the label).
+  const next = armed ?? toolDef(prefs.groupTool[group]);
+  const key = shortcutLabel(keymap[isPlanner(next.id) ? "long" : next.id]);
   const mainRef = useRef<HTMLButtonElement>(null);
   const caretRef = useRef<HTMLButtonElement>(null);
 
@@ -141,10 +116,10 @@ function ToolGroup({ group, label, open, onOpen }: { group: GroupId; label: stri
       <button
         ref={mainRef}
         className={`rail-btn ${active ? "active" : ""}`}
-        title={`${titled(shown.label, shown.key)}. Right-click or press → for more ${label.toLowerCase()}`}
-        aria-label={shown.label}
+        title={`${label}: ${active ? `${next.label} is armed, click to stop` : `click for ${next.label}`}${key ? ` (${key})` : ""}. The arrow opens all ${label.toLowerCase()}`}
+        aria-label={`${label}: ${next.label}`}
         aria-pressed={active}
-        onClick={() => setTool(active ? "cursor" : shown.id)}
+        onClick={() => setTool(active ? "cursor" : next.id)}
         onContextMenu={(e) => {
           e.preventDefault();
           onOpen(true);
@@ -156,13 +131,13 @@ function ToolGroup({ group, label, open, onOpen }: { group: GroupId; label: stri
           }
         }}
       >
-        <ToolIcon tool={shown.id} />
+        <GroupIcon group={group} />
       </button>
       <button
         ref={caretRef}
         className={styles.caret}
-        aria-label={`More ${label.toLowerCase()}`}
-        title={`More ${label.toLowerCase()}`}
+        aria-label={`All ${label.toLowerCase()} tools`}
+        title={`All ${label.toLowerCase()} tools`}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => onOpen(!open)}
@@ -173,6 +148,7 @@ function ToolGroup({ group, label, open, onOpen }: { group: GroupId; label: stri
         <Flyout
           group={group}
           label={label}
+          keymap={keymap}
           anchor={mainRef}
           ignore={caretRef}
           onClose={(refocus) => {
@@ -185,16 +161,21 @@ function ToolGroup({ group, label, open, onOpen }: { group: GroupId; label: stri
   );
 }
 
-/** Glass submenu next to a rail group (below it on the phone strip). Portaled so the rail's blur and overflow can't clip it. */
+/**
+ * Glass submenu next to a rail group; a bottom sheet on phones. Portaled so the rail's blur and
+ * overflow can't clip it. Closes on Esc, the close button, a pick or a press outside.
+ */
 function Flyout({
   group,
   label,
+  keymap,
   anchor,
   ignore,
   onClose,
 }: {
   group: GroupId;
   label: string;
+  keymap: ResolvedKeymap;
   anchor: RefObject<HTMLButtonElement | null>;
   ignore: RefObject<HTMLButtonElement | null>;
   onClose: (refocus: boolean) => void;
@@ -202,17 +183,21 @@ function Flyout({
   const { tool } = useDrawings();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [sheet, setSheet] = useState(false);
   const items = toolsIn(group);
+  const titleId = `flyout-${group}`;
 
   const place = useCallback(() => {
+    const phone = isPhone();
+    setSheet(phone);
     const a = anchor.current?.getBoundingClientRect();
     const menu = ref.current;
-    if (!a || !menu) return;
+    if (phone || !a || !menu) return setPos(null);
     const w = menu.offsetWidth;
     const h = menu.offsetHeight;
-    const horizontalRail = a.right + w + 16 > window.innerWidth || window.matchMedia("(max-width: 640px)").matches;
-    let left = horizontalRail ? a.left : a.right + 12;
-    let top = horizontalRail ? a.bottom + 8 : a.top - 6;
+    const below = a.right + w + 16 > window.innerWidth;
+    let left = below ? a.left : a.right + 12;
+    let top = below ? a.bottom + 8 : a.top - 6;
     left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
     top = Math.max(8, Math.min(top, window.innerHeight - h - 8));
     setPos({ left, top });
@@ -220,7 +205,7 @@ function Flyout({
 
   useLayoutEffect(() => {
     place();
-    const selected = ref.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? ref.current?.querySelector<HTMLButtonElement>("button");
+    const selected = ref.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? ref.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
     selected?.focus();
   }, [place]);
 
@@ -239,14 +224,14 @@ function Flyout({
   }, [onClose, place, ignore, anchor]);
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    const buttons = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const focus = (n: number) => buttons[(n + buttons.length) % buttons.length]?.focus();
+    const rows = [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])];
+    const i = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const focus = (n: number) => rows[(n + rows.length) % rows.length]?.focus();
     if (e.key === "ArrowDown") focus(i + 1);
     else if (e.key === "ArrowUp") focus(i - 1);
     else if (e.key === "Home") focus(0);
-    else if (e.key === "End") focus(buttons.length - 1);
-    else if (e.key === "Escape" || e.key === "ArrowLeft") onClose(true);
+    else if (e.key === "End") focus(rows.length - 1);
+    else if (e.key === "Escape" || (e.key === "ArrowLeft" && !sheet)) onClose(true);
     else if (e.key === "Tab") return onClose(false);
     else return;
     e.preventDefault();
@@ -256,31 +241,46 @@ function Flyout({
   return createPortal(
     <div
       ref={ref}
-      className={`dropdown ${styles.flyout}`}
-      role="menu"
-      aria-label={label}
-      style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
+      className={`dropdown ${styles.flyout} ${sheet ? styles.sheet : ""}`}
+      data-esc-layer
+      style={sheet ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
       onKeyDown={onKeyDown}
     >
-      <div className={styles.flyoutTitle} aria-hidden>
-        {label}
-      </div>
-      {items.map((t) => (
-        <button
-          key={t.id}
-          role="menuitemradio"
-          aria-checked={tool === t.id}
-          className={`menu-row ${tool === t.id ? "active" : ""}`}
-          onClick={() => {
-            setTool(t.id);
-            onClose(false);
-          }}
-        >
-          <ToolIcon tool={t.id} />
-          {t.label}
-          {t.key && <kbd className={styles.shortcut}>{shortcutLabel(t.key)}</kbd>}
+      <div className={styles.flyoutHead}>
+        <span id={titleId} className={styles.flyoutTitle}>
+          {label}
+        </span>
+        <button type="button" className="icon-btn ghost small" aria-label={`Close ${label.toLowerCase()} menu`} title="Close (Esc)" onClick={() => onClose(true)}>
+          <Icon name="close" size={14} />
         </button>
-      ))}
+      </div>
+      <div role="menu" aria-labelledby={titleId}>
+        {items.map((t) => {
+          const on = tool === t.id || (isPlanner(t.id) && isPlanner(tool));
+          const key = shortcutLabel(keymap[t.id]);
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={on}
+              className={`menu-row ${on ? "active" : ""}`}
+              onClick={() => {
+                setTool(t.id);
+                onClose(false);
+              }}
+            >
+              <ToolIcon tool={t.id} />
+              {t.label}
+              {key && (
+                <kbd className={styles.shortcut} aria-label={`Key ${key}`}>
+                  {key}
+                </kbd>
+              )}
+            </button>
+          );
+        })}
+      </div>
     </div>,
     document.body,
   );

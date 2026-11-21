@@ -47,20 +47,25 @@ npm run dev
   width). The picker (Indicators button or `/`) has search, categories and favorites; legend rows on the
   chart show values at the crosshair with show/hide, settings and remove; templates save and apply
   indicator sets. Settings saved before version 2 are migrated.
-- **Drawing tools** (left rail, 31 tools in six groups; the small arrow, right-click or → opens a group's
-  menu): lines (trend Alt+T, ray Alt+R, extended Alt+X, info Alt+I, arrow, horizontal line Alt+H,
-  horizontal ray Alt+J, vertical line Alt+V, cross line Alt+C), parallel channel (Alt+Shift+P) and Andrews'
-  pitchfork, Fib retracement (Alt+F), trend-based Fib extension, Fib channel, Fib time zones, Gann fan,
-  rectangle (Alt+Shift+R), ellipse (Alt+E), triangle, path, brush (Alt+B), highlighter, text (Alt+Shift+T),
-  callout, price label, anchored note (Alt+N), price range, date range, date and price range (Alt+M), and
-  long / short position tools (Alt+L / Alt+S) with draggable entry, target, stop and width, R:R, P&L for a
-  quantity and whether the target or stop was hit. Click-click or press-drag to draw (3-point tools take a
-  third click; a path ends with Enter or a double-click). A selected drawing gets a style bar (color, width,
-  dash, fill opacity, label or text, lock, hide, clone, delete). Magnet (Alt+G, or hold Ctrl) snaps to the
-  bar's open/high/low/close. Arrow keys nudge the selection (Shift: ×10), Ctrl+D clones, Delete removes,
-  Esc cancels, Ctrl+Z / Ctrl+Y undo and redo. The rail can also lock or hide every drawing; the Drawings
-  sidebar tab lists them with show/hide, lock and delete. Drawings are saved per symbol, stay in place
-  across timeframes and sync to your account when signed in.
+- **Drawing tools** (left rail, 30 tools in five groups with fixed category icons; the small arrow,
+  right-click or → opens a group's menu, a bottom sheet on phones): Lines (trend L, ray R, extended X,
+  measure line I, arrow A, horizontal line H, horizontal ray Shift+H, vertical line V, cross line Shift+V),
+  Levels & Fibs (Fib retracement F, Fib projection Shift+F, Fib channel, Fib time zones, parallel channel C,
+  pitchfork Shift+C, Gann fan), Shapes & Marks (rectangle B, ellipse E, triangle, path, brush D,
+  highlighter), Notes (text T, anchored note N, callout Shift+N, price label) and Trade planner (planner P,
+  range M, price range, date range). Tool keys are single keys on the focused chart, pause while you type
+  or work in a panel, and can be changed in the shortcuts sheet (?). The trade planner is one tool with a
+  Long/Short switch in its style bar: draggable entry, target, stop and width, and one stats card with
+  Target, Stop (price, %, ticks, money), Qty (fixed or sized from account and risk), R:R and P&L.
+  Shift+click with the cursor measures; every range label carries its unit (Δ price, %, ticks, bars,
+  duration, volume). Click-click or press-drag to draw (3-point tools take a third click; a path ends with
+  Enter or a double-click). A selected drawing gets a style bar (theme-following colors, width, dash, fill
+  opacity, label or text, lock, hide, clone, delete, close). Canvas controls (one rail button) hold Snap
+  (Off / Soft / Hard, G cycles, hold Ctrl to flip), Sticky tool (S), hide and lock by scope (Shift+O hides
+  everything) and Clear with a live count that keeps locked drawings unless you include them. Arrow keys
+  nudge the selection (Shift: ×10), Ctrl+D clones, Delete removes, Esc cancels, Ctrl+Z / Ctrl+Y undo and
+  redo. The Drawings sidebar tab lists them with show/hide, lock and delete. Drawings are saved per symbol,
+  stay in place across timeframes and sync to your account when signed in.
 - **Exchanges & markets:** symbol search (Ctrl+K) picks the exchange (Binance, Bybit, OKX) and market
   (spot or USDT perpetual); badges mark non-default venues everywhere a symbol is shown. Charts, watchlist,
   order book, device alerts and paper trading work on any of them (Bybit has no 3D bars; server alerts run on Binance spot).

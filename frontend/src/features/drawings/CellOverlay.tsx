@@ -10,11 +10,11 @@ import { INTERVAL_SECONDS } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { cellFor, cellRewound, useCellUi, type Cell, type ChartMenu, type Editing } from "./cell";
 import { logicalToX } from "./coords";
-import { riskQty, shiftAnchors, timeToLogical } from "./geometry";
+import { flipPlannerPoints, riskQty, shiftAnchors, timeToLogical } from "./geometry";
 import { ToolIcon, UiIcon } from "./icons";
 import type { Anchor, Drawing, LineDash, PositionSizing } from "./model";
-import { cloneDrawing, getDrawingsState, removeDrawing, setPrefs, updateDrawing, useDrawings } from "./store";
-import { ALERT_KEY, CLONE_BARS, DRAWING_COLORS, drawingName, shortcutLabel, styleOf, toolDef } from "./tools";
+import { SNAP_LABELS, cloneDrawing, getDrawingsState, previewDrawing, removeDrawing, setPrefs, settlePreview, updateDrawing, useDrawings } from "./store";
+import { ALERT_KEY, CLONE_BARS, COLOR_NAMES, DRAWING_COLORS, colorKey, drawingName, isPlanner, shortcutLabel, styleOf, toolDef } from "./tools";
 import styles from "./drawings.module.css";
 
 /** Screen position of an anchor in a chart cell. */
@@ -73,9 +73,14 @@ export default function CellOverlay() {
     return (
       <div className={`chart-hint ${styles.hint}`} role="status" aria-live="polite">
         {hints[ui.step] ?? hints[0]}
-        {prefs.magnet && tool !== "alert" && !freehand && (
+        {prefs.snap !== "off" && tool !== "alert" && !freehand && (
           <span className={styles.magnetChip}>
-            <UiIcon name="magnet" size={12} /> Magnet
+            <UiIcon name="snap" size={12} /> Snap {SNAP_LABELS[prefs.snap].toLowerCase()}
+          </span>
+        )}
+        {prefs.sticky && tool !== "alert" && (
+          <span className={styles.magnetChip}>
+            <UiIcon name="sticky" size={12} /> Sticky
           </span>
         )}
         <span>
@@ -223,21 +228,54 @@ function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawin
   const def = toolDef(d.type);
   const st = styleOf(d);
   const set = (patch: Partial<Drawing>) => updateDrawing(symbol, d.id, patch);
-  const isPosition = d.type === "long" || d.type === "short";
+  const planner = isPlanner(d.type);
   const textSize = def.text === "content" && d.type === "text";
   const locked = d.locked || allLocked;
+  const current = colorKey(d);
 
   const clone = () => {
     const points = shiftAnchors(d.points, inst.candles(), INTERVAL_SECONDS[inst.interval], CLONE_BARS, 0);
     cell.select(cloneDrawing(symbol, d, points).id);
   };
 
+  /** Deselects and gives focus back to the charts, so the keyboard stays where the user was. */
+  const close = () => {
+    cell.select(null);
+    inst.chart.chartElement().closest<HTMLElement>("[tabindex]")?.focus();
+  };
+
+  /** Long ↔ Short: target and stop mirror around the entry; the next planner starts on this side. */
+  const side = (next: "long" | "short") => {
+    if (next === d.type) return;
+    set({ type: next, points: flipPlannerPoints(d.points) });
+    setPrefs({ plannerSide: next });
+  };
+
   return (
-    <div className={`chart-hint selection ${styles.styleBar}`} role="group" aria-label={`${def.label} style`}>
+    <div
+      className={`chart-hint selection ${styles.styleBar}`}
+      role="group"
+      aria-label={`${drawingName(d)} style`}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
+    >
       <ToolIcon tool={d.type} size={16} />
       <span className={styles.name} title={drawingName(d)}>
         {drawingName(d)}
       </span>
+      {planner && (
+        <div className={`seg ${styles.miniSeg}`} role="group" aria-label="Trade side">
+          {(["long", "short"] as const).map((s) => (
+            <button key={s} className={d.type === s ? "on" : ""} aria-pressed={d.type === s} disabled={locked} onClick={() => side(s)}>
+              {s === "long" ? "Long" : "Short"}
+            </button>
+          ))}
+        </div>
+      )}
       {!def.ownColors && (
         <>
           <span className={styles.divider} />
@@ -245,11 +283,11 @@ function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawin
             {DRAWING_COLORS.map((c) => (
               <button
                 key={c}
-                className={`swatch-btn ${st.color === c ? "on" : ""}`}
-                style={{ background: c }}
-                title={`Color ${c}`}
-                aria-label={`Color ${c}`}
-                aria-pressed={st.color === c}
+                className={`swatch-btn ${current === c ? "on" : ""}`}
+                style={{ background: `var(--${c})` }}
+                title={COLOR_NAMES[c]}
+                aria-label={`Color ${COLOR_NAMES[c]}`}
+                aria-pressed={current === c}
                 onClick={() => set({ color: c })}
               />
             ))}
@@ -293,7 +331,11 @@ function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawin
             step={5}
             value={Math.round(st.fill * 100)}
             aria-valuetext={`${Math.round(st.fill * 100)}%`}
-            onChange={(e) => set({ fill: Number(e.target.value) / 100 })}
+            // The chart follows the drag live; the whole drag (or key run) is one undo step.
+            onChange={(e) => previewDrawing(symbol, d.id, { fill: Number(e.target.value) / 100 })}
+            onPointerUp={settlePreview}
+            onKeyUp={settlePreview}
+            onBlur={settlePreview}
           />
         </label>
       )}
@@ -305,7 +347,7 @@ function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawin
           <UiIcon name="edit" size={14} /> Edit text
         </button>
       )}
-      {isPosition && <PlannerSizing d={d} set={set} />}
+      {planner && <PlannerSizing d={d} set={set} />}
       <span className={styles.divider} />
       <button
         className="icon-btn ghost small"
@@ -340,6 +382,9 @@ function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawin
         }}
       >
         Delete <kbd>Del</kbd>
+      </button>
+      <button className="icon-btn ghost small" aria-label="Close style bar" title="Close (Esc)" onClick={close}>
+        <UiIcon name="close" size={14} />
       </button>
     </div>
   );
