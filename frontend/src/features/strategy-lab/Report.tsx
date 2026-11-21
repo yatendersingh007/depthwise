@@ -7,7 +7,19 @@ import type { OpenTrade, Trade } from "@/lib/strategy/engine";
 import { OPEN_EXIT_LABEL, monthlyReturns, tradesToCsv, type Metrics, type SideKey, type TradeStats } from "@/lib/strategy/metrics";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime } from "@/lib/format";
 import { Seg } from "./fields";
-import { tradeKey, type TradeSelection } from "./store";
+import {
+  DEFAULT_HIDDEN,
+  LOG_COLUMNS,
+  buildLogRows,
+  formatDuration,
+  nextLogSort,
+  sortLogRows,
+  visibleColumns,
+  type ColumnId,
+  type LogRow,
+  type LogSort,
+} from "@/lib/strategy/tradelog";
+import type { TradeSelection } from "./store";
 
 export { EXIT_LABELS };
 
@@ -267,12 +279,94 @@ export function downloadCsv(name: string, csv: string) {
   URL.revokeObjectURL(url);
 }
 
-type Row = { n: number; key: string; open: false; t: Trade } | { n: number; key: string; open: true; t: OpenTrade };
+type CellFn = (r: LogRow) => ReactNode;
+
+/** One cell per column; open positions show their mark in the exit columns. */
+const CELLS: Record<ColumnId, { cls?: (r: LogRow) => string; render: CellFn }> = {
+  symbol: { render: (r) => r.symbol },
+  side: { cls: (r) => (r.side === "long" ? "up" : "down"), render: (r) => (r.side === "long" ? "Long" : "Short") },
+  entryTime: { render: (r) => formatTime(r.entryTime) },
+  entryPrice: { render: (r) => formatPrice(r.entryPrice) },
+  entryReason: { cls: () => "lab-reason", render: (r) => r.entryReason },
+  exitTime: { render: (r) => (r.open ? <span className="badge badge-accent">Open</span> : formatTime(r.exitTime)) },
+  exitPrice: { render: (r) => (r.open ? <span title={`Last close, ${formatTime(r.exitTime)}`}>{formatPrice(r.exitPrice)}</span> : formatPrice(r.exitPrice)) },
+  exitReason: {
+    cls: () => "lab-reason",
+    render: (r) =>
+      r.trade ? (
+        <>
+          {EXIT_LABELS[r.trade.exitReason]}
+          {r.trade.exitNote && <small>{r.trade.exitNote}</small>}
+        </>
+      ) : (
+        OPEN_EXIT_LABEL
+      ),
+  },
+  qty: { render: (r) => formatQty(r.qty) },
+  bars: { render: (r) => r.bars },
+  duration: { render: (r) => formatDuration(r.duration) },
+  pnl: { cls: (r) => tone(r.pnl), render: (r) => <SignedValue n={r.pnl} text={formatSignedMoney(r.pnl)} /> },
+  pnlPct: { cls: (r) => tone(r.pnl), render: (r) => formatPct(r.pnlPct) },
+  cumPnl: { cls: (r) => tone(r.cumPnl), render: (r) => (r.cumPnl == null ? "—" : formatSignedMoney(r.cumPnl)) },
+  fees: { render: (r) => formatMoney(r.fees) },
+  mfe: { cls: (r) => tone(r.mfePct), render: (r) => formatPct(r.mfePct) },
+  mae: { cls: (r) => tone(r.maePct), render: (r) => formatPct(r.maePct) },
+};
+
+/** A signed amount with a text arrow, so gain and loss do not rely on color alone. */
+function SignedValue({ n, text }: { n: number; text: string }) {
+  return (
+    <>
+      {n !== 0 && (
+        <span aria-hidden className="lab-arrow">
+          {n > 0 ? "▴" : "▾"}
+        </span>
+      )}
+      {text}
+    </>
+  );
+}
+
+/** Disclosure with one checkbox per column. */
+function ColumnChooser({ hidden, multi, onChange }: { hidden: readonly ColumnId[]; multi: boolean; onChange: (hidden: ColumnId[]) => void }) {
+  const choices = LOG_COLUMNS.filter((c) => multi || c.id !== "symbol");
+  const shown = choices.filter((c) => !hidden.includes(c.id)).length;
+  return (
+    <details className="lab-columns">
+      <summary className="btn small">
+        Columns <span className="count num">{`${shown}/${choices.length}`}</span>
+      </summary>
+      <fieldset className="glass lab-columns-pop">
+        <legend className="sr-only">Trade log columns</legend>
+        {choices.map((c) => {
+          const on = !hidden.includes(c.id);
+          return (
+            <label key={c.id} className="check">
+              <input
+                type="checkbox"
+                checked={on}
+                // Keep at least one data column.
+                disabled={on && shown <= 1}
+                onChange={() => onChange(on ? [...hidden, c.id] : hidden.filter((id) => id !== c.id))}
+              />
+              {c.title}
+            </label>
+          );
+        })}
+        <button type="button" className="btn small" onClick={() => onChange([...DEFAULT_HIDDEN])}>
+          Reset columns
+        </button>
+      </fieldset>
+    </details>
+  );
+}
 
 /**
- * The trade log, newest first, with open positions on top. Each row's number is a toggle button
- * (keyboard reachable) that selects the trade and highlights its chart markers; a chart marker
- * click selects and scrolls to its row.
+ * The trade log: newest first by default (open positions on top), sortable by any numeric, time or
+ * text column, with a column chooser (duration, cumulative P&L, fees and best/worst move while
+ * held). Each row's number is a toggle button (keyboard reachable) that selects the trade,
+ * highlights its chart markers and scrolls the price chart to it; a chart marker click selects and
+ * scrolls to its row.
  */
 export function TradesTable({
   trades,
@@ -282,6 +376,8 @@ export function TradesTable({
   assumptions,
   selected,
   onSelect,
+  hiddenColumns,
+  onHiddenColumnsChange,
 }: {
   trades: Trade[];
   open?: OpenTrade[];
@@ -290,18 +386,22 @@ export function TradesTable({
   assumptions?: readonly Assumption[];
   selected?: TradeSelection | null;
   onSelect?: (s: TradeSelection | null) => void;
+  /** Controlled hidden columns (saved in prefs); uncontrolled defaults when omitted. */
+  hiddenColumns?: readonly ColumnId[];
+  onHiddenColumnsChange?: (hidden: ColumnId[]) => void;
 }) {
   const [shown, setShown] = useState(PAGE);
+  const [sort, setSort] = useState<LogSort | null>(null);
+  const [ownHidden, setOwnHidden] = useState<ColumnId[]>(() => [...DEFAULT_HIDDEN]);
+  const hidden = hiddenColumns ?? ownHidden;
+  const setHidden = onHiddenColumnsChange ?? setOwnHidden;
   const body = useRef<HTMLTableSectionElement>(null);
-  useEffect(() => setShown(PAGE), [trades]);
+  useEffect(() => setShown(PAGE), [trades, sort]);
 
-  const rows = useMemo<Row[]>(() => {
-    const closed: Row[] = trades.map((t, i) => ({ n: i + 1, key: tradeKey(t), open: false, t }));
-    const live: Row[] = open.map((t, i) => ({ n: trades.length + i + 1, key: tradeKey(t), open: true, t }));
-    return [...live.reverse(), ...closed.reverse()];
-  }, [trades, open]);
+  const rows = useMemo(() => sortLogRows(buildLogRows(trades, open), sort), [trades, open, sort]);
+  const columns = visibleColumns(hidden, multi);
 
-  // A selection made on the chart: reveal its row (loading older pages if needed) and bring it into view.
+  // A selection made on the chart: reveal its row (loading more pages if needed) and bring it into view.
   const selIndex = selected ? rows.findIndex((r) => r.key === selected.key) : -1;
   useEffect(() => {
     if (!selected || selected.from !== "chart" || selIndex < 0) return;
@@ -315,51 +415,54 @@ export function TradesTable({
   }, [selected, selIndex, shown]);
 
   if (rows.length === 0) return <EmptyRun />;
-  const hidden = Math.max(0, rows.length - shown);
+  const remaining = Math.max(0, rows.length - shown);
+  const sortCol = sort ? LOG_COLUMNS.find((c) => c.id === sort.col) : undefined;
+  const order = sortCol && sort ? `sorted by ${sortCol.title.toLowerCase()}, ${sort.dir === "asc" ? "low to high" : "high to low"}` : "newest first";
+  const ariaSort = (id: ColumnId) => (sort?.col === id ? (sort.dir === "asc" ? "ascending" : "descending") : undefined);
   return (
     <div className="trades">
       <div className="lab-table-tools">
-        <span className="lab-hint">
-          {trades.length.toLocaleString()} closed{open.length ? `, ${open.length} open` : ""} · newest first · select a number to find the trade on the chart
+        <span className="lab-hint" aria-live="polite">
+          {trades.length.toLocaleString()} closed{open.length ? `, ${open.length} open` : ""} · {order} · select a number to find the trade on the chart
         </span>
-        <button type="button" className="btn small" onClick={() => downloadCsv(fileName, tradesToCsv(trades, { open, assumptions }))}>
-          Export CSV
-        </button>
+        <span className="lab-table-actions">
+          {sort && (
+            <button type="button" className="btn small" onClick={() => setSort(null)}>
+              Newest first
+            </button>
+          )}
+          <ColumnChooser hidden={hidden} multi={multi} onChange={setHidden} />
+          <button type="button" className="btn small" onClick={() => downloadCsv(fileName, tradesToCsv(trades, { open, assumptions }))}>
+            Export CSV
+          </button>
+        </span>
       </div>
       <table>
-        <caption className="sr-only">Trade log, newest first</caption>
+        <caption className="sr-only">Trade log, {order}</caption>
         <thead>
           <tr>
             <th scope="col">#</th>
-            {multi && <th scope="col">Symbol</th>}
-            <th scope="col">Side</th>
-            <th scope="col">Entry</th>
-            <th scope="col" className="num-col">
-              Entry price
-            </th>
-            <th scope="col">Opened by</th>
-            <th scope="col">Exit</th>
-            <th scope="col" className="num-col">
-              Exit price
-            </th>
-            <th scope="col">Closed by</th>
-            <th scope="col" className="num-col">
-              Qty
-            </th>
-            <th scope="col" className="num-col">
-              Bars
-            </th>
-            <th scope="col" className="num-col">
-              P&amp;L
-            </th>
-            <th scope="col" className="num-col">
-              P&amp;L %
-            </th>
+            {columns.map((c) => {
+              const dir = sort?.col === c.id ? sort.dir : null;
+              return (
+                <th key={c.id} scope="col" className={c.numeric ? "num-col" : undefined} aria-sort={ariaSort(c.id)} title={c.title}>
+                  {c.value ? (
+                    <button type="button" className="lab-sort-btn" onClick={() => setSort((s) => nextLogSort(s, c.id))} aria-label={`Sort by ${c.title.toLowerCase()}`}>
+                      {c.label}
+                      <span aria-hidden className="lab-sort-mark">
+                        {dir === "asc" ? "▲" : dir === "desc" ? "▼" : ""}
+                      </span>
+                    </button>
+                  ) : (
+                    c.label
+                  )}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody ref={body}>
           {rows.slice(0, shown).map((r) => {
-            const t = r.t;
             const sel = selected?.key === r.key;
             return (
               <tr key={r.key} className={`${sel ? "lab-selected" : ""} ${r.open ? "lab-open-row" : ""}`}>
@@ -369,49 +472,29 @@ export function TradesTable({
                     className="lab-row-btn num"
                     data-key={r.key}
                     aria-pressed={sel}
-                    aria-label={`Trade ${r.n}${r.open ? ", open" : ""}: ${t.side} ${formatTime(t.entryTime)}`}
+                    aria-label={`Trade ${r.n}${r.open ? ", open" : ""}: ${r.side} ${r.symbol} ${formatTime(r.entryTime)}`}
                     onClick={() => onSelect?.(sel ? null : { key: r.key, from: "table" })}
                   >
                     {r.n}
                   </button>
                 </td>
-                {multi && <td>{t.symbol}</td>}
-                <td className={t.side === "long" ? "up" : "down"}>{t.side === "long" ? "Long" : "Short"}</td>
-                <td>{formatTime(t.entryTime)}</td>
-                <td className="num-col">{formatPrice(t.entryPrice)}</td>
-                <td className="lab-reason">{t.entryReason}</td>
-                {r.open ? (
-                  <>
-                    <td>
-                      <span className="badge badge-accent">Open</span>
+                {columns.map((c) => {
+                  const cell = CELLS[c.id];
+                  const cls = [c.numeric ? "num-col" : "", cell.cls?.(r) ?? ""].filter(Boolean).join(" ");
+                  return (
+                    <td key={c.id} className={cls || undefined}>
+                      {cell.render(r)}
                     </td>
-                    <td className="num-col" title={`Last close, ${formatTime(r.t.markTime)}`}>
-                      {formatPrice(r.t.markPrice)}
-                    </td>
-                    <td className="lab-reason">{OPEN_EXIT_LABEL}</td>
-                  </>
-                ) : (
-                  <>
-                    <td>{formatTime(r.t.exitTime)}</td>
-                    <td className="num-col">{formatPrice(r.t.exitPrice)}</td>
-                    <td className="lab-reason">
-                      {EXIT_LABELS[r.t.exitReason]}
-                      {r.t.exitNote && <small>{r.t.exitNote}</small>}
-                    </td>
-                  </>
-                )}
-                <td className="num-col">{formatQty(t.qty)}</td>
-                <td className="num-col">{t.bars}</td>
-                <td className={`num-col ${tone(t.pnl)}`}>{formatSignedMoney(t.pnl)}</td>
-                <td className={`num-col ${tone(t.pnl)}`}>{formatPct(t.pnlPct)}</td>
+                  );
+                })}
               </tr>
             );
           })}
         </tbody>
       </table>
-      {hidden > 0 && (
+      {remaining > 0 && (
         <button type="button" className="btn more" onClick={() => setShown((n) => n + PAGE)}>
-          Show {Math.min(PAGE, hidden).toLocaleString()} older trades ({hidden.toLocaleString()} hidden)
+          Show {Math.min(PAGE, remaining).toLocaleString()} more trades ({remaining.toLocaleString()} hidden)
         </button>
       )}
     </div>

@@ -847,3 +847,84 @@
   right: 72px;
   z-index: 2;
 }
+
+/* Trade log: sorting, column chooser, P&L arrows (strategy-26) */
+.lab-table-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-1);
+}
+.lab-columns {
+  position: relative;
+}
+.lab-columns > summary {
+  list-style: none;
+  gap: 6px;
+}
+.lab-columns > summary::-webkit-details-marker {
+  display: none;
+}
+.lab-columns-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 260px;
+  max-height: 50vh;
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--highlight), var(--shadow-2);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.lab-columns-pop .check {
+  min-height: 28px;
+}
+.lab-columns-pop .btn {
+  align-self: flex-start;
+  margin-top: var(--s-1);
+}
+.lab-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.trades th.num-col .lab-sort-btn {
+  flex-direction: row-reverse;
+}
+.lab-sort-btn:hover,
+.trades th[aria-sort] .lab-sort-btn {
+  color: var(--text);
+}
+.lab-sort-mark {
+  display: inline-block;
+  min-width: 0.8em;
+  font-size: 0.8em;
+}
+.lab-arrow {
+  margin-right: 2px;
+  font-size: 0.85em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lab-sort-btn {
+    transition: none;
+  }
+}

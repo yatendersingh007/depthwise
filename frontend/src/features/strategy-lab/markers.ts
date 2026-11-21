@@ -1,9 +1,41 @@
-import { createSeriesMarkers, type MouseEventParams, type SeriesMarker, type Time } from "lightweight-charts";
+import { createSeriesMarkers, type LogicalRange, type MouseEventParams, type SeriesMarker, type Time } from "lightweight-charts";
 import type { ChartPlugin, ChartPluginContext } from "@/lib/registry";
 import { formatPct } from "@/lib/format";
 import { getLabState, selectTrade, subscribeLab, tradeKey } from "./store";
 
 const ID_PREFIX = "lab-trade:";
+
+/** Index of the last candle at or before `time` (0 when all are later). */
+function barIndexAt(candles: readonly { time: number }[], time: number): number {
+  let lo = 0;
+  let hi = candles.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (candles[mid].time <= time) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/**
+ * Visible logical range that brings a trade into view, keeping the current zoom: the trade is
+ * centred when it fits, otherwise its entry sits near the left edge. Null when the trade starts
+ * before the loaded candles (nothing to scroll to) or nothing is loaded.
+ */
+export function tradeJumpRange(
+  candles: readonly { time: number }[],
+  entryTime: number,
+  exitTime: number,
+  current: { from: number; to: number } | null,
+): LogicalRange | null {
+  if (candles.length === 0 || entryTime < candles[0].time) return null;
+  const a = barIndexAt(candles, entryTime);
+  const b = Math.max(a, barIndexAt(candles, exitTime));
+  const width = current ? Math.max(20, current.to - current.from) : 120;
+  const span = b - a;
+  const from = span + 8 <= width ? (a + b) / 2 - width / 2 : a - Math.min(8, width / 4);
+  return { from, to: from + width } as LogicalRange;
+}
 
 /**
  * Entry/exit markers of the latest Strategy Lab backtest on the focused chart showing the same
@@ -17,6 +49,7 @@ export const labMarkersPlugin: ChartPlugin = {
     const api = createSeriesMarkers(ctx.mainSeries, []);
     let shown: unknown = null;
     let shownSelection: string | null = null;
+    let jumped: string | null = null;
 
     const draw = (force = false) => {
       const { backtest, prefs, selected } = getLabState();
@@ -68,6 +101,20 @@ export const labMarkersPlugin: ChartPlugin = {
         if (op.symbol === ctx.symbol) entry(op, `${op.side === "long" ? "Long" : "Short"} · open`);
       }
       api.setMarkers(out.sort((a, b) => (a.time as number) - (b.time as number)));
+
+      // A trade picked in the trade log: scroll the chart to it (once per selection).
+      if (selected?.from === "table" && sel !== jumped) {
+        jumped = sel;
+        const { trades, open } = run.value.result;
+        const closed = trades.find((t) => t.symbol === ctx.symbol && tradeKey(t) === sel);
+        const live = closed ? undefined : (open ?? []).find((t) => t.symbol === ctx.symbol && tradeKey(t) === sel);
+        const target = closed ? { entry: closed.entryTime, exit: closed.exitTime } : live ? { entry: live.entryTime, exit: live.markTime } : null;
+        if (target) {
+          const ts = ctx.chart.timeScale();
+          const range = tradeJumpRange(candles, target.entry, target.exit, ts.getVisibleLogicalRange());
+          if (range) ts.setVisibleLogicalRange(range);
+        }
+      } else if (!selected) jumped = null;
     };
 
     const onClick = (param: MouseEventParams<Time>) => {

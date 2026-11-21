@@ -553,3 +553,51 @@ describe("templates match the legacy presets (strategy-2)", () => {
     expect(parseLegacyPreset({ ...ai, direction: "short" })).toBeNull();
   });
 });
+
+describe("excursions while held (strategy-26)", () => {
+  const sell: Order = { type: "entry", side: "short", sizing: { type: "percentEquity", value: 100 } };
+
+  it("measures best and worst move on held bars only, bounded by the exit", () => {
+    // Fills 100 on bar 1; exit decided on bar 2 fills at bar 3's open (108); bar 3's range is after the exit.
+    const candles = [bar(0, 100, 100, 100, 100), bar(1, 100, 105, 98, 104), bar(2, 104, 112, 101, 108), bar(3, 108, 130, 90, 100), bar(4, 100, 100, 100, 100)];
+    const r = runEngine([asset(candles)], scripted({ 0: buy, 2: { type: "exit" } }), free);
+    expect(r.trades).toHaveLength(1);
+    expect(r.trades[0].mfePct).toBeCloseTo(12);
+    expect(r.trades[0].maePct).toBeCloseTo(-2);
+  });
+
+  it("does not count the favorable extreme of a bar that hits the stop", () => {
+    const stopped: Order = { type: "entry", side: "long", sizing: { type: "percentEquity", value: 100 }, stop: { kind: "pct", value: 5 } };
+    const candles = [bar(0, 100, 100, 100, 100), bar(1, 100, 103, 99, 101), bar(2, 101, 120, 90, 110), bar(3, 110, 110, 110, 110)];
+    const r = runEngine([asset(candles)], scripted({ 0: stopped }), free);
+    expect(r.trades[0].exitReason).toBe("stop");
+    expect(r.trades[0].mfePct).toBeCloseTo(3);
+    expect(r.trades[0].maePct).toBeCloseTo(-5);
+  });
+
+  it("flips the direction for shorts and reports excursions on open positions", () => {
+    const candles = [bar(0, 100, 100, 100, 100), bar(1, 100, 104, 97, 99), bar(2, 99, 99, 99, 99), bar(3, 99, 101, 92, 95)];
+    const r = runEngine([asset(candles)], scripted({ 0: sell, 1: { type: "exit" }, 2: sell }), free);
+    expect(r.trades[0].mfePct).toBeCloseTo(3);
+    expect(r.trades[0].maePct).toBeCloseTo(-4);
+    // Re-entered short at 99 on bar 3; still open at the end.
+    expect(r.open).toHaveLength(1);
+    expect(r.open[0].mfePct).toBeCloseTo(((99 - 92) / 99) * 100);
+    expect(r.open[0].maePct).toBeCloseTo(((99 - 101) / 99) * 100);
+  });
+
+  it("exports duration, excursions and cumulative closed P&L", () => {
+    const r = runJob({ source: { kind: "rules", spec: SPEC_TEMPLATES[0].spec }, assets: [asset(wave(800))], config: free, intervalSec: H });
+    const lines = tradesToCsv(r.result.trades, { open: r.result.open }).split("\n");
+    const cols = lines[0].split(",");
+    for (const c of ["duration_sec", "mfe_pct", "mae_pct", "cum_pnl"]) expect(cols).toContain(c);
+    const cum = cols.indexOf("cum_pnl");
+    const last = lines[r.result.trades.length].split(",");
+    expect(Number(last[cum])).toBeCloseTo(r.result.trades.reduce((s, t) => s + t.pnl, 0), 2);
+    const dur = cols.indexOf("duration_sec");
+    const t0 = r.result.trades[0];
+    expect(Number(lines[1].split(",")[dur])).toBe(t0.exitTime - t0.entryTime);
+    // A trade can never end further in profit than its best move.
+    for (const t of r.result.trades) expect(t.mfePct).toBeGreaterThanOrEqual(Math.max(0, t.pnlPct) - 1e-9);
+  });
+});
