@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTickerStream } from "./useMarketSocket";
 import type { Notify } from "./useToasts";
 import { fetchTickers } from "@/lib/api";
+import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { chime } from "@/lib/sound";
 import { loadJson, saveJson } from "@/lib/storage";
 import * as paper from "@/lib/paper";
@@ -37,8 +38,13 @@ export function usePaperTrading(focusSymbol: string, notify: Notify) {
   );
 
   useEffect(() => {
-    setAccount(paper.restoreAccount(loadJson<unknown>(STORAGE_KEY, null)));
+    const restore = () => setAccount(paper.restoreAccount(loadJson<unknown>(STORAGE_KEY, null)));
+    restore();
     setHydrated(true);
+    // Reload when cloud sync replaces the account; a price-driven fill would otherwise save the stale one over it.
+    return onRemoteStateApplied((keys) => {
+      if (keys.includes(STORAGE_KEY)) restore();
+    });
   }, [setAccount]);
 
   useEffect(() => {

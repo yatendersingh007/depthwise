@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { fetchKlines } from "@/lib/api";
+import { onRemoteStateApplied } from "@/lib/cloudSync";
 import * as paper from "@/lib/paper";
 import { loadJson, saveJson } from "@/lib/storage";
 import { INTERVAL_SECONDS, type Candle, type Interval } from "@/lib/types";
@@ -84,8 +85,17 @@ export const getReplay = () => session;
 export const subscribeReplay = subscribe;
 export const useReplay = () => useSyncExternalStore(subscribe, getReplay, () => null);
 
+let remoteOff: (() => void) | null = null;
+
 function getPrefs(): Prefs {
   if (prefs) return prefs;
+  // Drop the cache when cloud sync replaces it, so setPrefs never saves stale results over the pulled ones.
+  if (typeof window !== "undefined")
+    remoteOff ??= onRemoteStateApplied((keys) => {
+      if (!keys.includes(REPLAY_KEY)) return;
+      prefs = null;
+      emit();
+    });
   const raw = loadJson<Partial<Prefs>>(REPLAY_KEY, {});
   prefs = {
     speed: SPEEDS.includes(raw.speed as Speed) ? (raw.speed as Speed) : 1,

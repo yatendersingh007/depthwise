@@ -146,4 +146,21 @@ describe("cloudSync", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(sync.getSyncState().status).toBe("off");
   });
+  it("announces a conflict resolved for the server before sending the next key", async () => {
+    await signIn();
+    storage.saveJson("tradeview:paper", { cash: 1 });
+    storage.saveJson("tradeview:alerts", [1]);
+    // Another device wrote paper later than this browser's (unknown-age) copy.
+    server.items.set("tradeview:paper", { value: { cash: 2 }, version: 5, updatedAt: Date.now() + 60_000 });
+    const putsAtAnnounce: string[][] = [];
+    sync.onRemoteStateApplied((keys) => {
+      expect(keys).toEqual(["tradeview:paper"]);
+      putsAtAnnounce.push([...server.puts]);
+    });
+    await sync.flushCloudSync();
+    expect(local("tradeview:paper")).toEqual({ cash: 2 });
+    // Owners reload on the event; it must come before later awaits so they can't save the stale copy first.
+    expect(putsAtAnnounce).toEqual([[]]);
+    expect(server.puts).toEqual(["tradeview:alerts"]);
+  });
 });

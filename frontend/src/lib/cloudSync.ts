@@ -17,7 +17,9 @@ import { onSave } from "./storage";
  * - Network or server errors retry with backoff and on the `online` event. Values the server
  *   rejects (too large, over quota) are not retried until they change.
  * - When server values replace local ones, `STATE_SYNC_EVENT` fires on window with `{ keys }`
- *   (see onRemoteStateApplied) so mounted views can reload them.
+ *   (see onRemoteStateApplied). Every owner of a synced key must reload from localStorage on it:
+ *   a view that keeps the old value and saves it later stamps it as a new local edit, and that
+ *   stale copy is then pushed over the other device's data.
  *
  * Local edit times are compared with server times, so large clock skew can pick the wrong side.
  * Local data merges into whichever account signs in on this browser.
@@ -226,12 +228,11 @@ class SyncSession {
     return !m || m.version === 0 || h !== m.hash;
   }
 
-  private takeServer(key: string, item: ServerItem, applied: string[]) {
+  private takeServer(key: string, item: ServerItem) {
     const raw = JSON.stringify(item.value);
     writeRaw(key, raw);
     recordLocal(key, raw, item.updatedAt);
     this.meta.keys[key] = { version: item.version, hash: hash(raw) };
-    applied.push(key);
   }
 
   private announce(applied: string[]) {
@@ -280,7 +281,8 @@ class SyncSession {
         } else if (changedLocally && localEditTime(key) > server.updatedAt) {
           this.meta.keys[key] = { version: server.version, hash: m?.hash ?? null }; // pushed below
         } else {
-          this.takeServer(key, server, applied);
+          this.takeServer(key, server);
+          applied.push(key);
         }
       } else if (raw != null) {
         if (m && m.version > 0 && hash(raw) === m.hash) {
@@ -309,7 +311,6 @@ class SyncSession {
       return raw != null && this.isDirty(key, raw) ? [{ key, raw }] : [];
     });
     if (dirty.length > 0) setState({ status: "syncing", error: null });
-    const applied: string[] = [];
     let rejected: string | null = null;
 
     for (const { key, raw } of dirty) {
@@ -337,7 +338,10 @@ class SyncSession {
           if (err instanceof ApiError && err.status === 409) {
             const current = (err.body as { current?: ServerItem | null } | undefined)?.current ?? null;
             if (current && localEditTime(key) <= current.updatedAt) {
-              this.takeServer(key, current, applied);
+              this.takeServer(key, current);
+              this.saveMeta();
+              // Announce before awaiting the next request, so owners reload before they can save over it.
+              this.announce([key]);
               break;
             }
             m.version = current?.version ?? 0;
@@ -345,7 +349,6 @@ class SyncSession {
           }
           if (this.handleFailure(err)) {
             this.saveMeta();
-            this.announce(applied);
             return;
           }
           m.rejected = sentHash;
@@ -356,7 +359,6 @@ class SyncSession {
     }
 
     this.saveMeta();
-    this.announce(applied);
     this.retryDelay = RETRY_MIN_MS;
     if (rejected) setState({ status: "error", error: rejected });
     else setState({ status: "synced", lastSyncedAt: Date.now(), error: null });

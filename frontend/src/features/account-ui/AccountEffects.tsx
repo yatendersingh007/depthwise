@@ -3,14 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/hooks/useAuth";
-import { NOTIFICATION_PREFS_KEY } from "@/lib/account";
-import { flushCloudSync, onRemoteStateApplied } from "@/lib/cloudSync";
+import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { useWorkspace } from "@/lib/workspace";
 import { AccountIcon } from "./icons";
 import styles from "./account.module.css";
-
-/** Keys whose views reload live when the cloud replaces them; anything else needs a page reload. */
-const LIVE_KEYS = new Set([NOTIFICATION_PREFS_KEY]);
 
 const GOOGLE_ERRORS: Record<string, string> = {
   google_state: "The sign-in link expired. Please try again.",
@@ -19,7 +15,7 @@ const GOOGLE_ERRORS: Record<string, string> = {
 
 /**
  * Account side effects with no top-bar footprint: reports the Google sign-in redirect result and,
- * when the first cloud pull replaces workspace data, offers a reload to show it.
+ * when cloud sync replaces local data, says so (every owner of synced state reloads it live).
  */
 export default function AccountEffects() {
   const auth = useAuth();
@@ -49,8 +45,7 @@ export default function AccountEffects() {
   useEffect(
     () =>
       onRemoteStateApplied((keys) => {
-        const stale = keys.filter((k) => !LIVE_KEYS.has(k)).length;
-        if (stale > 0) setPending((n) => n + stale);
+        setPending((n) => n + keys.length);
       }),
     [],
   );
@@ -68,20 +63,11 @@ export default function AccountEffects() {
       <span className={styles.syncNoticeText}>
         <strong>Your synced workspace is ready</strong>
         <small>
-          {pending === 1 ? "1 item" : `${pending} items`} came from your account. Reload to show them.
+          {pending === 1 ? "1 item" : `${pending} items`} updated from your account.
         </small>
       </span>
       <button className="btn small" onClick={() => setPending(0)}>
-        Later
-      </button>
-      <button
-        className="btn primary small"
-        onClick={async () => {
-          await flushCloudSync().catch(() => undefined);
-          window.location.reload();
-        }}
-      >
-        Reload
+        Dismiss
       </button>
     </div>,
     document.body,

@@ -26,6 +26,7 @@ import { formatPct, formatPrice } from "@/lib/format";
 import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
 import { useDockTabs, useRailGroups, useSidebarTabs, useTopBarActions } from "@/lib/registry";
+import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { loadJson, saveJson } from "@/lib/storage";
 import { setTheme, useTheme } from "@/lib/theme";
 import { WorkspaceProvider, type ChartHandle, type Workspace } from "@/lib/workspace";
@@ -129,20 +130,30 @@ export default function Home() {
   const { symbol, interval, indicators, chartType, scale } = charts[focus];
   const trading = usePaperTrading(symbol, toasts.push);
 
-  // Restore saved state after mount (avoids SSR hydration mismatch).
+  // Restore saved state after mount (avoids SSR hydration mismatch), and again whenever cloud sync
+  // replaces it: otherwise the persist effects below would write stale state back over the pulled value.
   useEffect(() => {
-    const s = loadJson<Partial<Saved>>(STORAGE_KEY, {});
-    setCharts(restoreCharts(s));
-    if (LAYOUTS.some((l) => l.value === s.layout)) setLayout(s.layout!);
-    if (typeof s.active === "number") setActive(s.active);
-    if (Array.isArray(s.watchlist)) setWatchlist(s.watchlist);
-    if (typeof s.sideTab === "string") setSideTab(s.sideTab);
-    if (typeof s.bottom === "string") setBottom(s.bottom);
-    else if (s.bottom === undefined && s.testerOpen) setBottom("tester");
-    const bt = { ...DEFAULT_BACKTEST, ...loadJson<Partial<BacktestSettings>>(BACKTEST_KEY, {}) };
-    if (!HISTORY_OPTIONS.includes(bt.bars)) bt.bars = DEFAULT_BACKTEST.bars;
-    setBacktest(bt);
+    const restoreWorkspace = () => {
+      const s = loadJson<Partial<Saved>>(STORAGE_KEY, {});
+      setCharts(restoreCharts(s));
+      setLayout(LAYOUTS.some((l) => l.value === s.layout) ? s.layout! : "1");
+      setActive(typeof s.active === "number" ? s.active : 0);
+      setWatchlist(Array.isArray(s.watchlist) ? s.watchlist : DEFAULT_WATCHLIST);
+      setSideTab(typeof s.sideTab === "string" ? s.sideTab : "watchlist");
+      setBottom(typeof s.bottom === "string" ? s.bottom : s.bottom === undefined && s.testerOpen ? "tester" : null);
+    };
+    const restoreBacktest = () => {
+      const bt = { ...DEFAULT_BACKTEST, ...loadJson<Partial<BacktestSettings>>(BACKTEST_KEY, {}) };
+      if (!HISTORY_OPTIONS.includes(bt.bars)) bt.bars = DEFAULT_BACKTEST.bars;
+      setBacktest(bt);
+    };
+    restoreWorkspace();
+    restoreBacktest();
     setHydrated(true);
+    return onRemoteStateApplied((keys) => {
+      if (keys.includes(STORAGE_KEY)) restoreWorkspace();
+      if (keys.includes(BACKTEST_KEY)) restoreBacktest();
+    });
   }, []);
 
   useEffect(() => {

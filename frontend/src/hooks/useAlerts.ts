@@ -5,6 +5,7 @@ import { useTickerStream } from "./useMarketSocket";
 import type { Notify } from "./useToasts";
 import { uid } from "@/lib/drawings";
 import { formatPrice } from "@/lib/format";
+import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { chime } from "@/lib/sound";
 import { loadJson, saveJson } from "@/lib/storage";
 import type { PriceAlert } from "@/lib/types";
@@ -61,9 +62,18 @@ export function useAlerts(notify: Notify) {
   const server = useServerAlerts();
 
   useEffect(() => {
-    setLocal(loadJson<PriceAlert[]>(STORAGE_KEY, []));
+    const restore = () => {
+      const list = loadJson<PriceAlert[]>(STORAGE_KEY, []);
+      localRef.current = list;
+      setLocal(list);
+    };
+    restore();
     setPermission(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
     setHydrated(true);
+    // Reload when cloud sync replaces the list, so the persist effect never saves a stale copy over it.
+    return onRemoteStateApplied((keys) => {
+      if (keys.includes(STORAGE_KEY)) restore();
+    });
   }, []);
 
   useEffect(() => {
