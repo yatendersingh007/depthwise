@@ -6,25 +6,22 @@ import {
   LAYOUTS,
   TIMEFRAMES,
   type ChartType,
-  type IndicatorKey,
-  type IndicatorSettings,
   type Interval,
   type Layout,
   type ScaleMode,
 } from "@/lib/types";
+import { useWorkspace } from "@/lib/workspace";
 import SymbolSearch from "./SymbolSearch";
 
 interface Props {
   symbol: string;
   interval: Interval;
-  indicators: IndicatorSettings;
   chartType: ChartType;
   scale: ScaleMode;
   watchlist: string[];
   layout: Layout;
   onSymbol: (s: string) => void;
   onInterval: (i: Interval) => void;
-  onIndicators: (s: IndicatorSettings) => void;
   onChartType: (t: ChartType) => void;
   onScale: (s: ScaleMode) => void;
   onToggleWatch: (s: string) => void;
@@ -51,17 +48,6 @@ function useDismiss(open: boolean, close: () => void) {
   }, [open, close]);
   return ref;
 }
-
-const LABELS: Record<IndicatorKey, string> = {
-  sma: "SMA",
-  ema: "EMA",
-  bb: "BB",
-  vwap: "VWAP",
-  rsi: "RSI",
-  stochRsi: "Stoch RSI",
-  macd: "MACD",
-  atr: "ATR",
-};
 
 export default function Toolbar(p: Props) {
   return (
@@ -90,7 +76,7 @@ export default function Toolbar(p: Props) {
         </button>
       </div>
       <div className="divider" />
-      <IndicatorMenu value={p.indicators} onChange={p.onIndicators} />
+      <IndicatorButton />
       <div className="divider" />
       <div className="layouts" role="group" aria-label="Chart layout">
         {LAYOUTS.map((l) => (
@@ -248,109 +234,17 @@ function ChartTypeIcon({ type }: { type: ChartType }) {
   );
 }
 
-function IndicatorMenu({ value, onChange }: { value: IndicatorSettings; onChange: (s: IndicatorSettings) => void }) {
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
-  const ref = useDismiss(open, close);
-
-  const set = <K extends IndicatorKey>(key: K, patch: Partial<IndicatorSettings[K]>) =>
-    onChange({ ...value, [key]: { ...value[key], ...patch } });
-
-  const num = (v: string, min = 1, max = 500) => Math.max(min, Math.min(max, Math.round(Number(v) || min)));
-  const dec = (v: string, min = 0.1, max = 10) => Math.max(min, Math.min(max, Math.round((Number(v) || min) * 10) / 10));
-
-  const enabled = (Object.keys(LABELS) as IndicatorKey[]).filter((k) => value[k].enabled);
-
+/** Opens the indicator picker (registered by src/features/indicators); also bound to "/". */
+function IndicatorButton() {
+  const ws = useWorkspace();
+  const count = ws.indicators.length;
   return (
-    <div className="indicator-menu" ref={ref}>
-      <button className={`tf ${open ? "active" : ""}`} onClick={() => setOpen((o) => !o)}>
+    <div className="indicator-menu">
+      <button className="tf" onClick={() => ws.openOverlay("indicators")} title="Indicators ( / )" aria-haspopup="dialog">
         <span className="fx">ƒx</span> Indicators
+        {count > 0 && <span className="count">{count}</span>}
       </button>
-      <div className="chips">
-        {enabled.map((k) => (
-          <button key={k} className="chip" onClick={() => set(k, { enabled: false })} title="Remove">
-            {LABELS[k]} ×
-          </button>
-        ))}
-      </div>
-      {open && (
-        <div className="dropdown indicator-dropdown">
-          <div className="ind-group">On the price chart</div>
-          <Row label="SMA" checked={value.sma.enabled} onCheck={(c) => set("sma", { enabled: c })}>
-            <NumInput label="Period" value={value.sma.period} onChange={(v) => set("sma", { period: num(v) })} />
-          </Row>
-          <Row label="EMA" checked={value.ema.enabled} onCheck={(c) => set("ema", { enabled: c })}>
-            <NumInput label="Period" value={value.ema.period} onChange={(v) => set("ema", { period: num(v) })} />
-          </Row>
-          <Row label="Bollinger" checked={value.bb.enabled} onCheck={(c) => set("bb", { enabled: c })}>
-            <NumInput label="Period" value={value.bb.period} onChange={(v) => set("bb", { period: num(v, 2) })} />
-            <NumInput label="Mult" step={0.1} value={value.bb.mult} onChange={(v) => set("bb", { mult: dec(v) })} />
-          </Row>
-          <Row label="VWAP" checked={value.vwap.enabled} onCheck={(c) => set("vwap", { enabled: c })}>
-            <span className="ind-note">resets daily (UTC)</span>
-          </Row>
-          <div className="ind-group">In their own panel</div>
-          <Row label="RSI" checked={value.rsi.enabled} onCheck={(c) => set("rsi", { enabled: c })}>
-            <NumInput label="Period" value={value.rsi.period} onChange={(v) => set("rsi", { period: num(v, 2) })} />
-          </Row>
-          <Row label="Stoch RSI" checked={value.stochRsi.enabled} onCheck={(c) => set("stochRsi", { enabled: c })}>
-            <NumInput label="RSI" value={value.stochRsi.rsiPeriod} onChange={(v) => set("stochRsi", { rsiPeriod: num(v, 2) })} />
-            <NumInput label="Stoch" value={value.stochRsi.stochPeriod} onChange={(v) => set("stochRsi", { stochPeriod: num(v, 2) })} />
-            <NumInput label="K" value={value.stochRsi.k} onChange={(v) => set("stochRsi", { k: num(v) })} />
-            <NumInput label="D" value={value.stochRsi.d} onChange={(v) => set("stochRsi", { d: num(v) })} />
-          </Row>
-          <Row label="MACD" checked={value.macd.enabled} onCheck={(c) => set("macd", { enabled: c })}>
-            <NumInput label="Fast" value={value.macd.fast} onChange={(v) => set("macd", { fast: num(v) })} />
-            <NumInput label="Slow" value={value.macd.slow} onChange={(v) => set("macd", { slow: num(v) })} />
-            <NumInput label="Sig" value={value.macd.signal} onChange={(v) => set("macd", { signal: num(v) })} />
-          </Row>
-          <Row label="ATR" checked={value.atr.enabled} onCheck={(c) => set("atr", { enabled: c })}>
-            <NumInput label="Period" value={value.atr.period} onChange={(v) => set("atr", { period: num(v) })} />
-          </Row>
-        </div>
-      )}
     </div>
-  );
-}
-
-function Row({
-  label,
-  checked,
-  onCheck,
-  children,
-}: {
-  label: string;
-  checked: boolean;
-  onCheck: (c: boolean) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="ind-row">
-      <label className="ind-toggle">
-        <input type="checkbox" checked={checked} onChange={(e) => onCheck(e.target.checked)} />
-        <span>{label}</span>
-      </label>
-      <div className="ind-params">{children}</div>
-    </div>
-  );
-}
-
-function NumInput({
-  label,
-  value,
-  step,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  step?: number;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <label className="num">
-      <span>{label}</span>
-      <input type="number" value={value} step={step} onChange={(e) => onChange(e.target.value)} />
-    </label>
   );
 }
 

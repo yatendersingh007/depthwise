@@ -472,8 +472,7 @@ kbd {
 .input,
 .field input,
 .field select,
-.check input[type="number"],
-.num input {
+.check input[type="number"] {
   min-height: 30px;
   padding: 0 10px;
   background: var(--fill-sunken);
@@ -487,15 +486,13 @@ kbd {
 .input:hover,
 .field input:hover,
 .field select:hover,
-.check input[type="number"]:hover,
-.num input:hover {
+.check input[type="number"]:hover {
   border-color: var(--border-strong);
 }
 .input:focus,
 .field input:focus,
 .field select:focus,
-.check input[type="number"]:focus,
-.num input:focus {
+.check input[type="number"]:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -878,28 +875,6 @@ input[type="checkbox"] {
   background-clip: text;
   color: transparent;
 }
-.chips {
-  display: flex;
-  gap: 4px;
-  overflow: hidden;
-}
-.chip {
-  padding: 3px 9px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--border);
-  background: var(--fill-hover);
-  color: var(--text-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    color var(--dur-1) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out);
-}
-.chip:hover {
-  border-color: var(--down);
-  color: var(--down);
-}
 
 /* Dropdowns (opaque glass: they float over the chart) */
 .symbol-search,
@@ -1031,60 +1006,6 @@ input[type="checkbox"] {
 }
 .star:active {
   transform: scale(1.25);
-}
-.indicator-dropdown {
-  width: 400px;
-  max-width: calc(100vw - 24px);
-  max-height: calc(100dvh - 100px);
-  overflow-y: auto;
-  padding: 8px;
-}
-.ind-note {
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-}
-.ind-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-2);
-  min-height: 40px;
-  padding: 4px 10px;
-  border-radius: var(--r-md);
-}
-.ind-row:hover {
-  background: var(--fill-hover);
-}
-.ind-toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.ind-params {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
-label.num {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-family: inherit;
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-  letter-spacing: 0;
-}
-.num input {
-  width: 52px;
-  min-height: 26px;
-  padding: 0 6px;
-  text-align: right;
-  font-family: var(--font-mono-stack);
-  font-size: var(--fs-xs);
 }
 .tf-dropdown {
   width: 250px;
@@ -2270,9 +2191,6 @@ label.num {
     order: 3;
     flex-basis: 100%;
     flex-wrap: wrap;
-  }
-  .chips {
-    display: none;
   }
 }
 @media (max-width: 900px) {

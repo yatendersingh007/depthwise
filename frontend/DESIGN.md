@@ -148,7 +148,7 @@ global, never remove it; async messages use `aria-live="polite"`; hit targets â‰
   the price series and volume, and redraws alert lines, markers, and drawings. Chart
   plugins receive the new `theme`/`palette` through `update(ctx)` (or are remounted).
 - Up/down: `--up`/`--down`; volume uses `--chart-up-vol`/`--chart-down-vol`.
-- Indicator line colors (`lib/plots.ts`) and drawing colors (`lib/drawings.ts`) are a
+- Indicator line colors (`lib/indicatorPalette.ts`) and drawing colors (`lib/drawings.ts`) are a
   data palette, readable on both themes; reuse them for new series.
 - Keep `attributionLogo: true` and the footer `<Attribution />`.
 
@@ -196,6 +196,7 @@ Any panel, action, overlay, or chart overlay can read the focused chart and app 
 ```ts
 const ws = useWorkspace();
 ws.symbol; ws.interval; ws.chartType; ws.setSymbol("ETHUSDT"); ws.setInterval("4h");
+ws.indicators; ws.setIndicators(list); // the focused chart's indicator instances (lib/indicatorModel)
 ws.chart;            // ChartHandle | null: { chart: IChartApi, mainSeries(), candles(), symbol, interval }
 ws.theme; ws.setTheme("light");
 ws.watchlist; ws.toggleWatch(sym);
@@ -286,7 +287,7 @@ Chart overlay (React UI over each cell, e.g. replay controls):
 ```tsx
 registerChartOverlay({ id: "replay-controls", component: ReplayControls });
 function ReplayControls() {
-  const cell = useChartInstance();     // from "@/lib/chartPluginHost": { chart, mainSeries, symbol, interval, active, theme, dataVersion, candles }
+  const cell = useChartInstance();     // from "@/lib/chartPluginHost": { chart, mainSeries, symbol, interval, active, theme, dataVersion, candles, indicators, setIndicators }
   if (!cell?.active) return null;
   return <div className="chart-hint selection" style={{ bottom: 12 }}>â€¦</div>;
 }

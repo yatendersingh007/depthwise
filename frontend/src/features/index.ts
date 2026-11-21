@@ -6,4 +6,5 @@
  * See frontend/DESIGN.md, "Extension points".
  */
 import "./account-ui";
+import "./indicators";
 export {};

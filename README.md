@@ -21,8 +21,17 @@ npm run dev
   live watchlist.
 - **Layouts:** 1, 2 (side by side or stacked) or 4 charts, each with its own symbol, timeframe, chart type,
   scale and indicators. Click a chart to focus it; the toolbar edits the focused chart.
-- **Indicators:** SMA, EMA, Bollinger Bands, VWAP (daily UTC session) on the price chart; RSI, Stoch RSI,
-  MACD and ATR in their own panes.
+- **Indicators:** 44 indicators, each chart with its own list. Add any number of the same one, each with its
+  own inputs, color, line width, visibility and pane (price pane, own pane, or shared with another).
+  Moving averages (SMA, EMA, WMA, HMA, DEMA, TEMA, VWMA), bands (Bollinger, Keltner, Donchian, envelopes),
+  trend (Ichimoku, Supertrend, Parabolic SAR, linear regression channel, ADX/DI, Aroon), VWAP (daily UTC
+  session) and anchored VWAP (click a bar to anchor), pivot points (classic, Fibonacci, Camarilla), a
+  visible-range volume profile with POC and value area, oscillators (RSI, Stochastic, Stoch RSI, MACD, CCI,
+  Williams %R, ROC, Momentum, MFI, TRIX, Ultimate, Awesome, Elder Ray, %B), volume (Volume + MA, OBV, A/D,
+  Chaikin Money Flow, CVD estimated from candles) and volatility (ATR, historical volatility, Z-score, band
+  width). The picker (Indicators button or `/`) has search, categories and favorites; legend rows on the
+  chart show values at the crosshair with show/hide, settings and remove; templates save and apply
+  indicator sets. Settings saved before version 2 are migrated.
 - **Drawing tools** (left bar): trend line (Alt+T), ray, horizontal line (Alt+H), parallel channel,
   rectangle (Alt+Shift+R), Fib retracement (Alt+F), text and price range / measure (Alt+M).
   Click-click or press-drag to draw (a channel takes a third click for its width); drag a drawing or its
@@ -58,7 +67,9 @@ browser ──WS────▶ backend /ws ──(one shared upstream WS)──
 The backend keeps a single upstream Binance WebSocket and ref-counts streams: the first browser
 subscriber to `btcusdt@kline_1m` triggers a `SUBSCRIBE`, the last one leaving triggers `UNSUBSCRIBE`.
 Order book and trade streams are coalesced by the backend and forwarded at most every 250 ms.
-Indicators are computed client-side (`frontend/src/lib/indicators.ts`, plotted via `lib/plots.ts`).
+Indicators are computed client-side: pure math in `frontend/src/lib/indicators/` (unit-tested), the
+library of definitions in `lib/indicatorCatalog.ts`, per-chart instances in `lib/indicatorModel.ts`, and
+series built by `lib/plots.ts`; the picker, legend, anchoring and volume profile are `src/features/indicators/`.
 Drawings and paper-trading lines are a Lightweight Charts series primitive (`lib/drawings.ts`); the
 backtest engine is `lib/backtest.ts`; the paper-trading engine is pure functions in `lib/paper.ts`.
 

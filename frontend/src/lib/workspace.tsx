@@ -5,6 +5,7 @@ import type { IChartApi, ISeriesApi, SeriesType } from "lightweight-charts";
 import type { Notify } from "@/hooks/useToasts";
 import type { useAlerts } from "@/hooks/useAlerts";
 import type { usePaperTrading } from "@/hooks/usePaperTrading";
+import type { IndicatorInstance } from "./indicatorModel";
 import type { ThemeName } from "./theme";
 import type { Candle, ChartType, Interval } from "./types";
 
@@ -26,6 +27,9 @@ export interface Workspace {
   chartType: ChartType;
   setSymbol(symbol: string): void;
   setInterval(interval: Interval): void;
+  /** Indicator instances of the focused chart. */
+  indicators: readonly IndicatorInstance[];
+  setIndicators(indicators: IndicatorInstance[]): void;
   /** Null until the focused chart has mounted. */
   chart: ChartHandle | null;
   theme: ThemeName;

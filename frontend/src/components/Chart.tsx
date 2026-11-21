@@ -41,7 +41,8 @@ import {
   type OrderLine,
 } from "@/lib/drawings";
 import { compact, formatPct, formatPrice, precisionFor } from "@/lib/format";
-import { COLORS, indicatorPlots, type Plot } from "@/lib/plots";
+import type { IndicatorInstance } from "@/lib/indicatorModel";
+import { COLORS, indicatorPlots, lineOptions, plotSignature as signatureOf, type Plot } from "@/lib/plots";
 import { findBar, heikinAshi, heikinAshiBar, isLineType } from "@/lib/series";
 import {
   INTERVAL_SECONDS,
@@ -52,7 +53,6 @@ import {
   type Drawing,
   type DrawingTool,
   type DrawingType,
-  type IndicatorSettings,
   type Interval,
   type PriceAlert,
   type ScaleMode,
@@ -116,8 +116,8 @@ const plotPoint = (p: Plot, time: Time, i: number) => {
   return color ? { time, value, color } : { time, value };
 };
 
-const plotData = (candles: Candle[], p: Plot) =>
-  candles.flatMap((c, i) => (p.values[i] == null ? [] : [plotPoint(p, t(c.time), i)]));
+// Missing values become whitespace so a series can have gaps (Supertrend, pivots).
+const plotData = (candles: Candle[], p: Plot) => candles.map((c, i) => (p.values[i] == null ? { time: t(c.time) } : plotPoint(p, t(c.time), i)));
 
 // The chart library's own percentage mode rebases every series to its own
 // first visible value, which shifts moving averages away from the candles.
@@ -204,7 +204,8 @@ interface Legend {
 interface Props {
   symbol: string;
   interval: Interval;
-  indicators: IndicatorSettings;
+  indicators: readonly IndicatorInstance[];
+  onIndicatorsChange: (indicators: IndicatorInstance[]) => void;
   chartType: ChartType;
   scale: ScaleMode;
   /** Drawings for this symbol (shared by every chart showing it). */
@@ -300,6 +301,8 @@ export default function Chart(props: Props) {
     active,
     dataVersion,
     candles: () => candlesRef.current,
+    indicators,
+    setIndicators: (list) => live.current.onIndicatorsChange(list),
   };
   const plugins = useChartPluginHost(cell);
   usePublishFocusedChart(active, cell);
@@ -854,7 +857,7 @@ export default function Chart(props: Props) {
     if (!chart) return;
     const candles = candlesRef.current;
     const plots = indicatorPlots(candles, indicators);
-    const signature = plots.map((p) => `${p.id}|${p.pane}|${p.type}|${p.title}|${p.color}|${p.levels}|${p.precision}`).join(";") + `@${precisionRef.current}`;
+    const signature = plots.map(signatureOf).join(";") + `@${precisionRef.current}`;
 
     // Same set of series (e.g. older bars were prepended): just refresh their data.
     if (signature === plotSignature.current) {
@@ -886,7 +889,7 @@ export default function Chart(props: Props) {
       };
       const series =
         p.type === "line"
-          ? chart.addSeries(LineSeries, { ...common, color: p.color, lineWidth: p.lineWidth ?? 2, crosshairMarkerVisible: false }, pane)
+          ? chart.addSeries(LineSeries, { ...common, ...lineOptions(p) }, pane)
           : chart.addSeries(HistogramSeries, { ...common, color: p.color }, pane);
       series.setData(plotData(candles, p));
       for (const level of p.levels ?? []) {
@@ -1109,12 +1112,14 @@ export default function Chart(props: Props) {
 }
 
 /** Recompute indicators and push only the newest point to each series. */
-function updatePlotsTail(candles: Candle[], settings: IndicatorSettings, series: Record<string, ISeriesApi<SeriesType>>) {
+function updatePlotsTail(candles: Candle[], indicators: readonly IndicatorInstance[], series: Record<string, ISeriesApi<SeriesType>>) {
   const i = candles.length - 1;
   const time = t(candles[i].time);
-  for (const p of indicatorPlots(candles, settings)) {
+  for (const p of indicatorPlots(candles, indicators)) {
     const s = series[p.id];
-    if (s && p.values[i] != null) s.update(plotPoint(p, time, i));
+    if (!s) continue;
+    if (p.repaint) s.setData(plotData(candles, p));
+    else s.update(p.values[i] == null ? { time } : plotPoint(p, time, i));
   }
 }
 

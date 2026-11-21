@@ -24,6 +24,7 @@ import { useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
 import { fetchTickers } from "@/lib/api";
 import { DEFAULT_BACKTEST, HISTORY_OPTIONS, type BacktestSettings } from "@/lib/backtest";
 import { formatPct, formatPrice } from "@/lib/format";
+import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
 import { useDockTabs, useRailGroups, useSidebarTabs, useTopBarActions } from "@/lib/registry";
 import { loadJson, saveJson } from "@/lib/storage";
@@ -31,13 +32,11 @@ import { setTheme, useTheme } from "@/lib/theme";
 import { WorkspaceProvider, type ChartHandle, type Workspace } from "@/lib/workspace";
 import {
   CHART_TYPES,
-  DEFAULT_INDICATORS,
   LAYOUTS,
   TIMEFRAMES,
   type ChartConfig,
   type Drawing,
   type DrawingTool,
-  type IndicatorSettings,
   type Interval,
   type Layout,
   type ScaleMode,
@@ -54,7 +53,7 @@ const CHART_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT"];
 const DEFAULT_CHARTS: ChartConfig[] = CHART_SYMBOLS.slice(0, 4).map((symbol) => ({
   symbol,
   interval: "1h",
-  indicators: DEFAULT_INDICATORS,
+  indicators: [...DEFAULT_INDICATORS],
   chartType: "candles",
   scale: "normal",
 }));
@@ -80,7 +79,7 @@ interface Saved {
   // Version 1 kept a single chart in these fields; they seed chart 1 on first load.
   symbol: string;
   interval: Interval;
-  indicators: IndicatorSettings;
+  indicators: unknown;
 }
 
 const isInterval = (v: unknown): v is Interval => TIMEFRAMES.some((t) => t.value === v);
@@ -88,14 +87,14 @@ const isChartType = (v: unknown): v is ChartConfig["chartType"] => CHART_TYPES.s
 const isScale = (v: unknown): v is ScaleMode => v === "normal" || v === "log" || v === "percent";
 
 function restoreCharts(s: Partial<Saved>): ChartConfig[] {
-  const saved: Partial<ChartConfig>[] = Array.isArray(s.charts) ? s.charts : [];
+  const saved: { [K in keyof ChartConfig]?: unknown }[] = Array.isArray(s.charts) ? s.charts : [];
   const restored = DEFAULT_CHARTS.map((def, i): ChartConfig | null => {
     const c = saved[i] ?? (i === 0 && s.symbol ? { symbol: s.symbol, interval: s.interval, indicators: s.indicators } : undefined);
     if (!c) return null;
     return {
       symbol: typeof c.symbol === "string" ? c.symbol : def.symbol,
       interval: isInterval(c.interval) ? c.interval : def.interval,
-      indicators: { ...DEFAULT_INDICATORS, ...c.indicators },
+      indicators: migrateIndicators(c.indicators),
       chartType: isChartType(c.chartType) ? c.chartType : def.chartType,
       scale: isScale(c.scale) ? c.scale : def.scale,
     };
@@ -311,6 +310,8 @@ export default function Home() {
       chartType,
       setSymbol: setFocusedSymbol,
       setInterval: (v) => updateChart(focus, { interval: v }),
+      indicators,
+      setIndicators: (list) => updateChart(focus, { indicators: list }),
       chart: chartHandle,
       theme,
       setTheme,
@@ -331,7 +332,7 @@ export default function Home() {
       openOverlay: (id, data) => setOverlay({ id, data }),
       closeOverlay,
     }),
-    [symbol, interval, chartType, setFocusedSymbol, updateChart, focus, chartHandle, theme, watchlist, toggleWatch, toasts.push, alerts, trading, closeOverlay],
+    [symbol, interval, indicators, chartType, setFocusedSymbol, updateChart, focus, chartHandle, theme, watchlist, toggleWatch, toasts.push, alerts, trading, closeOverlay],
   );
 
   return (
@@ -374,14 +375,12 @@ export default function Home() {
           <Toolbar
             symbol={symbol}
             interval={interval}
-            indicators={indicators}
             chartType={chartType}
             scale={scale}
             watchlist={watchlist}
             layout={layout}
             onSymbol={setFocusedSymbol}
             onInterval={(v) => updateChart(focus, { interval: v })}
-            onIndicators={(v) => updateChart(focus, { indicators: v })}
             onChartType={(v) => updateChart(focus, { chartType: v })}
             onScale={(v) => updateChart(focus, { scale: v })}
             onToggleWatch={toggleWatch}
@@ -418,6 +417,7 @@ export default function Home() {
                   symbol={c.symbol}
                   interval={c.interval}
                   indicators={c.indicators}
+                  onIndicatorsChange={(list) => updateChart(i, { indicators: list })}
                   chartType={c.chartType}
                   scale={c.scale}
                   drawings={drawings[c.symbol] ?? NO_DRAWINGS}

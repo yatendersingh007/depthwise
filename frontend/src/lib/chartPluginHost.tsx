@@ -10,6 +10,7 @@ import {
   type ChartPluginInstance,
 } from "./registry";
 import { chartPalette, type ThemeName } from "./theme";
+import type { IndicatorInstance } from "./indicatorModel";
 import type { Candle, Interval } from "./types";
 
 /** What Chart.tsx knows about one chart cell at render time. */
@@ -23,6 +24,9 @@ export interface ChartCellState {
   active: boolean;
   dataVersion: number;
   candles: () => readonly Candle[];
+  /** This cell's indicator instances and a setter (chart overlays such as the indicator legend use them). */
+  indicators: readonly IndicatorInstance[];
+  setIndicators: (indicators: IndicatorInstance[]) => void;
 }
 
 interface Mounted {

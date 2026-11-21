@@ -1,22 +1,10 @@
-import { atr, bollinger, ema, macd, rsi, sma, stochRsi, vwap, type Series } from "./indicators";
-import type { Candle, IndicatorSettings } from "./types";
+import { LineStyle, type LineSeriesPartialOptions } from "lightweight-charts";
+import { indicatorDef, indicatorTitle, type Output } from "./indicatorCatalog";
+import { resolvePanes, type IndicatorInstance, type LineWidth } from "./indicatorModel";
+import type { Series } from "./indicators";
+import type { Candle } from "./types";
 
-export const COLORS = {
-  sma: "#f5b942",
-  ema: "#3b9eff",
-  bb: "#2dd4bf",
-  bbBand: "rgba(45,212,191,0.55)",
-  vwap: "#e879f9",
-  rsi: "#b07cff",
-  stochK: "#3b9eff",
-  stochD: "#f59e0b",
-  macd: "#3b9eff",
-  signal: "#f59e0b",
-  atr: "#f87171",
-  histUp: "rgba(34,197,94,0.35)",
-  histDown: "rgba(239,68,68,0.35)",
-  level: "#5b6478",
-};
+export { COLORS } from "./indicatorPalette";
 
 /**
  * One drawable line or histogram. `pane` is "main" for overlays on the price
@@ -29,85 +17,119 @@ export interface Plot {
   type: "line" | "histogram";
   title: string;
   color: string;
-  lineWidth?: 1 | 2;
+  lineWidth?: LineWidth;
   values: Series;
   /** Per-point colors (histograms). */
   colors?: (string | undefined)[];
   /** Dashed reference levels, e.g. RSI 70/30. */
-  levels?: number[];
+  levels?: readonly number[];
   lastValueVisible?: boolean;
   precision?: number;
+  lineStyle?: "solid" | "dashed" | "dotted";
+  /** Points only, no connecting line. */
+  dots?: boolean;
+  /** Earlier points can change on a new bar; redraw the whole series per tick. */
+  repaint?: boolean;
 }
 
-const signColors = (values: Series) =>
-  values.map((v) => (v == null ? undefined : v >= 0 ? COLORS.histUp : COLORS.histDown));
+export interface InstanceResult {
+  outputs: Output[];
+  error: string | null;
+}
 
-export function indicatorPlots(candles: Candle[], s: IndicatorSettings): Plot[] {
-  const closes = candles.map((c) => c.close);
+/** Seconds per bar, from the most common gap between the last bars. */
+export function barSecondsOf(candles: readonly Candle[]): number {
+  const gaps = new Map<number, number>();
+  for (let i = Math.max(1, candles.length - 50); i < candles.length; i++) {
+    const g = candles[i].time - candles[i - 1].time;
+    if (g > 0) gaps.set(g, (gaps.get(g) ?? 0) + 1);
+  }
+  let best = 3600;
+  let count = 0;
+  for (const [g, c] of gaps) if (c > count) [best, count] = [g, c];
+  return best;
+}
+
+// Chart.tsx and the legend both compute on the same candle array; cache results
+// per array and data state so a tick computes each instance once.
+const cache = new WeakMap<readonly Candle[], { stamp: string; results: Map<string, InstanceResult> }>();
+
+const stampOf = (candles: readonly Candle[]) => {
+  const last = candles[candles.length - 1];
+  return last ? `${candles.length}|${candles[0].time}|${last.time}|${last.open}|${last.high}|${last.low}|${last.close}|${last.volume}` : "0";
+};
+
+/** Runs one instance's computation (cached). Errors are caught and reported, never thrown. */
+export function computeInstance(candles: readonly Candle[], inst: IndicatorInstance): InstanceResult {
+  const def = indicatorDef(inst.type);
+  if (!def) return { outputs: [], error: "Unknown indicator" };
+  const stamp = stampOf(candles);
+  let entry = cache.get(candles);
+  if (!entry || entry.stamp !== stamp) {
+    entry = { stamp, results: new Map() };
+    cache.set(candles, entry);
+  }
+  const key = `${inst.type}:${JSON.stringify(inst.params)}`;
+  let result = entry.results.get(key);
+  if (!result) {
+    try {
+      result = { outputs: def.compute({ candles, params: inst.params, barSeconds: barSecondsOf(candles) }), error: null };
+    } catch (err) {
+      console.error(`[indicators] ${inst.type} failed`, err);
+      result = { outputs: [], error: err instanceof Error ? err.message : "Calculation failed" };
+    }
+    entry.results.set(key, result);
+  }
+  return result;
+}
+
+/** Every series to draw for a chart's indicator instances, in list order. */
+export function indicatorPlots(candles: readonly Candle[], instances: readonly IndicatorInstance[]): Plot[] {
+  const panes = resolvePanes(instances);
   const plots: Plot[] = [];
-
-  if (s.sma.enabled) {
-    plots.push({ id: "sma", pane: "main", type: "line", title: `SMA ${s.sma.period}`, color: COLORS.sma, values: sma(closes, s.sma.period) });
-  }
-  if (s.ema.enabled) {
-    plots.push({ id: "ema", pane: "main", type: "line", title: `EMA ${s.ema.period}`, color: COLORS.ema, values: ema(closes, s.ema.period) });
-  }
-  if (s.bb.enabled) {
-    const b = bollinger(closes, s.bb.period, s.bb.mult);
-    const band = { pane: "main", type: "line" as const, title: "", color: COLORS.bbBand, lineWidth: 1 as const, lastValueVisible: false };
-    plots.push({ id: "bb.mid", pane: "main", type: "line", title: `BB ${s.bb.period} ${s.bb.mult}`, color: COLORS.bb, lineWidth: 1, values: b.middle });
-    plots.push({ ...band, id: "bb.up", values: b.upper });
-    plots.push({ ...band, id: "bb.lo", values: b.lower });
-  }
-  if (s.vwap.enabled) {
-    plots.push({ id: "vwap", pane: "main", type: "line", title: "VWAP", color: COLORS.vwap, values: vwap(candles) });
-  }
-  if (s.rsi.enabled) {
-    plots.push({
-      id: "rsi",
-      pane: "rsi",
-      type: "line",
-      title: `RSI ${s.rsi.period}`,
-      color: COLORS.rsi,
-      values: rsi(closes, s.rsi.period),
-      levels: [70, 30],
-      precision: 2,
+  for (const inst of instances) {
+    const pane = panes.get(inst.id);
+    const def = indicatorDef(inst.type);
+    if (!pane || !def) continue;
+    const title = indicatorTitle(def, inst.params);
+    computeInstance(candles, inst).outputs.forEach((o, k) => {
+      plots.push({
+        id: `${inst.id}.${o.key}`,
+        pane,
+        type: o.kind ?? "line",
+        title: o.axisLabel === false ? "" : k === 0 ? title : o.label,
+        color: o.color ?? inst.color,
+        lineWidth: o.width ?? inst.lineWidth,
+        values: o.values,
+        colors: o.colors,
+        // Reference levels go with each instance's first output, never on the price pane.
+        levels: k === 0 && pane !== "main" ? def.levels : undefined,
+        lastValueVisible: o.axisLabel ?? true,
+        precision: def.precision,
+        lineStyle: o.style,
+        dots: o.dots,
+        repaint: def.repaint,
+      });
     });
-  }
-  if (s.stochRsi.enabled) {
-    const { rsiPeriod, stochPeriod, k, d } = s.stochRsi;
-    const st = stochRsi(closes, rsiPeriod, stochPeriod, k, d);
-    plots.push({
-      id: "stoch.k",
-      pane: "stochRsi",
-      type: "line",
-      title: `StochRSI ${k} ${d} ${rsiPeriod} ${stochPeriod}`,
-      color: COLORS.stochK,
-      lineWidth: 1,
-      values: st.k,
-      levels: [80, 20],
-      precision: 2,
-    });
-    plots.push({ id: "stoch.d", pane: "stochRsi", type: "line", title: "%D", color: COLORS.stochD, lineWidth: 1, values: st.d, precision: 2 });
-  }
-  if (s.macd.enabled) {
-    const { fast, slow, signal } = s.macd;
-    const m = macd(closes, fast, slow, signal);
-    plots.push({
-      id: "macd.hist",
-      pane: "macd",
-      type: "histogram",
-      title: "",
-      color: COLORS.histUp,
-      values: m.histogram,
-      colors: signColors(m.histogram),
-      lastValueVisible: false,
-    });
-    plots.push({ id: "macd", pane: "macd", type: "line", title: `MACD ${fast} ${slow} ${signal}`, color: COLORS.macd, lineWidth: 1, values: m.macd });
-    plots.push({ id: "macd.signal", pane: "macd", type: "line", title: "Signal", color: COLORS.signal, lineWidth: 1, values: m.signal });
-  }
-  if (s.atr.enabled) {
-    plots.push({ id: "atr", pane: "atr", type: "line", title: `ATR ${s.atr.period}`, color: COLORS.atr, lineWidth: 1, values: atr(candles, s.atr.period) });
   }
   return plots;
+}
+
+/** Identity of a plot's series options; a change means the series must be recreated. */
+export const plotSignature = (p: Plot) =>
+  [p.id, p.pane, p.type, p.title, p.color, p.lineWidth, p.lineStyle, p.dots, p.levels, p.precision, p.lastValueVisible].join("|");
+
+const LINE_STYLES = { solid: LineStyle.Solid, dashed: LineStyle.Dashed, dotted: LineStyle.Dotted } as const;
+
+/** Line-series options for a line plot (color, width, style, dots). */
+export function lineOptions(p: Plot): LineSeriesPartialOptions {
+  return {
+    color: p.color,
+    lineWidth: p.lineWidth ?? 2,
+    lineStyle: LINE_STYLES[p.lineStyle ?? "solid"],
+    lineVisible: !p.dots,
+    pointMarkersVisible: p.dots ?? false,
+    pointMarkersRadius: p.dots ? Math.max(1.5, (p.lineWidth ?? 2) * 0.9) : undefined,
+    crosshairMarkerVisible: false,
+  };
 }
