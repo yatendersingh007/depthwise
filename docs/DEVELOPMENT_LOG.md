@@ -34,7 +34,7 @@ Update this file at the end of every version or major workflow.
 | Analysis | 2026-11-21 | — | Live comparison with TradingView, market research, gap analysis doc (link above). |
 | V4 | 2026-11-21 | `515ac7d`, fix `eafcf61`, merged to `main` | Glass UI + every build point from the gap analysis (see "V4 workflow"). |
 | V5 | 2026-11-22 | `v5-ux-polish`, merged to `main` | Fixes from the UX notes and gap check: all 31 P0 and 95 of 108 P1 items met (see "V5 workflow" and "V5 results"). |
-| V6 | 2026-11-22 | `v6` at `76a0ba3` + docs commit (not merged to `main` yet) | The P2 backlog (131 of 134 met), password reset and email confirmation, the Tier 0 data sources, World markets widgets, market calendars and the provider registry, Playwright e2e (see "V6 workflow" and "V6 results"). |
+| V6 | 2026-11-22 | `v6`, merged to `main` at `cf01b02` | The P2 backlog (131 of 134 met), password reset and email confirmation, the Tier 0 data sources, World markets widgets, market calendars and the provider registry, Playwright e2e (see "V6 workflow" and "V6 results"). |
 
 ## Tools and skills used
 
@@ -231,5 +231,20 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 - Payments: pick a provider, and get Binance's written OK (data-lic-14) before real billing.
 - Product name.
 - AI billing: server credits only, or BYOK as well.
-- Merge `v6` to `main` after a browser pass of the manual checks in STATUS-v6.md.
 - The screener preset name "Top losers" (a common term, also used by TradingView).
+
+### V6 cleanup, browser pass and merge (2026-11-22)
+
+- Cleanup (`7fc45e7`) of items from the completeness check:
+  - Our own wording: "Set alert", "Set alert on entry rule" and "Add filter".
+  - New `--danger`/`--ok` tokens for form and status feedback, so the account UI no longer uses the price-direction colours. Documented in DESIGN.md.
+  - `User.emailVerified` and `AuthProviders.passwordReset` are now typed fields instead of casts.
+- Checked by hand in ego-browser on the dev servers:
+  - Desktop chart, LIVE badges, footer credits, RSI pane not covered.
+  - World markets: BSE Sensex and stocks shown in TradingView widgets with the "Delayed" credit.
+  - Sign-up, then the console-mailed confirmation link (token removed from the URL after use).
+  - Forgot password, then the reset page. Saving the new password signs out everywhere, and the old password returns 401.
+  - Phone at 390 px: no horizontal scroll, bottom tab bar.
+- Found and fixed (`cf01b02`): the ticker tape showed a white backdrop in the dark theme. The iframe inherited our `color-scheme`, so it is now `normal` on widget frames.
+- 1488 tests pass. `main` fast-forwarded to `v6`.
+
