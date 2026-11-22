@@ -106,7 +106,8 @@ export function billingRouter(ctx: AppContext): Router {
     const live = billing.repo
       .listForUser(user.id)
       .find((s) => s.plan === plan && (s.status === "active" || s.status === "past_due") && grantsAccess(s, settings.graceMs, now));
-    if (live && !live.cancelAtPeriodEnd) {
+    // Also while a cancelled subscription runs out: a second one would charge twice for the same days.
+    if (live) {
       res.status(409).json({ error: "You already have this plan.", code: "already_subscribed" });
       return;
     }

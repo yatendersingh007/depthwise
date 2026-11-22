@@ -338,6 +338,15 @@ describe("subscription management", () => {
     expect((await c.get("/api/auth/me")).body.user.plan).toBe("pro");
   });
 
+  it("refuses a second checkout while the plan is paid for, even after cancelling renewal", async () => {
+    const { c } = await paddleSubscriber();
+    const again = await c.post("/api/billing/checkout", { plan: "pro", currency: "INR" });
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe("already_subscribed");
+    await c.post("/api/billing/cancel");
+    expect((await c.post("/api/billing/checkout", { plan: "pro", currency: "USD" })).status).toBe(409);
+  });
+
   it("answers 404 when there is nothing to cancel", async () => {
     await start();
     const { c } = await signedIn();
