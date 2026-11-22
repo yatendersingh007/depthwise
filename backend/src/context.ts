@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { BillingSettings } from "./billing/config.js";
 import type { Repos } from "./db/repos/index.js";
 import type { TestOutbox } from "./mail/testOutbox.js";
 import type { Mailer } from "./mail/types.js";
@@ -56,6 +57,8 @@ export interface AppContext {
   mail?: Mailer;
   /** Enables POST /api/billing/dev-upgrade. Never true in production. */
   devBilling: boolean;
+  /** Razorpay / Paddle billing (billing/config.ts); absent = checkout off, nothing configured. */
+  billing?: BillingSettings;
   /** Express "trust proxy": hop count, true/false, or IP/subnet names (see parseTrustProxy). */
   trustProxy?: number | boolean | string;
   /** Hardening knobs; DEFAULT_HTTP_SETTINGS when absent (tests). */

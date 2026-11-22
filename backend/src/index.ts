@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { Request } from "express";
 import { startAlertEngine } from "./alerts/service.js";
 import { createApp } from "./app.js";
+import { billingFor, billingSettingsFromEnv, startBillingJobs } from "./billing/index.js";
 import { resolveJwtSecret } from "./auth/secret.js";
 import { readSession } from "./auth/session.js";
 import {
@@ -42,6 +43,7 @@ const db = openDatabase(DB_PATH);
  */
 const E2E = process.env.NODE_ENV === "test" && !IS_PROD;
 const testOutbox = E2E ? createTestOutbox() : undefined;
+const billing = billingSettingsFromEnv();
 const e2eLimit = { windowMs: 60_000, max: 1000 };
 function accountMailer() {
   if (!testOutbox) return mailerFromEnv();
@@ -67,6 +69,7 @@ const ctx: AppContext = {
   mail: accountMailer(),
   testOutbox,
   devBilling: !IS_PROD,
+  billing: billing.settings,
   trustProxy: TRUST_PROXY,
   http: {
     ...DEFAULT_HTTP_SETTINGS,
@@ -103,12 +106,17 @@ const hub = attachHub(server, {
 });
 const stopAlerts = startAlertEngine(ctx);
 const stopDataJobs = startDataJobs(db);
+const stopBilling = startBillingJobs(billingFor(ctx));
 
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
   console.log(`[api] upstream REST ${BINANCE_REST}, WS ${BINANCE_WS}`);
   const mirror = visionMirrorWarning(IS_PROD, [BINANCE_REST, BINANCE_WS]);
   if (mirror) console.warn(`[api] warning: ${mirror}`);
+  const b = billing.settings;
+  const providers = [b.razorpay && "razorpay (INR)", b.paddle && "paddle (USD)"].filter(Boolean).join(", ") || "none";
+  console.log(`[api] billing ${b.enabled ? "on" : "off"}${b.sandbox ? " (sandbox)" : " (LIVE)"}; providers: ${providers}`);
+  for (const w of billing.warnings) console.warn(`[api] billing: ${w}`);
   console.log(`[api] database ${DB_PATH}; Google sign-in ${GOOGLE_OAUTH ? "on" : "off"}; mail ${ctx.mail?.provider}`);
 });
 
@@ -120,6 +128,7 @@ function shutdown(signal: string) {
   setTimeout(() => process.exit(1), 5000).unref();
   stopAlerts();
   stopDataJobs();
+  stopBilling();
   hub.close();
   server.close(() => {
     db.close();
