@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import type { Time } from "lightweight-charts";
 import { useChartInstance, type ChartInstance } from "@/lib/chartPluginHost";
 import { formatTime } from "@/lib/format";
@@ -12,7 +12,6 @@ import { getDrawingsState } from "../../drawings/store";
 import { shortcutLabel } from "../../drawings/tools";
 import { useRewindKeys } from "../replay/ReplayControls";
 import { FIcon } from "../icons";
-import { cellIndexOf } from "../layouts/cells";
 import { useDismiss } from "../ui";
 import { formatGoTo, intervalForSpan, parseGoTo, parseRange, timeStep } from "./goto";
 import { RANGES, RANGE_LABELS, barAtOrBefore, intervalToReach, rangeInterval, rangeStart, rangeTip, type RangeKey } from "./time";
@@ -120,21 +119,19 @@ function currentSpan(cell: ChartInstance): { from: number; to: number } | null {
  * Date-range buttons (the active one lit, with the timeframe it shows), go-to by typed date or
  * offset, a from–to range, and undo of those view changes, for the focused chart.
  */
-export default function RangeBar() {
+export default function RangeBar({ cellIndex }: { cellIndex: number }) {
   const cell = useChartInstance();
   const ws = useWorkspace();
   const [dateOpen, setDateOpen] = useState(false);
   const [active, setActive] = useState<{ range: RangeKey; interval: Interval } | null>(null);
   const [marker, setMarker] = useState<{ time: number; id: number } | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
   const ref = useDismiss(dateOpen, () => setDateOpen(false));
   const triggerRef = useRef<HTMLButtonElement>(null);
   const history = useHistoryTarget(cell, (msg, landed) => {
     if (msg) ws.notify({ kind: "alert", title: "Go to", body: msg });
     if (landed != null) setMarker({ time: landed, id: Date.now() });
   });
-  const cellIndex = useCellIndex(rootRef);
-  const key = cell && cellIndex != null ? viewKey(cellIndex, cell.symbol) : "";
+  const key = cell ? viewKey(cellIndex, cell.symbol) : "";
   const depth = useSyncExternalStore(
     subscribeViews,
     () => (key ? viewDepth(key) : 0),
@@ -185,7 +182,7 @@ export default function RangeBar() {
     // A timeframe picked in the toolbar: undo brings the old one back with its view.
     const span = spans.current.get(prev);
     if (key && span) recordView(key, { interval: prev, ...span });
-  }, [interval]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [interval]); // only on a timeframe change; `active` and `key` are read as they are then
 
   // A pan or zoom by hand ends the lit range (it no longer describes the view).
   useEffect(() => {
@@ -287,7 +284,7 @@ export default function RangeBar() {
   const now = nowSec();
 
   return (
-    <div ref={rootRef} className="lr-range-root">
+    <div className="lr-range-root">
       <div className="lr-ranges" role="toolbar" aria-label="Date range" aria-busy={history.busy}>
         <div className="lr-range-list">
           {RANGES.map((r) => {
@@ -365,13 +362,6 @@ export default function RangeBar() {
       {marker && <TargetMarker key={marker.id} cell={cell} time={marker.time} onDone={() => setMarker(null)} />}
     </div>
   );
-}
-
-/** The chart cell index of this overlay (from page.tsx's data-cell). */
-function useCellIndex(ref: RefObject<HTMLElement | null>) {
-  const [index, setIndex] = useState<number | null>(null);
-  useLayoutEffect(() => setIndex(cellIndexOf(ref.current)), [ref]);
-  return index;
 }
 
 type Mode = "date" | "range";

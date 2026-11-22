@@ -53,7 +53,7 @@ export default function CellOverlay() {
               {badge}
             </span>
           )}
-          {replaying ? <ReplayControls session={replay} /> : !follows && cell.active && <RangeBar />}
+          {replaying ? <ReplayControls session={replay} /> : !follows && cell.active && <RangeBar cellIndex={index} />}
         </>
       )}
     </div>

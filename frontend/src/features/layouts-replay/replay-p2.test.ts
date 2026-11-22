@@ -163,6 +163,18 @@ describe("lockstep replay of linked cells", () => {
       expect(rewind.peerBars(rewind.getReplay()!, 1)).toHaveLength(25);
     });
 
+    it("loads followers that joined while the start bar was being picked", async () => {
+      // The UI order: arm (the link groups are read then), pick a bar, start.
+      rewind.armReplay(0, "BTCUSDT", "1h");
+      rewind.setLockstep([{ cell: 1, symbol: "ETHUSDT", interval: "4h" }]);
+      expect(rewind.getReplay()!.peers?.[1]?.bars).toEqual([]);
+      expect(rewind.rewindOwnsCell(rewind.getReplay()!, 1, "ETHUSDT")).toBe(false); // still live while picking
+      await rewind.startReplayAt(T0 + 100 * HOUR);
+      await flush();
+      await flush();
+      expect(rewind.peerBars(rewind.getReplay()!, 1)).toHaveLength(25);
+    });
+
     it("drops followers that leave the group and loads new ones", async () => {
       rewind.armReplay(0, "BTCUSDT", "1h");
       await rewind.startReplayAt(T0 + 100 * HOUR);

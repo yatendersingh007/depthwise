@@ -232,7 +232,9 @@ export async function startReplayAt(time: number, opts: { random?: boolean } = {
       startPrice: bars[cursor].close,
       equity: [{ time: bars[cursor].time, equity: REPLAY_BALANCE }],
     });
+    // Followers registered while the start was being picked have no bars yet: load them now.
     syncPeers();
+    feedPeers();
   } catch (err) {
     if (c.signal.aborted) return;
     set({ phase: "error", error: err instanceof Error ? err.message : String(err) });
