@@ -433,3 +433,555 @@
   background: var(--fill-active);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+
+/* ---------- Flyout: search, sections, stars, help line ---------- */
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 2px 4px 6px;
+  padding: 0 10px;
+  min-height: 32px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--fill-sunken);
+  color: var(--text-3);
+  transition:
+    border-color var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out);
+}
+.searchRow:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.searchInput::placeholder {
+  color: var(--text-3);
+}
+.menuBody {
+  display: flex;
+  flex-direction: column;
+}
+.menuSection + .menuSection {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.sectionTitle {
+  padding: 4px 10px 2px;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.rowWrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rowWrap :global(.menu-row) {
+  flex: 1;
+  min-width: 0;
+}
+.rowName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The star stays visible (muted) so it works without hover: on touch and by keyboard. */
+.star {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-xs);
+  color: var(--text-3);
+  opacity: 0.55;
+  transition:
+    opacity var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    transform var(--dur-2) var(--ease-spring);
+}
+.rowWrap:hover .star,
+.rowWrap:focus-within .star {
+  opacity: 1;
+}
+.star:hover {
+  color: var(--text);
+  background: var(--fill-hover);
+}
+.star:active {
+  transform: scale(0.88);
+}
+.starOn {
+  opacity: 1;
+  color: var(--accent);
+}
+.star:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+@media (hover: none) {
+  .star {
+    opacity: 1;
+    width: 36px;
+    height: 36px;
+  }
+}
+.menuEmpty {
+  margin: 6px 10px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.helpLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 4px 2px;
+  padding: 8px 10px 4px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.helpLine svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-3);
+}
+
+/* ---------- Stamps ---------- */
+.stampGrid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+  padding: 4px 6px;
+}
+.stampCell {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  border-radius: var(--r-xs);
+  font-size: 18px;
+  line-height: 1;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    transform var(--dur-2) var(--ease-spring);
+}
+.stampCell:hover {
+  background: var(--fill-hover);
+  transform: scale(1.08);
+}
+.stampCell:focus-visible,
+.stickerChip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.stampOn {
+  background: var(--fill-active);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.stickerRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 6px 6px;
+}
+.stickerChip {
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--fill-hover);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.stickerChip:hover {
+  color: var(--text);
+}
+.stampPreview {
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* ---------- Quick bar (starred tools floating on the chart) ---------- */
+/* The track keeps the bar clear of the price axis on the right and the time axis below. */
+.quickTrack {
+  position: absolute;
+  inset: 8px 72px 36px 8px;
+  z-index: 6;
+  pointer-events: none;
+}
+.quickBar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: var(--glass-tint), var(--glass-2);
+  -webkit-backdrop-filter: blur(var(--blur-1));
+  backdrop-filter: blur(var(--blur-1));
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--highlight), var(--shadow-2);
+  pointer-events: auto;
+}
+.quickDragging {
+  box-shadow: var(--highlight), var(--shadow-2), 0 0 0 2px var(--accent-soft);
+}
+.quickGrip {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+}
+.quickDragging .quickGrip {
+  cursor: grabbing;
+}
+.quickBtn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+.quickBtn:hover {
+  color: var(--text);
+  background: var(--fill-hover);
+}
+.quickOn {
+  color: var(--accent);
+  background: var(--fill-active);
+}
+.quickClose {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: 0 2px;
+  border-radius: 50%;
+  color: var(--text-3);
+}
+.quickClose:hover {
+  color: var(--text);
+  background: var(--fill-hover);
+}
+.quickGrip:focus-visible,
+.quickBtn:focus-visible,
+.quickClose:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .quickBtn {
+    width: 40px;
+    height: 40px;
+  }
+  .quickGrip {
+    width: 28px;
+    height: 40px;
+  }
+  .quickClose {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* ---------- Style bar popovers (saved looks, stamp) ---------- */
+.barPopWrap {
+  position: relative;
+  display: inline-flex;
+}
+.barPop:global(.dropdown) {
+  top: auto;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  translate: -50% 0;
+  width: 280px;
+  max-width: calc(100vw - 24px);
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  white-space: normal;
+  text-align: left;
+  transform-origin: bottom center;
+}
+.presets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 4px 4px;
+}
+.presetList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.presetRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.presetRow :global(.menu-row) {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+}
+.presetDesc {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.presetSave {
+  display: flex;
+  gap: 6px;
+}
+.presetSave input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- Settings dialog ---------- */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: min(440px, 100%);
+}
+.settingsHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-weight: 700;
+}
+.settingsSub {
+  font-weight: 500;
+  color: var(--text-3);
+}
+.settingsPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  max-height: min(56dvh, 520px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.formSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.formSection > legend {
+  padding: 0 0 4px;
+}
+.formInline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-2);
+}
+.formRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.formLabel {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.formField {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.formField :global(.input) {
+  width: 160px;
+}
+.formRow input[type="datetime-local"] {
+  width: 210px;
+}
+.formRow input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+.formSuffix {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.formError {
+  font-size: var(--fs-xs);
+  color: var(--warn);
+}
+.formNote {
+  min-height: 1em;
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.formFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+}
+.anchorRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+.textArea:global(.input) {
+  width: 100%;
+  min-height: 64px;
+  padding: 6px 10px;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.4;
+}
+.checkGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
+  gap: 2px var(--s-2);
+}
+.previewList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+.previewList > div {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: var(--s-2);
+}
+.previewList dt {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.previewList dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Object tree ---------- */
+.treeSection {
+  flex: none;
+  margin-bottom: 6px;
+}
+.treeSection .list {
+  flex: none;
+  overflow: visible;
+}
+.treeHint {
+  margin: 0 10px 6px;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+.rowStatic {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 8px;
+  color: var(--text);
+  font-weight: 600;
+}
+.rowStatic svg {
+  flex: none;
+  color: var(--text-3);
+}
+.rowMeta {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.rowBadge:global(.badge) {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 30px;
+  margin-left: 2px;
+  border-radius: var(--r-xs);
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+  opacity: 0.6;
+}
+.row:hover .grip,
+.row:focus-within .grip {
+  opacity: 1;
+}
+@media (hover: none) {
+  .grip {
+    opacity: 1;
+    width: 28px;
+    height: 40px;
+  }
+}
+.rowDragging {
+  opacity: 0.55;
+}
+.dropAbove {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.dropBelow {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.renameInput:global(.input) {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  margin: 3px 4px;
+  font-size: var(--fs-sm);
+}
+.rowMenuWrap {
+  position: relative;
+  display: inline-flex;
+}
+.rowMenu:global(.dropdown) {
+  top: calc(100% + 4px);
+  left: auto;
+  right: 0;
+  z-index: 50;
+  min-width: 190px;
+  padding: 6px;
+  transform-origin: top right;
+}

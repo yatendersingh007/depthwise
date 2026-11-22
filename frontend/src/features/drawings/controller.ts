@@ -9,11 +9,24 @@ import { chartKeysBlocked, logicalToX, xToLogical } from "./coords";
 import { dist, logicalToTime, shiftAnchors, simplifyPath, snapPrice, timeToLogical, type Pt } from "./geometry";
 import { dragHandle, type Part } from "./hit";
 import { DrawingsLayer } from "./layer";
-import type { Anchor, Drawing, DrawingType } from "./model";
+import { shownOnInterval, type Anchor, type Drawing, type DrawingType } from "./model";
 import { actionFor, isDrawingAction, resolveKeymap, type DrawingKeyAction } from "./shortcuts";
 import { drawingsBefore, replayCutoff, tagReplayDrawing } from "./replayCut";
-import { cloneDrawing, commitDrawings, drawingsFor, getDrawingsState, nextSnap, removeDrawing, setPrefs, setTool, subscribeDrawings, type SnapMode } from "./store";
-import { CLONE_BARS, isAlertKey, isMenuKey, isPlanner, toolDef } from "./tools";
+import {
+  cloneDrawing,
+  commitDrawings,
+  drawingsFor,
+  getDrawingsState,
+  nextSnap,
+  removeDrawing,
+  setPrefs,
+  setTool,
+  subscribeDrawings,
+  withNewDefaults,
+  type DrawingsState,
+  type SnapMode,
+} from "./store";
+import { CLONE_BARS, isAlertKey, isDrawingTool, isMenuKey, isPlanner, toolDef } from "./tools";
 
 interface Drag {
   part: Part;
@@ -60,8 +73,8 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     const s = getReplay();
     return s ? replayCutoff(s, cellIndexOf(el), ctx.symbol) : null;
   };
-  /** The drawings this cell paints and lets you pick; `list()` stays the full set for saving. */
-  const shown = () => drawingsBefore(list(), cutoff());
+  /** The drawings this cell paints and lets you pick (and the timeframe shows); `list()` stays the full set for saving. */
+  const shown = () => drawingsBefore(list(), cutoff()).filter((d) => shownOnInterval(d, ctx.interval));
   const priceAt = (y: number) => series.coordinateToPrice(y);
 
   // Placement and gesture state.
@@ -76,22 +89,40 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   let lastClick: (Pt & { at: number }) | null = null;
   /** Pointer position over the price pane (the crosshair), for the alert shortcut and the keyboard menu. */
   let hoverAt: Pt | null = null;
+  /** Drawings the eraser has swept over in the current press; removed together on release. */
+  let erasing: Set<string> | null = null;
+
+  /** Pointer style: crosshair lines show for the Crosshair style, and always while placing a drawing. */
+  let linesShown: boolean | null = null;
+  const applyPointer = (st: DrawingsState) => {
+    const lines = st.prefs.cursor === "cross" || isDrawingTool(st.tool) || st.tool === "alert";
+    if (lines !== linesShown) {
+      linesShown = lines;
+      chart.applyOptions({ crosshair: { vertLine: { visible: lines }, horzLine: { visible: lines } } });
+    }
+    // The Dot style paints its own dot over the price pane and hides the system pointer there.
+    const dot = !lines && st.prefs.cursor === "dot" && hoverAt != null && hover == null && !drag ? hoverAt : null;
+    el.style.cursor = dot ? "none" : "";
+    return dot;
+  };
 
   const sync = () => {
     const st = getDrawingsState();
-    const ds = shown();
+    const ds = erasing ? shown().filter((d) => !erasing!.has(d.id)) : shown();
     const ed = cell.ui.editing;
     layer.setState({
       drawings: drag ? ds.map((d) => (d.id === drag!.draft.id ? drag!.draft : d)) : ds,
       preview,
       selected: cell.ui.selected,
       hovered: hover,
-      interactive: st.tool === "cursor",
+      interactive: st.tool === "cursor" || st.tool === "eraser",
+      eraser: st.tool === "eraser",
       editing: ed && !ed.isNew ? ed.draft.id : null,
       allHidden: getCanvasModes().hidden.drawings,
       ghosts: st.ghost && st.ghost.symbol === ctx.symbol && !getCanvasModes().hidden.drawings ? drawingsBefore(st.ghost.drawings, cutoff()) : [],
+      pointer: applyPointer(st),
     });
-    el.classList.toggle("drawing", st.tool !== "cursor");
+    el.classList.toggle("drawing", st.tool !== "cursor" && st.tool !== "eraser");
   };
 
   const resetPending = () => {
@@ -148,8 +179,9 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   let quickMeasure = false;
 
   const finish = (placed: Drawing) => {
+    // The tool's saved style, the stamp to place, a planner's fee and qty decimals.
     // Made during a Rewind: remember the cursor time, so the drawing never shows before it.
-    const d = tagReplayDrawing(placed, cutoff());
+    const d = tagReplayDrawing(withNewDefaults(placed, getDrawingsState().prefs), cutoff());
     resetPending();
     const keep = getDrawingsState().prefs.sticky && !quickMeasure;
     quickMeasure = false;
@@ -204,12 +236,12 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   /** One placement click of the armed tool. */
   const place = (anchor: Anchor, at: Pt) => {
     const tool = getDrawingsState().tool;
-    if (tool === "cursor") return;
     if (tool === "alert") {
       setTool("cursor");
       openAlertAt(at.y);
       return;
     }
+    if (!isDrawingTool(tool)) return;
     const placement = toolDef(tool).placement;
     if (placement.kind === "freehand") return;
     if (placement.kind === "path") {
@@ -261,6 +293,15 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     const pt = local(e);
     if (!inPricePane(pt) || cell.ui.editing) return; // an open editor commits on blur first
     let st = getDrawingsState();
+    if (st.tool === "eraser") {
+      // Press (and drag) over drawings to remove them; one undo step on release. Locked ones stay.
+      erasing = new Set();
+      eraseAt(pt);
+      gesture = true;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (st.tool === "cursor" && e.shiftKey && !layer.hit(pt.x, pt.y)) {
       // Shift+click on empty chart: measure from here without picking the tool.
       setTool("measure", false);
@@ -268,7 +309,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       st = getDrawingsState();
     }
     if (st.tool !== "cursor") {
-      const isFreehand = st.tool !== "alert" && toolDef(st.tool).placement.kind === "freehand";
+      const isFreehand = isDrawingTool(st.tool) && toolDef(st.tool).placement.kind === "freehand";
       const anchor = anchorAt(pt.x, pt.y, !isFreehand, isFreehand ? "off" : snapFor(e));
       if (!anchor) return;
       if (isFreehand) freehand = [{ ...pt, a: anchor }];
@@ -289,6 +330,10 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       if (again && toolDef(origin.type).text === "content") {
         lastPress = null;
         cell.startEdit(origin, false);
+      } else if (again && cell.openSettings) {
+        // Double press on any other drawing: its settings (exact anchors, timeframes, sizing).
+        lastPress = null;
+        cell.openSettings(origin.id);
       } else if (drawingMovable(origin, getCanvasModes())) {
         drag = { part: hit.part, origin, draft: origin, startLogical, startPrice, moved: false };
       }
@@ -299,13 +344,37 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     e.stopPropagation();
   };
 
+  /** Marks the movable drawing under `pt` for the eraser (it disappears at once, goes on release). */
+  const eraseAt = (pt: Pt) => {
+    if (!erasing) return;
+    const h = layer.hit(pt.x, pt.y);
+    const d = h && shown().find((x) => x.id === h.id);
+    if (!d || erasing.has(d.id) || !drawingMovable(d, getCanvasModes())) return;
+    erasing.add(d.id);
+    if (cell.ui.selected === d.id) cell.select(null);
+    if (hover === d.id) hover = null;
+    sync();
+  };
+
+  const finishErase = () => {
+    const gone = erasing;
+    erasing = null;
+    if (gone?.size) commitDrawings(ctx.symbol, list().filter((d) => !gone.has(d.id)));
+    sync();
+  };
+
   const swallow = (e: Event) => {
     if (gesture) e.stopPropagation();
   };
 
   const onPointerMove = (e: PointerEvent) => {
     const pt = local(e);
+    const wasAt = hoverAt;
     hoverAt = e.pointerType !== "touch" && onCanvas(e) && inPricePane(pt) ? pt : null;
+    if (erasing) {
+      eraseAt(pt);
+      return;
+    }
     if (drag) {
       drag.draft = moveDrag(drag, pt, e);
       drag.moved = true;
@@ -322,9 +391,11 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       sync();
       return;
     }
-    if (st.tool === "cursor") {
+    if (st.tool === "cursor" || st.tool === "eraser") {
       const id = onCanvas(e) && inPricePane(pt) ? (layer.hit(pt.x, pt.y)?.id ?? null) : null;
-      if (id !== hover) {
+      // The Dot pointer style repaints as the pointer moves.
+      const dotMoves = st.prefs.cursor === "dot" && (hoverAt != null || wasAt != null);
+      if (id !== hover || dotMoves) {
         hover = id;
         sync();
       }
@@ -344,6 +415,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
 
   const onPointerUp = (e: PointerEvent) => {
     gesture = false;
+    if (erasing) return finishErase();
     if (drag) {
       const dr = drag;
       drag = null;
@@ -361,7 +433,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     if (!anchor) return;
     const tool = getDrawingsState().tool;
     // Press-drag-release places the first two points in one gesture.
-    if (dragged && points.length === 0 && tool !== "cursor" && tool !== "alert") {
+    if (dragged && points.length === 0 && isDrawingTool(tool)) {
       const placement = toolDef(tool).placement;
       if (placement.kind === "path" || (placement.kind === "points" && placement.count > 1)) points = [start.anchor];
     }
@@ -371,6 +443,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
 
   const onPointerCancel = () => {
     gesture = false;
+    erasing = null;
     down = null;
     drag = null;
     freehand = null;
@@ -395,7 +468,7 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     if (a === "snap") setPrefs({ snap: nextSnap(prefs.snap) });
     else if (a === "sticky") setPrefs({ sticky: !prefs.sticky });
     else if (a === "hideAll") toggleHidden("all");
-    else setTool(tool === a || (isPlanner(a) && isPlanner(tool)) ? "cursor" : a);
+    else setTool(tool === a || (isPlanner(a) && isPlanner(tool)) ? "cursor" : a); // a tool, or the eraser
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -511,6 +584,8 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
       }
       ctx = next;
       cell.symbol = next.symbol;
+      // A drawing kept off this timeframe can't stay selected.
+      if (cell.ui.selected && !shown().some((d) => d.id === cell.ui.selected)) cell.select(null);
       sync();
     },
     destroy() {

@@ -129,6 +129,15 @@ const TOOL_PATHS: Record<DrawingType, ReactNode> = {
       <path d="M14 20v-4h5M8 8h8M8 11h6" />
     </>
   ),
+  /** Stamp: a rubber stamp pressing a mark. */
+  stamp: (
+    <>
+      <path d="M9.5 11V8.5a2.5 2.5 0 1 1 5 0V11" />
+      <path d="M5 14h14v3H5z" />
+      <path d="M7 11h10l2 3H5z" />
+      <path d="M8 20.5h8" />
+    </>
+  ),
   priceRange: (
     <>
       <path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4" />
@@ -242,6 +251,79 @@ const UI_PATHS = {
   ),
   edit: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
   caret: <path d="m9 6 6 6-6 6" />,
+  /** Pointer styles: crosshair lines, a dot, a plain arrow. */
+  cross: <path d="M12 3v7M12 14v7M3 12h7M14 12h7" />,
+  dot: (
+    <>
+      <circle cx="12" cy="12" r="2.5" />
+      <circle cx="12" cy="12" r="7" strokeDasharray="2 3" />
+    </>
+  ),
+  arrow: <path d="M7 4v14l4-3.5 2.6 5.5 2.2-1-2.6-5.4H18z" />,
+  /** Eraser: a tilted block wiping a line. */
+  eraser: (
+    <>
+      <path d="m14.5 4.5 5 5-9 9H6l-2.5-2.5z" />
+      <path d="m9 10 5 5M13 20h8" />
+    </>
+  ),
+  star: <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z" />,
+  starFilled: <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z" fill="currentColor" />,
+  /** Quick bar: a short floating strip of three tools. */
+  quickBar: (
+    <>
+      <rect x="3" y="8" width="18" height="8" rx="4" />
+      <path d="M7 12h.01M12 12h.01M17 12h.01" strokeWidth="2.6" />
+    </>
+  ),
+  grip: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" strokeWidth="2.6" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6" />
+      <path d="m20 20-4.5-4.5" />
+    </>
+  ),
+  /** Settings: three sliders (not a cog). */
+  settings: (
+    <>
+      <path d="M4 7h9M17 7h3M4 17h3M11 17h9M4 12h13M21 12h-1" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="9" cy="17" r="2" />
+      <circle cx="18.5" cy="12" r="1.5" />
+    </>
+  ),
+  /** Style presets: a palette of three swatches. */
+  presets: (
+    <>
+      <rect x="3" y="4" width="7" height="7" rx="2" />
+      <rect x="14" y="4" width="7" height="7" rx="2" />
+      <rect x="3" y="14" width="7" height="7" rx="2" />
+      <path d="M14 17.5h7M17.5 14v7" />
+    </>
+  ),
+  help: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.6 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 17h.01" />
+    </>
+  ),
+  more: <path d="M6 12h.01M12 12h.01M18 12h.01" strokeWidth="2.6" />,
+  up: <path d="m6 15 6-6 6 6" />,
+  down: <path d="m6 9 6 6 6-6" />,
+  layers: (
+    <>
+      <path d="m12 4 9 5-9 5-9-5z" />
+      <path d="m3 14 9 5 9-5" />
+    </>
+  ),
+  candles: (
+    <>
+      <path d="M8 3v3M8 16v4M16 5v3M16 15v4" />
+      <rect x="5.5" y="6" width="5" height="10" rx="1" />
+      <rect x="13.5" y="8" width="5" height="7" rx="1" />
+    </>
+  ),
+  indicator: <path d="M3 17c3-1 4-8 7-8s3 6 6 6 3-5 5-6" />,
 } satisfies Record<string, ReactNode>;
 
 export type UiIconName = keyof typeof UI_PATHS;

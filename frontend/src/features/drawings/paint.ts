@@ -13,6 +13,7 @@ import {
   gannPoints,
   plannerFigures,
   positionOutcome,
+  roundTripFee,
   ticksBetween,
   type PlannerFigures,
   type PositionOutcome,
@@ -22,7 +23,7 @@ import {
 import { fibExtSpan, handlesOf, xAtLogical } from "./hit";
 import type { Drawing, PositionSizing } from "./model";
 import { boxOf, channelLine, pitchforkLines, positionGeom, screenPts, type Rect, type View } from "./screen";
-import { DASH_PATTERNS, fibColor, styleOf } from "./tools";
+import { DASH_PATTERNS, DEFAULT_STAMP, fibColor, isSticker, styleOf } from "./tools";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -32,6 +33,11 @@ export interface PaintState {
 }
 
 const TEXT_SIZES = [12, 14, 17, 21];
+/** Stamp sizes per size step: emoji glyphs, and the type size of word stickers. */
+const EMOJI_SIZES = [20, 28, 38, 52];
+const STICKER_SIZES = [11, 13, 16, 20];
+/** Color emoji faces on each platform, ahead of the UI font. */
+const EMOJI_FONTS = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
 const fontOf = (v: View, size: number, weight = 600) => `${weight} ${size}px ${v.palette.fontFamily}`;
 const sign = (n: number) => (n >= 0 ? "+" : "−");
 
@@ -48,6 +54,20 @@ export function paintDrawing(ctx: Ctx, d: Drawing, v: View, s: PaintState) {
   PAINTERS[d.type](ctx, d, v, s);
   ctx.setLineDash([]);
   if (s.selected || s.hovered) for (const h of handlesOf(d, v)) handle(ctx, h.pt, st.color, v);
+}
+
+/** The Dot pointer style: a small dot with a halo at the pointer, in the chart's text color. */
+export function paintPointerDot(ctx: Ctx, p: Pt, v: View) {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+  ctx.fillStyle = v.palette.text;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = withAlpha(v.palette.bg, 0.8);
+  ctx.stroke();
+  ctx.restore();
 }
 
 type Painter = (ctx: Ctx, d: Drawing, v: View, s: PaintState) => void;
@@ -260,7 +280,7 @@ const signedMoney = (n: number) => `${sign(n)}${formatMoney(Math.abs(n))}`;
 
 /** One row of the trade planner card: a spelled-out label and its figures. */
 export interface PlannerRow {
-  label: "Target" | "Stop" | "Qty" | "R:R" | "P&L";
+  label: "Target" | "Stop" | "Qty" | "R:R" | "P&L" | "Fees";
   value: string;
   tone?: "up" | "down";
 }
@@ -277,10 +297,11 @@ export function plannerCard(
   outcome: PositionOutcome,
   format: (price: number) => string,
   sizing?: PositionSizing,
+  fee = 0,
 ): { title: string; rows: PlannerRow[] } {
   const dist = (n: number) => `${sign(n)}${format(Math.abs(n))}`;
   const pct = (n: number) => `${sign(n)}${Math.abs(n).toFixed(2)}%`;
-  const open = outcome.price != null ? (outcome.price - p.entry) * (side === "long" ? 1 : -1) * f.qty : 0;
+  const open = outcome.price != null ? (outcome.price - p.entry) * (side === "long" ? 1 : -1) * f.qty - roundTripFee(p.entry, outcome.price, f.qty, fee) : 0;
   const pnl =
     outcome.status === "target"
       ? `Target hit ${signedMoney(f.rewardMoney)}`
@@ -298,6 +319,9 @@ export function plannerCard(
       { label: "Qty", value: `${formatQty(f.qty)}${basis}` },
       { label: "R:R", value: f.rr == null ? "—" : f.rr.toFixed(2) },
       { label: "P&L", value: pnl },
+      ...(fee > 0
+        ? [{ label: "Fees" as const, value: `${fee}% per fill · ${formatMoney(f.feeAtTarget)} at target · ${formatMoney(f.feeAtStop)} at stop` }]
+        : []),
     ],
   };
 }
@@ -398,8 +422,8 @@ function paintPosition(ctx: Ctx, d: Drawing, v: View, s: PaintState) {
   caption(ctx, "Target", g.right - 4, g.yTarget + (targetAbove ? 3 : -3), up, v, "right", targetAbove ? "top" : "bottom", 10);
   caption(ctx, "Stop", g.right - 4, g.yStop + (targetAbove ? -3 : 3), down, v, "right", targetAbove ? "bottom" : "top", 10);
 
-  const f = plannerFigures(side, e.price, t.price, sl.price, { qty: d.qty, sizing: d.sizing, tick: v.tick });
-  const card = plannerCard(side, { entry: e.price, target: t.price, stop: sl.price }, f, outcome, v.format, d.sizing);
+  const f = plannerFigures(side, e.price, t.price, sl.price, { qty: d.qty, sizing: d.sizing, tick: v.tick, fee: d.fee, qtyDecimals: d.qtyDecimals });
+  const card = plannerCard(side, { entry: e.price, target: t.price, stop: sl.price }, f, outcome, v.format, d.sizing, d.fee);
   v.boxes.set(d.id, paintPlannerCard(ctx, card, v, { x: g.xStart, y: g.yEntry }));
 }
 
@@ -686,6 +710,44 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     ctx.textBaseline = "middle";
     lines.forEach((t, i) => ctx.fillText(t, x + 10, y + 14 + i * 16));
     ctx.restore();
+  }),
+  stamp: withPts((ctx, [a], d, v, s) => {
+    const st = styleOf(d, v.palette);
+    const text = d.text || DEFAULT_STAMP;
+    const step = Math.min(3, Math.max(0, Math.round(st.width) - 1));
+    let box: Rect;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (isSticker(text)) {
+      // A word sticker: a filled pill in the drawing color with the word on it.
+      const size = STICKER_SIZES[step];
+      ctx.font = fontOf(v, size, 700);
+      const w = ctx.measureText(text).width + size * 1.4;
+      const h = Math.round(size * 1.9);
+      box = { x: a.x - w / 2, y: a.y - h / 2, w, h };
+      ctx.fillStyle = st.color;
+      roundRect(ctx, box.x, box.y, box.w, box.h, h / 2);
+      ctx.fill();
+      ctx.fillStyle = v.palette.onColor;
+      ctx.fillText(text, a.x, a.y + 0.5);
+    } else {
+      const size = EMOJI_SIZES[step];
+      ctx.font = `${size}px ${EMOJI_FONTS}, ${v.palette.fontFamily}`;
+      ctx.fillText(text, a.x, a.y);
+      box = { x: a.x - size * 0.65, y: a.y - size * 0.65, w: size * 1.3, h: size * 1.3 };
+    }
+    ctx.restore();
+    v.boxes.set(d.id, box);
+    if (s.selected || s.hovered) {
+      ctx.save();
+      ctx.strokeStyle = withAlpha(st.color, 0.6);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeRect(box.x - 2, box.y - 2, box.w + 4, box.h + 4);
+      ctx.restore();
+    }
   }),
   priceRange: withPts((ctx, pts, d, v) => paintRange(ctx, d, v, pts, "price")),
   dateRange: withPts((ctx, pts, d, v) => paintRange(ctx, d, v, pts, "date")),

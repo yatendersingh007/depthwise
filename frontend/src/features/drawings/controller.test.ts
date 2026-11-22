@@ -32,13 +32,14 @@ function keydown(key: string, code: string, t: unknown, mods: Partial<{ shiftKey
 async function mount(symbol: string) {
   const { mountDrawings } = await import("./controller");
   const ts = { width: () => 500, logicalToCoordinate: (l: number) => l * 10, coordinateToLogical: (x: number) => x / 10 };
-  const chart = { timeScale: () => ts, panes: () => [{ getHeight: () => 300 }] };
+  const chart = { timeScale: () => ts, panes: () => [{ getHeight: () => 300 }], applyOptions() {} };
   const series = { attachPrimitive() {}, detachPrimitive() {}, priceToCoordinate: (p: number) => 300 - p, coordinateToPrice: (y: number) => 300 - y };
   const el = {
     addEventListener() {},
     removeEventListener() {},
     contains: () => false,
     classList: { toggle() {}, remove() {} },
+    style: {},
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
     clientWidth: 500,
     clientHeight: 300,
@@ -93,6 +94,44 @@ describe("chart keys and panels", () => {
 
       keydown("Delete", "Delete", target("BODY"));
       expect(drawingsFor(symbol)).toHaveLength(0);
+    } finally {
+      inst.destroy?.();
+    }
+  });
+
+  it("Shift+E arms the eraser and again puts it away; the new tool keys arm their tools", async () => {
+    const { inst } = await mount("ERASEUSDT");
+    try {
+      setTool("cursor");
+      keydown("E", "KeyE", target("BODY"), { shiftKey: true });
+      expect(getDrawingsState().tool).toBe("eraser");
+      keydown("E", "KeyE", target("BODY"), { shiftKey: true });
+      expect(getDrawingsState().tool).toBe("cursor");
+      keydown("z", "KeyZ", target("BODY"));
+      expect(getDrawingsState().tool).toBe("stamp");
+      keydown("y", "KeyY", target("BODY"));
+      expect(getDrawingsState().tool).toBe("fibChannel");
+      keydown("Escape", "Escape", target("BODY"));
+      setTool("cursor");
+    } finally {
+      inst.destroy?.();
+    }
+  });
+
+  it("a drawing kept off this timeframe can't be deleted from the chart", async () => {
+    const symbol = "TFUSDT";
+    const { inst, cell } = await mount(symbol); // the mock chart is on 1h
+    try {
+      commitDrawings(symbol, [
+        { id: "d4h", type: "trend", points: [{ time: 1, price: 1 }, { time: 2, price: 2 }], intervals: ["4h"] },
+        { id: "d1h", type: "trend", points: [{ time: 1, price: 1 }, { time: 2, price: 2 }], intervals: ["1h"] },
+      ]);
+      cell.select("d4h");
+      keydown("Delete", "Delete", target("BODY"));
+      expect(drawingsFor(symbol).map((d) => d.id)).toEqual(["d4h", "d1h"]);
+      cell.select("d1h");
+      keydown("Delete", "Delete", target("BODY"));
+      expect(drawingsFor(symbol).map((d) => d.id)).toEqual(["d4h"]);
     } finally {
       inst.destroy?.();
     }

@@ -31,7 +31,7 @@ export interface Handle {
 }
 
 const RECT_LIKE = new Set(["rect", "ellipse", "priceRange", "dateRange", "measure"]);
-const NO_HANDLES = new Set(["brush", "highlighter", "text", "note", "priceLabel"]);
+const NO_HANDLES = new Set(["brush", "highlighter", "text", "note", "priceLabel", "stamp"]);
 
 /** Draggable handles of a drawing, in screen space. */
 export function handlesOf(d: Drawing, v: View): Handle[] {
@@ -137,6 +137,7 @@ function hitBody(d: Drawing, p: Pt, v: View): boolean {
     case "text":
     case "note":
     case "priceLabel":
+    case "stamp":
       return false; // only their painted box (checked above)
     case "long":
     case "short": {

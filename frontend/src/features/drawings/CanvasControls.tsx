@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/shell/Icon";
+import { useDismiss } from "@/hooks/useDismiss";
 import {
   HIDE_SCOPES,
   LOCK_SCOPES,
@@ -69,7 +70,7 @@ function Popover({ anchor, onClose }: { anchor: RefObject<HTMLButtonElement | nu
   const modes = useCanvasModes();
   const { prefs, present } = useDrawings();
   const ws = useWorkspace();
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useDismiss<HTMLDivElement>(true, (why) => onClose(why === "escape"), { inside: [anchor] });
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [sheet, setSheet] = useState(false);
   const [includeLocked, setIncludeLocked] = useState(false);
@@ -89,33 +90,17 @@ function Popover({ anchor, onClose }: { anchor: RefObject<HTMLButtonElement | nu
     left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
     top = Math.max(8, Math.min(top, window.innerHeight - h - 8));
     setPos({ left, top });
-  }, [anchor]);
+  }, [anchor, ref]);
 
   useLayoutEffect(() => {
     place();
     ref.current?.querySelector<HTMLButtonElement>("button[aria-pressed]")?.focus();
-  }, [place]);
+  }, [place, ref]);
 
   useEffect(() => {
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (ref.current?.contains(t) || anchor.current?.contains(t)) return;
-      onClose(false);
-    };
-    window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("resize", place);
-    return () => {
-      window.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("resize", place);
-    };
-  }, [onClose, place, anchor]);
-
-  const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation(); // Esc closes the popover without disarming a tool
-    onClose(true);
-  };
+    return () => window.removeEventListener("resize", place);
+  }, [place]);
 
   const list = present[ws.symbol] ?? [];
   const counts = clearCounts(list, includeLocked, modes.locked.drawings);
@@ -137,7 +122,6 @@ function Popover({ anchor, onClose }: { anchor: RefObject<HTMLButtonElement | nu
       aria-label="Canvas controls"
       data-esc-layer
       style={sheet ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
-      onKeyDown={onKeyDown}
     >
       <div className={styles.flyoutHead}>
         <span className={styles.flyoutTitle}>Canvas controls</span>
