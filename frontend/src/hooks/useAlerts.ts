@@ -4,18 +4,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTickerStream } from "./useMarketSocket";
 import type { Notify } from "./useToasts";
 import { uid } from "@/lib/drawings";
-import { formatPrice } from "@/lib/format";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { chime } from "@/lib/sound";
 import { loadJson, saveJson } from "@/lib/storage";
 import { fetchTickers } from "@/lib/api";
 import type { PriceAlert } from "@/lib/types";
 import { addPriceAlert, freshStreamedPrice, type AddAlertOptions, type AddedTo, type LocalAlert, type StreamedPrice } from "@/features/server-alerts/addAlert";
+import { firingFeedback } from "@/features/server-alerts/describe";
+import { localExpired, localMet, localNotice, markLocalFired, shouldFireLocal } from "@/features/server-alerts/local";
 import { noteFirings } from "@/features/server-alerts/unseen";
 import { useSession } from "@/features/server-alerts/session";
 import {
   createServerAlert,
   errorMessage,
+  getServerAlerts,
   loadAlerts,
   removeServerAlert,
   resetServerAlerts,
@@ -100,41 +102,56 @@ export function useAlerts(notify: Notify) {
   useEffect(() => {
     if (!userId) return;
     return startEventFeed((e) => {
-      notify({ kind: "alert", title: e.alertName, body: e.message });
+      // Each alert's own switches decide the toast and the chime (History and the badge always count it).
+      const feedback = firingFeedback(e.alertId, getServerAlerts());
+      if (feedback.toast) notify({ kind: "alert", title: e.alertName, body: e.message });
       noteFirings(1);
-      chime();
+      if (feedback.sound) chime();
     });
   }, [userId, notify]);
 
-  const armedSymbols = [...new Set(local.filter((a) => !a.triggeredAt).map((a) => a.symbol))].sort();
+  /** Previous tick per symbol (range and "rises through" rules compare it with the new one). */
+  const prevTicks = useRef(new Map<string, number>());
+  /** Whether each repeating device alert's rules held at the previous tick (it re-fires only on a new true). */
+  const wasMet = useRef(new Map<string, boolean>());
+
+  const now = Date.now();
+  const armedSymbols = [...new Set(local.filter((a) => !a.triggeredAt && !localExpired(a, now)).map((a) => a.symbol))].sort();
   followed.current = new Set(armedSymbols);
   // A symbol the stream stops following keeps no price: it would go stale with nothing to refresh it.
   for (const symbol of livePrices.current.keys()) if (!followed.current.has(symbol)) livePrices.current.delete(symbol);
+  for (const symbol of prevTicks.current.keys()) if (!followed.current.has(symbol)) prevTicks.current.delete(symbol);
 
   useTickerStream(armedSymbols, (t) => {
-    livePrices.current.set(t.symbol, { price: t.price, at: Date.now() });
-    const hits = localRef.current.filter(
-      (a) => !a.triggeredAt && a.symbol === t.symbol && (a.direction === "above" ? t.price >= a.price : t.price <= a.price),
-    );
+    const at = Date.now();
+    livePrices.current.set(t.symbol, { price: t.price, at });
+    const prev = prevTicks.current.get(t.symbol) ?? null;
+    prevTicks.current.set(t.symbol, t.price);
+    const hits: LocalAlert[] = [];
+    for (const a of localRef.current) {
+      if (a.symbol !== t.symbol || a.triggeredAt != null) continue;
+      const met = localMet(a, prev, t.price);
+      const before = wasMet.current.get(a.id) ?? false;
+      wasMet.current.set(a.id, met);
+      if (shouldFireLocal(a, met, before, at)) hits.push(a);
+    }
     if (hits.length === 0) return;
     const ids = new Set(hits.map((a) => a.id));
-    const now = Date.now();
-    const mark = (list: LocalAlert[]) => list.map((a) => (ids.has(a.id) && !a.triggeredAt ? { ...a, triggeredAt: now } : a));
+    const mark = (list: LocalAlert[]) => list.map((a) => (ids.has(a.id) && a.triggeredAt == null ? markLocalFired(a, at) : a));
     localRef.current = mark(localRef.current); // don't fire twice before the re-render lands
     setLocal(mark);
 
     noteFirings(hits.length);
     for (const a of hits) {
-      const title = `${a.symbol} ${a.direction === "above" ? "rose to" : "fell to"} ${formatPrice(a.price)}`;
-      const body = `Last price ${formatPrice(t.price)}`;
-      notify({ kind: "alert", title, body });
+      const { title, body } = localNotice(a, t.price, at);
+      if (a.toast !== false) notify({ kind: "alert", title, body });
       if (typeof Notification !== "undefined" && Notification.permission === "granted") {
         try {
           new Notification(title, { body, tag: a.id });
         } catch {}
       }
     }
-    chime();
+    if (hits.some((a) => a.sound !== false)) chime();
   });
 
   const enableNotifications = useCallback(async () => {
@@ -201,8 +218,20 @@ export function useAlerts(notify: Notify) {
 
   const clearTriggered = useCallback(() => setLocal((list) => list.filter((a) => !a.triggeredAt)), []);
 
+  /** Adds a device alert from the editor, or replaces the one with the same id (editing re-arms it). */
+  const saveLocal = useCallback((alert: LocalAlert) => {
+    wasMet.current.delete(alert.id);
+    setLocal((list) => (list.some((a) => a.id === alert.id) ? list.map((a) => (a.id === alert.id ? alert : a)) : [...list, alert]));
+  }, []);
+
+  /** Re-arms a fired one-off device alert so it waits for its level again. */
+  const restartLocal = useCallback((id: string) => {
+    wasMet.current.delete(id);
+    setLocal((list) => list.map((a) => (a.id === id ? { ...a, triggeredAt: undefined } : a)));
+  }, []);
+
   const lines = useMemo(() => (signedIn ? serverLines(server.alerts) : []), [signedIn, server.alerts]);
   const alerts = useMemo(() => (lines.length ? [...local, ...lines] : local), [local, lines]);
 
-  return { alerts, permission, add, remove, clearTriggered, enableNotifications };
+  return { alerts, permission, add, remove, clearTriggered, saveLocal, restartLocal, enableNotifications };
 }

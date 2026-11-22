@@ -1,47 +1,43 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { fetchTickers } from "@/lib/api";
+import { uid } from "@/lib/drawings";
 import { formatPrice } from "@/lib/format";
 import type { OverlayProps } from "@/lib/registry";
-import { intervalLabel, TIMEFRAMES, type Interval } from "@/lib/types";
+import { TIMEFRAMES, type Interval } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { ConditionRow, conditionProblem } from "./ConditionRow";
 import {
+  allowedFireModes,
   CHANNEL_LABEL,
   defaultCondition,
   defaultName,
   FIRE_HINT,
   FIRE_LABEL,
   FIRE_MODES,
-  fireModeFields,
-  fireModePatch,
+  fireModeAfterRules,
   fireModeOf,
+  fireModePatch,
   insertToken,
+  isJsonText,
   MESSAGE_TOKENS,
   newAlertInput,
   previewMessage,
+  quotaLine,
+  TOKEN_HINT,
+  type FireMode,
   type MessageToken,
 } from "./describe";
+import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./editorData";
 import { AlertIcon } from "./icons";
+import { inputFromLocal, localFromInput } from "./local";
+import { useSession } from "./session";
 import { createServerAlert, errorMessage, loadAlerts, updateServerAlert, useServerAlerts } from "./store";
-import { CHANNELS, MAX_CONDITIONS, type AlertInput, type Condition, type ServerAlert } from "./types";
+import { CHANNELS, MAX_CONDITIONS, type AlertInput, type Condition } from "./types";
 import s from "./alerts.module.css";
 
-export const EDITOR_OVERLAY_ID = "server-alert-editor";
-
-/** What `openOverlay(EDITOR_OVERLAY_ID, data)` takes: an alert to edit, or a draft for a new one. */
-export interface EditorData {
-  alert?: ServerAlert;
-  draft?: AlertInput;
-  /** Current price, to prefill new price conditions. */
-  price?: number | null;
-  /** Sheet title (read by OverlayHost), e.g. "New alert · BTCUSDT · 1h". */
-  overlayTitle?: string;
-}
-
-/** The editor sheet's title for a new or existing alert. */
-export const editorTitle = (a: Pick<AlertInput, "symbol" | "interval">, editing: boolean) =>
-  `${editing ? "Edit alert" : "New alert"} · ${a.symbol} · ${intervalLabel(a.interval)}`;
+export { EDITOR_OVERLAY_ID, editorTitle, type EditorData };
 
 const SYMBOL_RE = /^[A-Z0-9]{2,20}$/;
 
@@ -62,31 +58,70 @@ const EXPIRY_PRESETS: [string, string, number | null][] = [
   ["30d", "In 30 days", 30 * 86_400_000],
 ];
 
+/** Device alerts are checked on each live tick: they fire once, or each time the rules turn true. */
+const DEVICE_MODES: readonly FireMode[] = ["once", "every_tick"];
+const DEVICE_HINT: Partial<Record<FireMode, string>> = {
+  once: "Fires the first time the rules hold while TradeView is open, then waits to be reset.",
+  every_tick: "Fires each time the rules turn true again while TradeView is open. Use a cooldown to limit repeats.",
+};
+
 /** "YYYY-MM-DDTHH:mm" in local time, for <input type="datetime-local">. */
 function toLocalInput(ms: number) {
   const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
   return d.toISOString().slice(0, 16);
 }
 
+/** The symbol's last price for the message preview: the chart's when it shows the symbol, else one quote. */
+function usePreviewPrice(symbol: string, given: number | null): number | null {
+  const ws = useWorkspace();
+  const [quote, setQuote] = useState<{ symbol: string; price: number } | null>(null);
+  const bars = ws.chart?.symbol === symbol ? ws.chart.candles() : null;
+  const fromChart = bars?.[bars.length - 1]?.close ?? null;
+  const known = given ?? fromChart;
+  useEffect(() => {
+    if (known != null || !SYMBOL_RE.test(symbol)) return;
+    let live = true;
+    const t = setTimeout(() => {
+      fetchTickers([symbol])
+        .then((list) => {
+          const p = list.find((x) => x.symbol === symbol)?.price;
+          if (live && p != null) setQuote({ symbol, price: p });
+        })
+        .catch(() => undefined);
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [symbol, known]);
+  return known ?? (quote?.symbol === symbol ? quote.price : null);
+}
+
 export default function AlertEditor({ data, close }: OverlayProps) {
   const ws = useWorkspace();
-  const { alert, draft, price = null } = (data ?? {}) as EditorData;
-  const { available, phase } = useServerAlerts();
-  const [form, setForm] = useState<AlertInput>(() => alert ?? draft ?? newAlertInput(ws.symbol, ws.interval, price));
+  const session = useSession();
+  const { alert, local, draft, price = null } = (data ?? {}) as EditorData;
+  // Signed out (or editing a device alert), the form saves to this browser and watches the price only.
+  const device = local != null || (alert == null && session.status === "anonymous");
+  const { available, phase, usage } = useServerAlerts();
+  const [form, setForm] = useState<AlertInput>(() => (local ? inputFromLocal(local, ws.interval) : (alert ?? draft ?? newAlertInput(ws.symbol, ws.interval, price))));
   const [expiryMode, setExpiryMode] = useState(form.expiresAt == null ? "never" : "custom");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ids = { name: useId(), symbol: useId(), interval: useId(), cooldown: useId(), expiry: useId(), expiryAt: useId(), message: useId(), messageHint: useId(), condLimit: useId() };
+  const ids = { symbol: useId(), interval: useId(), cooldown: useId(), expiry: useId(), expiryAt: useId(), name: useId(), message: useId(), messageHint: useId(), ruleLimit: useId(), quota: useId() };
+  const livePrice = usePreviewPrice(form.symbol, price);
 
   useEffect(() => {
-    if (phase === "idle") void loadAlerts();
-  }, [phase]);
+    if (!device && phase === "idle") void loadAlerts();
+  }, [device, phase]);
 
   const patch = (p: Partial<AlertInput>) => setForm((f) => ({ ...f, ...p }));
   const mode = fireModeOf(form);
-  // "Once" checks price-only alerts live and indicator alerts on candle close, so re-derive it as conditions change.
-  const setConditions = (conditions: Condition[]) => patch(mode === "once" ? { conditions, ...fireModeFields("once", { ...form, conditions }) } : { conditions });
+  const modes = device ? DEVICE_MODES : allowedFireModes(form.conditions);
+  // Keep the stored (triggerMode, evaluateOn) pair one the rules allow as they change (indicator rules check at the close).
+  const setConditions = (conditions: Condition[]) => setForm((f) => ({ ...f, conditions, ...(device ? {} : fireModeAfterRules({ ...f, conditions })) }));
   const full = form.conditions.length >= MAX_CONDITIONS;
+
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const addToken = (token: MessageToken) => {
     const el = messageRef.current;
@@ -98,17 +133,33 @@ export default function AlertEditor({ data, close }: OverlayProps) {
       el?.setSelectionRange(caret, caret);
     });
   };
+  const sample = livePrice ?? 64250.5;
   const preview = form.message?.trim()
-    ? previewMessage(form.message, { symbol: form.symbol || "BTCUSDT", price: price != null ? formatPrice(price) : "64,250.5", interval: form.interval, time: "2026-01-15 14:30 UTC" })
+    ? previewMessage(
+        form.message,
+        {
+          symbol: form.symbol || "BTCUSDT",
+          price: formatPrice(sample),
+          interval: form.interval,
+          time: `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`,
+          name: form.name.trim() || defaultName(form),
+        },
+        String(sample),
+      )
     : null;
+
+  // A new (or switched-on) server alert counts against the plan's active alerts.
+  const quota = device ? null : quotaLine(usage, form.active && (!alert || !alert.active));
+  const saveDisabledByQuota = quota?.full === true && form.active && (!alert || !alert.active);
 
   const problems = [
     !SYMBOL_RE.test(form.symbol) && "Enter a symbol such as BTCUSDT",
     ...form.conditions.map(conditionProblem),
+    device && form.conditions.some((c) => c.kind !== "price") && "Device alerts watch the price only. Sign in to run indicator rules on the server.",
     form.expiresAt != null && form.expiresAt <= Date.now() && "The expiry is in the past",
   ].filter((p): p is string => Boolean(p));
 
-  async function submit(e: FormEvent) {
+  async function submit(e: FormEvent | { preventDefault(): void }, paused = false) {
     e.preventDefault();
     if (problems.length > 0 || saving) {
       setError(problems[0] ?? null);
@@ -116,11 +167,25 @@ export default function AlertEditor({ data, close }: OverlayProps) {
     }
     setSaving(true);
     setError(null);
-    const input: AlertInput = { ...form, name: form.name.trim() || defaultName(form), message: form.message?.trim() || null };
+    const input: AlertInput = {
+      ...form,
+      name: form.name.trim() || defaultName(form),
+      message: form.message?.trim() || null,
+      ...(paused ? { active: false } : {}),
+    };
     try {
-      if (alert) await updateServerAlert(alert.id, input);
-      else await createServerAlert(input);
-      ws.notify({ kind: "fill", title: alert ? "Alert updated" : "Alert created", body: `${input.name}. It runs on the server, even when this tab is closed.` });
+      if (device) {
+        ws.alerts.saveLocal(localFromInput(input, { id: local?.id ?? uid(), createdAt: local?.createdAt ?? Date.now(), refPrice: livePrice, keep: local }));
+        ws.notify({ kind: "fill", title: local ? "Alert updated" : "Alert set", body: `${input.name}. Checked on this device while TradeView is open.` });
+      } else {
+        if (alert) await updateServerAlert(alert.id, input);
+        else await createServerAlert(input);
+        ws.notify({
+          kind: "fill",
+          title: alert ? "Alert updated" : paused ? "Alert saved, paused" : "Alert set",
+          body: paused ? `${input.name}. Switch it on from the Alerts list when there's room.` : `${input.name}. It runs on the server, even when this tab is closed.`,
+        });
+      }
       close();
     } catch (err) {
       setError(errorMessage(err));
@@ -128,8 +193,17 @@ export default function AlertEditor({ data, close }: OverlayProps) {
     }
   }
 
+  const editing = alert != null || local != null;
+
   return (
-    <form className={s.form} onSubmit={submit} noValidate>
+    <form className={s.form} onSubmit={(e) => void submit(e)} noValidate>
+      {device && (
+        <p className={s.notice} role="note">
+          Saved in this browser and checked against the live price while TradeView is open. Sign in to run alerts on the server with the tab
+          closed, add indicator rules and get them by push, Telegram, webhook or email.
+        </p>
+      )}
+
       <div className={s.grid2}>
         <span className={s.stack}>
           <label className={s.label} htmlFor={ids.symbol}>
@@ -160,39 +234,34 @@ export default function AlertEditor({ data, close }: OverlayProps) {
       </div>
 
       <fieldset className={s.group}>
-        <legend>Conditions</legend>
+        <legend>Rules</legend>
         {form.conditions.map((c, i) => (
-          <div key={i} className={s.stack}>
-            {i > 0 && (
-              <span className={s.and} aria-hidden>
-                AND
-              </span>
-            )}
-            <ConditionRow
-              index={i}
-              condition={c}
-              price={price}
-              onChange={(next) => setConditions(form.conditions.map((x, j) => (j === i ? next : x)))}
-              onRemove={form.conditions.length > 1 ? () => setConditions(form.conditions.filter((_, j) => j !== i)) : undefined}
-            />
-          </div>
+          <ConditionRow
+            key={i}
+            index={i}
+            condition={c}
+            price={price ?? livePrice}
+            priceOnly={device}
+            onChange={(next) => setConditions(form.conditions.map((x, j) => (j === i ? next : x)))}
+            onRemove={form.conditions.length > 1 ? () => setConditions(form.conditions.filter((_, j) => j !== i)) : undefined}
+          />
         ))}
         <div className={s.toolbar}>
-          <p className={s.hint} id={ids.condLimit} aria-live="polite">
+          <p className={s.hint} id={ids.ruleLimit} aria-live="polite">
             {full
-              ? `That's the most an alert can hold (${MAX_CONDITIONS}). Remove one to add another, or split them over two alerts.`
+              ? `That's the most one alert can hold (${MAX_CONDITIONS} rules). Remove one to add another, or split them over two alerts.`
               : form.conditions.length > 1
-                ? "All conditions must be true at the same time."
-                : "Add more to require several at once."}
+                ? "It fires only when every rule holds at the same time."
+                : "Add another rule to require both at once."}
           </p>
           <button
             type="button"
             className="btn small"
             disabled={full}
-            aria-describedby={full ? ids.condLimit : undefined}
-            onClick={() => setConditions([...form.conditions, defaultCondition("rsi", price)])}
+            aria-describedby={full ? ids.ruleLimit : undefined}
+            onClick={() => setConditions([...form.conditions, defaultCondition(device ? "price" : "rsi", price ?? livePrice)])}
           >
-            <AlertIcon name="plus" size={14} /> Add condition
+            <AlertIcon name="plus" size={14} /> And also…
           </button>
         </div>
       </fieldset>
@@ -200,13 +269,27 @@ export default function AlertEditor({ data, close }: OverlayProps) {
       <fieldset className={s.group}>
         <legend>Fires</legend>
         <div className={`seg ${s.segWrap}`} role="group" aria-label="Fires">
-          {FIRE_MODES.map((m) => (
-            <button key={m} type="button" className={mode === m ? "on" : ""} aria-pressed={mode === m} onClick={() => patch(fireModePatch(m, form))}>
-              {FIRE_LABEL[m]}
-            </button>
-          ))}
+          {FIRE_MODES.map((m) => {
+            const allowed = modes.includes(m);
+            return (
+              <button
+                key={m}
+                type="button"
+                className={mode === m ? "on" : ""}
+                aria-pressed={mode === m}
+                disabled={!allowed}
+                title={allowed ? undefined : device ? "Device alerts are checked on each live tick" : "Indicator rules are checked when a candle closes"}
+                onClick={() => patch(fireModePatch(m, form))}
+              >
+                {FIRE_LABEL[m]}
+              </button>
+            );
+          })}
         </div>
-        <p className={s.hint}>{FIRE_HINT[mode]}</p>
+        <p className={s.hint}>
+          {(device && DEVICE_HINT[mode]) || FIRE_HINT[mode]}
+          {!device && modes.length < FIRE_MODES.length && " Indicator and % move rules are checked when a candle closes, so they never fire on a candle that later changes."}
+        </p>
         <div className={s.grid2}>
           {mode === "every_tick" && (
             <span className={s.stack}>
@@ -231,9 +314,9 @@ export default function AlertEditor({ data, close }: OverlayProps) {
               className={`input ${s.select}`}
               value={expiryMode}
               onChange={(e) => {
-                const mode = e.target.value;
-                setExpiryMode(mode);
-                const preset = EXPIRY_PRESETS.find(([k]) => k === mode);
+                const next = e.target.value;
+                setExpiryMode(next);
+                const preset = EXPIRY_PRESETS.find(([k]) => k === next);
                 if (preset) patch({ expiresAt: preset[2] == null ? null : Date.now() + preset[2] });
                 else patch({ expiresAt: form.expiresAt ?? Date.now() + 7 * 86_400_000 });
               }}
@@ -268,27 +351,49 @@ export default function AlertEditor({ data, close }: OverlayProps) {
       </fieldset>
 
       <fieldset className={s.group}>
-        <legend>Notify me by</legend>
+        <legend>Notify me</legend>
+        {!device && (
+          <>
+            <div className={s.checks}>
+              {CHANNELS.map((c) => {
+                const off = available ? !available[c] : c !== "push";
+                return (
+                  <label key={c} className={s.checkCard}>
+                    <input
+                      type="checkbox"
+                      checked={form.channels.includes(c)}
+                      disabled={off && !form.channels.includes(c)}
+                      onChange={(e) => patch({ channels: e.target.checked ? [...form.channels, c] : form.channels.filter((x) => x !== c) })}
+                    />
+                    <span>
+                      {CHANNEL_LABEL[c]}
+                      {off && <small>{c === "webhook" ? "Pro plan" : "Not set up on this server"}</small>}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className={s.hint}>Set up channels with the Channels button at the top of the Alerts panel. Every firing is also kept in History.</p>
+          </>
+        )}
+        <span className={s.label}>{device ? "On this device" : "While TradeView is open"}</span>
         <div className={s.checks}>
-          {CHANNELS.map((c) => {
-            const off = available ? !available[c] : c !== "push";
-            return (
-              <label key={c} className={s.checkCard}>
-                <input
-                  type="checkbox"
-                  checked={form.channels.includes(c)}
-                  disabled={off && !form.channels.includes(c)}
-                  onChange={(e) => patch({ channels: e.target.checked ? [...form.channels, c] : form.channels.filter((x) => x !== c) })}
-                />
-                <span>
-                  {CHANNEL_LABEL[c]}
-                  {off && <small>{c === "webhook" ? "Pro plan" : "Not set up on this server"}</small>}
-                </span>
-              </label>
-            );
-          })}
+          <label className={s.checkCard}>
+            <input type="checkbox" checked={form.toast ?? true} onChange={(e) => patch({ toast: e.target.checked })} />
+            <span>
+              Pop-up in the app
+              <small>A toast in the corner when it fires</small>
+            </span>
+          </label>
+          <label className={s.checkCard}>
+            <input type="checkbox" checked={form.sound ?? true} onChange={(e) => patch({ sound: e.target.checked })} />
+            <span>
+              Chime
+              <small>Respects quiet hours in Settings</small>
+            </span>
+          </label>
         </div>
-        <p className={s.hint}>Every firing is also kept in History and shown here while the app is open. Set up channels with the Channels button at the top of the Alerts panel.</p>
+        {device && <p className={s.hint}>With browser notifications turned on (Alerts panel), a notification also shows while this tab is in the background.</p>}
       </fieldset>
 
       <span className={s.stack}>
@@ -313,30 +418,46 @@ export default function AlertEditor({ data, close }: OverlayProps) {
         />
         <div className={s.tokens} role="group" aria-label="Insert a value into the message">
           {MESSAGE_TOKENS.map((t) => (
-            <button key={t} type="button" className={s.token} onClick={() => addToken(t)} aria-label={`Insert ${t}`}>
+            <button key={t} type="button" className={s.token} onClick={() => addToken(t)} aria-label={`Insert ${t}: ${TOKEN_HINT[t]}`} title={TOKEN_HINT[t]}>
               {`{${t}}`}
             </button>
           ))}
         </div>
         <p id={ids.messageHint} className={s.hint}>
-          The values are filled in when the alert fires; the time is in UTC. Leave it empty to send the condition readings.
+          Click a value to put it at the cursor; it is filled in when the alert fires. Leave the message empty to send the rule readings.
+          {!device && " A message written as JSON goes out as JSON to a webhook set to send the message."}
         </p>
         {preview && (
-          <p className={s.preview} aria-live="polite">
-            <span className={s.label}>Preview</span> {preview}
-          </p>
+          <div className={s.preview} aria-live="polite">
+            <span className={s.label}>
+              Preview{livePrice != null ? " at the last price" : " with a sample price"}
+              {isJsonText(preview) ? " · valid JSON" : ""}
+            </span>
+            <span className={s.previewText}>{preview}</span>
+          </div>
         )}
       </span>
 
       <div aria-live="polite">{error && <p className={s.error}>{error}</p>}</div>
 
       <div className={s.footer}>
+        {quota && (
+          <p id={ids.quota} className={`${s.quota} ${saveDisabledByQuota ? s.quotaFull : ""} num`} aria-live="polite">
+            {quota.text}
+          </p>
+        )}
         <button type="button" className="btn" onClick={close}>
           Cancel
         </button>
-        <button type="submit" className="btn primary" disabled={saving}>
-          {saving ? "Saving…" : alert ? "Save changes" : "Create alert"}
-        </button>
+        {saveDisabledByQuota ? (
+          <button type="button" className="btn primary" disabled={saving} aria-describedby={ids.quota} onClick={(e) => void submit(e, true)}>
+            {saving ? "Saving…" : "Save paused"}
+          </button>
+        ) : (
+          <button type="submit" className="btn primary" disabled={saving}>
+            {saving ? "Saving…" : editing ? "Save changes" : "Set alert"}
+          </button>
+        )}
       </div>
     </form>
   );

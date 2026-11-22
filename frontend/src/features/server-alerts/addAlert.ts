@@ -1,6 +1,7 @@
 import { formatPrice } from "@/lib/format";
-import type { Interval, PriceAlert } from "@/lib/types";
+import type { Interval } from "@/lib/types";
 import { directionFor } from "./level";
+import type { LocalAlert } from "./local";
 import type { AlertInput } from "./types";
 import { isWidgetOnly, WIDGET_ONLY_NOTE } from "@/lib/markets";
 
@@ -10,8 +11,7 @@ import { isWidgetOnly, WIDGET_ONLY_NOTE } from "@/lib/markets";
  * permission; that only happens from an explicit "Turn on notifications" button.
  */
 
-/** A price alert kept in this browser. `interval` is the chart's interval when it was set. */
-export type LocalAlert = PriceAlert & { interval?: Interval };
+export type { LocalAlert };
 
 /** Options for a new price alert. */
 export interface AddAlertOptions {
