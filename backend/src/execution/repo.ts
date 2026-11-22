@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Credentials } from "./binance.js";
 import type { Environment } from "./config.js";
-import type { SecretBox } from "./crypto.js";
+import type { SecretBox } from "../security/secretBox.js";
 
 export type Exchange = "binance";
 

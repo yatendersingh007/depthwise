@@ -157,7 +157,7 @@ describe("/api/ai", () => {
 
   it("reports status and requires sign-in to chat", async () => {
     const anon = await new TestClient(app.base).get("/api/ai/status");
-    expect(anon.body).toEqual({ enabled: true, signedIn: false, credits: null });
+    expect(anon.body).toEqual({ enabled: true, signedIn: false, credits: null, byok: null });
     const me = await c.get("/api/ai/status");
     expect(me.body.credits).toMatchObject({ used: 0, limit: PLANS.free.limits.aiCreditsPerMonth });
     // The model id is server configuration: never in the status payload.
@@ -176,8 +176,9 @@ describe("/api/ai", () => {
     expect(events.map((e) => e.event)).toEqual(["meta", "text", "done"]);
     expect(events[1].data.delta).toBe("**Up 2%** on volume.");
     expect(events[2].data.credits.used).toBe(1);
-    // The meta event carries credits only, no model id.
-    expect(Object.keys(events[0].data)).toEqual(["credits"]);
+    // The meta event carries credits and which key answered, no model id.
+    expect(Object.keys(events[0].data)).toEqual(["credits", "using"]);
+    expect(events[0].data.using).toBe("plan");
 
     // The selected range's candles were read server-side into the context block.
     const userTurn = app.requests[0].messages.at(-1)!.content as { text: string }[];

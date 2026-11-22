@@ -15,9 +15,48 @@ export interface AiStatus {
   enabled: boolean;
   signedIn: boolean;
   credits: Credits | null;
+  /** The signed-in user's own Anthropic key (null for guests): whether one can be saved, is saved, and always used. */
+  byok: { available: boolean; present: boolean; alwaysUse: boolean } | null;
 }
 
 export const fetchAiStatus = (signal?: AbortSignal) => apiRequest<AiStatus>("/api/ai/status", { signal });
+
+/** GET/PUT/PATCH /api/ai/byok: the user's own key, as the server describes it (never the key itself). */
+export interface ByokState {
+  /** False when the server can't store keys (no encryption secret). */
+  available: boolean;
+  present: boolean;
+  last4: string | null;
+  addedAt: number | null;
+  lastUsedAt: number | null;
+  lastError: string | null;
+  lastErrorAt: number | null;
+  alwaysUse: boolean;
+}
+
+/** Anthropic API keys start with "sk-ant-" (mirrors backend/src/ai/byok.ts). */
+export const ANTHROPIC_KEY_RE = /^sk-ant-[A-Za-z0-9_-]{20,200}$/;
+
+const byokListeners = new Set<() => void>();
+/** Runs `fn` whenever the user's own key is saved, toggled or removed (the analyst panel rechecks its status). */
+export function onByokChange(fn: () => void): () => void {
+  byokListeners.add(fn);
+  return () => void byokListeners.delete(fn);
+}
+const changed = <T>(p: Promise<T>) =>
+  p.then((v) => {
+    byokListeners.forEach((fn) => fn());
+    return v;
+  });
+
+export const fetchByok = (signal?: AbortSignal) => apiRequest<ByokState>("/api/ai/byok", { signal });
+/** Checked live with Anthropic by the server before it is stored; 422 when Anthropic rejects it. */
+export const saveByok = (apiKey: string) => changed(apiRequest<ByokState>("/api/ai/byok", { method: "PUT", json: { apiKey } }));
+export const setByokAlwaysUse = (alwaysUse: boolean) => changed(apiRequest<ByokState>("/api/ai/byok", { method: "PATCH", json: { alwaysUse } }));
+export const deleteByok = () => changed(apiRequest<void>("/api/ai/byok", { method: "DELETE" }));
+
+/** Where to create and manage Anthropic API keys and see what they cost. */
+export const ANTHROPIC_CONSOLE_URL = "https://console.anthropic.com/settings/keys";
 
 export type AnswerRating = "helpful" | "wrong";
 
@@ -48,13 +87,13 @@ export const contextIndicators = (labels: readonly string[]) => labels.map((l) =
 
 /** Events of POST /api/ai/chat (backend/src/ai/routes.ts). */
 export type ChatStreamEvent =
-  | { type: "meta"; credits: Credits }
+  | { type: "meta"; credits: Credits; using?: "plan" | "own_key" }
   | { type: "text"; delta: string }
   | { type: "tool"; id: string; name: string; status: "running" | "done" | "error"; summary?: string }
   | { type: "proposal"; proposal: Proposal }
   | { type: "notice"; message: string }
   | { type: "done"; credits: Credits }
-  | { type: "error"; code: string; message: string; credits?: Credits };
+  | { type: "error"; code: string; message: string; credits?: Credits; using?: "plan" | "own_key" };
 
 const EVENTS = new Set(["meta", "text", "tool", "proposal", "notice", "done", "error"]);
 

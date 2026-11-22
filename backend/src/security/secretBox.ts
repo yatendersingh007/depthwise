@@ -12,7 +12,8 @@ export interface SecretBox {
 }
 
 /**
- * AES-256-GCM with a key derived (HKDF-SHA256) from the server secret. The context string binds
+ * AES-256-GCM with a key derived (HKDF-SHA256) from the server secret (KEY_ENCRYPTION_SECRET).
+ * Shared by stored exchange keys (execution/) and users' own Anthropic keys (ai/byok.ts). The context string binds
  * a ciphertext to its owner and purpose, so a value copied to another row fails to decrypt.
  * Returns null when no usable secret is configured: callers must then refuse to store keys.
  */

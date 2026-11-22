@@ -9,7 +9,7 @@ import { instanceLabels } from "@/lib/indicatorModel";
 import { loadJson, saveJson } from "@/lib/storage";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { contextIndicators } from "./api";
+import { contextIndicators, onByokChange } from "./api";
 import { dataUsedLine } from "./dataUsed";
 import { AI_PANEL_KEY, AI_RANGE_KEY, escapeStep } from "./keys";
 import { Markdown } from "./Markdown";
@@ -97,14 +97,20 @@ export default function AnalystPanel() {
     }
     void reloadStatus();
   }, [userId, reloadStatus]);
+  // Saving, toggling or removing an own key in Settings → AI rechecks it too.
+  useEffect(() => onByokChange(() => void reloadStatus()), [reloadStatus]);
 
   const range = selection && selection.symbol === symbol && selection.interval === interval ? selection : null;
   const enabled = status.kind === "ready" && status.status.enabled;
   const signedIn = status.kind === "ready" && status.status.signedIn;
   const ready = enabled && signedIn;
   const credits = status.kind === "ready" ? status.status.credits : null;
+  const byok = status.kind === "ready" ? status.status.byok : null;
   const outOfCredits = credits != null && credits.remaining <= 0;
-  const canSend = ready && !streaming && !outOfCredits;
+  // With their own Anthropic key saved, a user keeps asking after the plan's credits run out.
+  const ownKeyAnswers = Boolean(byok?.present) && (byok?.alwaysUse || outOfCredits);
+  const blocked = outOfCredits && !byok?.present;
+  const canSend = ready && !streaming && !blocked;
 
   /** Legend labels of the indicators drawn on the chart (sent with every question). */
   const labels = instanceLabels(ws.indicators);
@@ -372,9 +378,30 @@ export default function AnalystPanel() {
               </span>
             </div>
           )}
-          {signedIn && outOfCredits && credits && (
+          {signedIn && blocked && credits && (
             <div className={styles.notice} role="status">
-              You&apos;ve used this month&apos;s AI credits. They reset on {new Date(credits.resetsAt).toLocaleDateString()}. Your question is kept until then.
+              {byok?.available ? (
+                <>
+                  <span>
+                    You&apos;ve used this month&apos;s AI credits. They reset on {new Date(credits.resetsAt).toLocaleDateString()}. To keep asking now, add your own
+                    Anthropic API key; Anthropic bills what you use to your account. Your question is kept.
+                  </span>
+                  <span className={styles.gateActions}>
+                    <button type="button" className="btn small" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.settings, { tab: "ai" })}>
+                      Add your API key
+                    </button>
+                  </span>
+                </>
+              ) : (
+                <>
+                  You&apos;ve used this month&apos;s AI credits. They reset on {new Date(credits.resetsAt).toLocaleDateString()}. Your question is kept until then.
+                </>
+              )}
+            </div>
+          )}
+          {signedIn && ownKeyAnswers && !byok?.alwaysUse && (
+            <div className={styles.notice} role="status">
+              This month&apos;s credits are used up, so answers now use your own Anthropic key (billed to your Anthropic account).
             </div>
           )}
           <div className={styles.composer}>
@@ -387,10 +414,10 @@ export default function AnalystPanel() {
               placeholder={range ? `Ask about the selected ${range.bars} bars on ${symbol} · ${tf}…` : `Ask about ${symbol} · ${tf}…`}
               aria-label="Message the AI analyst"
               aria-keyshortcuts={AI_PANEL_KEY.label}
-              aria-describedby={!signedIn || outOfCredits ? undefined : "ai-composer-hint"}
+              aria-describedby={!signedIn || blocked ? undefined : "ai-composer-hint"}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKey}
-              disabled={!signedIn || outOfCredits}
+              disabled={!signedIn || blocked}
             />
             {streaming ? (
               <button type="button" className={`${styles.send} ${styles.stop}`} onClick={copilot.stop} aria-label="Stop answering" title="Stop (Esc)">
@@ -403,7 +430,7 @@ export default function AnalystPanel() {
             )}
           </div>
           <span id="ai-composer-hint" className={styles.hint}>
-            Enter to send · Shift+Enter for a new line · Esc steps back · each question uses 1 credit
+            Enter to send · Shift+Enter for a new line · Esc steps back · {ownKeyAnswers ? "questions use your own Anthropic key" : "each question uses 1 credit"}
           </span>
         </>
       )}
@@ -449,6 +476,7 @@ function Body({
     return (
       <div className="empty-state">
         The AI analyst isn&apos;t set up on this server yet. Add an <code>ANTHROPIC_API_KEY</code> to the backend environment and restart it to turn it on.
+        {status.status.byok?.available && <> You can also use your own Anthropic API key: add it in Settings → AI.</>}
       </div>
     );
   }
