@@ -1,12 +1,31 @@
 import { useMemo, type ReactNode } from "react";
-import { parseMarkdown, type Inline } from "./markdownParser";
+import { parseMarkdown, splitNumbers, type Inline } from "./markdownParser";
 import styles from "./ai.module.css";
+
+/** Plain text with its numbers in `.num` (tabular mono), like every other number in the app. */
+function prose(text: string, key: number): ReactNode {
+  const parts = splitNumbers(text);
+  if (parts.length === 1 && !parts[0].num) return text;
+  return (
+    <span key={key}>
+      {parts.map((p, j) =>
+        p.num ? (
+          <span key={j} className="num">
+            {p.v}
+          </span>
+        ) : (
+          p.v
+        ),
+      )}
+    </span>
+  );
+}
 
 function inline(nodes: Inline[]): ReactNode[] {
   return nodes.map((n, i) => {
     switch (n.t) {
       case "text":
-        return n.v;
+        return prose(n.v, i);
       case "strong":
         return <strong key={i}>{inline(n.c)}</strong>;
       case "em":

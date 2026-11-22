@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type InputHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { getReplay, useReplay } from "@/features/layouts-replay/replay/store";
 import { PRICE_ALERT_SHEET_ID, type PriceAlertDraft } from "@/features/server-alerts/level";
+import { useDismiss } from "@/hooks/useDismiss";
 import { useCanvasModes } from "@/lib/canvasModes";
 import { useChartInstance, type ChartInstance } from "@/lib/chartPluginHost";
 import { formatPrice, formatQty } from "@/lib/format";
@@ -10,12 +11,45 @@ import { INTERVAL_SECONDS } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { cellFor, cellRewound, useCellUi, type Cell, type ChartMenu, type Editing } from "./cell";
 import { logicalToX } from "./coords";
-import { flipPlannerPoints, riskQty, shiftAnchors, timeToLogical } from "./geometry";
+import { DEFAULT_QTY_DECIMALS, flipPlannerPoints, riskQty, shiftAnchors, timeToLogical } from "./geometry";
 import { ALERT_HINT, hintFor, useCoarsePointer } from "./hints";
-import { ToolIcon, UiIcon } from "./icons";
+import { ToolIcon, UiIcon, type UiIconName } from "./icons";
 import type { Anchor, Drawing, LineDash, PositionSizing } from "./model";
-import { SNAP_LABELS, cloneDrawing, getDrawingsState, previewDrawing, removeDrawing, setPrefs, settlePreview, updateDrawing, useDrawings } from "./store";
-import { ALERT_KEY, CLONE_BARS, COLOR_NAMES, DRAWING_COLORS, colorKey, drawingName, isPlanner, shortcutLabel, styleOf, toolDef } from "./tools";
+import { openDrawingSettings } from "./settings";
+import {
+  PRESET_NAME_MAX,
+  SNAP_LABELS,
+  cloneDrawing,
+  deletePreset,
+  getDrawingsState,
+  previewDrawing,
+  removeDrawing,
+  savePreset,
+  setPrefs,
+  setToolStyle,
+  settlePreview,
+  updateDrawing,
+  useDrawings,
+} from "./store";
+import {
+  ALERT_KEY,
+  CLONE_BARS,
+  COLOR_NAMES,
+  DRAWING_COLORS,
+  STAMP_SETS,
+  STICKERS,
+  colorKey,
+  describeStyle,
+  drawingName,
+  isDrawingTool,
+  isPlanner,
+  shortcutLabel,
+  stampName,
+  styleFieldsFor,
+  styleOf,
+  stylePatchOf,
+  toolDef,
+} from "./tools";
 import styles from "./drawings.module.css";
 
 /** Screen position of an anchor in a chart cell. */
@@ -57,8 +91,13 @@ export default function CellOverlay() {
       if (level == null) return;
       w.openOverlay(PRICE_ALERT_SHEET_ID, { symbol: i.symbol, interval: i.interval, price: level, refPrice: last ?? level } satisfies PriceAlertDraft);
     };
+    cell.openSettings = (id) => {
+      const { ws: w, inst: i } = latest.current;
+      if (i) openDrawingSettings(w.openOverlay, i.symbol, id);
+    };
     return () => {
       cell.openAlert = null;
+      cell.openSettings = null;
     };
   }, [cell]);
 
@@ -67,13 +106,28 @@ export default function CellOverlay() {
   if (!inst.active) return null;
   if (ui.editing) return <TextEditor inst={inst} cell={cell} editing={ui.editing} />;
 
-  if (tool !== "cursor") {
-    const rewound = tool === "alert" && cellRewound(replay, inst.chart.chartElement(), symbol);
-    const hints =
-      tool === "alert" ? [rewound ? "Alerts are off on a rewound chart. Exit Rewind to set one" : ALERT_HINT] : toolDef(tool).hints;
-    const freehand = tool !== "alert" && toolDef(tool).placement.kind === "freehand";
+  if (tool === "eraser") {
     return (
       <div className={`chart-hint ${styles.hint}`} role="status" aria-live="polite">
+        <UiIcon name="eraser" size={14} />
+        <span>{hintFor("Click or drag across drawings to remove them. Locked drawings stay; Ctrl+Z brings them back", coarse)}</span>
+        {!coarse && (
+          <span>
+            <kbd>Esc</kbd> to stop
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (tool !== "cursor") {
+    const rewound = tool === "alert" && cellRewound(replay, inst.chart.chartElement(), symbol);
+    const drawing = isDrawingTool(tool) ? toolDef(tool) : null;
+    const hints = drawing ? drawing.hints : [rewound ? "Alerts are off on a rewound chart. Exit Rewind to set one" : ALERT_HINT];
+    const freehand = drawing?.placement.kind === "freehand";
+    return (
+      <div className={`chart-hint ${styles.hint}`} role="status" aria-live="polite">
+        {tool === "stamp" && <span className={styles.stampPreview} aria-label={`Stamp: ${stampName(prefs.stamp)}`}>{prefs.stamp}</span>}
         <span>{hintFor(hints[ui.step] ?? hints[0], coarse)}</span>
         {prefs.snap !== "off" && tool !== "alert" && !freehand && (
           <span className={styles.magnetChip}>
@@ -100,28 +154,20 @@ export default function CellOverlay() {
 
 /** Our chart menu: one action, "Alert at <price>", for the price pane and its price scale. */
 function ChartMenuView({ cell, menu, rewound }: { cell: Cell; menu: ChartMenu; rewound: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    back.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
-    const onDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) cell.set({ menu: null });
-    };
-    const onScroll = () => cell.set({ menu: null });
-    document.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("resize", onScroll);
-    return () => {
-      document.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("resize", onScroll);
-    };
-  }, [cell, menu]);
-
   const close = (refocus: boolean) => {
     cell.set({ menu: null });
     if (refocus && menu.fromKeyboard) back.current?.focus();
   };
+  const ref = useDismiss<HTMLDivElement>(true, (why) => close(why === "escape"));
+
+  useEffect(() => {
+    back.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+    const onResize = () => cell.set({ menu: null });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [cell, menu, ref]);
 
   const style = {
     left: menu.flipX ? undefined : menu.x,
@@ -140,7 +186,7 @@ function ChartMenuView({ cell, menu, rewound }: { cell: Cell; menu: ChartMenu; r
       aria-label={menu.area === "scale" ? "Price scale actions" : "Chart actions"}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Tab") {
           e.preventDefault();
           close(true);
         }
@@ -227,13 +273,187 @@ function DeferredInput({ value, onCommit, className, ...rest }: { value: string;
   );
 }
 
+/**
+ * A small popover above the style bar, opened by an icon button. Closes through the shared
+ * useDismiss (outside press, Esc) or its close button, and gives focus back to its button.
+ */
+function BarPopover({ icon, label, children }: { icon: UiIconName; label: string; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const close = (refocus = true) => {
+    setOpen(false);
+    if (refocus) btn.current?.focus();
+  };
+  const ref = useDismiss<HTMLDivElement>(open, (why) => close(why === "escape"), { inside: [btn], fieldsOwnEscape: true });
+  useEffect(() => {
+    if (open) ref.current?.querySelector<HTMLElement>("button, input")?.focus();
+  }, [open, ref]);
+  return (
+    <span className={styles.barPopWrap}>
+      <button ref={btn} type="button" className="icon-btn ghost small" aria-label={label} title={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <UiIcon name={icon} size={16} />
+      </button>
+      {open && (
+        <div ref={ref} className={`dropdown ${styles.barPop}`} role="dialog" aria-label={label} data-esc-layer>
+          <div className={styles.flyoutHead}>
+            <span className={styles.flyoutTitle}>{label}</span>
+            <button type="button" className="icon-btn ghost small" aria-label={`Close ${label.toLowerCase()}`} title="Close (Esc)" onClick={() => close()}>
+              <UiIcon name="close" size={12} />
+            </button>
+          </div>
+          {children(() => close())}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** Saved looks for this drawing's tool: apply one, save the current look, or make it the start look of new ones. */
+function PresetsMenu({ d, set }: { d: Drawing; set: (patch: Partial<Drawing>) => void }) {
+  const { prefs } = useDrawings();
+  const [name, setName] = useState("");
+  const [note, setNote] = useState("");
+  const list = prefs.presets[d.type] ?? [];
+  const label = toolDef(d.type).label.toLowerCase();
+  const current = stylePatchOf(d);
+  const startLook = prefs.toolStyles[d.type];
+  const blank = { color: undefined, width: undefined, dash: undefined, fill: undefined };
+  return (
+    <BarPopover icon="presets" label="Saved looks">
+      {(close) => (
+        <div className={styles.presets}>
+          {list.length === 0 ? (
+            <p className={styles.scopeHint}>No saved looks for {label}s yet. Name this one below to keep it.</p>
+          ) : (
+            <ul className={styles.presetList} aria-label={`Saved looks for ${label}s`}>
+              {list.map((p) => (
+                <li key={p.id} className={styles.presetRow}>
+                  <button
+                    type="button"
+                    className="menu-row"
+                    title={`Apply ${p.name}`}
+                    onClick={() => {
+                      set({ ...blank, ...p.style });
+                      close();
+                    }}
+                  >
+                    <span className={styles.swatchDot} style={{ background: styleOf({ ...d, ...blank, ...p.style }).color }} aria-hidden />
+                    <span className={styles.rowName}>{p.name}</span>
+                    <span className={styles.presetDesc}>{describeStyle(d.type, p.style)}</span>
+                  </button>
+                  <button type="button" className="icon-btn ghost small" aria-label={`Delete the look ${p.name}`} title="Delete this look" onClick={() => deletePreset(d.type, p.id)}>
+                    <UiIcon name="trash" size={13} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form
+            className={styles.presetSave}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const saved = savePreset(d.type, name, current);
+              if (saved) {
+                setName("");
+                setNote(`Saved “${saved.name}”.`);
+              }
+            }}
+          >
+            <input className={`input ${styles.textInput}`} value={name} maxLength={PRESET_NAME_MAX} placeholder="Name this look" aria-label="Name for this look" onChange={(e) => setName(e.target.value)} />
+            <button type="submit" className="btn small" disabled={!name.trim()}>
+              Save
+            </button>
+          </form>
+          <div className={styles.formInline}>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                setToolStyle(d.type, current);
+                setNote(`New ${label}s will start like this one.`);
+              }}
+            >
+              Start new {label}s like this
+            </button>
+            {startLook && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setToolStyle(d.type, null);
+                  setNote(`New ${label}s use the tool's own look again.`);
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          <p className={styles.scopeHint} role="status" aria-live="polite">
+            {note || (startLook ? `New ${label}s start as: ${describeStyle(d.type, startLook)}.` : `New ${label}s start with the tool's own look.`)}
+          </p>
+        </div>
+      )}
+    </BarPopover>
+  );
+}
+
+/** Swaps a stamp's emoji or sticker word. */
+function StampPicker({ current, onPick }: { current: string; onPick: (text: string) => void }) {
+  return (
+    <BarPopover icon="edit" label="Change stamp">
+      {(close) => (
+        <>
+          <div className={styles.stampGrid} role="radiogroup" aria-label="Emoji">
+            {STAMP_SETS.flatMap((s) => s.items).map((i) => (
+              <button
+                key={i.glyph}
+                type="button"
+                role="radio"
+                aria-checked={current === i.glyph}
+                aria-label={i.name}
+                title={i.name}
+                className={`${styles.stampCell} ${current === i.glyph ? styles.stampOn : ""}`}
+                onClick={() => {
+                  onPick(i.glyph);
+                  close();
+                }}
+              >
+                <span aria-hidden>{i.glyph}</span>
+              </button>
+            ))}
+          </div>
+          <div className={styles.stickerRow} role="radiogroup" aria-label="Word stickers">
+            {STICKERS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="radio"
+                aria-checked={current === s}
+                className={`${styles.stickerChip} ${current === s ? styles.stampOn : ""}`}
+                onClick={() => {
+                  onPick(s);
+                  close();
+                }}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </BarPopover>
+  );
+}
+
 function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawing; cell: Cell; allLocked: boolean }) {
   const { symbol } = inst;
+  const ws = useWorkspace();
   const def = toolDef(d.type);
   const st = styleOf(d);
   const set = (patch: Partial<Drawing>) => updateDrawing(symbol, d.id, patch);
   const planner = isPlanner(d.type);
-  const textSize = def.text === "content" && d.type === "text";
+  // Text and stamps size in steps (S to XL) where lines take a width.
+  const textSize = d.type === "text" || d.type === "stamp";
   const locked = d.locked || allLocked;
   const current = colorKey(d);
 
@@ -351,8 +571,18 @@ function StyleBar({ inst, d, cell, allLocked }: { inst: ChartInstance; d: Drawin
           <UiIcon name="edit" size={14} /> Edit text
         </button>
       )}
+      {d.type === "stamp" && <StampPicker current={d.text ?? ""} onPick={(text) => set({ text })} />}
       {planner && <PlannerSizing d={d} set={set} />}
       <span className={styles.divider} />
+      {styleFieldsFor(d.type).length > 0 && <PresetsMenu d={d} set={set} />}
+      <button
+        className="icon-btn ghost small"
+        aria-label="Settings"
+        title="Settings: exact anchors, timeframes, and more (or double-click the drawing)"
+        onClick={() => openDrawingSettings(ws.openOverlay, symbol, d.id)}
+      >
+        <UiIcon name="settings" size={16} />
+      </button>
       <button
         className="icon-btn ghost small"
         aria-label={d.locked ? "Unlock" : "Lock"}
@@ -407,7 +637,7 @@ const positiveNumber = (v: string) => {
 function PlannerSizing({ d, set }: { d: Drawing; set: (patch: Partial<Drawing>) => void }) {
   const sizing = d.sizing;
   const [entry, , stop] = d.points;
-  const qty = sizing && entry && stop ? riskQty(sizing.account, sizing.risk, sizing.mode, entry.price, stop.price) : (d.qty ?? 1);
+  const qty = sizing && entry && stop ? riskQty(sizing.account, sizing.risk, sizing.mode, entry.price, stop.price, d.qtyDecimals ?? DEFAULT_QTY_DECIMALS, d.fee ?? 0) : (d.qty ?? 1);
   const apply = (next: PositionSizing | undefined) => {
     set({ sizing: next });
     if (next) setPrefs({ sizing: next });

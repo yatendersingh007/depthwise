@@ -48,6 +48,8 @@ export class Cell {
    * provided by the chart overlay, which can reach the workspace.
    */
   openAlert: ((price: number | null) => void) | null = null;
+  /** Opens the settings dialog of a drawing (double press on a drawing without text); set by the chart overlay. */
+  openSettings: ((id: string) => void) | null = null;
   private listeners = new Set<() => void>();
 
   subscribe = (fn: () => void) => {

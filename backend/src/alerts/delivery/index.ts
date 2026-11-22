@@ -5,9 +5,9 @@ import type { AlertChannelSettings } from "../config.js";
 import type { AlertsRepo, Delivery } from "../repo.js";
 import type { Alert, Channel } from "../schema.js";
 import { createMailer, type EmailMessage, type Mailer } from "./email.js";
-import { resolveVapidKeys, sendPush, type VapidKeys } from "./push.js";
-import { sendTelegram } from "./telegram.js";
-import { sendWebhook, type WebhookOptions } from "./webhook.js";
+import { resolveVapidKeys, sendPush, type PushSender, type VapidKeys } from "./push.js";
+import { sendTelegram, type FetchLike } from "./telegram.js";
+import { messageBody, sendWebhook, sendWebhookBody, type WebhookOptions } from "./webhook.js";
 
 /** One firing (or a test message) to deliver. */
 export interface Notification {
@@ -29,6 +29,8 @@ export interface NotifierDeps {
   webhook?: WebhookOptions;
   /** Replaces the SMTP mailer built from `settings` (tests). */
   mailer?: Mailer;
+  /** Replaces the network transports (tests): Telegram's fetch and the Web Push sender. */
+  transports?: { telegramFetch?: FetchLike; pushSend?: PushSender };
 }
 
 const HOUR_MS = 3600_000;
@@ -41,7 +43,7 @@ const titleOf = (n: Notification) => `${n.test ? "Test: " : ""}${n.alert.name ||
 
 /** Fans a notification out to the user's chosen channels and reports a Delivery per channel. */
 export function createNotifier(deps: NotifierDeps) {
-  const { repo, users, settings, webhook } = deps;
+  const { repo, users, settings, webhook, transports = {} } = deps;
   let vapid: VapidKeys | null = null;
   const vapidKeys = () => (vapid ??= resolveVapidKeys(repo));
   const mailer = deps.mailer ?? (settings.smtpUrl ? createMailer(settings.smtpUrl, settings.smtpFrom) : null);
@@ -73,17 +75,25 @@ export function createNotifier(deps: NotifierDeps) {
     const text = `${title}\n${n.message}`;
     switch (channel) {
       case "push":
-        return sendPush(repo, vapidKeys(), user.id, {
-          title,
-          body: n.message,
-          tag: `alert-${n.alert.id}`,
-          data: { eventId: n.eventId, alertId: n.alert.id, symbol: n.alert.symbol, interval: n.alert.interval },
-        });
+        return sendPush(
+          repo,
+          vapidKeys(),
+          user.id,
+          {
+            title,
+            body: n.message,
+            tag: `alert-${n.alert.id}`,
+            data: { eventId: n.eventId, alertId: n.alert.id, symbol: n.alert.symbol, interval: n.alert.interval },
+          },
+          transports.pushSend,
+        );
       case "telegram":
         if (!cfg.telegramChatId) return { ok: false, attempts: 0, error: "Add your Telegram chat id first" };
-        return sendTelegram(settings.telegramBotToken!, cfg.telegramChatId, text);
+        return sendTelegram(settings.telegramBotToken!, cfg.telegramChatId, text, transports.telegramFetch);
       case "webhook":
         if (!cfg.webhookUrl) return { ok: false, attempts: 0, error: "Add a webhook URL first" };
+        // "message" format: the alert's own (rendered) message is the body, JSON or plain text.
+        if (cfg.webhookFormat === "message") return sendWebhookBody(cfg.webhookUrl, cfg.webhookSecret, messageBody(n.message), webhook);
         return sendWebhook(
           cfg.webhookUrl,
           cfg.webhookSecret,

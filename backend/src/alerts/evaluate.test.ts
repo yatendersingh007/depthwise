@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "../binance/rest.js";
-import { evaluateAlert, evaluateCondition, MIN_REFIRE_MS, shouldFire, type TriggerState } from "./evaluate.js";
+import { compareRange, evaluateAlert, evaluateCondition, MIN_REFIRE_MS, shouldFire, type TriggerState } from "./evaluate.js";
 import { ema, macd, rsi, sma } from "./indicators.js";
 import { alertInputSchema, lookback, type Condition } from "./schema.js";
 
@@ -47,6 +47,70 @@ describe("price conditions", () => {
     expect(evaluateCondition({ kind: "price", op: "below", value: 100 }, at([101])).met).toBe(false);
     expect(evaluateCondition({ kind: "price", op: "crosses", value: 100 }, at([101, 99])).met).toBe(true);
     expect(evaluateCondition({ kind: "price", op: "crosses_below", value: 100 }, at([101, 99])).met).toBe(true);
+  });
+});
+
+describe("range operators", () => {
+  const range = (op: "enters" | "leaves" | "inside" | "outside"): Condition => ({ kind: "price", op, value: 100, high: 110 });
+
+  it("inside / outside look at the current price, edges included", () => {
+    expect(evaluateCondition(range("inside"), at([100])).met).toBe(true);
+    expect(evaluateCondition(range("inside"), at([110])).met).toBe(true);
+    expect(evaluateCondition(range("inside"), at([110.01])).met).toBe(false);
+    expect(evaluateCondition(range("outside"), at([99.99])).met).toBe(true);
+    expect(evaluateCondition(range("outside"), at([105])).met).toBe(false);
+  });
+
+  it("enters needs a previous value outside the range", () => {
+    expect(evaluateCondition(range("enters"), at([95, 105], 99)).met).toBe(true);
+    expect(evaluateCondition(range("enters"), at([120, 105], 115)).met).toBe(true); // from above
+    expect(evaluateCondition(range("enters"), at([95, 105], 101)).met).toBe(false); // already inside
+    expect(evaluateCondition(range("enters"), at([105])).met).toBe(false); // nothing to compare with
+  });
+
+  it("leaves needs a previous value inside the range", () => {
+    expect(evaluateCondition(range("leaves"), at([105, 111], 109)).met).toBe(true);
+    expect(evaluateCondition(range("leaves"), at([105, 99])).met).toBe(true); // previous close, below
+    expect(evaluateCondition(range("leaves"), at([115, 120], 112)).met).toBe(false);
+  });
+
+  it("reads the range in the firing text", () => {
+    expect(evaluateCondition(range("enters"), at([95, 105], 99)).text).toBe("Price 105 entered 100 to 110");
+  });
+
+  it("works on RSI too", () => {
+    const rally = Array.from({ length: 30 }, (_, i) => 100 + i);
+    expect(evaluateCondition({ kind: "rsi", period: 14, op: "outside", value: 30, high: 70 }, at(rally)).met).toBe(true);
+    expect(evaluateCondition({ kind: "rsi", period: 14, op: "inside", value: 30, high: 70 }, at(rally)).met).toBe(false);
+  });
+
+  it("compareRange covers each operator", () => {
+    expect(compareRange("enters", 5, 15, 10, 20)).toBe(true);
+    expect(compareRange("leaves", 15, 25, 10, 20)).toBe(true);
+    expect(compareRange("leaves", null, 25, 10, 20)).toBe(false);
+    expect(compareRange("inside", null, 10, 10, 20)).toBe(true);
+    expect(compareRange("outside", null, 9, 10, 20)).toBe(true);
+  });
+});
+
+describe("price vs a moving average", () => {
+  it("rises through an SMA between the previous bar and this one", () => {
+    // SMA(3) is 9.67 then 10.67: the previous close (9) was under its average, the last (13) is over it.
+    const c: Condition = { kind: "price_ma", ma: "sma", period: 3, op: "crosses_above" };
+    expect(evaluateCondition(c, at([10, 10, 9, 13])).met).toBe(true);
+    expect(evaluateCondition(c, at([10, 12, 12, 13])).met).toBe(false); // already above
+    expect(evaluateCondition({ ...c, op: "above" }, at([10, 12, 12, 13])).met).toBe(true);
+  });
+
+  it("compares the previous tick with the current average on live ticks", () => {
+    const c: Condition = { kind: "price_ma", ma: "sma", period: 2, op: "crosses_below" };
+    // SMA(2) of the last two closes (100, 98) is 99: the last tick at 101 was above, now 98 is below.
+    expect(evaluateCondition(c, at([100, 98], 101)).met).toBe(true);
+    expect(evaluateCondition(c, at([100, 98], 98.5)).met).toBe(false);
+  });
+
+  it("waits for the average to exist", () => {
+    expect(evaluateCondition({ kind: "price_ma", ma: "ema", period: 5, op: "above" }, at([1, 2]))).toEqual({ met: false, text: "" });
   });
 });
 
@@ -165,6 +229,32 @@ describe("schema", () => {
         conditions: [{ kind: "ma_cross", ma: "sma", fast: 50, slow: 20, op: "crosses_above" }],
       }).success,
     ).toBe(false);
+  });
+
+  it("needs a high edge above the low one for range operators, and drops it otherwise", () => {
+    const base = { symbol: "BTCUSDT", interval: "1h" };
+    const parse = (c: object) => alertInputSchema.safeParse({ ...base, conditions: [c] });
+    expect(parse({ kind: "price", op: "enters", value: 100 }).success).toBe(false);
+    expect(parse({ kind: "price", op: "enters", value: 100, high: 90 }).success).toBe(false);
+    expect(parse({ kind: "rsi", op: "inside", value: 30, high: 120 }).success).toBe(false);
+    const ok = parse({ kind: "price", op: "leaves", value: 100, high: 110 });
+    expect(ok.success && ok.data.conditions[0]).toEqual({ kind: "price", op: "leaves", value: 100, high: 110 });
+    const tidy = parse({ kind: "price", op: "above", value: 100, high: 110 });
+    expect(tidy.success && tidy.data.conditions[0]).toEqual({ kind: "price", op: "above", value: 100 });
+  });
+
+  it("defaults the in-app toast and sound to on", () => {
+    const ok = alertInputSchema.parse({ symbol: "BTCUSDT", interval: "1h", conditions: [{ kind: "price", op: "above", value: 1 }] });
+    expect(ok).toMatchObject({ toast: true, sound: true });
+    expect(alertInputSchema.parse({ ...ok, sound: false }).sound).toBe(false);
+  });
+
+  it("validates price vs moving average", () => {
+    const base = { symbol: "BTCUSDT", interval: "1h" };
+    expect(alertInputSchema.safeParse({ ...base, conditions: [{ kind: "price_ma", ma: "ema", period: 50, op: "crosses_above" }] }).success).toBe(true);
+    expect(alertInputSchema.safeParse({ ...base, conditions: [{ kind: "price_ma", ma: "wma", period: 50, op: "above" }] }).success).toBe(false);
+    expect(lookback([{ kind: "price_ma", ma: "ema", period: 50, op: "above" }])).toBe(202);
+    expect(lookback([{ kind: "price_ma", ma: "sma", period: 50, op: "above" }])).toBe(52);
   });
 
   it("asks for enough warm-up history", () => {

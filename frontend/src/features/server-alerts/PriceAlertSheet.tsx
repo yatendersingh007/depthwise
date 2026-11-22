@@ -5,7 +5,7 @@ import { formatPrice } from "@/lib/format";
 import type { OverlayProps } from "@/lib/registry";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./AlertEditor";
+import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./editorData";
 import { newAlertInput } from "./describe";
 import { alertLevel, directionFor, levelStep, levelText, type PriceAlertDraft } from "./level";
 import { isGhostClick } from "./ghostClick";
@@ -133,16 +133,20 @@ export default function PriceAlertSheet({ data, close }: OverlayProps) {
       </p>
 
       <div className={s.footer}>
-        {signedIn && (
-          <button type="button" className="btn" onClick={moreOptions} disabled={!valid}>
-            More options
-          </button>
-        )}
+        <button
+          type="button"
+          className="btn"
+          onClick={moreOptions}
+          disabled={!valid}
+          title={signedIn ? "Rules, channels, message and expiry" : "Ranges, several rules, message, expiry and sound"}
+        >
+          More options
+        </button>
         <button type="button" className="btn" onClick={close}>
           Cancel
         </button>
         <button type="submit" className="btn primary" disabled={!valid || saving}>
-          {saving ? "Saving…" : "Create alert"}
+          {saving ? "Saving…" : "Set alert"}
         </button>
       </div>
     </form>

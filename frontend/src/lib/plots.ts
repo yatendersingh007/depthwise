@@ -1,8 +1,8 @@
 import { LineStyle, LineType, type LineSeriesPartialOptions } from "lightweight-charts";
 import { indicatorDef, indicatorTitle, type IndicatorDef, type Output } from "./indicatorCatalog";
-import { instanceLabels, resolvePanes, type IndicatorInstance, type LineWidth, type OutputStyle } from "./indicatorModel";
+import { instanceLabels, intervalForSeconds, onTimeframe, resolvePanes, type IndicatorInstance, type LineWidth, type OutputStyle } from "./indicatorModel";
 import type { Series } from "./indicators";
-import type { Candle } from "./types";
+import type { Candle, Interval } from "./types";
 
 export { COLORS } from "./indicatorPalette";
 
@@ -66,27 +66,100 @@ const stampOf = (candles: readonly Candle[]) => {
   return last ? `${candles.length}|${candles[0].time}|${last.time}|${last.open}|${last.high}|${last.low}|${last.close}|${last.volume}` : "0";
 };
 
-/** Runs one instance's computation (cached). Errors are caught and reported, never thrown. */
-export function computeInstance(candles: readonly Candle[], inst: Pick<IndicatorInstance, "type" | "params">): InstanceResult {
-  const def = indicatorDef(inst.type);
-  if (!def) return { outputs: [], error: "Unknown indicator" };
+function resultsFor(candles: readonly Candle[]) {
   const stamp = stampOf(candles);
   let entry = cache.get(candles);
   if (!entry || entry.stamp !== stamp) {
     entry = { stamp, results: new Map() };
     cache.set(candles, entry);
   }
-  const key = `${inst.type}:${JSON.stringify(inst.params)}`;
-  let result = entry.results.get(key);
-  if (!result) {
-    try {
-      result = { outputs: def.compute({ candles, params: inst.params, barSeconds: barSecondsOf(candles) }), error: null };
-    } catch (err) {
-      console.error(`[indicators] ${inst.type} failed`, err);
-      result = { outputs: [], error: err instanceof Error ? err.message : "Calculation failed" };
-    }
-    entry.results.set(key, result);
+  return entry.results;
+}
+
+function run(def: IndicatorDef, candles: readonly Candle[], params: IndicatorInstance["params"]): InstanceResult {
+  try {
+    return { outputs: def.compute({ candles, params, barSeconds: barSecondsOf(candles) }), error: null };
+  } catch (err) {
+    console.error(`[indicators] ${def.type} failed`, err);
+    return { outputs: [], error: err instanceof Error ? err.message : "Calculation failed" };
   }
+}
+
+/** Runs one instance's computation on price (cached). Errors are caught and reported, never thrown. */
+export function computeInstance(candles: readonly Candle[], inst: Pick<IndicatorInstance, "type" | "params">): InstanceResult {
+  const def = indicatorDef(inst.type);
+  if (!def) return { outputs: [], error: "Unknown indicator" };
+  const results = resultsFor(candles);
+  const key = `${inst.type}:${JSON.stringify(inst.params)}`;
+  let result = results.get(key);
+  if (!result) {
+    result = run(def, candles, inst.params);
+    results.set(key, result);
+  }
+  return result;
+}
+
+/** How deep "Apply to output of…" chains may go (an indicator of an indicator of…). */
+export const MAX_INPUT_DEPTH = 6;
+
+/**
+ * Candles whose every price is `values[i]` (volume and time kept), starting at the first value,
+ * with gaps filled by the previous value; `offset` is where they start in the original series.
+ */
+export function seriesCandles(candles: readonly Candle[], values: readonly (number | null)[]): { candles: Candle[]; offset: number } {
+  const offset = values.findIndex((v) => v != null && Number.isFinite(v));
+  if (offset < 0) return { candles: [], offset: candles.length };
+  const out: Candle[] = [];
+  let last = values[offset] as number;
+  for (let i = offset; i < candles.length; i++) {
+    const v = values[i];
+    if (v != null && Number.isFinite(v)) last = v;
+    out.push({ time: candles[i].time, open: last, high: last, low: last, close: last, volume: candles[i].volume });
+  }
+  return { candles: out, offset };
+}
+
+const inputKey = (inst: IndicatorInstance, list: readonly IndicatorInstance[], depth: number): string => {
+  const base = `${inst.type}:${JSON.stringify(inst.params)}`;
+  const input = inst.input;
+  if (!input || depth > MAX_INPUT_DEPTH) return base;
+  const src = list.find((i) => i.id === input.from);
+  return src ? `${base}<-${input.output}@${inputKey(src, list, depth + 1)}` : `${base}<-?`;
+};
+
+/**
+ * Runs an instance with its input link resolved: on price, or on the chosen output of another
+ * instance in `list` ("Apply to output of…"), computed on that series and padded back to the
+ * candle count. Cached like computeInstance.
+ */
+export function computeWithInput(candles: readonly Candle[], inst: IndicatorInstance, list: readonly IndicatorInstance[], depth = 0): InstanceResult {
+  const input = inst.input;
+  if (!input) return computeInstance(candles, inst);
+  const def = indicatorDef(inst.type);
+  if (!def) return { outputs: [], error: "Unknown indicator" };
+  const src = list.find((i) => i.id === input.from);
+  if (!src || depth >= MAX_INPUT_DEPTH) return { outputs: [], error: "Its input is no longer on the chart" };
+  const results = resultsFor(candles);
+  const key = inputKey(inst, list, depth);
+  const hit = results.get(key);
+  if (hit) return hit;
+  const source = computeWithInput(candles, src, list, depth + 1);
+  const values = source.outputs.find((o) => o.key === input.output)?.values;
+  let result: InstanceResult;
+  if (source.error) result = { outputs: [], error: `Input failed: ${source.error}` };
+  else if (!values) result = { outputs: [], error: "The output it runs on is not available" };
+  else {
+    const { candles: derived, offset } = seriesCandles(candles, values);
+    const pad = (s: readonly (number | null)[]) => [...Array<null>(offset).fill(null), ...s];
+    const raw = run(def, derived, inst.params);
+    result = raw.error
+      ? raw
+      : {
+          error: null,
+          outputs: raw.outputs.map((o) => ({ ...o, values: pad(o.values), ...(o.colors ? { colors: [...Array<undefined>(offset).fill(undefined), ...o.colors] } : {}) })),
+        };
+  }
+  results.set(key, result);
   return result;
 }
 
@@ -154,8 +227,13 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 /** An indicator whose values are not prices (oscillators, volume, OBV, CVD): it needs its own scale on the price pane. */
 export const nonPriceUnits = (def: IndicatorDef) => def.placement === "pane";
 
-/** Every series to draw for a chart's indicator instances, in list order. */
-export function indicatorPlots(candles: readonly Candle[], instances: readonly IndicatorInstance[]): Plot[] {
+/**
+ * Every series to draw for a chart's indicator instances, in list order. Instances limited to other
+ * timeframes ("Show on timeframes") are left out; the timeframe is `interval`, or read from the
+ * candle spacing when not given.
+ */
+export function indicatorPlots(candles: readonly Candle[], all: readonly IndicatorInstance[], interval?: Interval): Plot[] {
+  const instances = onTimeframe(all, interval ?? intervalForSeconds(barSecondsOf(candles)));
   const panes = resolvePanes(instances);
   // The same names the legend shows ("SMA 20 #2"), so duplicate axis tags can be told apart.
   const labels = instanceLabels(instances);
@@ -167,7 +245,9 @@ export function indicatorPlots(candles: readonly Candle[], instances: readonly I
     const title = labels.get(inst.id) ?? indicatorTitle(def, inst.params);
     const ownScale = pane === "main" && nonPriceUnits(def) ? `ix-${inst.id}` : undefined;
     let first = true;
-    computeInstance(candles, inst).outputs.forEach((o) => {
+    const axisLabel = inst.display?.axisLabel !== false;
+    const precision = inst.display?.precision ?? def.precision;
+    computeWithInput(candles, inst, instances).outputs.forEach((o) => {
       const style: OutputStyle = inst.outputs?.[o.key] ?? {};
       if (style.visible === false) return;
       const kind = style.plot ?? (o.kind === "histogram" ? "histogram" : o.dots ? "dots" : "line");
@@ -188,8 +268,8 @@ export function indicatorPlots(candles: readonly Candle[], instances: readonly I
         colors,
         // Reference levels go with each instance's first drawn output, never on the price pane.
         levels: first && pane !== "main" ? def.levels : undefined,
-        lastValueVisible: o.axisLabel ?? true,
-        precision: def.precision,
+        lastValueVisible: axisLabel && (o.axisLabel ?? true),
+        precision,
         lineStyle: style.lineStyle ?? o.style,
         dots: kind === "dots",
         step: kind === "step",

@@ -2,9 +2,38 @@ import { useSyncExternalStore } from "react";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { uid } from "@/lib/drawings";
 import { loadJson, saveJson } from "@/lib/storage";
-import { normalizeMap, normalizeSizing, type Drawing, type DrawingMap, type DrawingType, type PositionSizing } from "./model";
+import { DEFAULT_QTY_DECIMALS } from "./geometry";
+import {
+  DRAWING_TYPES,
+  MAX_NAME,
+  normalizeFee,
+  normalizeIntervals,
+  normalizeMap,
+  normalizeQtyDecimals,
+  normalizeSizing,
+  normalizeStyleFields,
+  type Drawing,
+  type DrawingMap,
+  type DrawingType,
+  type PositionSizing,
+} from "./model";
 import { normalizeKeymap, type Keymap } from "./shortcuts";
-import { GROUPS, TOOLS, isPlanner, toolDef, type GroupId, type Tool } from "./tools";
+import {
+  DEFAULT_STAMP,
+  GROUPS,
+  TOOLS,
+  isCursorStyle,
+  isDrawingTool,
+  isKnownStamp,
+  isPlanner,
+  patchFor,
+  toolDef,
+  type CursorStyle,
+  type GroupId,
+  type StylePatch,
+  type Tool,
+} from "./tools";
+import type { Interval } from "@/lib/types";
 
 /**
  * App-wide drawing state: drawings per symbol with undo/redo, the armed tool
@@ -40,7 +69,39 @@ export interface Prefs {
   sizing: PositionSizing | null;
   /** Last tool used in each rail group (what the group button arms). */
   groupTool: Record<GroupId, DrawingType>;
+  /** How the pointer looks over the chart with the cursor tool. */
+  cursor: CursorStyle;
+  /** Starred tools, in the order they sit on the Quick bar. */
+  favorites: DrawingType[];
+  /** Where the Quick bar sits, as fractions of the chart cell (left and top edges); null = top centre. */
+  quickBar: { x: number; y: number } | null;
+  /** The Quick bar is put away (favorites are kept). */
+  quickBarHidden: boolean;
+  /** Tools used last, newest first (at most RECENT_LIMIT). */
+  recent: DrawingType[];
+  /** The emoji or sticker word the stamp tool places next. */
+  stamp: string;
+  /** The style a tool's new drawings start with (saved from the style bar); unset fields keep the tool's look. */
+  toolStyles: Partial<Record<DrawingType, StylePatch>>;
+  /** Named looks saved per tool, applied from the style bar. */
+  presets: Partial<Record<DrawingType, StylePreset[]>>;
+  /** Trading fee new trade planners start with, in % per fill (0 = none). */
+  plannerFee: number;
+  /** Decimals new trade planners round a risk-sized quantity down to. */
+  qtyDecimals: number;
 }
+
+/** A named look for one tool. */
+export interface StylePreset {
+  id: string;
+  name: string;
+  style: StylePatch;
+}
+
+/** How many tools the Recent list keeps. */
+export const RECENT_LIMIT = 5;
+/** Presets kept per tool. */
+export const PRESET_LIMIT = 12;
 
 export interface DrawingsState {
   /** False until the saved drawings were read (first subscription in the browser). */
@@ -60,7 +121,25 @@ export interface DrawingsState {
 }
 
 const DEFAULT_GROUP_TOOL = Object.fromEntries(GROUPS.map((g) => [g.id, TOOLS.find((t) => t.group === g.id && !t.hidden)!.id])) as Record<GroupId, DrawingType>;
-export const DEFAULT_PREFS: Prefs = { snap: "off", snapIndicators: false, sticky: false, plannerSide: "long", keymap: {}, sizing: null, groupTool: DEFAULT_GROUP_TOOL };
+export const DEFAULT_PREFS: Prefs = {
+  snap: "off",
+  snapIndicators: false,
+  sticky: false,
+  plannerSide: "long",
+  keymap: {},
+  sizing: null,
+  groupTool: DEFAULT_GROUP_TOOL,
+  cursor: "cross",
+  favorites: [],
+  quickBar: null,
+  quickBarHidden: false,
+  recent: [],
+  stamp: DEFAULT_STAMP,
+  toolStyles: {},
+  presets: {},
+  plannerFee: 0,
+  qtyDecimals: DEFAULT_QTY_DECIMALS,
+};
 const INITIAL: DrawingsState = { ready: false, dropped: 0, present: {}, past: [], future: [], tool: "cursor", prefs: DEFAULT_PREFS, ghost: null };
 
 let state = INITIAL;
@@ -88,7 +167,107 @@ export function normalizePrefs(raw: Partial<Prefs> & { magnet?: unknown }): Pref
     keymap: normalizeKeymap(raw.keymap),
     sizing: normalizeSizing(raw.sizing),
     groupTool,
+    cursor: isCursorStyle(raw.cursor) ? raw.cursor : "cross",
+    favorites: railTools(raw.favorites),
+    quickBar: normalizeSpot(raw.quickBar),
+    quickBarHidden: raw.quickBarHidden === true,
+    recent: railTools(raw.recent).slice(0, RECENT_LIMIT),
+    stamp: typeof raw.stamp === "string" && isKnownStamp(raw.stamp) ? raw.stamp : DEFAULT_STAMP,
+    toolStyles: normalizeToolStyles(raw.toolStyles),
+    presets: normalizePresets(raw.presets),
+    plannerFee: normalizeFee(raw.plannerFee) ?? 0,
+    qtyDecimals: normalizeQtyDecimals(raw.qtyDecimals) ?? DEFAULT_QTY_DECIMALS,
   };
+}
+
+const RAIL_IDS = new Set<string>(TOOLS.filter((t) => !t.hidden).map((t) => t.id));
+
+/** Known rail tools from a stored list, without repeats ("short" reads as the planner, "long"). */
+function railTools(raw: unknown): DrawingType[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DrawingType[] = [];
+  for (const v of raw) {
+    const id = v === "short" ? "long" : v;
+    if (typeof id === "string" && RAIL_IDS.has(id) && !out.includes(id as DrawingType)) out.push(id as DrawingType);
+  }
+  return out;
+}
+
+const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+
+function normalizeSpot(raw: unknown): { x: number; y: number } | null {
+  const r = raw as { x?: unknown; y?: unknown } | null;
+  if (!r || typeof r !== "object" || typeof r.x !== "number" || typeof r.y !== "number" || !Number.isFinite(r.x) || !Number.isFinite(r.y)) return null;
+  return { x: clamp01(r.x), y: clamp01(r.y) };
+}
+
+const isTypeId = (k: string): k is DrawingType => (DRAWING_TYPES as readonly string[]).includes(k);
+
+function normalizeToolStyles(raw: unknown): Partial<Record<DrawingType, StylePatch>> {
+  if (typeof raw !== "object" || raw === null) return {};
+  const out: Partial<Record<DrawingType, StylePatch>> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!isTypeId(k)) continue;
+    const style = patchFor(k, normalizeStyleFields(v));
+    if (Object.keys(style).length) out[k] = style;
+  }
+  return out;
+}
+
+function normalizePresets(raw: unknown): Partial<Record<DrawingType, StylePreset[]>> {
+  if (typeof raw !== "object" || raw === null) return {};
+  const out: Partial<Record<DrawingType, StylePreset[]>> = {};
+  for (const [k, list] of Object.entries(raw)) {
+    if (!isTypeId(k) || !Array.isArray(list)) continue;
+    const presets: StylePreset[] = [];
+    for (const p of list) {
+      const r = p as { id?: unknown; name?: unknown; style?: unknown } | null;
+      if (!r || typeof r.id !== "string" || typeof r.name !== "string" || !r.name.trim()) continue;
+      presets.push({ id: r.id, name: r.name.trim().slice(0, PRESET_NAME_MAX), style: patchFor(k, normalizeStyleFields(r.style)) });
+    }
+    if (presets.length) out[k] = presets.slice(0, PRESET_LIMIT);
+  }
+  return out;
+}
+
+/** Longest preset name. */
+export const PRESET_NAME_MAX = 32;
+
+// --- Pure helpers (tested) ------------------------------------------------------------
+
+/** `id` moved to the front of a recent-tools list, capped at `limit`. */
+export function pushRecent(list: readonly DrawingType[], id: DrawingType, limit = RECENT_LIMIT): DrawingType[] {
+  return [id, ...list.filter((t) => t !== id)].slice(0, limit);
+}
+
+/** `id` added to the end of the list, or taken out when it is there. */
+export function toggleIn<T>(list: readonly T[], id: T): T[] {
+  return list.includes(id) ? list.filter((t) => t !== id) : [...list, id];
+}
+
+/** The list with the item at `from` moved to index `to` (clamped). */
+export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
+  if (from < 0 || from >= list.length) return [...list];
+  const out = [...list];
+  const [item] = out.splice(from, 1);
+  out.splice(Math.max(0, Math.min(out.length, to)), 0, item);
+  return out;
+}
+
+/**
+ * A new drawing with the user's defaults filled in: the tool's saved style (fields the drawing
+ * leaves unset), the stamp to place, and a new trade planner's fee and quantity decimals.
+ */
+export function withNewDefaults(d: Drawing, prefs: Pick<Prefs, "toolStyles" | "stamp" | "plannerFee" | "qtyDecimals">): Drawing {
+  const out: Drawing = { ...d };
+  const style = prefs.toolStyles[d.type];
+  if (style) for (const [k, v] of Object.entries(style)) if (out[k as keyof StylePatch] === undefined) Object.assign(out, { [k]: v });
+  if (d.type === "stamp" && !d.text) out.text = prefs.stamp;
+  if (isPlanner(d.type)) {
+    if (prefs.plannerFee > 0 && d.fee === undefined) out.fee = prefs.plannerFee;
+    if (prefs.qtyDecimals !== DEFAULT_QTY_DECIMALS && d.qtyDecimals === undefined) out.qtyDecimals = prefs.qtyDecimals;
+  }
+  return out;
 }
 
 const readPrefs = () => normalizePrefs(loadJson<Partial<Prefs>>(PREFS_KEY, {}));
@@ -276,17 +455,100 @@ export function removeDrawings(symbol: string, ids: readonly string[]): number {
 /** Arms a tool. `remember` (default) makes it what its rail group button arms next. */
 export function setTool(tool: Tool, remember = true) {
   if (tool === state.tool) return;
-  if (!remember) {
-    // e.g. Shift+click measure: a one-off that leaves the rail as it was.
-  } else if (tool !== "cursor" && tool !== "alert" && !isPlanner(tool)) {
-    const group = toolDef(tool).group;
-    if (state.prefs.groupTool[group] !== tool) {
-      setPrefs({ groupTool: { ...state.prefs.groupTool, [group]: tool } });
-    }
-  } else if (tool !== "cursor" && tool !== "alert" && state.prefs.groupTool.planner !== "long") {
-    setPrefs({ groupTool: { ...state.prefs.groupTool, planner: "long" } });
+  if (remember && isDrawingTool(tool)) {
+    // What the group button arms next, and the Recent list (the planner is one tool: "long").
+    const id = isPlanner(tool) ? "long" : tool;
+    const group = toolDef(id).group;
+    const recent = pushRecent(state.prefs.recent, id);
+    const patch: Partial<Prefs> = {};
+    if (state.prefs.groupTool[group] !== id) patch.groupTool = { ...state.prefs.groupTool, [group]: id };
+    if (recent.join() !== state.prefs.recent.join()) patch.recent = recent;
+    if (Object.keys(patch).length) setPrefs(patch);
   }
+  // Without `remember` (Shift+click measure) it is a one-off that leaves the rail as it was.
   set({ ...state, tool });
+}
+
+/** Arms the stamp tool with `glyph` (an emoji or a sticker word), remembered for the next stamp. */
+export function armStamp(glyph: string) {
+  if (state.prefs.stamp !== glyph) setPrefs({ stamp: glyph });
+  if (state.tool !== "stamp") setTool("stamp");
+}
+
+// --- Quick bar (starred tools) -------------------------------------------------------------
+
+/** Stars or un-stars a tool; a newly starred tool brings the Quick bar back if it was put away. */
+export function toggleFavorite(id: DrawingType) {
+  const tool = isPlanner(id) ? "long" : id;
+  const favorites = toggleIn(state.prefs.favorites, tool);
+  setPrefs({ favorites, ...(favorites.length > state.prefs.favorites.length ? { quickBarHidden: false } : {}) });
+}
+
+export const isFavorite = (prefs: Prefs, id: DrawingType) => prefs.favorites.includes(isPlanner(id) ? "long" : id);
+
+/** Moves a starred tool one place along the Quick bar. */
+export function moveFavorite(id: DrawingType, by: -1 | 1) {
+  const i = state.prefs.favorites.indexOf(id);
+  if (i < 0) return;
+  setPrefs({ favorites: moveItem(state.prefs.favorites, i, i + by) });
+}
+
+// --- Object tree: names and order ------------------------------------------------------------
+
+/** Renames a drawing in the object tree (blank restores the tool's name). One undo step. */
+export function renameDrawing(symbol: string, id: string, name: string) {
+  const next = name.trim().slice(0, MAX_NAME) || undefined;
+  const d = drawingsFor(symbol).find((x) => x.id === id);
+  if (!d || d.name === next) return;
+  updateDrawing(symbol, id, { name: next });
+}
+
+/**
+ * Moves a drawing to `index` in the symbol's list (0 = painted first, at the back; the last one
+ * sits in front). One undo step; nothing happens when it is already there.
+ */
+export function moveDrawing(symbol: string, id: string, index: number) {
+  const list = drawingsFor(symbol);
+  const from = list.findIndex((d) => d.id === id);
+  const to = Math.max(0, Math.min(list.length - 1, index));
+  if (from < 0 || from === to) return;
+  commitDrawings(symbol, moveItem(list, from, to));
+}
+
+/** Timeframes a drawing shows on (null = all). One undo step. */
+export function setDrawingIntervals(symbol: string, id: string, intervals: readonly Interval[] | null) {
+  updateDrawing(symbol, id, { intervals: normalizeIntervals(intervals) ?? undefined });
+}
+
+// --- Style presets and tool defaults ------------------------------------------------------------
+
+/** Saves `style` as a named preset of `type` (a preset of the same name is replaced). Returns it. */
+export function savePreset(type: DrawingType, name: string, style: StylePatch): StylePreset | null {
+  const clean = name.trim().slice(0, PRESET_NAME_MAX);
+  if (!clean) return null;
+  const list = state.prefs.presets[type] ?? [];
+  const same = list.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+  const preset: StylePreset = { id: same?.id ?? uid(), name: clean, style: patchFor(type, style) };
+  const next = same ? list.map((p) => (p.id === same.id ? preset : p)) : [...list, preset].slice(-PRESET_LIMIT);
+  setPrefs({ presets: { ...state.prefs.presets, [type]: next } });
+  return preset;
+}
+
+export function deletePreset(type: DrawingType, id: string) {
+  const list = (state.prefs.presets[type] ?? []).filter((p) => p.id !== id);
+  const presets = { ...state.prefs.presets };
+  if (list.length) presets[type] = list;
+  else delete presets[type];
+  setPrefs({ presets });
+}
+
+/** Makes `style` the look new drawings of `type` start with; null goes back to the tool's own look. */
+export function setToolStyle(type: DrawingType, style: StylePatch | null) {
+  const toolStyles = { ...state.prefs.toolStyles };
+  const clean = style ? patchFor(type, style) : {};
+  if (Object.keys(clean).length) toolStyles[type] = clean;
+  else delete toolStyles[type];
+  setPrefs({ toolStyles });
 }
 
 export function setPrefs(patch: Partial<Prefs>) {

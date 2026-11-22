@@ -1,3 +1,4 @@
+import { AI_PANEL_KEY, AI_RANGE_KEY } from "../ai-analyst/keys";
 import type { DrawingType } from "./model";
 import { ALERT_KEY, TOOLS, shortcutLabel, type Binding } from "./tools";
 
@@ -9,7 +10,10 @@ import { ALERT_KEY, TOOLS, shortcutLabel, type Binding } from "./tools";
  */
 
 /** A key the drawing controller runs: arm a tool or run a canvas action. */
-export type DrawingKeyAction = DrawingType | "snap" | "sticky" | "hideAll";
+export type DrawingKeyAction = DrawingType | CanvasKeyAction;
+
+/** Canvas keys: snap strength, sticky tool, hide everything, the eraser. */
+export type CanvasKeyAction = "snap" | "sticky" | "hideAll" | "eraser";
 
 /** Chart keys run by other features (the indicator picker, Rewind, the date bar) that share this keymap. */
 export type ChartKeyAction = "indicators" | "rewindBack" | "rewindStep" | "rewindPlay" | "rewindSlower" | "rewindFaster" | "goTo" | "viewBack";
@@ -22,10 +26,11 @@ export type Keymap = Partial<Record<KeyAction, Binding | null>>;
 
 export type ResolvedKeymap = Record<KeyAction, Binding | null>;
 
-export const CANVAS_ACTIONS: readonly { id: "snap" | "sticky" | "hideAll"; label: string; key: Binding }[] = [
+export const CANVAS_ACTIONS: readonly { id: CanvasKeyAction; label: string; key: Binding }[] = [
   { id: "snap", label: "Snap: Off, Soft, Hard in turn", key: { code: "KeyG" } },
   { id: "sticky", label: "Sticky tool on or off (keep the tool after each drawing)", key: { code: "KeyS" } },
   { id: "hideAll", label: "Hide or show everything on the canvas", key: { code: "KeyO", shift: true } },
+  { id: "eraser", label: "Eraser: click drawings to remove them", key: { code: "KeyE", shift: true } },
 ];
 
 /** Chart keys handled outside the drawing controller. Defaults are our own picks, rebindable like the rest. */
@@ -166,6 +171,7 @@ export function shortcutSections(keymap: ResolvedKeymap = DEFAULT_KEYMAP): Short
         { keys: "Shift+click", label: "Measure from the clicked point (with the cursor tool)" },
         { keys: "Ctrl (hold)", label: "Flip snap while placing a point" },
         { keys: "Esc", label: "Back to the cursor, or cancel a placement" },
+        { keys: "Enter (rail)", label: "On a rail tool group: open its menu (search, Recent, every tool)" },
         { keys: "Ctrl+Z", label: "Undo" },
         { keys: "Ctrl+Y", label: "Redo" },
         { keys: "Delete", label: "Remove the selected drawing" },
@@ -184,6 +190,16 @@ export function shortcutSections(keymap: ResolvedKeymap = DEFAULT_KEYMAP): Short
         { keys: "Shift+F10", label: "Chart menu with Alert at price, at the crosshair or last price" },
         { keys: "Right-click", label: "Chart or price scale: Alert at the price under the pointer" },
         { keys: "Enter", label: "With the alert tool armed: new alert at the last price" },
+      ],
+    },
+    {
+      title: "AI analyst",
+      rows: [
+        {
+          keys: AI_PANEL_KEY.label,
+          label: "Go to the analyst's message box, or back to the chart. Inside the panel, Esc closes the history, stops an answer, clears the range, then returns to the chart",
+        },
+        { keys: AI_RANGE_KEY.label, label: "Explain selection: pick bars on the chart to ask about" },
       ],
     },
     { title: "Help", rows: [{ keys: SHORTCUTS_KEY, label: "Show this list" }] },

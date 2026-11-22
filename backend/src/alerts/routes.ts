@@ -9,7 +9,8 @@ import { pushEndpointProblem } from "./delivery/push.js";
 import { webhookUrlProblem } from "./delivery/ssrf.js";
 import { telegramBotName } from "./delivery/telegram.js";
 import { emailConfirmToken, readEmailConfirmToken } from "./emailConfirm.js";
-import type { ChannelConfig, Delivery } from "./repo.js";
+import { WEBHOOK_FORMATS, type ChannelConfig, type Delivery, type WebhookFormat } from "./repo.js";
+import { isExpired } from "./evaluate.js";
 import { alertService, type AlertServiceOptions } from "./service.js";
 import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schema.js";
 
@@ -18,13 +19,15 @@ import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schem
  *   GET    /api/alerts                  → { alerts, usage: { active, limit }, available }
  *   POST   /api/alerts                  AlertInput → 201 { alert }
  *   PUT    /api/alerts/:id              AlertInput → { alert }   (editing re-arms a fired alert)
- *   PATCH  /api/alerts/:id              { active } → { alert }
+ *   PATCH  /api/alerts/:id              { active?, expiresAt? } → { alert }   (switching on re-arms)
  *   DELETE /api/alerts/:id              → 204
+ *   POST   /api/alerts/bulk             { action: pause | resume | delete_inactive, ids? }
+ *                                        → { changed, skipped, reason?, alerts, usage }
  *   GET    /api/alerts/events           ?limit&before → { events }  newest first
  *   GET    /api/alerts/events/since     ?after → { events }         oldest first (polling)
  *   DELETE /api/alerts/events           → 204
  *   GET    /api/alerts/channels         → channel settings, availability, VAPID key
- *   PUT    /api/alerts/channels         { telegramChatId?, webhookUrl?, email?, rotateWebhookSecret? }
+ *   PUT    /api/alerts/channels         { telegramChatId?, webhookUrl?, webhookFormat?, email?, rotateWebhookSecret? }
  *                                        (a new email waits as emailPending until its confirmation link is opened)
  *   GET    /api/alerts/channels/email/confirm ?token → text page (public; the signed token is the proof)
  *   POST   /api/alerts/channels/test    { channel } → { delivery }
@@ -45,6 +48,21 @@ const channelsBody = z.object({
   webhookUrl: z.string().trim().max(2000).nullable().or(z.literal("").transform(() => null)).optional(),
   email: z.string().trim().email("Enter a valid email").max(254).nullable().or(z.literal("").transform(() => null)).optional(),
   rotateWebhookSecret: z.boolean().optional(),
+  webhookFormat: z.enum(WEBHOOK_FORMATS as [WebhookFormat, ...WebhookFormat[]]).optional(),
+});
+
+const patchBody = z
+  .object({
+    active: z.boolean().optional(),
+    /** Unix ms, or null for never. */
+    expiresAt: z.number().int().positive().nullable().optional(),
+  })
+  .refine((b) => b.active !== undefined || b.expiresAt !== undefined, { message: "Nothing to change" });
+
+const bulkBody = z.object({
+  action: z.enum(["pause", "resume", "delete_inactive"]),
+  /** Limit the action to these alerts; all of the user's alerts when absent. */
+  ids: z.array(z.string().uuid()).max(500).optional(),
 });
 
 const pushBody = z.object({
@@ -72,6 +90,8 @@ const inputOf = (a: Alert): AlertInput => ({
   message: a.message,
   expiresAt: a.expiresAt,
   active: a.active,
+  toast: a.toast,
+  sound: a.sound,
 });
 
 /**
@@ -214,6 +234,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       next.webhookUrl = b.webhookUrl;
     }
     if (b.rotateWebhookSecret) next.webhookSecret = repo.newWebhookSecret();
+    if (b.webhookFormat) next.webhookFormat = b.webhookFormat;
     repo.saveChannels(user.id, next);
     let emailConfirmation: Delivery | undefined;
     if (toConfirm) {
@@ -266,6 +287,61 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     res.status(204).end();
   });
 
+  // ---- Bulk actions (before /:id) ----
+
+  router.post("/bulk", (req, res) => {
+    const user = currentUser(req);
+    const body = bulkBody.safeParse(req.body);
+    if (!body.success) return validationError(res, body.error);
+    const now = Date.now();
+    const only = body.data.ids && new Set(body.data.ids);
+    const mine = repo.list(user.id).filter((a) => !only || only.has(a.id));
+    // Expired alerts count as inactive even before the engine's sweep switches them off.
+    const live = (a: Alert) => a.active && !isExpired(a, now);
+    let changed = 0;
+    let skipped = 0;
+    let reason: string | undefined;
+    switch (body.data.action) {
+      case "pause":
+        for (const a of mine.filter(live)) {
+          repo.setActive(a.id, false);
+          engine.refresh(a.id);
+          changed++;
+        }
+        break;
+      case "resume": {
+        const waiting = mine.filter((a) => !a.active);
+        let room = Math.max(0, usage(user).limit - usage(user).active);
+        // Oldest first, so a partial resume keeps the alerts the user set up first.
+        for (const a of [...waiting].sort((x, y) => x.createdAt - y.createdAt)) {
+          if (isExpired(a, now)) {
+            skipped++;
+            reason ??= "Expired alerts need a new expiry first";
+            continue;
+          }
+          if (room === 0) {
+            skipped++;
+            reason = `Your plan allows ${usage(user).limit} active server alerts`;
+            continue;
+          }
+          repo.update(user.id, a.id, { ...inputOf(a), active: true }, true);
+          engine.refresh(a.id);
+          room--;
+          changed++;
+        }
+        break;
+      }
+      case "delete_inactive":
+        for (const a of mine.filter((x) => !live(x))) {
+          repo.delete(user.id, a.id);
+          engine.remove(a.id);
+          changed++;
+        }
+        break;
+    }
+    res.json({ changed, skipped, ...(reason ? { reason } : {}), alerts: repo.list(user.id), usage: usage(user) });
+  });
+
   // ---- One alert ----
 
   router.param("id", (req, res, next, id: string) => {
@@ -291,13 +367,16 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
   router.patch("/:id", (req, res) => {
     const user = currentUser(req);
     const id = String(req.params.id);
-    const body = z.object({ active: z.boolean() }).safeParse(req.body);
+    const body = patchBody.safeParse(req.body);
     if (!body.success) return validationError(res, body.error);
     const existing = repo.getOwned(user.id, id)!;
-    const next: AlertInput = { ...inputOf(existing), active: body.data.active };
+    const active = body.data.active ?? existing.active;
+    const next: AlertInput = { ...inputOf(existing), active, ...(body.data.expiresAt !== undefined ? { expiresAt: body.data.expiresAt } : {}) };
+    const activating = active && !existing.active;
     // Channels were checked when saved; a plan downgrade only makes their delivery fail.
-    if (!admissible(res, user, { ...next, channels: [] }, body.data.active && !existing.active)) return;
-    const alert = repo.update(user.id, id, next, body.data.active && !existing.active);
+    if (!admissible(res, user, { ...next, channels: [] }, activating)) return;
+    // Only switching on re-arms; extending the expiry of a running alert keeps its firing state.
+    const alert = repo.update(user.id, id, next, activating);
     engine.refresh(id);
     res.json({ alert });
   });

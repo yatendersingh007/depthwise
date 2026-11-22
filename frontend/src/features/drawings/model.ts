@@ -1,4 +1,5 @@
 /** Drawing data model. Pure (no DOM), so it is shared by the store, the canvas layer and tests. */
+import { TIMEFRAMES, type Interval } from "@/lib/types";
 
 /** A chart location: bar open time (unix seconds, may fall between bars) and price. */
 export interface Anchor {
@@ -38,6 +39,7 @@ export const DRAWING_TYPES = [
   "callout",
   "priceLabel",
   "note",
+  "stamp",
   // Ranges and the trade planner (long and short sides)
   "priceRange",
   "dateRange",
@@ -66,12 +68,20 @@ export interface Drawing {
   dash?: LineDash;
   /** Fill opacity 0–1 for shapes and channels. */
   fill?: number;
-  /** Text of text tools, or an optional label on lines and shapes. */
+  /** Text of text tools, the emoji or word of a stamp, or an optional label on lines and shapes. */
   text?: string;
+  /** The name it goes by in the object tree (set by renaming it); the tool's name when unset. */
+  name?: string;
   /** Position tools: quantity used for the P&L figures (ignored while `sizing` is set). */
   qty?: number;
   /** Position tools: size the quantity from account and risk instead of a fixed qty. */
   sizing?: PositionSizing;
+  /** Position tools: trading fee in % of the traded value, charged on entry and again on exit. */
+  fee?: number;
+  /** Position tools: decimals a risk-sized quantity is rounded down to (the exchange's lot step). */
+  qtyDecimals?: number;
+  /** Timeframes it shows on; unset means every timeframe. */
+  intervals?: Interval[];
   locked?: boolean;
   hidden?: boolean;
   /** Who made it: "ai" for drawings applied from an AI analyst proposal (tagged in the object list). */
@@ -104,6 +114,50 @@ export function normalizeSizing(raw: unknown): PositionSizing | null {
   return { account: raw.account, risk: raw.risk, mode };
 }
 
+/** Longest name a drawing can be given in the object tree. */
+export const MAX_NAME = 60;
+
+/** Highest fee a planner accepts, in % per fill. */
+export const MAX_FEE = 5;
+
+/** Fee in % per fill (0 < fee ≤ 5); null when unset, zero or unusable. */
+export function normalizeFee(raw: unknown): number | null {
+  return isNum(raw) && raw > 0 && raw <= MAX_FEE ? raw : null;
+}
+
+/** Quantity decimals, a whole number from 0 to 8; null when unusable. */
+export function normalizeQtyDecimals(raw: unknown): number | null {
+  return isNum(raw) && Number.isInteger(raw) && raw >= 0 && raw <= 8 ? raw : null;
+}
+
+/** Every timeframe the app offers, shortest first. */
+export const ALL_INTERVALS: readonly Interval[] = TIMEFRAMES.map((t) => t.value);
+
+/**
+ * Timeframes a drawing shows on, in app order and without repeats. Null (show everywhere) when
+ * the list is missing, unreadable or names every timeframe; an empty list is kept (hidden on all).
+ */
+export function normalizeIntervals(raw: unknown): Interval[] | null {
+  if (!Array.isArray(raw)) return null;
+  const set = new Set(raw.filter((v): v is Interval => typeof v === "string" && (ALL_INTERVALS as readonly string[]).includes(v)));
+  if (set.size === ALL_INTERVALS.length) return null;
+  return ALL_INTERVALS.filter((i) => set.has(i));
+}
+
+/** The style fields of a stored preset or tool default, validated like a drawing's own. */
+export function normalizeStyleFields(raw: unknown): Partial<Pick<Drawing, "color" | "width" | "dash" | "fill">> {
+  const out: Partial<Pick<Drawing, "color" | "width" | "dash" | "fill">> = {};
+  if (!isObj(raw)) return out;
+  if (typeof raw.color === "string" && /^(#[0-9a-f]{6}|data-[1-8])$/i.test(raw.color)) out.color = raw.color.startsWith("#") ? raw.color : raw.color.toLowerCase();
+  if (isNum(raw.width)) out.width = Math.min(8, Math.max(1, raw.width));
+  if (DASHES.includes(raw.dash as LineDash)) out.dash = raw.dash as LineDash;
+  if (isNum(raw.fill)) out.fill = Math.min(1, Math.max(0, raw.fill));
+  return out;
+}
+
+/** True when the drawing shows on charts of `interval` (see Drawing.intervals). */
+export const shownOnInterval = (d: Pick<Drawing, "intervals">, interval: Interval) => !d.intervals || d.intervals.includes(interval);
+
 /** Converts the v1 shapes ({a, b}, {price}, channel {offset}) to points. */
 function legacyPoints(r: Record<string, unknown>): Anchor[] | null {
   if (r.type === "hline") return isNum(r.price) ? [{ time: 0, price: r.price }] : null;
@@ -125,9 +179,16 @@ export function normalizeDrawing(raw: unknown): Drawing | null {
   if (DASHES.includes(raw.dash as LineDash)) d.dash = raw.dash as LineDash;
   if (isNum(raw.fill)) d.fill = Math.min(1, Math.max(0, raw.fill));
   if (typeof raw.text === "string") d.text = raw.text.slice(0, 500);
+  if (typeof raw.name === "string" && raw.name.trim()) d.name = raw.name.trim().slice(0, MAX_NAME);
   if (isNum(raw.qty) && raw.qty > 0) d.qty = raw.qty;
   const sizing = normalizeSizing(raw.sizing);
   if (sizing) d.sizing = sizing;
+  const fee = normalizeFee(raw.fee);
+  if (fee) d.fee = fee;
+  const decimals = normalizeQtyDecimals(raw.qtyDecimals);
+  if (decimals != null) d.qtyDecimals = decimals;
+  const intervals = normalizeIntervals(raw.intervals);
+  if (intervals) d.intervals = intervals;
   if (raw.locked === true) d.locked = true;
   if (raw.hidden === true) d.hidden = true;
   if (raw.source === "ai") d.source = "ai";

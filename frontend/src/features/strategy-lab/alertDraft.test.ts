@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Condition, Operand, StrategySpec } from "@/lib/strategy/spec";
 import { SPEC_TEMPLATES } from "@/lib/strategy/templates";
 import { conditionProblem } from "../server-alerts/ConditionRow";
-import { readFileSync } from "node:fs";
+import { EDITOR_OVERLAY_ID } from "../server-alerts/editorData";
 import { ALERT_EDITOR_OVERLAY_ID, BAND_NOTE, entrySides, mapCondition, openAlertFromStrategy, strategyAlertDraft } from "./alertDraft";
 
 describe("hand-off to the alert editor (strategy-36)", () => {
@@ -14,8 +14,7 @@ describe("hand-off to the alert editor (strategy-36)", () => {
     expect(calls[0][0]).toBe(ALERT_EDITOR_OVERLAY_ID);
     expect(calls[0][1]).toMatchObject({ overlayTitle: "New alert · SOLUSDT · 15m", draft: { symbol: "SOLUSDT", interval: "15m" } });
     // The id must match the editor's registration.
-    const editor = readFileSync(new URL("../server-alerts/AlertEditor.tsx", import.meta.url), "utf8");
-    expect(editor).toContain(`EDITOR_OVERLAY_ID = "${ALERT_EDITOR_OVERLAY_ID}"`);
+    expect(ALERT_EDITOR_OVERLAY_ID).toBe(EDITOR_OVERLAY_ID);
   });
 
   it("opens nothing when the rule can't be watched", () => {

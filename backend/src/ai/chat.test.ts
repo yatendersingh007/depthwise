@@ -203,6 +203,20 @@ describe("/api/ai", () => {
     expect(res.status).toBe(400);
   });
 
+  it("records one helpful/wrong rating per answer, replaces it, withdraws it, and stores no text", async () => {
+    expect((await new TestClient(app.base).post("/api/ai/feedback", { answerId: "abc123", rating: "helpful" })).status).toBe(401);
+    expect((await c.post("/api/ai/feedback", { answerId: "abc123", rating: "helpful", symbol: "btcusdt", interval: "1h", tools: ["get_klines", "get_klines"] })).status).toBe(204);
+    const user = app.ctx.repos.users.findByEmail("trader@example.com")!;
+    const row = () => app.ctx.db.prepare("SELECT * FROM ai_feedback WHERE user_id = ?").all(user.id) as Record<string, unknown>[];
+    expect(row()).toEqual([expect.objectContaining({ answer_id: "abc123", rating: "helpful", symbol: "BTCUSDT", interval: "1h", tools: "get_klines" })]);
+    await c.post("/api/ai/feedback", { answerId: "abc123", rating: "wrong" });
+    expect(row().map((r) => r.rating)).toEqual(["wrong"]);
+    expect(Object.keys(row()[0]).sort()).toEqual(["answer_id", "created_at", "interval", "rating", "symbol", "tools", "user_id"]);
+    await c.post("/api/ai/feedback", { answerId: "abc123", rating: null });
+    expect(row()).toEqual([]);
+    expect((await c.post("/api/ai/feedback", { answerId: "x", rating: "great" })).status).toBe(400);
+  });
+
   it("validates the body", async () => {
     const res = await chat({ messages: [{ role: "assistant", content: "hi" }], context: { symbol: "BTCUSDT", interval: "1h" } });
     expect(res.status).toBe(400);

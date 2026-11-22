@@ -5,10 +5,22 @@ import { formatDateTime, formatPrice } from "@/lib/format";
 import { baseOf, quoteOf } from "@/lib/markets";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./AlertEditor";
-import { alertStatus, CHANNEL_LABEL, describeCondition, expiryText, FIRE_LABEL, fireModeOf, STATUS_LABEL, type AlertStatus } from "./describe";
+import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./editorData";
+import {
+  alertStatus,
+  CHANNEL_LABEL,
+  describeCondition,
+  expiresSoon,
+  expiryText,
+  extendedExpiry,
+  FIRE_LABEL,
+  fireModeOf,
+  STATUS_LABEL,
+  type AlertStatus,
+} from "./describe";
 import { AlertIcon } from "./icons";
-import { errorMessage, loadEvents, removeServerAlert, toggleServerAlert, useAlertEvents } from "./store";
+import { paramMismatch } from "./indicatorLink";
+import { errorMessage, loadEvents, removeServerAlert, setServerAlertExpiry, toggleServerAlert, useAlertEvents } from "./store";
 import type { ServerAlert } from "./types";
 import s from "./alerts.module.css";
 
@@ -31,8 +43,18 @@ export default function ServerAlertCard({ alert: a, onSelect }: { alert: ServerA
   const timelineId = useId();
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const expiry = expiryText(a.expiresAt);
-  const status = alertStatus(a);
+  const now = Date.now();
+  const expiry = expiryText(a.expiresAt, now);
+  const status = alertStatus(a, now);
+  const soon = status === "active" && expiresSoon(a.expiresAt, now);
+  // Alerts keep their own copy of indicator settings; say so when the chart shows other ones.
+  const mismatches = a.conditions.map((c) => paramMismatch(c, ws.indicators));
+  const extend = () =>
+    void run(async () => {
+      const next = extendedExpiry(a.expiresAt);
+      await setServerAlertExpiry(a.id, next, status === "expired");
+      ws.notify({ kind: "fill", title: status === "expired" ? "Alert restarted" : "Expiry extended", body: `${a.name} now runs until ${formatDateTime(next)}.` });
+    }, "Couldn't extend the alert");
 
   const run = async (fn: () => Promise<unknown>, failTitle: string) => {
     setBusy(true);
@@ -65,12 +87,12 @@ export default function ServerAlertCard({ alert: a, onSelect }: { alert: ServerA
           {a.name}
         </span>
         <span className={STATUS_CLASS[status]}>{STATUS_LABEL[status]}</span>
-        <span className={s.switch} title={a.active ? "Pause alert" : "Resume alert"}>
+        <span className={s.switch} title={status === "expired" ? "Expired: extend it to run again" : a.active ? "Pause alert" : "Resume alert"}>
           <input
             type="checkbox"
             role="switch"
-            checked={a.active}
-            disabled={busy}
+            checked={a.active && status !== "expired"}
+            disabled={busy || status === "expired"}
             aria-label={`${a.name}: ${a.active ? "on" : "off"}`}
             onChange={(e) => void run(() => toggleServerAlert(a.id, e.target.checked), "Couldn't change the alert")}
           />
@@ -86,11 +108,38 @@ export default function ServerAlertCard({ alert: a, onSelect }: { alert: ServerA
           </Fragment>
         ))}
       </div>
+      {mismatches.some(Boolean) && (
+        <ul className={s.mismatch} aria-label="Settings that differ from the chart">
+          {mismatches.map((m, i) => m && <li key={i}>{m}. The alert keeps its own settings; edit it to match.</li>)}
+        </ul>
+      )}
+
+      {(soon || status === "expired" || status === "triggered") && (
+        <div className={s.attention} role="status">
+          <span>
+            {status === "triggered"
+              ? `Fired ${a.lastTriggeredAt != null ? formatDateTime(a.lastTriggeredAt) : ""} and switched itself off.`
+              : status === "expired"
+                ? "Expired: it no longer runs."
+                : `Expires soon (${expiry?.replace(/^Expires /, "")}).`}
+          </span>
+          {status === "triggered" ? (
+            <button type="button" className="btn small" disabled={busy} onClick={() => void run(() => toggleServerAlert(a.id, true), "Couldn't restart the alert")}>
+              <AlertIcon name="refresh" size={14} /> Restart
+            </button>
+          ) : (
+            <button type="button" className="btn small" disabled={busy} onClick={extend} title="Push the expiry a week further">
+              <AlertIcon name="clock" size={14} /> {status === "expired" ? "Restart for 7 days" : "Extend 7 days"}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className={s.meta}>
         <span>Fires {FIRE_LABEL[fireModeOf(a)].toLowerCase()}</span>
         {a.channels.length > 0 && <span>{a.channels.map((c) => CHANNEL_LABEL[c]).join(", ")}</span>}
-        {expiry && <span>{expiry}</span>}
+        {a.toast === false && a.sound === false ? <span>Silent in the app</span> : a.toast === false ? <span>No pop-up</span> : a.sound === false ? <span>No chime</span> : null}
+        {expiry && !soon && status !== "expired" && <span>{expiry}</span>}
         {a.lastTriggeredAt != null && (
           <span className={s.metaFired}>
             Fired {a.triggerCount}× · last {formatDateTime(a.lastTriggeredAt)}

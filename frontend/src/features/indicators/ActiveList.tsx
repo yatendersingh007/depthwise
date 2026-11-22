@@ -5,17 +5,22 @@ import { Icon } from "@/components/shell/Icon";
 import { ESC_LAYER_ATTR } from "@/components/shell/OverlayHost";
 import { useCanvasModes } from "@/lib/canvasModes";
 import { indicatorDef } from "@/lib/indicatorCatalog";
-import { duplicateInstance, instanceLabels, removeInstance, restoreInstance, updateInstance, type IndicatorInstance } from "@/lib/indicatorModel";
+import { duplicateInstance, instanceLabels, removeInstance, restoreInstance, setInput, updateInstance, type IndicatorInstance } from "@/lib/indicatorModel";
 import { useWorkspace } from "@/lib/workspace";
-import { Glyph } from "./icons";
 import InstanceEditor from "./InstanceEditor";
+import { isDeleteKey } from "./legendKeys";
 import { requestAnchor } from "./store";
 
-/** The focused chart's indicators: show/hide, reorder, duplicate, edit inline (with Cancel), remove. */
+/**
+ * The focused chart's indicators: show/hide, reorder, duplicate, edit inline (with Cancel),
+ * remove (also Delete on a focused row, with Undo).
+ */
 export default function ActiveList({ close, onBrowse }: { close: () => void; onBrowse: () => void }) {
   const ws = useWorkspace();
   const list = ws.indicators;
   const [open, setOpenState] = useState<string | null>(null);
+  /** The list before the last removal, for its Undo button. */
+  const [removed, setRemoved] = useState<{ label: string; before: IndicatorInstance[] } | null>(null);
   /** The open instance as it was when its editor opened (Cancel restores it). */
   const snapshot = useRef<IndicatorInstance | null>(null);
   const locked = useCanvasModes().locked.indicators;
@@ -30,9 +35,15 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
       <div className="empty-state">
         No indicators on this chart yet.
         <br />
-        <button type="button" className="btn small primary ix-empty-cta" onClick={onBrowse}>
-          Browse the library
-        </button>
+        {removed ? (
+          <button type="button" className="btn small primary ix-empty-cta" onClick={() => (ws.setIndicators(removed.before), setRemoved(null))}>
+            Undo removing {removed.label}
+          </button>
+        ) : (
+          <button type="button" className="btn small primary ix-empty-cta" onClick={onBrowse}>
+            Browse the library
+          </button>
+        )}
       </div>
     );
   }
@@ -44,6 +55,18 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
     set(next);
   };
   const labels = instanceLabels(list);
+  const remove = (inst: IndicatorInstance) => {
+    if (locked) return;
+    const k = list.indexOf(inst);
+    setRemoved({ label: labels.get(inst.id) ?? inst.type, before: [...list] });
+    set(removeInstance(list, inst.id));
+    if (open === inst.id) setOpen(null);
+    // Keep keyboard focus in the list: on the row that took its place, or the one above.
+    requestAnimationFrame(() => {
+      const rows = document.querySelectorAll<HTMLElement>(".ix-active-title");
+      (rows[Math.min(k, rows.length - 1)] as HTMLElement | undefined)?.focus();
+    });
+  };
   /** Restores the open instance to how it was when its editor opened and collapses the editor. */
   const cancelEdit = () => {
     if (snapshot.current) set(restoreInstance(list, snapshot.current));
@@ -57,7 +80,15 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
           Indicators are locked. Unlock them in Canvas controls on the left rail to edit.
         </p>
       )}
-      <ul className="ix-active-list" aria-label="Indicators on this chart">
+      {removed && (
+        <p className="ix-legend-note ix-undo-note" role="status">
+          Removed {removed.label}.
+          <button type="button" className="link-btn" onClick={() => (set(removed.before), setRemoved(null))}>
+            Undo
+          </button>
+        </p>
+      )}
+      <ul className="ix-active-list" aria-label="Indicators on this chart (Delete removes the focused one)">
         {list.map((inst, i) => {
           const def = indicatorDef(inst.type);
           const title = labels.get(inst.id) ?? inst.type;
@@ -70,6 +101,11 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
               // it (like its Cancel button) instead of closing the whole dialog with them kept.
               {...(expanded ? { [ESC_LAYER_ATTR]: "" } : {})}
               onKeyDown={(e) => {
+                if (isDeleteKey(e) && (e.target as HTMLElement).closest(".ix-active-head")) {
+                  e.preventDefault();
+                  remove(inst);
+                  return;
+                }
                 if (!expanded || e.key !== "Escape" || e.defaultPrevented) return;
                 e.preventDefault();
                 cancelEdit();
@@ -84,6 +120,7 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                   className="ix-active-title"
                   aria-expanded={expanded}
                   aria-controls={`ix-edit-${inst.id}`}
+                  aria-keyshortcuts="Delete"
                   onClick={() => setOpen(expanded ? null : inst.id)}
                 >
                   <span>{title}</span>
@@ -112,7 +149,7 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                     aria-label={inst.visible ? `Hide ${title}` : `Show ${title}`}
                     title={inst.visible ? "Hide" : "Show"}
                   >
-                    <Glyph name={inst.visible ? "eye" : "eyeOff"} />
+                    <Icon name={inst.visible ? "eye" : "eyeOff"} />
                   </button>
                   <button
                     type="button"
@@ -122,17 +159,17 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                     aria-label={`Duplicate ${title}`}
                     title="Duplicate"
                   >
-                    <Glyph name="plus" />
+                    <Icon name="copy" />
                   </button>
                   <button
                     type="button"
                     className="icon-btn ghost small"
                     disabled={locked}
-                    onClick={() => set(removeInstance(list, inst.id))}
+                    onClick={() => remove(inst)}
                     aria-label={`Remove ${title}`}
-                    title={locked ? "Indicators are locked (Canvas controls)" : "Remove"}
+                    title={locked ? "Indicators are locked (Canvas controls)" : "Remove (Delete)"}
                   >
-                    <Icon name="close" />
+                    <Icon name="trash" />
                   </button>
                 </div>
               </div>
@@ -141,8 +178,10 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
                   <InstanceEditor
                     instance={inst}
                     all={list}
+                    interval={ws.interval}
                     onChange={(patch) => set(updateInstance(list, inst.id, patch))}
-                    onRemove={() => set(removeInstance(list, inst.id))}
+                    onSetInput={(input) => set(setInput(list, inst.id, input))}
+                    onRemove={() => remove(inst)}
                     onPickAnchor={() => {
                       requestAnchor(inst.id);
                       close();
@@ -163,7 +202,10 @@ export default function ActiveList({ close, onBrowse }: { close: () => void; onB
           className="btn small ix-danger"
           disabled={locked}
           onClick={() => {
-            if (window.confirm(`Remove all ${list.length} indicators from this chart?`)) set([]);
+            if (window.confirm(`Remove all ${list.length} indicators from this chart?`)) {
+              setRemoved({ label: `all ${list.length} indicators`, before: [...list] });
+              set([]);
+            }
           }}
         >
           Remove all

@@ -10,11 +10,24 @@ import { isWidgetOnly } from "../exchanges/symbols.js";
 const positive = z.number().finite().positive();
 const period = (max: number) => z.number().int().min(1).max(max);
 const crossOp = z.enum(["crosses_above", "crosses_below"]);
-const levelOp = z.enum(["above", "below", "crosses_above", "crosses_below", "crosses"]);
+export const LEVEL_OPS = ["above", "below", "crosses_above", "crosses_below", "crosses"] as const;
+/** Range operators: `value` is the low edge and `high` the high edge of the range (both inclusive). */
+export const RANGE_OPS = ["enters", "leaves", "inside", "outside"] as const;
+const levelOp = z.enum(LEVEL_OPS);
+const levelOrRangeOp = z.enum([...LEVEL_OPS, ...RANGE_OPS]);
+export type RangeOp = (typeof RANGE_OPS)[number];
+export const isRangeOp = (op: string): op is RangeOp => (RANGE_OPS as readonly string[]).includes(op);
+
+/** A range operator needs a high edge above the low one (`value`). */
+const rangeRule = (c: { op: string; value: number; high?: number }, ctx: z.RefinementCtx) => {
+  if (!isRangeOp(c.op)) return;
+  if (c.high == null) ctx.addIssue({ code: "custom", message: "A range needs a high edge", path: ["high"] });
+  else if (!(c.high > c.value)) ctx.addIssue({ code: "custom", message: "The high edge must be above the low edge", path: ["high"] });
+};
 
 export const conditionSchema = z.discriminatedUnion("kind", [
-  /** Last price vs a fixed level. */
-  z.object({ kind: z.literal("price"), op: levelOp, value: positive }),
+  /** Last price vs a fixed level, or (range operators) vs the range [value, high]. */
+  z.object({ kind: z.literal("price"), op: levelOrRangeOp, value: positive, high: positive.optional() }).superRefine(rangeRule),
   /** Close moved at least `pct` percent versus the close `bars` bars ago. */
   z.object({
     kind: z.literal("change"),
@@ -22,7 +35,17 @@ export const conditionSchema = z.discriminatedUnion("kind", [
     pct: z.number().finite().min(0.01).max(1000),
     bars: period(500),
   }),
-  z.object({ kind: z.literal("rsi"), period: period(200).default(14), op: levelOp, value: z.number().min(0).max(100) }),
+  z
+    .object({
+      kind: z.literal("rsi"),
+      period: period(200).default(14),
+      op: levelOrRangeOp,
+      value: z.number().min(0).max(100),
+      high: z.number().min(0).max(100).optional(),
+    })
+    .superRefine(rangeRule),
+  /** Price vs one moving average of the close (e.g. price rises through EMA 50). */
+  z.object({ kind: z.literal("price_ma"), ma: z.enum(["sma", "ema"]), period: period(400), op: levelOp }),
   /** Fast moving average crosses the slow one. */
   z
     .object({ kind: z.literal("ma_cross"), ma: z.enum(["sma", "ema"]), fast: period(400), slow: period(400), op: crossOp })
@@ -57,6 +80,10 @@ export type TriggerMode = (typeof TRIGGER_MODES)[number];
 
 export const MAX_CONDITIONS = 5;
 
+/** Drops a `high` edge that a non-range operator would ignore, so stored conditions stay tidy. */
+const tidy = (c: Condition): Condition =>
+  (c.kind === "price" || c.kind === "rsi") && !isRangeOp(c.op) && c.high !== undefined ? (({ high: _high, ...rest }) => rest)(c) : c;
+
 export const alertInputSchema = z.object({
   name: z.string().trim().max(80).default(""),
   symbol: z.string().superRefine((v, ctx) => {
@@ -65,7 +92,7 @@ export const alertInputSchema = z.object({
     else if (!SYMBOL_RE.test(v)) ctx.addIssue({ code: "custom", message: "Invalid symbol" });
   }),
   interval: z.enum(INTERVALS),
-  conditions: z.array(conditionSchema).min(1, "Add at least one condition").max(MAX_CONDITIONS),
+  conditions: z.array(conditionSchema).min(1, "Add at least one condition").max(MAX_CONDITIONS).transform((cs) => cs.map(tidy)),
   evaluateOn: z.enum(["tick", "close"]).default("tick"),
   triggerMode: z.enum(TRIGGER_MODES).default("once"),
   cooldownSec: z.number().int().min(0).max(7 * 24 * 3600).default(0),
@@ -74,6 +101,10 @@ export const alertInputSchema = z.object({
   /** Unix ms; null or absent = never expires. */
   expiresAt: z.number().int().positive().nullish().transform((v) => v ?? null),
   active: z.boolean().default(true),
+  /** In-app toast when it fires while the app is open. */
+  toast: z.boolean().default(true),
+  /** In-app chime when it fires while the app is open. */
+  sound: z.boolean().default(true),
 }).transform((a) => ({ ...a, name: a.name || `${a.symbol} ${a.interval} alert` }));
 
 export type AlertInput = z.infer<typeof alertInputSchema>;
@@ -98,6 +129,7 @@ export function lookback(conditions: Condition[]): number {
     if (c.kind === "ma_cross") bars = Math.max(bars, c.ma === "ema" ? c.slow * 4 + 2 : c.slow + 2);
     if (c.kind === "macd_cross") bars = Math.max(bars, (c.slow + c.signal) * 4 + 2);
     if (c.kind === "bb_touch") bars = Math.max(bars, c.period + 2);
+    if (c.kind === "price_ma") bars = Math.max(bars, c.ma === "ema" ? c.period * 4 + 2 : c.period + 2);
   }
   return Math.min(bars, 1000);
 }

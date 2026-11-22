@@ -16,6 +16,8 @@ interface AlertRow {
   channels: string;
   message: string | null;
   active: number;
+  notify_toast: number;
+  notify_sound: number;
   expires_at: number | null;
   last_triggered_at: number | null;
   last_bar_time: number | null;
@@ -37,6 +39,8 @@ const toAlert = (r: AlertRow): Alert => ({
   channels: JSON.parse(r.channels) as Channel[],
   message: r.message,
   active: r.active === 1,
+  toast: r.notify_toast !== 0,
+  sound: r.notify_sound !== 0,
   expiresAt: r.expires_at,
   lastTriggeredAt: r.last_triggered_at,
   lastBarTime: r.last_bar_time,
@@ -49,7 +53,13 @@ export interface Delivery {
   ok: boolean;
   attempts: number;
   error?: string;
+  /** HTTP status of the last attempt, for channels that speak HTTP (webhook, Telegram). */
+  status?: number;
 }
+
+/** How webhook bodies are built: the signed JSON envelope, or the alert's own message. */
+export type WebhookFormat = "envelope" | "message";
+export const WEBHOOK_FORMATS: readonly WebhookFormat[] = ["envelope", "message"];
 
 export interface AlertEvent {
   id: number;
@@ -92,6 +102,7 @@ export interface ChannelConfig {
   webhookUrl: string | null;
   /** HMAC key for the X-TradeView-Signature header; shown to its owner so they can verify payloads. */
   webhookSecret: string;
+  webhookFormat: WebhookFormat;
   /** Confirmed delivery address; null means the account email (once that is verified). */
   email: string | null;
   /** Address waiting for its confirmation link; never mailed alerts. */
@@ -112,20 +123,20 @@ const newSecret = () => randomBytes(24).toString("base64url");
 /** Data access for the alert tables (see migrations/002_server_alerts.sql). */
 export function alertsRepo(db: DatabaseSync) {
   const cols = `id, user_id, name, symbol, interval, conditions, evaluate_on, trigger_mode, cooldown_sec, channels,
-    message, active, expires_at, last_triggered_at, last_bar_time, trigger_count, created_at, updated_at`;
+    message, active, notify_toast, notify_sound, expires_at, last_triggered_at, last_bar_time, trigger_count, created_at, updated_at`;
   const listByUser = db.prepare(`SELECT ${cols} FROM alerts WHERE user_id = ? ORDER BY created_at DESC`);
   const listActive = db.prepare(`SELECT ${cols} FROM alerts WHERE active = 1`);
   const one = db.prepare(`SELECT ${cols} FROM alerts WHERE id = ?`);
   const countActive = db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE user_id = ? AND active = 1");
   const insert = db.prepare(
     `INSERT INTO alerts (id, user_id, name, symbol, interval, conditions, evaluate_on, trigger_mode, cooldown_sec,
-       channels, message, active, expires_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       channels, message, active, notify_toast, notify_sound, expires_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   // Editing re-arms the alert: firing state is reset so "once" can fire again.
   const update = db.prepare(
     `UPDATE alerts SET name = ?, symbol = ?, interval = ?, conditions = ?, evaluate_on = ?, trigger_mode = ?,
-       cooldown_sec = ?, channels = ?, message = ?, active = ?, expires_at = ?, updated_at = ?,
+       cooldown_sec = ?, channels = ?, message = ?, active = ?, notify_toast = ?, notify_sound = ?, expires_at = ?, updated_at = ?,
        last_bar_time = NULL, last_triggered_at = CASE WHEN ? THEN NULL ELSE last_triggered_at END
      WHERE id = ? AND user_id = ?`,
   );
@@ -154,14 +165,14 @@ export function alertsRepo(db: DatabaseSync) {
   );
 
   const getChannels = db.prepare(
-    "SELECT telegram_chat_id, webhook_url, webhook_secret, email, email_pending FROM alert_channels WHERE user_id = ?",
+    "SELECT telegram_chat_id, webhook_url, webhook_secret, webhook_format, email, email_pending FROM alert_channels WHERE user_id = ?",
   );
   const upsertChannels = db.prepare(
-    `INSERT INTO alert_channels (user_id, telegram_chat_id, webhook_url, webhook_secret, email, email_pending, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO alert_channels (user_id, telegram_chat_id, webhook_url, webhook_secret, webhook_format, email, email_pending, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (user_id) DO UPDATE SET telegram_chat_id = excluded.telegram_chat_id, webhook_url = excluded.webhook_url,
-       webhook_secret = excluded.webhook_secret, email = excluded.email, email_pending = excluded.email_pending,
-       updated_at = excluded.updated_at`,
+       webhook_secret = excluded.webhook_secret, webhook_format = excluded.webhook_format, email = excluded.email,
+       email_pending = excluded.email_pending, updated_at = excluded.updated_at`,
   );
 
   const pushByUser = db.prepare("SELECT endpoint, p256dh, auth FROM alert_push_subscriptions WHERE user_id = ?");
@@ -191,13 +202,27 @@ export function alertsRepo(db: DatabaseSync) {
 
   const channels = (userId: string): ChannelConfig => {
     const r = getChannels.get(userId) as
-      | { telegram_chat_id: string | null; webhook_url: string | null; webhook_secret: string; email: string | null; email_pending: string | null }
+      | {
+          telegram_chat_id: string | null;
+          webhook_url: string | null;
+          webhook_secret: string;
+          webhook_format: string;
+          email: string | null;
+          email_pending: string | null;
+        }
       | undefined;
     if (r) {
-      return { telegramChatId: r.telegram_chat_id, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, email: r.email, emailPending: r.email_pending };
+      return {
+        telegramChatId: r.telegram_chat_id,
+        webhookUrl: r.webhook_url,
+        webhookSecret: r.webhook_secret,
+        webhookFormat: r.webhook_format === "message" ? "message" : "envelope",
+        email: r.email,
+        emailPending: r.email_pending,
+      };
     }
-    const fresh: ChannelConfig = { telegramChatId: null, webhookUrl: null, webhookSecret: newSecret(), email: null, emailPending: null };
-    upsertChannels.run(userId, null, null, fresh.webhookSecret, null, null, Date.now()); // keeps the secret stable
+    const fresh: ChannelConfig = { telegramChatId: null, webhookUrl: null, webhookSecret: newSecret(), webhookFormat: "envelope", email: null, emailPending: null };
+    upsertChannels.run(userId, null, null, fresh.webhookSecret, fresh.webhookFormat, null, null, Date.now()); // keeps the secret stable
     return fresh;
   };
 
@@ -228,6 +253,8 @@ export function alertsRepo(db: DatabaseSync) {
         JSON.stringify(input.channels),
         input.message,
         input.active ? 1 : 0,
+        input.toast ? 1 : 0,
+        input.sound ? 1 : 0,
         input.expiresAt,
         now,
         now,
@@ -248,6 +275,8 @@ export function alertsRepo(db: DatabaseSync) {
         JSON.stringify(input.channels),
         input.message,
         input.active ? 1 : 0,
+        input.toast ? 1 : 0,
+        input.sound ? 1 : 0,
         input.expiresAt,
         Date.now(),
         rearm ? 1 : 0,
@@ -277,7 +306,7 @@ export function alertsRepo(db: DatabaseSync) {
 
     channels,
     saveChannels(userId: string, c: ChannelConfig) {
-      upsertChannels.run(userId, c.telegramChatId, c.webhookUrl, c.webhookSecret, c.email, c.emailPending, Date.now());
+      upsertChannels.run(userId, c.telegramChatId, c.webhookUrl, c.webhookSecret, c.webhookFormat, c.email, c.emailPending, Date.now());
     },
     newWebhookSecret: newSecret,
 
