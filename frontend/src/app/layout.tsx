@@ -9,7 +9,7 @@ const sans = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-sans", di
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "TradeView — Crypto Charts",
+  title: "Depthwise — Crypto Charts",
   // No exchange names here: venues are credited beside their data, never used for marketing.
   description: "Live crypto charts with indicators, multi-chart layouts, alerts and paper trading.",
 };

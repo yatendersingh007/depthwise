@@ -134,7 +134,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     const isAccountEmail = claim.email === user.email;
     if (isAccountEmail) ctx.repos.users.markEmailVerified(user.id);
     repo.saveChannels(user.id, { ...cfg, email: isAccountEmail ? null : claim.email, emailPending: null });
-    res.send(`Confirmed. TradeView alerts can now be emailed to ${claim.email}. You can close this tab.`);
+    res.send(`Confirmed. Depthwise alerts can now be emailed to ${claim.email}. You can close this tab.`);
   });
 
   router.use(requireAuth, express.json({ limit: "32kb" }));
@@ -258,7 +258,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       body.data.channel,
       {
         eventId: 0,
-        alert: { id: "test", userId: user.id, name: "TradeView test alert", symbol: "BTCUSDT", interval: "1h" },
+        alert: { id: "test", userId: user.id, name: "Depthwise test alert", symbol: "BTCUSDT", interval: "1h" },
         price: 0,
         message: "If you can read this, alerts will reach you here.",
         readings: [],

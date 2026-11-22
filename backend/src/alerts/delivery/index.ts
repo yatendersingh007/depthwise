@@ -122,8 +122,8 @@ export function createNotifier(deps: NotifierDeps) {
     if (confirmations.take(user.id) > 0) return Promise.resolve({ ok: false, attempts: 0, error: "Too many confirmation emails; try again later" });
     return mail(user.id, {
       to,
-      subject: "Confirm your TradeView alert email",
-      text: `Someone asked to send TradeView price alerts to this address.\n\nTo confirm, open:\n${link}\n\nIf this wasn't you, ignore this email and nothing will be sent.`,
+      subject: "Confirm your Depthwise alert email",
+      text: `Someone asked to send Depthwise price alerts to this address.\n\nTo confirm, open:\n${link}\n\nIf this wasn't you, ignore this email and nothing will be sent.`,
     });
   }
 

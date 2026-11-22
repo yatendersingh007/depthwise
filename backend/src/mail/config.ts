@@ -12,7 +12,7 @@ export interface MailSettings {
   notes: string[];
 }
 
-export const DEFAULT_MAIL_FROM = "TradeView <no-reply@localhost>";
+export const DEFAULT_MAIL_FROM = "Depthwise <no-reply@localhost>";
 
 const blank = (v: string | undefined) => (v && v.trim() !== "" ? v.trim() : undefined);
 

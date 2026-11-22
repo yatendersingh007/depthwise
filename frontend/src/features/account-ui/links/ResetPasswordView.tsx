@@ -107,7 +107,7 @@ export default function ResetPasswordView() {
 
       {view.kind === "offline" && (
         <>
-          <LinkHeading id={titleId} eyebrow="Account recovery" title="Can't reach TradeView right now" />
+          <LinkHeading id={titleId} eyebrow="Account recovery" title="Can't reach Depthwise right now" />
           <Notice tone="warn" icon="cloud" title="Your link is still good" live>
             {view.message}
           </Notice>
@@ -131,7 +131,7 @@ export default function ResetPasswordView() {
               <AccountIcon name="arrowRight" size={16} />
             </a>
             <a className="link-btn" href="/">
-              Back to TradeView
+              Back to Depthwise
             </a>
           </div>
         </>

@@ -1,6 +1,6 @@
-# Deploying TradeView
+# Deploying Depthwise
 
-TradeView is two processes:
+Depthwise is two processes:
 
 | Part | What it is | Where it fits |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `DATA_DIR` | backend | Mount point of the persistent volume, e.g. `/data` (the Docker image's default) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | backend | Optional Google sign-in |
 | `MAIL_PROVIDER` | backend | `resend`, `http` or `smtp` so password reset and email confirmation links can be sent (see below). Unset in production means no account mail |
-| `MAIL_FROM` | backend | `TradeView <no-reply@example.com>` on a domain your mail provider has verified |
+| `MAIL_FROM` | backend | `Depthwise <no-reply@example.com>` on a domain your mail provider has verified |
 | `MAIL_API_KEY` / `MAIL_API_URL` / `MAIL_SMTP_URL` | backend | Credentials for the chosen provider; keep them in your secret store |
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
@@ -105,7 +105,7 @@ by the server only, once per cache period whatever the number of users, inside i
 | FRED (`fred`) | `FRED_API_KEY` (free at fred.stlouisfed.org) | 120/min | 1 h | FRED credit plus the required notice "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis." Public-domain series only |
 | U.S. EIA Open Data v2 (`eia`) | `EIA_API_KEY` (free at eia.gov/opendata) | unpublished throttle; we allow 30/min and 500/day | 3 h | "Source: U.S. Energy Information Administration" with the data date |
 | World Bank Indicators API v2 (`worldbank`) | none | no published limit; we allow 6/min and 100/day (3 calls per refresh) | 24 h (annual data) | "World Bank, World Development Indicators (CC BY 4.0)" with a link; no World Bank logo, no implied endorsement |
-| SEC EDGAR (`sec`) | `SEC_USER_AGENT`, e.g. `TradeView ops@example.com` (the SEC requires app name + contact) | 10 req/s | 12 h per company, 24 h ticker list | "Source: SEC EDGAR filings" (never the SEC seal) |
+| SEC EDGAR (`sec`) | `SEC_USER_AGENT`, e.g. `Depthwise ops@example.com` (the SEC requires app name + contact) | 10 req/s | 12 h per company, 24 h ticker list | "Source: SEC EDGAR filings" (never the SEC seal) |
 | TradingView widgets (`tradingview`) | none | loaded by the browser from TradingView | n/a | "Delayed · Data by TradingView"; widget scripts and branding unmodified |
 
 - `COINALYZE_RECORD` (default `BTC,ETH`, `off` to disable) lists the coins whose cross-venue aggregate the
@@ -273,7 +273,7 @@ repository root because of npm workspaces). It runs as the unprivileged `node` u
 
 ```toml
 # fly.toml
-app = "tradeview-api"
+app = "depthwise-api"
 primary_region = "bom"   # Mumbai; "sin" (Singapore) is the alternative, see "Choosing a region" below
 
 [build]
@@ -287,7 +287,7 @@ primary_region = "bom"   # Mumbai; "sin" (Singapore) is the alternative, see "Ch
   PUBLIC_API_URL = "https://api.example.com"
 
 [mounts]
-  source = "tradeview_data"
+  source = "depthwise_data"
   destination = "/data"
 
 [http_service]
@@ -303,7 +303,7 @@ primary_region = "bom"   # Mumbai; "sin" (Singapore) is the alternative, see "Ch
 ```
 
 ```bash
-fly volumes create tradeview_data --size 1 --region bom
+fly volumes create depthwise_data --size 1 --region bom
 fly secrets set JWT_SECRET="$(openssl rand -base64 48)"
 fly deploy
 ```
@@ -343,7 +343,7 @@ cp .env.example .env    # set JWT_SECRET, FRONTEND_ORIGIN, PUBLIC_API_URL, NEXT_
 docker compose up -d --build
 ```
 
-`docker-compose.yml` runs both services with the database on the `tradeview-data` volume. Put a TLS
+`docker-compose.yml` runs both services with the database on the `depthwise-data` volume. Put a TLS
 proxy (Caddy, nginx) in front and forward WebSocket upgrades:
 
 ```nginx

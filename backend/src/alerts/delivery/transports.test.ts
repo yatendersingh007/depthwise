@@ -61,7 +61,7 @@ describe("Telegram delivery (fake transport)", () => {
     expect(tg.calls).toHaveLength(1);
     expect(tg.calls[0].url).toBe("https://api.telegram.org/botBOT:TOKEN/sendMessage");
     expect(tg.calls[0].body.chat_id).toBe("424242");
-    expect(tg.calls[0].body.text).toMatch(/^Test: TradeView test alert\n/);
+    expect(tg.calls[0].body.text).toMatch(/^Test: Depthwise test alert\n/);
   });
 
   it("reports Telegram's own error text and status", async () => {

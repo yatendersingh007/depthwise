@@ -11,6 +11,6 @@ export function alertSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): Aler
   return {
     telegramBotToken: env.TELEGRAM_BOT_TOKEN || undefined,
     smtpUrl: env.SMTP_URL || undefined,
-    smtpFrom: env.SMTP_FROM || "TradeView Alerts <alerts@localhost>",
+    smtpFrom: env.SMTP_FROM || "Depthwise Alerts <alerts@localhost>",
   };
 }

@@ -29,10 +29,10 @@ export function toCsv(rows: readonly ScreenerRow[], columns: readonly ColumnId[]
   return lines.map((line) => line.map(csvField).join(",")).join("\r\n") + "\r\n";
 }
 
-/** "tradeview-scan-top-gainers-20261122-1405.csv" (UTC time). */
+/** "depthwise-scan-top-gainers-20261122-1405.csv" (UTC time). */
 export function csvFileName(scanName: string, now: number): string {
   const slug = scanName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "scan";
   const d = new Date(now);
   const p = (n: number) => String(n).padStart(2, "0");
-  return `tradeview-scan-${slug}-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}.csv`;
+  return `depthwise-scan-${slug}-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}.csv`;
 }

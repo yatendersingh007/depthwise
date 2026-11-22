@@ -4,7 +4,7 @@ import { intervalLabel, type Candle, type Interval } from "../../../lib/types";
 
 /** The Lightweight Charts attribution every capture carries. */
 export const LWC_CREDIT = "Charts by TradingView Lightweight Charts";
-export const WORDMARK = "TradeView";
+export const WORDMARK = "Depthwise";
 
 export interface Caption {
   /** Symbol and timeframe, after the wordmark. */
@@ -38,8 +38,8 @@ export function captionFor(symbol: string, interval: Interval, candles: readonly
 export function captureFileName(prefix: string, nowMs: number): string {
   const t = captureTime(nowMs).replace(" UTC", "").replace(" ", "_").replace(/:/g, "-");
   const safe = prefix.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
-  return `${safe || "TradeView"}_${t}`;
+  return `${safe || "Depthwise"}_${t}`;
 }
 
 /** Prefix of a whole-layout capture: the layout's own name ("Swing 4h" → "Swing_4h_layout"). */
-export const layoutCapturePrefix = (name: string | null | undefined) => `${name?.trim() || "TradeView"}_layout`;
+export const layoutCapturePrefix = (name: string | null | undefined) => `${name?.trim() || "Depthwise"}_layout`;

@@ -73,7 +73,7 @@ async function openRazorpay(s: Extract<CheckoutSession, { provider: "razorpay" }
     const rzp = new Razorpay({
       key: s.keyId,
       subscription_id: s.subscriptionId,
-      name: "TradeView",
+      name: "Depthwise",
       description,
       prefill: s.prefill,
       ...(color ? { theme: { color } } : {}),

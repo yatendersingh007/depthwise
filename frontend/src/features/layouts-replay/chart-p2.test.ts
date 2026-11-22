@@ -144,8 +144,8 @@ describe("capture names and transient layers", () => {
   it("names files to the second and layout captures after the layout", () => {
     expect(captureFileName("BTCUSDT_1h", NOW * 1000)).toBe("BTCUSDT_1h_2026-11-22_14-05-09");
     expect(captureFileName(layoutCapturePrefix("Swing / 4h"), NOW * 1000)).toBe("Swing_4h_layout_2026-11-22_14-05-09");
-    expect(layoutCapturePrefix(null)).toBe("TradeView_layout");
-    expect(captureFileName("///", NOW * 1000)).toBe("TradeView_2026-11-22_14-05-09");
+    expect(layoutCapturePrefix(null)).toBe("Depthwise_layout");
+    expect(captureFileName("///", NOW * 1000)).toBe("Depthwise_2026-11-22_14-05-09");
   });
 
   it("hides transient layers for exactly the duration of a capture", () => {

@@ -1,4 +1,4 @@
-# TradeView design system: "Glass"
+# Depthwise design system: "Glass"
 
 A dark, premium trading terminal. Translucent glass chrome floats over a deep ink
 background with soft aurora color fields. The chart canvas itself stays solid and

@@ -95,7 +95,7 @@ export default function VerifyEmailView() {
 
       {view.kind === "offline" && (
         <>
-          <LinkHeading id={titleId} eyebrow="Email confirmation" title="Can't reach TradeView right now" />
+          <LinkHeading id={titleId} eyebrow="Email confirmation" title="Can't reach Depthwise right now" />
           <Notice tone="warn" icon="cloud" title="Your link is still good" live>
             {view.message}
           </Notice>
@@ -114,7 +114,7 @@ export default function VerifyEmailView() {
           body={`${view.email} is confirmed. Alert emails can now reach it.`}
         >
           <a className={`btn primary ${styles.submit}`} href="/">
-            Open TradeView
+            Open Depthwise
             <AccountIcon name="arrowRight" size={16} />
           </a>
         </LinkSuccess>
@@ -123,7 +123,7 @@ export default function VerifyEmailView() {
       {confirmedMeanwhile && auth.user && (
         <LinkSuccess id={titleId} title="Already confirmed" body={`${auth.user.email} is confirmed; this older link isn't needed any more.`}>
           <a className={`btn primary ${styles.submit}`} href="/">
-            Open TradeView
+            Open Depthwise
             <AccountIcon name="arrowRight" size={16} />
           </a>
         </LinkSuccess>
@@ -157,7 +157,7 @@ export default function VerifyEmailView() {
               </a>
             )}
             <a className="link-btn" href="/">
-              Back to TradeView
+              Back to Depthwise
             </a>
           </div>
         </>

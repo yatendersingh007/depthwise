@@ -248,3 +248,36 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 - Found and fixed (`cf01b02`): the ticker tape showed a white backdrop in the dark theme. The iframe inherited our `color-scheme`, so it is now `normal` on widget frames.
 - 1488 tests pass. `main` fast-forwarded to `v6`.
 
+## Post-V6: owner decisions closed (2026-11-22/23)
+
+**Decisions:**
+- **Name:** Depthwise.
+  - A basic search found no Depthwise trademark and no trading app using the name.
+  - `.com`, `.app` and `.ai` are taken; `.io`, `.in` and `getdepthwise.com` looked free.
+  - A lawyer's clearance search is still due before launch.
+- **Payments:** Razorpay for INR, Paddle Billing for everyone else.
+- **AI billing:** plan credits plus bring-your-own Anthropic key.
+- **Screener preset:** "Top losers" stays.
+- **Data sources:** NSE bhavcopy and nseindia.com endpoints stay out. Showing them publicly needs a licence, and scraping is banned by NSE's terms of use.
+
+**Built (two agents in worktrees, merged by hand):**
+- **`feat/worldbank-byok`:**
+  - World Bank WDI annual macro table (CC BY 4.0), with a new "annual" freshness label.
+  - Bring-your-own Anthropic key: encrypted via the shared `security/secretBox.ts`, checked live before saving, used once credits run out or when the user turns on "Always use my key", and never retried on the server key. Migration 042.
+- **`feat/billing`:**
+  - Razorpay Subscriptions and Paddle Billing over plain fetch, with signed webhooks, idempotent and order-safe events, a grace period, and cancel at period end.
+  - CSP allows only the checkout hosts it needs.
+  - Off until `BILLING_ENABLED=true` (sandbox by default). Migration renumbered to 043 on merge.
+- **Rename:** every user-visible "TradeView" became "Depthwise", and file, docker and package names became `depthwise-*`. These keep the old name on purpose:
+  - browser storage keys (`tradeview:*`, `tradeview-sync:*`) and the `tradeview-account` broadcast channel, so users keep their saved data
+  - the SQLite file name `tradeview.db`
+  - the HKDF salt in `secretBox.ts`, which already-encrypted keys depend on
+  - the repo folder
+- **Dev:** the backend's dev and start scripts load `backend/.env` (git-ignored). The CoinMarketCap, EIA and FRED keys were added there and each returned 200.
+
+**Still open:**
+- Binance's written OK. The draft email is at `tradeview-research/data/binance-licence-email.md`.
+- A sandbox run of both checkouts.
+- The Coinalyze key.
+- A GitHub remote and the first CI run.
+

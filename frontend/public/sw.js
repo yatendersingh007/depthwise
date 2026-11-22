@@ -1,4 +1,4 @@
-/* TradeView service worker: shows server alert push notifications. No caching or fetch handling. */
+/* Depthwise service worker: shows server alert push notifications. No caching or fetch handling. */
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -8,9 +8,9 @@ self.addEventListener("push", (event) => {
   try {
     payload = event.data ? event.data.json() : {};
   } catch {
-    payload = { title: "TradeView alert", body: event.data ? event.data.text() : "" };
+    payload = { title: "Depthwise alert", body: event.data ? event.data.text() : "" };
   }
-  const title = payload.title || "TradeView alert";
+  const title = payload.title || "Depthwise alert";
   const data = payload.data || {};
 
   event.waitUntil(

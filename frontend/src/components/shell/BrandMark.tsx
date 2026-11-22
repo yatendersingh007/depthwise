@@ -9,7 +9,7 @@ export default function BrandMark({ withName = false }: { withName?: boolean }) 
           <rect className="brand-candle" x="14" y="3" width="3" height="13" rx="1.2" />
         </svg>
       </span>
-      {withName ? <span className="brand-name">TradeView</span> : <span className="sr-only">TradeView</span>}
+      {withName ? <span className="brand-name">Depthwise</span> : <span className="sr-only">Depthwise</span>}
     </span>
   );
 }

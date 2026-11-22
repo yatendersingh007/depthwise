@@ -41,8 +41,8 @@ describe("forgot password", () => {
     await settle();
     expect(app.outbox.map((m) => m.to)).toEqual([EMAIL]);
     const mail = app.outbox[0];
-    expect(mail.subject).toMatch(/new TradeView password/);
-    expect(mail.from).toBe("TradeView <test@localhost>");
+    expect(mail.subject).toMatch(/new Depthwise password/);
+    expect(mail.from).toBe("Depthwise <test@localhost>");
     expect(mail.text).toContain("http://localhost:3000/reset-password#token=");
     expect(mail.html).toContain("reset-password#token=");
   });

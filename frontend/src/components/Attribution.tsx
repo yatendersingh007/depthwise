@@ -7,7 +7,7 @@ import { useVenues } from "@/lib/useVenues";
 import { useWorkspace } from "@/lib/workspace";
 
 /** Shown once in the footer, whatever venues are on screen. */
-export const AFFILIATION_NOTE = "TradeView is not affiliated with or endorsed by any exchange.";
+export const AFFILIATION_NOTE = "Depthwise is not affiliated with or endorsed by any exchange.";
 
 /**
  * Phone credit under the chart and market panes (PLAN.md: attribution right where the data appears).

@@ -1,9 +1,9 @@
-# TradeView
+# Depthwise
 
 A crypto charting app. Next.js + TypeScript frontend, Node.js (Express + ws) backend, charts drawn with
 the open-source Lightweight Charts™ library (see Attribution), public market data from Binance (spot and
 USD-M futures), no API keys. Bybit and OKX adapters exist for development only and are off by default
-(see "Non-commercial venues" below). TradeView is not affiliated with or endorsed by any exchange; the page
+(see "Non-commercial venues" below). Depthwise is not affiliated with or endorsed by any exchange; the page
 footer says so next to the data credits.
 
 ## Run
@@ -497,15 +497,15 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `CMC_API_KEY` | unset (crypto market overview hidden); CoinMarketCap Basic key |
 | `COINALYZE_API_KEY` / `COINALYZE_RECORD` | unset (cross-venue derivatives hidden) / `BTC,ETH` coins snapshotted every 15 min (`off` disables) |
 | `FRED_API_KEY` / `EIA_API_KEY` | unset (policy rates / crude hidden) |
-| `SEC_USER_AGENT` | unset (US fundamentals hidden); the SEC requires app name and contact email, e.g. `TradeView ops@example.com` |
+| `SEC_USER_AGENT` | unset (US fundamentals hidden); the SEC requires app name and contact email, e.g. `Depthwise ops@example.com` |
 | `SHOW_PLAN_PRICES` (backend) / `NEXT_PUBLIC_SHOW_PLAN_PRICES` (frontend) | unset: paid prices are hidden in production builds (development always shows them) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 | `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
 | `MARKET_RATE_LIMIT_PER_MIN` | `600` requests per minute per client address to the public market-data and order-flow routes (a kline/delta read counts once per 1000 candles) |
 | `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS`, `WS_MAX_CLIENTS_PER_IP` | `200` streams per connection, `5000` connections, `20` per client address |
-| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@tradeview.invalid` |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@depthwise.invalid` |
 | `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users store their chat id in the Channels view |
-| `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `TradeView Alerts <alerts@localhost>` |
+| `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `Depthwise Alerts <alerts@localhost>` |
 | `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys and users' own Anthropic keys (AES-256-GCM). Changing it makes stored keys unreadable |
 | `ALLOW_LIVE_TRADING` | unset; `true` allows mainnet keys and live mode (each user must still opt in with a typed confirmation) |
 | `BINANCE_TESTNET_REST`, `BINANCE_TESTNET_WS` | `https://testnet.binance.vision`, `wss://stream.testnet.binance.vision/ws` |
@@ -520,7 +520,7 @@ re-fetches history after a feed gap), `delivery/` (push, Telegram, webhook, emai
 Tables are in migration `002_server_alerts.sql`. Active alerts per user are capped by the plan's
 `serverAlerts`; webhooks need a plan with `webhooks`.
 
-Webhooks are POSTed as JSON with `X-TradeView-Timestamp` and `X-TradeView-Signature: sha256=<hex>`, the
+Webhooks are POSTed as JSON with `X-Depthwise-Timestamp` and `X-Depthwise-Signature: sha256=<hex>`, the
 HMAC-SHA256 of `"<timestamp>.<body>"` with the user's signing secret. 429/5xx and network errors are retried
 (1 s, 4 s, 15 s); redirects are not followed; hosts that resolve to private, loopback, link-local or other
 reserved addresses are refused at connect time.

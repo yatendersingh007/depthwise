@@ -3,7 +3,7 @@ import SharedReport from "@/features/strategy-lab/SharedReport";
 
 // Shared Strategy Lab reports: public to anyone with the link, but kept out of search results.
 export const metadata: Metadata = {
-  title: "Shared backtest · TradeView",
+  title: "Shared backtest · Depthwise",
   robots: { index: false, follow: false },
 };
 

@@ -100,7 +100,7 @@ const toEvent = (r: EventRow): AlertEvent => ({
 export interface ChannelConfig {
   telegramChatId: string | null;
   webhookUrl: string | null;
-  /** HMAC key for the X-TradeView-Signature header; shown to its owner so they can verify payloads. */
+  /** HMAC key for the X-Depthwise-Signature header; shown to its owner so they can verify payloads. */
   webhookSecret: string;
   webhookFormat: WebhookFormat;
   /** Confirmed delivery address; null means the account email (once that is verified). */

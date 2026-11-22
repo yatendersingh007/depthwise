@@ -1,5 +1,5 @@
 {
-  "name": "tradeview",
+  "name": "depthwise",
   "private": true,
   "workspaces": [
     "backend",

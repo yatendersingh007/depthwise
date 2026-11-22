@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Build from the repository root:  docker build -f backend/Dockerfile -t tradeview-api .
+# Build from the repository root:  docker build -f backend/Dockerfile -t depthwise-api .
 ARG NODE_VERSION=26
 
 # ---- Dependencies (workspace-aware, backend only) ----

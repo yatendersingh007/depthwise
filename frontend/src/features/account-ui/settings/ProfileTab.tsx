@@ -59,7 +59,7 @@ export default function ProfileTab() {
       <SettingsCard title="Plan" description={plan ? `${plan.name} plan` : undefined} icon="sparkle">
         <div className={styles.formFoot}>
           <span className={styles.muted}>
-            {user.plan === "pro" ? "Thanks for supporting TradeView. Cancel any time in one click." : "Free forever. Upgrade only if you need more."}
+            {user.plan === "pro" ? "Thanks for supporting Depthwise. Cancel any time in one click." : "Free forever. Upgrade only if you need more."}
           </span>
           <button className="btn small" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.plans)}>
             Manage plan

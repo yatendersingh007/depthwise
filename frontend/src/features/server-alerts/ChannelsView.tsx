@@ -150,7 +150,7 @@ function PushCard({ info }: { info: ChannelsInfo }) {
       {support === "supported" ? (
         <>
           <p>
-            Notifications from the server, even when TradeView is closed. {info.pushDevices > 0 ? `${info.pushDevices} browser${info.pushDevices === 1 ? "" : "s"} subscribed.` : "No browsers subscribed yet."}
+            Notifications from the server, even when Depthwise is closed. {info.pushDevices > 0 ? `${info.pushDevices} browser${info.pushDevices === 1 ? "" : "s"} subscribed.` : "No browsers subscribed yet."}
           </p>
           <div className={s.inline}>
             <button type="button" className={`btn small ${subscribed ? "" : "primary"}`} disabled={subscribed == null || action.busy} onClick={() => void toggle()}>
@@ -213,8 +213,8 @@ function WebhookCard({ info }: { info: ChannelsInfo }) {
   return (
     <ChannelCard title="Webhook" badge={info.config.webhookUrl ? <span className="badge badge-accent">Set</span> : undefined}>
       <p>
-        Each firing is POSTed to your endpoint, signed in <code>X-TradeView-Signature</code> (HMAC-SHA256 of <code>timestamp.body</code>, timestamp in{" "}
-        <code>X-TradeView-Timestamp</code>). Failed deliveries are retried. Private and local addresses are refused. Don&apos;t put secrets in alert
+        Each firing is POSTed to your endpoint, signed in <code>X-Depthwise-Signature</code> (HMAC-SHA256 of <code>timestamp.body</code>, timestamp in{" "}
+        <code>X-Depthwise-Timestamp</code>). Failed deliveries are retried. Private and local addresses are refused. Don&apos;t put secrets in alert
         messages.
       </p>
       <SettingForm label="Endpoint URL" type="url" initial={info.config.webhookUrl ?? ""} placeholder="https://example.com/hook" toPatch={(v) => ({ webhookUrl: v || null })} />

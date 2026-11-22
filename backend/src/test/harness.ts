@@ -29,7 +29,7 @@ export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}, 
     frontendOrigins: [TEST_ORIGIN],
     publicApiUrl: "http://localhost:0",
     devBilling: true,
-    mail: createMailer(outbox, "TradeView <test@localhost>"),
+    mail: createMailer(outbox, "Depthwise <test@localhost>"),
     ...extra,
   };
   if (alerts) alertService(ctx, alerts);

@@ -65,7 +65,7 @@ export default function PriceAlertSheet({ data, close }: OverlayProps) {
     ws.notify({
       kind: "fill",
       title: "Alert set",
-      body: `${symbol} at ${formatPrice(final)}. ${where === "server" ? "It runs on the server, even with this tab closed." : "Checked while TradeView is open in this browser."}`,
+      body: `${symbol} at ${formatPrice(final)}. ${where === "server" ? "It runs on the server, even with this tab closed." : "Checked while Depthwise is open in this browser."}`,
     });
     close();
   }
@@ -129,7 +129,7 @@ export default function PriceAlertSheet({ data, close }: OverlayProps) {
       <p className={s.notice} role="note">
         {signedIn
           ? `Runs on the server for ${intervalLabel(interval)} and notifies you by browser push, even with this tab closed.`
-          : "Local only: saved in this browser and checked while TradeView is open. Sign in to get server delivery with the tab closed."}
+          : "Local only: saved in this browser and checked while Depthwise is open. Sign in to get server delivery with the tab closed."}
       </p>
 
       <div className={s.footer}>

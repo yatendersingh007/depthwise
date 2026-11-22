@@ -185,7 +185,7 @@ export default function Home() {
   useEffect(() => {
     setTicker(null);
     setQuoteFeed(null);
-    document.title = `${symbol} · TradeView`;
+    document.title = `${symbol} · Depthwise`;
     let cancelled = false;
     fetchTickers([symbol])
       .then(([t]) => {
