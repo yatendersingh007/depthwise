@@ -1,13 +1,31 @@
 import { toCandle, toTicker, type Candle, type Raw24h, type RawKline, type SymbolInfo } from "../binance/rest.js";
 import type { WeightBudget } from "./budget.js";
-import { buildRow, mergeCandles, type DerivativesInfo, type ScreenerRow, type TickerSnap } from "./rows.js";
+import {
+  buildRow,
+  CORE_TIMEFRAMES,
+  EXTRA_TIMEFRAMES,
+  mergeCandles,
+  TF_SEC,
+  type CandlesByTf,
+  type DerivativesInfo,
+  type ExtraTimeframe,
+  type ScreenerRow,
+  type TickerSnap,
+  type Timeframe,
+} from "./rows.js";
 import { UpstreamError, type FetchJson } from "./upstream.js";
 
-export type Timeframe = "1h" | "4h";
-const TIMEFRAMES: readonly Timeframe[] = ["1h", "4h"];
-const TF_MS: Record<Timeframe, number> = { "1h": 3600_000, "4h": 4 * 3600_000 };
-/** A timeframe's cache is refreshed at least this often, and whenever a new bar opens. */
-const REFRESH_MS: Record<Timeframe, number> = { "1h": 10 * 60_000, "4h": 30 * 60_000 };
+export type { Timeframe } from "./rows.js";
+const TIMEFRAMES: readonly Timeframe[] = [...CORE_TIMEFRAMES, ...EXTRA_TIMEFRAMES];
+/** Order in which missing candles are loaded: the always-on timeframes first. */
+const TF_RANK: Record<Timeframe, number> = { "1h": 0, "4h": 1, "15m": 2, "1d": 3 };
+const TF_MS = (tf: Timeframe) => TF_SEC[tf] * 1000;
+/**
+ * A timeframe's cache is refreshed at least this often, and whenever a new bar opens. Values use
+ * the live price as the forming bar, so a mid-bar refresh only matters for volume; 15m therefore
+ * refreshes once per bar and 1d every two hours.
+ */
+const REFRESH_MS: Record<Timeframe, number> = { "15m": 15 * 60_000, "1h": 10 * 60_000, "4h": 30 * 60_000, "1d": 2 * 3600_000 };
 
 /** Bars kept per symbol and timeframe: enough to settle EMA(50) and Wilder RSI(14). */
 const KLINE_KEEP = 150;
@@ -40,7 +58,8 @@ export interface ScreenerSnapshot {
   updatedAt: number | null;
   /** When prices (24h tickers) were last refreshed (ms). */
   tickersAt: number | null;
-  coverage: { symbols: number; ready1h: number; ready4h: number };
+  /** Symbols with candles per timeframe; ready15m / ready1d only while those timeframes are served. */
+  coverage: { symbols: number; ready1h: number; ready4h: number; ready15m?: number; ready1d?: number };
   /** Background budget, so clients can explain slow warm-up. */
   budget: { perMinute: number; used: number; pausedUntil: number | null };
   /** Last upstream problem, cleared by the next success. */
@@ -74,7 +93,9 @@ export class ScreenerService {
   private tickers = new Map<string, TickerSnap>();
   private tickersAt = 0;
   private tickersRetryAt = 0;
-  private klines: Record<Timeframe, Map<string, KlineSlot>> = { "1h": new Map(), "4h": new Map() };
+  private klines: Record<Timeframe, Map<string, KlineSlot>> = { "15m": new Map(), "1h": new Map(), "4h": new Map(), "1d": new Map() };
+  /** Extra timeframes being served, and until when (a client asking again extends it). */
+  private extras = new Map<ExtraTimeframe, number>();
   private derivatives = new Map<string, DerivativesInfo>();
   private inflight = new Set<string>();
   private busy = { universe: false, tickers: false };
@@ -126,6 +147,41 @@ export class ScreenerService {
     });
   }
 
+  /**
+   * A client uses these optional timeframes (15m / 1d RSI or trend): load and serve them for the
+   * next IDLE_MS. Unknown names are ignored. Returns the extras now served.
+   */
+  want(timeframes: Iterable<string>): ExtraTimeframe[] {
+    const until = this.now() + IDLE_MS;
+    for (const tf of timeframes) {
+      if (!(EXTRA_TIMEFRAMES as readonly string[]).includes(tf)) continue;
+      const extra = tf as ExtraTimeframe;
+      // A newly served timeframe changes the row shape (and coverage), so the snapshot is rebuilt.
+      if (!this.extras.has(extra)) this.version++;
+      this.extras.set(extra, until);
+    }
+    return this.activeExtras();
+  }
+
+  /** The optional timeframes currently served, in a fixed order. */
+  activeExtras(): ExtraTimeframe[] {
+    return EXTRA_TIMEFRAMES.filter((tf) => this.extras.has(tf));
+  }
+
+  private isActive(tf: Timeframe) {
+    return (CORE_TIMEFRAMES as readonly Timeframe[]).includes(tf) || this.extras.has(tf as ExtraTimeframe);
+  }
+
+  /** Stops serving extra timeframes nobody asked for in IDLE_MS, and frees their candles. */
+  private expireExtras(now: number) {
+    for (const [tf, until] of this.extras) {
+      if (now < until) continue;
+      this.extras.delete(tf);
+      this.klines[tf].clear();
+      this.version++;
+    }
+  }
+
   /** Derivatives data (funding, open interest) by symbol, pushed by a derivatives module. */
   setDerivatives(data: ReadonlyMap<string, DerivativesInfo>) {
     this.derivatives = new Map(data);
@@ -136,18 +192,25 @@ export class ScreenerService {
   snapshot(): { snapshot: ScreenerSnapshot; body: string; etag: string } {
     if (!this.cache || this.cache.version !== this.version) {
       const now = this.now();
+      const extras = this.activeExtras();
+      const served: readonly Timeframe[] = [...CORE_TIMEFRAMES, ...extras];
       const rows: ScreenerRow[] = [];
       for (const [symbol, t] of this.tickers) {
         const base = this.universe.get(symbol);
         if (base === undefined) continue;
-        rows.push(buildRow(t, base, this.klines["1h"].get(symbol)?.candles, this.klines["4h"].get(symbol)?.candles, now, this.derivatives.get(symbol)));
+        const candles: CandlesByTf = {};
+        for (const tf of served) candles[tf] = this.klines[tf].get(symbol)?.candles;
+        rows.push(buildRow(t, base, candles, now, this.derivatives.get(symbol), extras));
       }
       rows.sort((a, b) => b.quoteVolume - a.quoteVolume);
       const ready = (tf: Timeframe) => [...this.klines[tf].values()].filter((s) => s.candles.length > 0).length;
+      const coverage: ScreenerSnapshot["coverage"] = { symbols: this.universe.size, ready1h: ready("1h"), ready4h: ready("4h") };
+      if (extras.includes("15m")) coverage.ready15m = ready("15m");
+      if (extras.includes("1d")) coverage.ready1d = ready("1d");
       const snapshot: ScreenerSnapshot = {
         updatedAt: this.updatedAt || null,
         tickersAt: this.tickersAt || null,
-        coverage: { symbols: this.universe.size, ready1h: ready("1h"), ready4h: ready("4h") },
+        coverage,
         budget: { perMinute: this.budget.perMinute, used: this.budget.used(), pausedUntil: this.budget.pausedUntil || null },
         error: this.lastError,
         rows,
@@ -161,6 +224,7 @@ export class ScreenerService {
   tick() {
     const now = this.now();
     if (now - this.lastTouch > IDLE_MS) return this.stop();
+    this.expireExtras(now);
     if (!this.busy.universe && now >= Math.max(this.universeAt + UNIVERSE_MS, this.universeRetryAt)) {
       if (this.budget.tryTake(EXCHANGE_INFO_WEIGHT)) void this.refreshUniverse();
     }
@@ -233,21 +297,22 @@ export class ScreenerService {
     if (!slot) return true;
     if (now < slot.retryAt) return false;
     if (slot.candles.length === 0) return true;
-    const period = TF_MS[tf];
+    const period = TF_MS(tf);
     return now - slot.fetchedAt >= REFRESH_MS[tf] || Math.floor(now / period) > Math.floor(slot.fetchedAt / period);
   }
 
-  /** Missing data first (1h before 4h, most traded first), then the stalest cache. */
+  /** Missing data first (1h, 4h, then the extras; most traded first), then the stalest cache. */
   private nextKlineTask(now: number): { symbol: string; tf: Timeframe } | null {
     let best: { symbol: string; tf: Timeframe; missing: boolean; key: number } | null = null;
+    const served = TIMEFRAMES.filter((tf) => this.isActive(tf));
     for (const symbol of this.universe.keys()) {
-      for (const tf of TIMEFRAMES) {
+      for (const tf of served) {
         if (this.inflight.has(`${tf}:${symbol}`)) continue;
         const slot = this.klines[tf].get(symbol);
         if (!this.isDue(slot, tf, now)) continue;
         const missing = !slot?.candles.length;
-        // Lower key wins: missing → 1h first, then by -volume; stale → by last fetch time.
-        const key = missing ? (tf === "1h" ? 0 : 1e18) - (this.tickers.get(symbol)?.quoteVolume ?? 0) : (slot?.fetchedAt ?? 0);
+        // Lower key wins: missing → by timeframe rank, then by -volume; stale → by last fetch time.
+        const key = missing ? TF_RANK[tf] * 1e18 - (this.tickers.get(symbol)?.quoteVolume ?? 0) : (slot?.fetchedAt ?? 0);
         if (!best || (missing && !best.missing) || (missing === best.missing && key < best.key)) best = { symbol, tf, missing, key };
       }
     }
@@ -262,16 +327,19 @@ export class ScreenerService {
     const last = cached.at(-1);
     const now = this.now();
     // The cached last bar (to finalize it) plus every bar opened since.
-    const barsSince = last ? Math.floor((now - last.time * 1000) / TF_MS[tf]) + 1 : KLINE_KEEP;
+    const barsSince = last ? Math.floor((now - last.time * 1000) / TF_MS(tf)) + 1 : KLINE_KEEP;
     const limit = Math.min(KLINE_KEEP, Math.max(2, barsSince));
     try {
       const raw = await this.fetchJson<RawKline[]>(`/api/v3/klines?symbol=${symbol}&interval=${tf}&limit=${limit}`);
+      // The timeframe stopped being served while this was in flight: drop the result.
+      if (!this.isActive(tf)) return;
       const fresh = raw.map(toCandle);
       // A gap wider than one request means the cache is too old to extend.
       const candles = barsSince > KLINE_KEEP ? fresh : mergeCandles(cached, fresh, KLINE_KEEP);
       map.set(symbol, { candles, fetchedAt: this.now(), retryAt: 0 });
       this.changed();
     } catch (err) {
+      if (!this.isActive(tf)) return;
       // 400 = symbol gone or invalid: wait for the next universe refresh instead of retrying.
       const wait = err instanceof UpstreamError && err.status === 400 ? UNIVERSE_MS : RETRY_MS;
       map.set(symbol, { candles: cached, fetchedAt: map.get(symbol)?.fetchedAt ?? 0, retryAt: this.now() + wait });

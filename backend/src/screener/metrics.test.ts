@@ -116,7 +116,7 @@ describe("buildRow", () => {
     const k1h = range(150, (i) => bar(i * HOUR, 100 + i, i === 148 ? 50 : 10));
     const k4h = range(150, (i) => bar(i * 4 * HOUR - 450 * HOUR, 50 + i));
     const t = { symbol: "ABCUSDT", price: 260, changePct: 5, quoteVolume: 1e6, high: 262, low: 200 };
-    const row = buildRow(t, "ABC", k1h, k4h, nowMs, { fundingRate: 0.01 });
+    const row = buildRow(t, "ABC", { "1h": k1h, "4h": k4h }, nowMs, { fundingRate: 0.01 });
     expect(row.trend1h).toBe("up");
     expect(row.trend4h).toBe("up");
     expect(row.rsi1h).toBe(100);
@@ -131,8 +131,23 @@ describe("buildRow", () => {
   });
 
   it("leaves candle metrics empty before klines load", () => {
-    const row = buildRow({ symbol: "XUSDT", price: 1, changePct: 0, quoteVolume: 0, high: 1, low: 1 }, "X", undefined, undefined, 0);
+    const row = buildRow({ symbol: "XUSDT", price: 1, changePct: 0, quoteVolume: 0, high: 1, low: 1 }, "X", {}, 0);
     expect(row).toMatchObject({ rsi1h: null, rsi4h: null, trend1h: null, volatility: null, volSpike: null, spark: [] });
+    expect("rsi15m" in row).toBe(false);
+  });
+
+  it("adds 15m / 1d fields only for the extra timeframes being served", () => {
+    const nowMs = 150 * 900 * 1000 - 1000;
+    const k15m = range(150, (i) => bar(i * 900, 100 + i));
+    const t = { symbol: "ABCUSDT", price: 260, changePct: 5, quoteVolume: 1e6, high: 262, low: 200 };
+    const row = buildRow(t, "ABC", { "15m": k15m }, nowMs, undefined, ["15m", "1d"]);
+    expect(row.rsi15m).toBe(100);
+    expect(row.trend15m).toBe("up");
+    // Asked for but not loaded yet: present and null.
+    expect(row.rsi1d).toBeNull();
+    expect(row.trend1d).toBeNull();
+    const plain = buildRow(t, "ABC", { "15m": k15m }, nowMs);
+    expect("rsi15m" in plain || "trend1d" in plain).toBe(false);
   });
 });
 

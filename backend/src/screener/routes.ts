@@ -19,13 +19,21 @@ export function screenerService(): ScreenerService {
   return shared;
 }
 
+/** `?tf=15m,1d` → the optional timeframes asked for (the service ignores unknown names). */
+export function requestedTimeframes(q: unknown): string[] {
+  const parts = Array.isArray(q) ? q : [q];
+  return parts.flatMap((p) => (typeof p === "string" ? p.split(",") : [])).map((s) => s.trim()).filter(Boolean).slice(0, 8);
+}
+
 /**
- * GET /api/screener — metrics for every USDT spot pair from the background cache (see service.ts).
+ * GET /api/screener[?tf=15m,1d] — metrics for every USDT spot pair from the background cache (see
+ * service.ts). `tf` asks for RSI / EMA trend on the optional 15m and 1d timeframes as well.
  * Answers 503 only while the very first price load is still failing.
  */
 export function screenerRouter(service: ScreenerService = screenerService()): Router {
   const router = Router();
-  router.get("/", async (_req, res) => {
+  router.get("/", async (req, res) => {
+    service.want(requestedTimeframes(req.query.tf));
     service.touch();
     if (!service.hasPrices) await service.whenReady(FIRST_LOAD_WAIT_MS);
     const { snapshot, body, etag } = service.snapshot();
