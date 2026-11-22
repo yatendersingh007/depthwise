@@ -276,6 +276,14 @@ npm run dev
   backtests, webhooks, longer order-flow history, more alerts and more AI credits. Locked controls show an
   inline "Pro" badge that opens the plans view, which names the plan that covers the locked feature. Paid
   prices are hidden in production builds until data licences are on record (`SHOW_PLAN_PRICES`).
+- **Payments:** Pro is sold through Razorpay for Indian users (INR: UPI, cards) and Paddle Billing for
+  everyone else (USD: cards, PayPal). The Plans view has a currency switch that starts on INR for an Indian
+  time zone or locale (never IP geolocation), loads the provider's checkout script only when you press
+  Upgrade, and shows confirming, success, closed and failed states. "Manage subscription" shows status and
+  renewal date, cancels at period end and links to Paddle's customer portal. Webhooks are signature-checked,
+  idempotent and order-safe; a failed renewal keeps Pro for a 3-day grace period. Real checkout is off
+  (`BILLING_ENABLED`) and sandbox mode on by default until Binance's written OK for commercial use of its
+  data; see DEPLOY.md "Payments".
 
 ## Architecture
 
@@ -393,6 +401,12 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/ai/status` | `{ enabled, signedIn, credits }` for the Analyst (the model id stays on the server) |
 | `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range?, visible?, indicators? } }` → `text/event-stream` (`meta`, `text`, `tool`, `proposal`, `notice`, `done` / `error`); signed in, 1 credit, per-user rate limit (402 when credits run out, 503 when not configured) |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
+| `GET /api/billing/config?tz=` | `{ enabled, sandbox, suggestedCurrency, graceDays, providers }` with public identifiers only (Razorpay key id, Paddle client token) |
+| `POST /api/billing/checkout` | `{ plan, currency?: "INR" \| "USD", timeZone? }`; signed in with a confirmed email (403 `email_unverified`); 503 `billing_disabled` while `BILLING_ENABLED` is off → Razorpay subscription id or Paddle price id + custom data |
+| `POST /api/billing/razorpay/verify` | `{ razorpay_payment_id, razorpay_subscription_id, razorpay_signature }` from the Checkout handler → `{ subscription, user, plan }` |
+| `POST /api/billing/webhooks/razorpay` / `…/paddle` | Provider webhooks (raw body, `X-Razorpay-Signature` / `Paddle-Signature`), idempotent |
+| `GET /api/billing/subscription` | `{ plan, subscription }` (status, period end, cancel at period end, grace end) |
+| `POST /api/billing/cancel` / `POST /api/billing/portal` | Cancel at period end / Paddle customer portal link |
 | `GET /api/alerts` | Server alerts with `usage: { active, limit }` and the channels `available` to the user |
 | `POST /api/alerts` / `PUT /api/alerts/:id` | Create / replace an alert (`symbol`, `interval`, `conditions[]`, `evaluateOn`, `triggerMode`, `cooldownSec`, `channels[]`, `message`, `expiresAt`, `active`); editing re-arms it |
 | `PATCH /api/alerts/:id` / `DELETE /api/alerts/:id` | `{ active }` to pause/resume; delete |
@@ -454,6 +468,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `JWT_SECRET` | required in production; in development one is generated in `$DATA_DIR/.jwt-secret` |
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
+| `BILLING_ENABLED` / `BILLING_SANDBOX` | off / on: no real checkout until Binance's written OK; `RAZORPAY_*` and `PADDLE_*` keys, plan ids and webhook secrets in `.env.example` and DEPLOY.md "Payments" |
 | `ANTHROPIC_API_KEY` | unset (Analyst off, with a clear message in the panel) |
 | `AI_MODEL` | `claude-opus-5-5` |
 | `AI_EFFORT` | `medium` (`low` … `max`) |

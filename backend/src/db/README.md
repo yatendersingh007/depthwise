@@ -64,3 +64,13 @@ Use `createAuthMiddleware(ctx).requireAuth` and `currentUser(req)` for signed-in
 - `alert_push_subscriptions` — Web Push subscriptions (endpoint + keys); removed when the push service
   answers 404/410.
 - `alert_settings` — server key/value settings, e.g. the generated VAPID key pair.
+
+## Billing tables (`042`)
+
+- `subscriptions` — one row per provider subscription (`provider` `razorpay` | `paddle`, unique with
+  `provider_subscription_id`): `plan`, `status` (`pending` | `active` | `past_due` | `cancelled` |
+  `refunded`), `current_period_end`, `cancel_at_period_end`, `past_due_since` (grace clock),
+  `last_payment_id` (refund lookup) and `last_event_at` (provider time of the newest applied event, the
+  out-of-order guard). `users.plan` is derived from these rows by `billing/service.ts`.
+- `billing_events` — every verified webhook once (unique `(provider, event_id)`), with the provider's event
+  name and the body truncated to 8 KB.
