@@ -37,6 +37,40 @@ export function stripLinkToken(href: string): string {
   return url.pathname + url.search + url.hash;
 }
 
+/** Channel other tabs of this site listen on for account changes made on a link page. */
+export const ACCOUNT_CHANNEL = "tradeview-account";
+const ACCOUNT_CHANGED = "account-changed";
+
+/**
+ * Tells this site's other open tabs that the account changed (email confirmed, password reset),
+ * so they re-read the session instead of showing stale state until a reload.
+ */
+export function announceAccountChange(): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+    channel.postMessage({ type: ACCOUNT_CHANGED });
+    channel.close();
+  } catch {
+    // Not available (e.g. a locked-down browser): the other tabs catch up on their next reload.
+  }
+}
+
+/** Calls `fn` when another tab announces an account change. Returns the unsubscribe. */
+export function onAccountChange(fn: () => void): () => void {
+  if (typeof BroadcastChannel === "undefined") return () => undefined;
+  let channel: BroadcastChannel;
+  try {
+    channel = new BroadcastChannel(ACCOUNT_CHANNEL);
+  } catch {
+    return () => undefined;
+  }
+  channel.onmessage = (e: MessageEvent) => {
+    if ((e.data as { type?: unknown } | null)?.type === ACCOUNT_CHANGED) fn();
+  };
+  return () => channel.close();
+}
+
 /** Client-side pause between "send again" presses (the server also limits per address). */
 export const RESEND_COOLDOWN_MS = 60_000;
 

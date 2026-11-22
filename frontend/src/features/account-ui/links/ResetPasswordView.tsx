@@ -6,7 +6,7 @@ import { checkResetLink, errorCode, resetPassword, toFormError, type FormError }
 import Field, { PasswordToggle } from "../Field";
 import { PASSWORD_SCORE_LABEL, passwordScore } from "../format";
 import { AccountIcon } from "../icons";
-import { linkProblem, readLinkToken, signInHref, stripLinkToken } from "../verification";
+import { announceAccountChange, linkProblem, readLinkToken, signInHref, stripLinkToken } from "../verification";
 import LinkPageFrame, { LinkHeading, LinkLoading, LinkSuccess, Notice } from "./LinkPageFrame";
 import styles from "../account.module.css";
 
@@ -50,6 +50,22 @@ export default function ResetPasswordView() {
     void check();
   }, [check]);
 
+  // Another link opened in this same tab only changes the fragment: check the new one.
+  useEffect(() => {
+    const onHash = () => {
+      const t = readLinkToken(window.location.hash, window.location.search);
+      if (!t) return;
+      token.current = t;
+      window.history.replaceState(window.history.state, "", stripLinkToken(window.location.href));
+      setPassword("");
+      setConfirm("");
+      setError(null);
+      void check();
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [check]);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting || !token.current) return;
@@ -66,8 +82,9 @@ export default function ResetPasswordView() {
     try {
       const res = await resetPassword(token.current, password);
       setView({ kind: "done", email: res.email });
-      // Every session ended on the server, including this browser's.
+      // Every session ended on the server, including this browser's (and its other tabs).
       void auth.refresh();
+      announceAccountChange();
     } catch (err) {
       const code = errorCode(err);
       if (code === "expired" || code === "used" || code === "invalid") setView({ kind: "problem", state: code });

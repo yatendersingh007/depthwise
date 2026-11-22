@@ -25,6 +25,12 @@ function EquityCurve({ values, start }: { values: number[]; start: number }) {
   );
 }
 
+/** Max drawdown as shown: "−3.20%", and a plain "0.00%" (never "−0.00%") when nothing was lost. */
+export function drawdownText(pct: number): string {
+  const text = Math.abs(pct).toFixed(2);
+  return Number(text) === 0 ? "0.00%" : `−${text}%`;
+}
+
 const isResult =(d: unknown): d is ReplayResult => !!d && typeof d === "object" && "stats" in d && "symbol" in d;
 
 /** Results of a finished replay (opened on exit, or from the past replays list). */
@@ -58,11 +64,15 @@ export default function ReplaySummary({ data, close }: OverlayProps) {
           {formatSignedMoney(s.net)} USDT · {beat >= 0 ? "beat" : "trailed"} buy &amp; hold ({formatPct(s.buyHoldPct)}) by {formatPct(Math.abs(beat), false)}
         </span>
       </div>
-      {Array.isArray(data.curve) && data.curve.length > 1 && <EquityCurve values={data.curve} start={s.startBalance} />}
+      {s.trades === 0 ? (
+        <p className="tester-desc">No trades in this replay, so the balance stayed at the start.</p>
+      ) : (
+        Array.isArray(data.curve) && data.curve.length > 1 && <EquityCurve values={data.curve} start={s.startBalance} />
+      )}
       <div className="stats">
         <Stat label="Trades" value={String(s.trades)} hint={`${s.wins} won · ${s.losses} lost`} />
         <Stat label="Win rate" value={Number.isFinite(s.winRate) ? `${s.winRate.toFixed(1)}%` : "—"} />
-        <Stat label="Max drawdown" value={`−${s.maxDrawdownPct.toFixed(2)}%`} tone={s.maxDrawdownPct > 0 ? -1 : 0} />
+        <Stat label="Max drawdown" value={drawdownText(s.maxDrawdownPct)} tone={Number(Math.abs(s.maxDrawdownPct).toFixed(2)) > 0 ? -1 : 0} />
         <Stat label="Best trade" value={s.best != null ? formatSignedMoney(s.best) : "—"} tone={s.best ?? undefined} />
         <Stat label="Worst trade" value={s.worst != null ? formatSignedMoney(s.worst) : "—"} tone={s.worst ?? undefined} />
         <Stat label="Fees paid" value={formatMoney(s.fees)} />

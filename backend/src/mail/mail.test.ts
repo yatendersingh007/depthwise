@@ -40,12 +40,14 @@ describe("mail settings", () => {
     expect(mailSettingsFromEnv(env({ MAIL_PROVIDER: "", MAIL_FROM: " " })).from).toBe(DEFAULT_MAIL_FROM);
   });
 
-  it("requires https for the generic API in production and warns about console there", () => {
+  it("requires https for the generic API in production and never logs links there", () => {
     const http = mailSettingsFromEnv(env({ NODE_ENV: "production", MAIL_PROVIDER: "http", MAIL_API_KEY: "k", MAIL_API_URL: "http://relay" }));
     expect(http.provider).toBe("off");
     const con = mailSettingsFromEnv(env({ NODE_ENV: "production", MAIL_PROVIDER: "console" }));
-    expect(con.provider).toBe("console");
-    expect(con.notes.join(" ")).toMatch(/prints reset links/);
+    expect(con.provider).toBe("off");
+    expect(con.notes.join(" ")).toMatch(/would print reset links/);
+    // A provider that falls back in production lands on off, never console.
+    expect(mailSettingsFromEnv(env({ NODE_ENV: "production", MAIL_PROVIDER: "smtp" })).provider).toBe("off");
   });
 
   it("builds the matching transport", () => {

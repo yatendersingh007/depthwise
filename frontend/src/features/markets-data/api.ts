@@ -226,27 +226,35 @@ function loadSources(): Promise<SourceStatus[]> {
   return sourcesPromise;
 }
 
-/** Which data sources this server offers (fetched once, refreshed every 5 minutes). */
-export function useDataSources(): SourcesState {
+/** Which data sources this server offers (fetched once, refreshed every 5 minutes). Bump `attempt` to ask again. */
+export function useDataSources(attempt = 0): SourcesState {
   const [state, setState] = useState<SourcesState>({ status: "loading" });
   useEffect(() => {
     let live = true;
+    if (attempt > 0) setState({ status: "loading" });
     loadSources()
       .then((list) => live && setState({ status: "ready", list }))
       .catch(() => live && setState({ status: "error" }));
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
   return state;
 }
 
 /**
+ * Sources whose content is a third party's embed (their script runs in our page). The operator's
+ * switch for these must fail closed: without the server's answer, nothing of theirs loads.
+ */
+export const EMBED_SOURCES: ReadonlySet<string> = new Set(["tradingview"]);
+
+/**
  * Whether a source's panel shows: hidden while the list loads and when the server says the source is
- * off; shown when the list itself failed, so the panel can show its own error.
+ * off. When the list itself failed, our own panels show (the backend refuses a switched-off source
+ * itself, so the panel shows that error), but third-party embeds stay off.
  */
 export function sourceShown(state: SourcesState, id: string): boolean {
   if (state.status === "loading") return false;
-  if (state.status === "error") return true;
+  if (state.status === "error") return !EMBED_SOURCES.has(id);
   return state.list.find((s) => s.id === id)?.enabled ?? false;
 }

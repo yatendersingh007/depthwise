@@ -10,14 +10,6 @@ const PRICE_ROW = 20;
 const TIMER_ROW = 15;
 const PAD = 3;
 
-let monoFont: string | null = null;
-/** The app's number font (JetBrains Mono through --font-mono-stack), read once. */
-function mono(): string {
-  if (monoFont) return monoFont;
-  const v = typeof document === "undefined" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--font-mono-stack").trim();
-  return (monoFont = v || "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace");
-}
-
 /**
  * Our own last-price tag on the price axis: the price, and under it a thin bar that fills as the
  * candle's interval elapses with the time left inside, prefixed ▲/▼ so direction never rests on
@@ -71,7 +63,8 @@ class CountdownTag implements ISeriesPrimitive<Time> {
     if (y == null) return;
     const price = mainSeries.priceFormatter().format(last.close);
     const bg = this.color(last.close >= last.open);
-    const font = mono();
+    // The price scale's own face: the mono face's dotted zero read as an 8 on standard-DPI screens.
+    const font = palette.fontFamily;
 
     target.useMediaCoordinateSpace(({ context: c, mediaSize }) => {
       const w = mediaSize.width;

@@ -1,5 +1,6 @@
 import { Icon } from "@/components/shell/Icon";
-import { registerDockTab, registerOverlay, type OverlayProps } from "@/lib/registry";
+import { registerDockTab, registerOverlay, registerTopBarAction, type OverlayProps } from "@/lib/registry";
+import ScreenerLinkEffect from "./LinkEffect";
 import { SCREENER_ID, ScreenerPanel } from "./ScreenerPanel";
 import styles from "./screener.module.css";
 
@@ -18,3 +19,5 @@ const DockPanel = () => <ScreenerPanel />;
 
 registerDockTab({ id: SCREENER_ID, order: 110, title: "Screener", icon: <Icon name="radar" size={18} />, component: DockPanel });
 registerOverlay({ id: SCREENER_ID, title: "Screener", variant: "bare", component: ScreenerFullView });
+// No top-bar footprint: opens the Screener tab when the page was opened from a shared scan link.
+registerTopBarAction({ id: "screener-link", order: 902, component: ScreenerLinkEffect });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fakeFetch, freshBudgets } from "./data/fakeFetch.js";
 import { EiaProvider, eiaUrl, parseEnergy } from "./eia/index.js";
 import { FrankfurterProvider, parseFx } from "./frankfurter/index.js";
-import { FRED, FRED_NOTICE, FredProvider, parseObservations } from "./fred/index.js";
+import { FRED, FRED_NOTICE, FRED_SERIES, FredProvider, isCopyrighted, parseObservations } from "./fred/index.js";
 import { MetalsProvider, parseMetals } from "./metals/index.js";
 import { parseCurveXml, TreasuryProvider, yieldBoard } from "./treasury/index.js";
 
@@ -117,8 +117,21 @@ describe("FRED", () => {
     await expect(p.board()).rejects.toMatchObject({ code: "source_no_key" });
     process.env.FRED_API_KEY = "fk";
     const got = await p.board();
-    expect(got.data.series).toHaveLength(3);
+    expect(got.data.series.map((s) => s.id)).toEqual(["DFF", "T10YIE"]);
     expect(f.calls.every((c) => c.url.includes("api_key=fk"))).toBe(true);
+  });
+
+  it("never shows a series FRED marks as copyrighted", async () => {
+    process.env.FRED_API_KEY = "fk";
+    expect(FRED_SERIES.some((s) => s.id === "SOFR")).toBe(false);
+    expect(isCopyrighted({ seriess: [{ notes: "Copyright, 2016, Federal Reserve Bank of New York. Reprinted with permission." }] })).toBe(true);
+    expect(isCopyrighted({ seriess: [{ notes: "Averages of daily figures." }] })).toBe(false);
+    const f = fakeFetch({
+      "fred/series?series_id=T10YIE": { body: { seriess: [{ id: "T10YIE", notes: "Copyright, someone else" }] } },
+      "api.stlouisfed.org": { body: { observations: [{ date: "2026-11-19", value: "4.33" }] } },
+    });
+    const got = await new FredProvider({ fetch: f.fetch, budget: freshBudgets() }).board();
+    expect(got.data.series.map((s) => s.id)).toEqual(["DFF"]);
   });
 });
 

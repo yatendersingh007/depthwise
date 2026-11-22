@@ -189,8 +189,11 @@ Run the backend in **Mumbai** (AWS `ap-south-1`, Fly `bom`, GCP `asia-south1`) o
   usually expect the server that receives it to be in India.
 - Keep the database volume, the backend and its backups in the same region.
 
-If a region does block Binance, set `BINANCE_REST` / `BINANCE_WS` to the `binance.vision` mirrors
-(market data only).
+The `binance.vision` mirrors (`data-api.binance.vision`, `data-stream.binance.vision`) are for development
+and CI only. Binance's Vision Dataset Terms (CC BY-NC-SA) cover `data.binance.vision` and its associated
+endpoints and exclude commercial use, so a public or paid deployment must not read them: host in a
+region Binance serves instead (see above). The backend logs a warning when it starts in production
+with `BINANCE_REST` or `BINANCE_WS` pointing at `binance.vision`.
 
 ### Render
 

@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { Icon } from "@/components/shell/Icon";
 import { columnName, COLUMNS, unavailableColumns, visibleColumns } from "./columns";
 import { csvFileName, toCsv } from "./csv";
-import { useFitHeight } from "./popover";
+import { useClampX, useFitHeight } from "./popover";
 import { COLUMN_IDS, COLUMN_SETS, columnSetOf, moveColumn, setColumns, toggleColumn, type ColumnId } from "./screens";
 import type { ScreenerRow } from "./types";
 import styles from "./screener.module.css";
@@ -27,6 +27,7 @@ function ColumnChooser({ columns, onColumns, allRows }: Pick<Props, "columns" | 
   const focusNext = useRef<string | null>(null);
   const popId = useId();
   const maxHeight = useFitHeight(open, popRef);
+  const shiftX = useClampX(open, popRef);
   const noData = unavailableColumns(allRows);
   // Shown columns first, in their order; then the hidden ones in the usual order.
   const listed = [...columns, ...COLUMN_IDS.filter((id) => !columns.includes(id))];
@@ -85,7 +86,7 @@ function ColumnChooser({ columns, onColumns, allRows }: Pick<Props, "columns" | 
           role="dialog"
           aria-label="Columns"
           data-esc-layer=""
-          style={{ maxHeight }}
+          style={{ maxHeight, translate: shiftX ? `${shiftX}px 0` : undefined }}
           onKeyDown={(e: KeyboardEvent) => {
             if (e.key !== "Escape") return;
             e.preventDefault();
@@ -101,7 +102,8 @@ function ColumnChooser({ columns, onColumns, allRows }: Pick<Props, "columns" | 
               return (
                 <li key={id} className={styles.chooserRow}>
                   <label className={styles.chooserLabel} title={COLUMNS[id].title}>
-                    <input type="checkbox" checked={shown} onChange={() => onColumns(toggleColumn(columns, id))} />
+                    {/* A column with no data source yet can be hidden, but not turned on. */}
+                    <input type="checkbox" checked={shown} disabled={!shown && noData.has(id)} onChange={() => onColumns(toggleColumn(columns, id))} />
                     <span>{columnName(id)}</span>
                     {noData.has(id) && <small className="muted">no data yet</small>}
                   </label>

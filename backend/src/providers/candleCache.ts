@@ -226,18 +226,49 @@ export function sqliteCandleStore(db: DatabaseSync): CandleStore {
   };
 }
 
+const DAY_MS = 24 * 3600_000;
+
+/**
+ * How long snapshots are kept. Kinds listed in HISTORY_KINDS feed a history chart and are kept
+ * long; every other kind only backs the "last good value" after a restart, so a couple of weeks
+ * is plenty. Without this the table would grow forever.
+ */
+export const SNAPSHOT_RETENTION_MS = { history: 400 * DAY_MS, fallback: 14 * DAY_MS } as const;
+/** `source/kind` pairs whose snapshots are a history users browse (coinalyze/index.ts `history`). */
+export const HISTORY_KINDS: ReadonlySet<string> = new Set(["coinalyze/aggregate"]);
+/** A retention sweep runs when the store opens and after every this many writes. */
+export const PRUNE_EVERY = 200;
+
 /** Stores and reads point-in-time snapshots (funding, open interest, sentiment) in market_snapshots. */
-export function snapshotStore(db: DatabaseSync) {
+export function snapshotStore(db: DatabaseSync, now: () => number = Date.now) {
   const insert = db.prepare(
     "INSERT INTO market_snapshots (source, kind, key, time, payload) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET payload = excluded.payload",
   );
   const list = db.prepare(
     "SELECT time, payload FROM market_snapshots WHERE source = ? AND kind = ? AND key = ? AND time BETWEEN ? AND ? ORDER BY time DESC LIMIT ?",
   );
+  const pruneOld = db.prepare("DELETE FROM market_snapshots WHERE time < ? AND (source || '/' || kind) NOT IN (SELECT value FROM json_each(?))");
+  const pruneHistory = db.prepare("DELETE FROM market_snapshots WHERE time < ? AND (source || '/' || kind) IN (SELECT value FROM json_each(?))");
+  let writes = 0;
+  const prune = () => {
+    const kinds = JSON.stringify([...HISTORY_KINDS]);
+    const t = now();
+    const a = Number(pruneOld.run(t - SNAPSHOT_RETENTION_MS.fallback, kinds).changes);
+    const b = Number(pruneHistory.run(t - SNAPSHOT_RETENTION_MS.history, kinds).changes);
+    return a + b;
+  };
+  try {
+    prune();
+  } catch (err) {
+    console.warn("[data] snapshot retention sweep failed:", err instanceof Error ? err.message : err);
+  }
   return {
     put(source: string, kind: string, key: string, time: number, payload: unknown) {
       insert.run(source, kind, key, time, JSON.stringify(payload));
+      if (++writes % PRUNE_EVERY === 0) prune();
     },
+    /** Deletes snapshots past their retention; returns how many rows went. */
+    prune,
     /** Newest first. */
     list<T>(source: string, kind: string, key: string, opts: { from?: number; to?: number; limit?: number } = {}): { time: number; payload: T }[] {
       return list

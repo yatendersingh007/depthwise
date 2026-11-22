@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UpstreamError } from "../../exchanges/http.js";
 import { BudgetExhaustedError, RateBudget } from "../budget.js";
+import { EIA } from "../eia/index.js";
 import { fakeFetch, memorySnapshots } from "./fakeFetch.js";
 import { availability, envelope, fetchJson, fetchText, num, safeUrl, SourceCache, type DataSourceInfo } from "./source.js";
 
@@ -107,6 +108,20 @@ describe("SourceCache", () => {
     await expect(cache.get("k", async () => Promise.reject(new Error("down")))).rejects.toThrow("down");
   });
 
+  it("remembers a failure with no fallback for the retry window instead of calling again", async () => {
+    let t = 0;
+    const cache = new SourceCache<number>({ ttlMs: 1000, retryMs: 5000, now: () => t });
+    const failing = vi.fn(async () => Promise.reject(new Error("down")));
+    await expect(cache.get("k", failing)).rejects.toThrow("down");
+    t = 4000;
+    await expect(cache.get("k", failing)).rejects.toThrow("down");
+    expect(failing).toHaveBeenCalledTimes(1);
+    t = 5000;
+    expect(await cache.get("k", async () => ({ data: 7 }))).toMatchObject({ data: 7, stale: false });
+    // Other keys are not affected.
+    expect(await cache.get("other", async () => ({ data: 1 }))).toMatchObject({ data: 1 });
+  });
+
   it("stores snapshots and falls back on the newest one after a restart", async () => {
     let t = 10_000;
     const sink = memorySnapshots();
@@ -132,6 +147,10 @@ describe("helpers", () => {
   it("envelope carries the credit line and freshness", () => {
     const e = envelope(INFO, { data: [1], asOf: 5, fetchedAt: 6, stale: false });
     expect(e).toMatchObject({ source: "testsrc", credit: INFO.credit, feed: "eod", asOf: 5, fetchedAt: 6, stale: false, data: [1] });
+    // A source that wants the data date in its credit (EIA) gets it appended.
+    const dated = envelope({ ...INFO, credit: { ...INFO.credit, dated: true } }, { data: [1], asOf: Date.UTC(2026, 10, 20), fetchedAt: 6, stale: false });
+    expect(dated.credit.text).toBe("Data: Test (2026-11-20)");
+    expect(EIA.credit.dated).toBe(true);
     expect(e).not.toHaveProperty("error");
   });
 

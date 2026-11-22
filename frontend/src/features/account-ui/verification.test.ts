@@ -3,9 +3,11 @@ import type { User } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { errorCode } from "./api";
 import {
+  announceAccountChange,
   canResetByEmail,
   isUnverified,
   linkProblem,
+  onAccountChange,
   readLinkToken,
   readSignInIntent,
   resendWait,
@@ -71,5 +73,22 @@ describe("verification helpers", () => {
     expect(errorCode(new ApiError(400, "x", { error: "x", code: "expired" }))).toBe("expired");
     expect(errorCode(new ApiError(400, "x", { error: "x" }))).toBeUndefined();
     expect(errorCode(new Error("x"))).toBeUndefined();
+  });
+});
+
+describe("account change across tabs", () => {
+  it("tells listeners in other tabs (other channel instances) that the account changed", async () => {
+    const heard = new Promise<boolean>((resolve) => {
+      const stop = onAccountChange(() => {
+        stop();
+        resolve(true);
+      });
+      setTimeout(() => {
+        stop();
+        resolve(false);
+      }, 2000);
+    });
+    announceAccountChange();
+    expect(await heard).toBe(true);
   });
 });

@@ -157,7 +157,7 @@ export default function SettingsPanel({
               <input type="checkbox" checked={settings.fundingHistory} onChange={(e) => updateSettings({ fundingHistory: e.target.checked })} />
               Use settled rates from the exchange where available
             </label>
-            <p className="lab-hint">Funding is paid at 00:00, 08:00 and 16:00 UTC on open positions: longs pay a positive rate, shorts receive it.</p>
+            <p className="lab-hint">Funding is paid on open positions at each settlement time (with settled rates, as often as the venue settles; the estimate uses 00:00, 08:00 and 16:00 UTC): longs pay a positive rate, shorts receive it.</p>
           </>
         )}
       </Section>

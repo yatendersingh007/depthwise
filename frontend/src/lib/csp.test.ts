@@ -7,9 +7,10 @@ const external = (sources: string[]) => sources.filter((s) => /^https?:|^wss?:/.
 
 describe("page CSP", () => {
   it("allows exactly TradingView's widget loader as the only third-party script", () => {
-    expect(external(prod["script-src"])).toEqual(["https://s3.tradingview.com"]);
+    // A path source: only the embed loaders, not the whole shared bucket.
+    expect(external(prod["script-src"])).toEqual(["https://s3.tradingview.com/external-embedding/"]);
     expect(prod["script-src"]).not.toContain("'unsafe-eval'");
-    expect(WIDGET_SCRIPT_BASE.startsWith(WIDGET_ORIGINS.script[0] + "/")).toBe(true);
+    expect(WIDGET_SCRIPT_BASE.startsWith(WIDGET_ORIGINS.script[0])).toBe(true);
   });
 
   it("allows exactly the widget frames and nothing else to be framed", () => {

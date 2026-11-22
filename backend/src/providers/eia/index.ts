@@ -10,7 +10,8 @@ import { dateMs, newestDate, seriesValue, type SeriesValue } from "../data/serie
 export const EIA: DataSourceInfo = {
   id: "eia",
   label: "U.S. EIA",
-  credit: { text: "Source: U.S. Energy Information Administration", url: "https://www.eia.gov/" },
+  // `dated`: every answer's credit ends with the data date, as EIA asks.
+  credit: { text: "Source: U.S. Energy Information Administration", url: "https://www.eia.gov/", dated: true },
   feed: "eod",
   delaySec: 0,
   ttlMs: 3 * 3600_000,

@@ -179,7 +179,7 @@ function fundingAssumption(f: NonNullable<AssumptionInput["funding"]>): Assumpti
   const est = `${f.ratePct}% per 8 hours`;
   const value =
     f.source === "history"
-      ? `Perpetual: settled funding rates from the exchange at 00:00, 08:00 and 16:00 UTC (${est} where none was found). Longs pay a positive rate, shorts receive it`
+      ? `Perpetual: settled funding rates from the exchange, charged at every settlement time the venue used (every 8, 4 or 1 hours). Outside the settled history, an estimated ${f.ratePct}% per funding time on the same schedule. Longs pay a positive rate, shorts receive it`
       : `Perpetual: an estimated ${est} at 00:00, 08:00 and 16:00 UTC. Longs pay a positive rate, shorts receive it${
           f.source === "unavailable" ? ". Settled rates could not be loaded, so the estimate was used" : ""
         }`;

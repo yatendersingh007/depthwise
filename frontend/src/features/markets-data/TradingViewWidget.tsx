@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { scriptUrl, WIDGET_CAPTION, type WidgetKind } from "./widgets";
+import { scriptUrl, WIDGET_CREDIT, WIDGET_DELAY_LABEL, type WidgetKind } from "./widgets";
 import styles from "./markets-data.module.css";
 
 /**
@@ -38,9 +38,34 @@ export default function TradingViewWidget({ kind, config, label, className }: { 
       }
     });
     seen.observe(host, { childList: true, subtree: true });
-    host.appendChild(script);
+    // The loader reads `currentScript.parentNode` when it runs. Appending on the next tick means a
+    // StrictMode re-run (or a mount that is gone at once) never starts a script at all, and a script
+    // that is already loading when we unmount is parked, still attached, until it has run.
+    let started = false;
+    let settled = false;
+    const settle = () => {
+      settled = true;
+    };
+    script.addEventListener("load", settle);
+    script.addEventListener("error", settle);
+    const start = setTimeout(() => {
+      started = true;
+      host.appendChild(script);
+    }, 0);
     return () => {
+      clearTimeout(start);
       seen.disconnect();
+      script.onerror = null;
+      if (started && !settled) {
+        const park = document.createElement("div");
+        park.hidden = true;
+        park.append(...host.childNodes);
+        document.body.appendChild(park);
+        const done = () => park.remove();
+        script.addEventListener("load", done);
+        script.addEventListener("error", done);
+        return;
+      }
       host.replaceChildren();
     };
   }, [kind, json, attempt]);
@@ -59,10 +84,14 @@ export default function TradingViewWidget({ kind, config, label, className }: { 
         )}
         <div ref={hostRef} className="tradingview-widget-container" style={{ height: "100%", width: "100%" }} />
       </div>
-      <figcaption className="tradingview-widget-copyright">
-        <a href="https://www.tradingview.com/" rel="noopener nofollow" target="_blank">
-          {WIDGET_CAPTION}
-        </a>
+      {/* Our "Delayed" label sits outside the vendor's copyright slot, which we don't style. */}
+      <figcaption className={styles.widgetCaption}>
+        <span>{WIDGET_DELAY_LABEL} ·</span>
+        <div className="tradingview-widget-copyright">
+          <a href="https://www.tradingview.com/" rel="noopener nofollow" target="_blank">
+            {WIDGET_CREDIT}
+          </a>
+        </div>
       </figcaption>
     </figure>
   );

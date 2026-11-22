@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BudgetExhaustedError } from "../budget.js";
-import { fakeFetch, freshBudgets } from "../data/fakeFetch.js";
-import { GdeltProvider, parseArticles, parseSeenDate, queryFor, SpacedQueue } from "./index.js";
+import { fakeFetch, freshBudgets, memorySnapshots } from "../data/fakeFetch.js";
+import { GdeltProvider, isKnownCoin, parseArticles, parseSeenDate, queryFor, SpacedQueue } from "./index.js";
 
 const ARTICLES = {
   articles: [
@@ -70,5 +70,17 @@ describe("GdeltProvider", () => {
     await p.headlines("btc");
     expect(f.calls).toHaveLength(2);
     expect(decodeURIComponent(f.calls[0].url)).toContain('"bitcoin" sourcelang:english');
+  });
+
+  it("snapshots headlines only for the fixed coin list, never for arbitrary bases", async () => {
+    let t = Date.parse("2026-11-21T00:00:00Z");
+    const snapshots = memorySnapshots();
+    const f = fakeFetch({ "api.gdeltproject.org": { body: ARTICLES } });
+    const p = new GdeltProvider({ fetch: f.fetch, now: () => t, budget: freshBudgets(() => t), sleep: async (ms) => void (t += ms), snapshots });
+    await p.headlines("BTC");
+    await p.headlines("AAAB");
+    expect(snapshots.rows.map((r) => r.key)).toEqual(["BTC"]);
+    expect(isKnownCoin("eth")).toBe(true);
+    expect(isKnownCoin("constructor")).toBe(false);
   });
 });

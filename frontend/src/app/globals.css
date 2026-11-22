@@ -2348,6 +2348,10 @@ input[type="checkbox"] {
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
+.toast-action {
+  flex: none;
+  align-self: center;
+}
 @keyframes toast-in {
   from {
     transform: translateY(10px) scale(0.97);
@@ -2371,6 +2375,9 @@ input[type="checkbox"] {
   animation: fade-in var(--dur-2) var(--ease-out);
 }
 .overlay-sheet {
+  /* A bounded row too: with an implicit auto row, the sheet's height:100% resolved
+     against its own content and long sheets ran past the bottom of the screen. */
+  grid-template-rows: minmax(0, 1fr);
   place-items: stretch end;
   padding: var(--gap-shell);
 }
@@ -2391,7 +2398,8 @@ input[type="checkbox"] {
 }
 .overlay-card-sheet {
   width: min(460px, 100%);
-  max-height: none;
+  max-height: 100%;
+  min-height: 0;
   height: 100%;
   animation: slide-in var(--dur-3) var(--ease-out);
 }

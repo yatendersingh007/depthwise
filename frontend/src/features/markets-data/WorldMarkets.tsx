@@ -23,10 +23,12 @@ const TABS: { id: WidgetMarket; label: string }[] = [
  */
 export default function WorldMarkets({ data, close }: OverlayProps) {
   const ws = useWorkspace();
-  const sources = useDataSources();
+  const [sourcesAttempt, setSourcesAttempt] = useState(0);
+  const sources = useDataSources(sourcesAttempt);
   const [view, setView] = useState(() => initialView(data));
   const theme = ws.theme === "light" ? "light" : "dark";
-  const enabled = sourceShown(sources, "tradingview") || sources.status === "loading";
+  // Fails closed: the vendor's scripts load only once the server has said the widgets are on.
+  const enabled = sourceShown(sources, "tradingview");
   const market = view.market;
 
   const pickMarket = (m: WidgetMarket) => setView({ market: m, symbol: m === "calendar" ? view.symbol : marketOf(view.symbol) === m ? view.symbol : symbolsFor(m)[0].id });
@@ -54,7 +56,20 @@ export default function WorldMarkets({ data, close }: OverlayProps) {
           Delayed data shown inside TradingView&apos;s own widgets. Paper trading, alerts and the AI analyst are not available for these markets.
         </p>
 
-        {!enabled && <div className="empty-state">Embedded market widgets are switched off on this server.</div>}
+        {sources.status === "loading" && (
+          <div className={styles.fullBody} role="status" aria-label="Checking the widgets are on">
+            <div className={`skeleton ${styles.widgetFill}`} aria-hidden />
+          </div>
+        )}
+        {sources.status === "error" && (
+          <div className="empty-state" role="alert">
+            Couldn&apos;t check with the server whether the market widgets are on.{" "}
+            <button className="btn small" onClick={() => setSourcesAttempt((n) => n + 1)}>
+              Try again
+            </button>
+          </div>
+        )}
+        {sources.status === "ready" && !enabled && <div className="empty-state">Embedded market widgets are switched off on this server.</div>}
 
         {enabled && market === "calendar" && (
           <div className={styles.fullBody} role="tabpanel" aria-label="Economic calendar">

@@ -7,7 +7,7 @@ import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { useWorkspace } from "@/lib/workspace";
 import { AccountIcon } from "./icons";
-import { readSignInIntent, SIGNIN_PARAM } from "./verification";
+import { onAccountChange, readSignInIntent, SIGNIN_PARAM } from "./verification";
 import styles from "./account.module.css";
 
 const GOOGLE_ERRORS: Record<string, string> = {
@@ -66,6 +66,14 @@ export default function AccountEffects() {
   useEffect(() => {
     if (auth.status !== "authenticated") setPending(0);
   }, [auth.status]);
+
+  // An email confirmed (or a password reset) in another tab: re-read the session here too.
+  const refresh = auth.refresh;
+  const signedIn = auth.status === "authenticated";
+  useEffect(() => {
+    if (!signedIn) return;
+    return onAccountChange(() => void refresh());
+  }, [signedIn, refresh]);
 
   if (pending === 0) return null;
   return createPortal(

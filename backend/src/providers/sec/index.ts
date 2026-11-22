@@ -177,11 +177,26 @@ export interface Fundamentals {
 /** Thrown for a ticker EDGAR does not list (ETFs, foreign listings without US filings). */
 export class UnknownTickerError extends Error {
   readonly code = "unknown_ticker";
-  constructor(readonly ticker: string) {
-    super(`SEC EDGAR has no company filings for ${ticker}. Funds and ETFs do not file these reports.`);
+  constructor(
+    readonly ticker: string,
+    message = `SEC EDGAR has no company filings for ${ticker}. Funds and ETFs do not file these reports.`,
+  ) {
+    super(message);
     this.name = "UnknownTickerError";
   }
 }
+
+/**
+ * The only tickers fundamentals are served for: the US stocks in the World markets view (mirror of
+ * `secTicker` in frontend/src/features/markets-data/widgets.ts). Each uncached ticker costs two
+ * large EDGAR downloads, so an open list would let one client spend the SEC's rate limit for us.
+ */
+export const SEC_TICKERS: ReadonlySet<string> = new Set(["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AMD", "PLTR"]);
+
+export const isOfferedTicker = (raw: string) => {
+  const t = normalizeTicker(raw);
+  return t != null && SEC_TICKERS.has(t);
+};
 
 export class SecProvider {
   readonly info = SEC;
@@ -201,6 +216,7 @@ export class SecProvider {
     assertAvailable(SEC);
     const ticker = normalizeTicker(rawTicker);
     if (!ticker) throw new UnknownTickerError(rawTicker);
+    if (!SEC_TICKERS.has(ticker)) throw new UnknownTickerError(ticker, `Fundamentals are offered for the US stocks in the World markets view only, not ${ticker}.`);
     const index = await this.tickers.get("all", async () => ({ data: tickerIndex(await fetchJson<TickerFile>(SEC.label, TICKERS_URL, this.opts())) }));
     const company = index.data.get(ticker);
     if (!company) throw new UnknownTickerError(ticker);

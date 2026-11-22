@@ -115,6 +115,15 @@ describe("CoinalyzeProvider", () => {
     expect(hist[0].openInterestUsd).toBe(4e9);
   });
 
+  it("never stores the empty answer for a coin with no perpetual (anyone can ask for any base)", async () => {
+    process.env.COINALYZE_API_KEY = "cz";
+    const snapshots = memorySnapshots();
+    const p = new CoinalyzeProvider({ fetch: routes().fetch, budget: freshBudgets(), snapshots });
+    const got = await p.aggregate("AAAB");
+    expect(got.data.venues).toEqual([]);
+    expect(snapshots.rows).toEqual([]);
+  });
+
   it("the recorder refreshes listed coins in the background only while the key is set", async () => {
     vi.useFakeTimers();
     const provider = { aggregate: vi.fn(async () => ({}) as never) };

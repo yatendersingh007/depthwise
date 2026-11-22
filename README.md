@@ -30,7 +30,7 @@ npm run dev
 - **Market data panels:** the **Pulse** tab shows total crypto market cap, BTC/ETH dominance and the top
   100 (CoinMarketCap), the daily Fear & Greed index (alternative.me) and recent headlines about the coin on
   the chart, each linking to its source (GDELT). The **Macro** tab shows daily FX reference rates
-  (Frankfurter), gold and silver reference prices, US Treasury yields, Fed funds/SOFR/breakeven inflation
+  (Frankfurter), gold and silver reference prices, US Treasury yields, Fed funds/breakeven inflation
   (FRED) and WTI/Brent (EIA). The Derivatives tab adds open interest, OI-weighted funding and 24h
   liquidations summed across perpetual venues (Coinalyze), with stored snapshot history. Every value has
   its source's credit line right under it and a freshness badge; a source that is down keeps showing its
@@ -307,10 +307,10 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/auth/me` | `{ user, plan }` with plan limits, or `{ user: null }` when signed out |
 | `GET /api/auth/providers` | `{ password, google, passwordReset }` (`passwordReset`: the server can mail links) |
 | `POST /api/auth/forgot` | `{ email }` → always 200 (no account enumeration); mails a 30-minute reset link (rate-limited per IP and per address) |
-| `GET /api/auth/reset?token=` | `{ status: valid \| used \| expired \| unknown, email? }` without using the link |
+| `POST /api/auth/reset/check` | `{ token }` → `{ status: valid \| used \| expired \| unknown, email? }` without using the link (tokens never go in a query string) |
 | `POST /api/auth/reset` | `{ token, password }` → sets the password, signs out every session |
 | `POST /api/auth/verify/send` | Signed in: mails a 24-hour confirmation link (`503 mail_off` when mail isn't configured) |
-| `GET /api/auth/verify?token=` / `POST /api/auth/verify` | Checks / uses a confirmation link → `{ verified, already, email }` |
+| `POST /api/auth/verify/check` / `POST /api/auth/verify` | `{ token }`: checks / uses a confirmation link → `{ status }` / `{ verified, already, email }` |
 | `GET /api/auth/google` | Google sign-in redirect (only when configured) |
 | `GET /api/plans` | Plan catalogue (`free`, `pro`) with limits |
 | `GET /api/state` | All synced state for the signed-in user |
@@ -483,8 +483,10 @@ limits; that route never exists in development or production. `E2E_PROD=1` serve
 [DEPLOY.md](DEPLOY.md) covers Vercel + Fly.io / Render / VM, environment variables, scaling, SQLite
 backups and a security checklist.
 
-If binance.com is blocked in your region, use the market-data-only mirrors:
+For development or CI where binance.com is blocked, use the market-data-only mirrors:
 `BINANCE_REST=https://data-api.binance.vision` and `BINANCE_WS=wss://data-stream.binance.vision/stream`.
+Not in production: Binance's Vision Dataset Terms (CC BY-NC-SA) exclude commercial use, so a public
+deployment should be hosted in a region Binance serves (see DEPLOY.md).
 Binance USD-M futures (derivatives data) and Bybit refuse some regions; the UI then shows the venue's
 region-block message and the other venues keep working.
 

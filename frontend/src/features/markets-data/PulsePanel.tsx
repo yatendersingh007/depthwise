@@ -158,7 +158,12 @@ function NewsCard({ coin }: { coin: string }) {
   const state = useEnvelope<Headline[]>(`news:${coin}`, (s) => api.news(coin, s), 10 * 60_000);
   const now = useNow(60_000);
   return (
-    <DataCard title={`${coin} headlines`} state={state} skeletonHeight={160} empty={(env) => (env.data.length ? null : `No recent English-language headlines mention ${coin}.`)}>
+    <DataCard
+      title={`${coin} headlines`}
+      state={state}
+      skeletonHeight={160}
+      slowNote="Still loading headlines. The news index can take up to 20 seconds to answer."
+      empty={(env) => (env.data.length ? null : `No recent English-language headlines mention ${coin}.`)}>
       {(env) => (
         <ul className={styles.news}>
           {env.data.slice(0, 12).map((h) => (

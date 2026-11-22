@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { confirmEmail, errorCode, sendVerificationEmail, toFormError } from "../api";
 import { AccountIcon } from "../icons";
-import { isUnverified, linkProblem, readLinkToken, signInHref, stripLinkToken } from "../verification";
+import { announceAccountChange, isUnverified, linkProblem, readLinkToken, signInHref, stripLinkToken } from "../verification";
 import LinkPageFrame, { LinkHeading, LinkLoading, LinkSuccess, Notice } from "./LinkPageFrame";
 import styles from "../account.module.css";
 
@@ -37,6 +37,7 @@ export default function VerifyEmailView() {
       const res = await confirmEmail(t);
       setView({ kind: "done", email: res.email, already: res.already });
       void refresh();
+      announceAccountChange();
     } catch (err) {
       const code = errorCode(err);
       if (code) setView({ kind: "problem", state: code });
@@ -50,6 +51,20 @@ export default function VerifyEmailView() {
     token.current = readLinkToken(window.location.hash, window.location.search);
     window.history.replaceState(window.history.state, "", stripLinkToken(window.location.href));
     void run();
+  }, [run]);
+
+  // Another link opened in this same tab only changes the fragment: confirm with the new one.
+  useEffect(() => {
+    const onHash = () => {
+      const t = readLinkToken(window.location.hash, window.location.search);
+      if (!t) return;
+      token.current = t;
+      window.history.replaceState(window.history.state, "", stripLinkToken(window.location.href));
+      setResend({ kind: "idle" });
+      void run();
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, [run]);
 
   const sendNew = async () => {

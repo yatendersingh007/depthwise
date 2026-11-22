@@ -94,6 +94,12 @@ describe("source visibility", () => {
     expect(sourceShown({ status: "error" }, "frankfurter")).toBe(true);
   });
 
+  it("keeps third-party embeds off unless the server says they are on", () => {
+    expect(sourceShown({ status: "error" }, "tradingview")).toBe(false);
+    expect(sourceShown({ status: "loading" }, "tradingview")).toBe(false);
+    expect(sourceShown({ status: "ready", list: [{ id: "tradingview", enabled: true }] as never }, "tradingview")).toBe(true);
+  });
+
   it("tells a switched-off source from a real failure", () => {
     expect(isSourceOff(new ApiError(503, "x", { code: "source_no_key" }))).toBe(true);
     expect(isSourceOff(new ApiError(503, "x", { code: "source_disabled" }))).toBe(true);

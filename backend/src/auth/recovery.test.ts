@@ -89,7 +89,7 @@ describe("reset password", () => {
     sessionEvents.on("revoked", revoked);
 
     const token = await requestReset();
-    const check = await app.client().get(`/api/auth/reset?token=${token}`);
+    const check = await app.client().post("/api/auth/reset/check", { token });
     expect(check.body).toEqual({ status: "valid", email: EMAIL });
 
     const res = await a.post("/api/auth/reset", { token, password: "brand new secret" });
@@ -108,7 +108,7 @@ describe("reset password", () => {
     const reuse = await app.client().post("/api/auth/reset", { token, password: "another new one" });
     expect(reuse.status).toBe(400);
     expect(reuse.body.code).toBe("used");
-    expect((await app.client().get(`/api/auth/reset?token=${token}`)).body).toEqual({ status: "used" });
+    expect((await app.client().post("/api/auth/reset/check", { token })).body).toEqual({ status: "used" });
   });
 
   it("applies the signup password policy without burning the link", async () => {
@@ -130,7 +130,7 @@ describe("reset password", () => {
     const res = await app.client().post("/api/auth/reset", { token, password: "too late anyway" });
     expect(res.status).toBe(400);
     expect(res.body.code).toBe("expired");
-    expect((await app.client().get(`/api/auth/reset?token=${token}`)).body).toEqual({ status: "expired" });
+    expect((await app.client().post("/api/auth/reset/check", { token })).body).toEqual({ status: "expired" });
   });
 
   it("refuses unknown and superseded links", async () => {
@@ -143,7 +143,10 @@ describe("reset password", () => {
     expect(old.body.code).toBe("invalid");
     const bogus = await app.client().post("/api/auth/reset", { token: "A".repeat(43), password: "should not work" });
     expect(bogus.body.code).toBe("invalid");
-    expect((await app.client().get("/api/auth/reset?token=nope")).body).toEqual({ status: "unknown" });
+    expect((await app.client().post("/api/auth/reset/check", { token: "nope" })).body).toEqual({ status: "unknown" });
+    // The token never travels in a query string (proxies and CDNs log those).
+    expect((await app.client().get(`/api/auth/reset?token=${second}`)).status).toBe(404);
+    expect((await app.client().get(`/api/auth/verify?token=${second}`)).status).toBe(404);
   });
 
   it("confirms the email it was sent to", async () => {
@@ -173,7 +176,7 @@ describe("email confirmation", () => {
     expect(app.outbox[0].text).toContain("/verify-email#token=");
 
     expect((await app.client().post("/api/auth/login", { email: EMAIL, password: PASSWORD })).status).toBe(200);
-    expect((await app.client().get(`/api/auth/verify?token=${token}`)).body).toEqual({ status: "valid" });
+    expect((await app.client().post("/api/auth/verify/check", { token })).body).toEqual({ status: "valid" });
 
     // The link works in any browser, signed in or not.
     const res = await app.client().post("/api/auth/verify", { token });

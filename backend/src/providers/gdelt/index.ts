@@ -59,6 +59,9 @@ const NAMES: Record<string, string[]> = {
   USDC: ["usd coin"],
 };
 
+/** Whether a coin is on the fixed list above (the only ones whose headlines are snapshotted). */
+export const isKnownCoin = (base: string) => Object.hasOwn(NAMES, base.toUpperCase());
+
 /** The GDELT query for a coin: its names as quoted phrases (OR'ed), English sources only. */
 export function queryFor(base: string): string {
   const coin = base.toUpperCase();
@@ -171,7 +174,8 @@ export class GdeltProvider {
       ttlMs: GDELT.ttlMs,
       maxEntries: 100,
       now: deps.now,
-      snapshots: deps.snapshots ? { sink: deps.snapshots, source: GDELT.id, kind: "headlines", minIntervalMs: 60 * 60_000 } : undefined,
+      // Only the fixed list of well-known coins is stored; any other base comes from user input.
+      snapshots: deps.snapshots ? { sink: deps.snapshots, source: GDELT.id, kind: "headlines", minIntervalMs: 60 * 60_000, keep: isKnownCoin } : undefined,
     });
     this.queue = new SpacedQueue(SPACING_MS, MAX_QUEUE, deps.now, deps.sleep);
   }

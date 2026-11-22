@@ -200,7 +200,9 @@ export class CoinalyzeProvider {
     return this.cache.get(coin, async () => {
       const { data: catalog } = await this.markets(priority);
       const picked = pickMarkets(catalog.markets, catalog.exchanges, coin);
-      if (!picked.length) return { data: aggregate(coin, [], [], [], []) };
+      // No perpetual for this coin: answer empty, but never store it (any 2-15 character base reaches
+      // here, so storing would let anyone add rows to market_snapshots).
+      if (!picked.length) return { data: aggregate(coin, [], [], [], []), persist: false };
       const symbols = picked.map((p) => p.market.symbol).join(",");
       const n = picked.length;
       const to = Math.floor(this.now() / 1000);

@@ -118,5 +118,8 @@ describe("instruments: tick size, currency and clock (data-step-6)", () => {
 
   it("counts decimals of price steps", () => {
     expect([0.01, 0.5, 5, 1e-8, 0.0001, 0.05].map(decimalsOf)).toEqual([2, 1, 0, 8, 4, 2]);
+    // Steps that aren't powers of ten keep every digit (100.25 must not show as 100.3).
+    expect([0.25, 0.025, 0.0005, 2.5, 0.1 + 0.2].map(decimalsOf)).toEqual([2, 3, 4, 1, 1]);
+    expect([0, -1, Infinity, 1e-14].map(decimalsOf)).toEqual([0, 0, 0, 12]);
   });
 });

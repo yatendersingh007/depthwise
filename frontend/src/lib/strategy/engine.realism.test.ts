@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candle } from "../types";
-import { FUNDING_INTERVAL_SEC, fundingRateAt, liquidationDistancePct, runEngine, type AssetData, type EngineConfig, type Order, type Strategy } from "./engine";
+import { FUNDING_INTERVAL_SEC, fundingEvents, fundingRateAt, fundingSpacing, liquidationDistancePct, runEngine, type AssetData, type EngineConfig, type Order, type Strategy } from "./engine";
 import { computeMetrics } from "./metrics";
 import { specStrategy } from "./rules";
 import { parseStrategySpec, type StrategySpec } from "./spec";
@@ -174,6 +174,38 @@ describe("perpetual funding (strategy-14)", () => {
     // Bars 8 (settled 0.05%), 16 and 24 (estimate 0.01%), still open at the end.
     expect(r.open[0].funding).toBeCloseTo(10_000 * (0.0005 + 0.0001 + 0.0001), 6);
     expect(computeMetrics(r, H).funding).toBeCloseTo(r.open[0].funding!, 6);
+  });
+
+  it("charges every settlement of a venue that settles every 4 hours, not just the 8-hour marks", () => {
+    // Settled rows every 4 h over the 24 hours.
+    const rows = Array.from({ length: 7 }, (_, k) => ({ time: T0 + k * 4 * H, ratePct: 0.02 }));
+    const r = runEngine([asset(candles)], scripted({ 0: long(100) }), { ...free, funding: { ratePct: 0.01, history: { TESTUSDT: rows } } });
+    // Held from bar 1: the rows at 4, 8, 12, 16, 20 and 24 h.
+    expect(r.open[0].funding).toBeCloseTo(6 * 10_000 * 0.0002, 6);
+    expect(fundingSpacing(rows)).toBe(4 * H);
+  });
+
+  it("continues the history's own spacing past its last row, at the estimate", () => {
+    const events = fundingEvents([{ time: 0, ratePct: 0.1 }, { time: H, ratePct: 0.2 }, { time: 2 * H, ratePct: 0.3 }], 0, 4 * H, FUNDING_INTERVAL_SEC, 0.01);
+    expect(events).toEqual([
+      { time: H, ratePct: 0.2 },
+      { time: 2 * H, ratePct: 0.3 },
+      { time: 3 * H, ratePct: 0.01 },
+      { time: 4 * H, ratePct: 0.01 },
+    ]);
+    // No history: the 8-hour grid at the estimate.
+    expect(fundingEvents(undefined, 0, 16 * H, FUNDING_INTERVAL_SEC, 0.01).map((e) => e.time)).toEqual([8 * H, 16 * H]);
+  });
+
+  it("with close fills, counts funding from the real fill at the bar's close, and up to the exit close", () => {
+    const D = 24 * H;
+    const daily = Array.from({ length: 5 }, (_, i) => bar(i, 100, 100, 100, 100, D));
+    // Day 0's settlements carry a big rate: a position filled at day 0's close must not pay them.
+    const rows = Array.from({ length: 16 }, (_, k) => ({ time: T0 + k * 8 * H, ratePct: k < 3 ? 0.5 : 0.01 }));
+    const r = runEngine([asset(daily)], scripted({ 0: long(100), 2: { type: "exit" } }), { ...free, fill: "close", funding: { ratePct: 0.01, history: { TESTUSDT: rows } } });
+    const t = r.trades[0];
+    // Filled at day 1 00:00, closed at day 3 00:00: day 1 08/16, day 2 00/08/16, day 3 00.
+    expect(t.funding).toBeCloseTo(6 * 10_000 * 0.0001, 6);
   });
 
   it("charges nothing without funding", () => {

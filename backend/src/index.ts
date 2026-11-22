@@ -18,6 +18,7 @@ import {
   PORT,
   PUBLIC_API_URL,
   TRUST_PROXY,
+  visionMirrorWarning,
   WS_MAX_CLIENTS,
   WS_MAX_CLIENTS_PER_IP,
   WS_MAX_SUBSCRIPTIONS,
@@ -106,6 +107,8 @@ const stopDataJobs = startDataJobs(db);
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
   console.log(`[api] upstream REST ${BINANCE_REST}, WS ${BINANCE_WS}`);
+  const mirror = visionMirrorWarning(IS_PROD, [BINANCE_REST, BINANCE_WS]);
+  if (mirror) console.warn(`[api] warning: ${mirror}`);
   console.log(`[api] database ${DB_PATH}; Google sign-in ${GOOGLE_OAUTH ? "on" : "off"}; mail ${ctx.mail?.provider}`);
 });
 

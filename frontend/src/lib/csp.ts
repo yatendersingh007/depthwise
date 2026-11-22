@@ -5,9 +5,12 @@
  * our own origin and API may load.
  */
 
-/** Exactly the origins TradingView's embed scripts need: the loader script and the frames it opens. */
+/**
+ * Exactly what TradingView's embed scripts need: the loader scripts (a path source, since the
+ * origin is a shared bucket and only /external-embedding/ is used) and the frames they open.
+ */
 export const WIDGET_ORIGINS = {
-  script: ["https://s3.tradingview.com"],
+  script: ["https://s3.tradingview.com/external-embedding/"],
   frame: ["https://s.tradingview.com", "https://www.tradingview-widget.com"],
 } as const;
 

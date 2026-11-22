@@ -12,6 +12,7 @@ import {
   draftTimeframes,
   draftToParams,
   EMPTY_HISTORY,
+  familyOf,
   findScan,
   parseState,
   PRESETS,
@@ -94,6 +95,21 @@ export function coverageOf(c: Coverage, extras: readonly ExtraTf[]): { tf: strin
 
 /** Whether some timeframe in use is still loading. */
 export const coveragePending = (c: Coverage, extras: readonly ExtraTf[]) => c.symbols > 0 && coverageOf(c, extras).some((x) => x.ready < x.total * COVERAGE_DONE);
+
+/**
+ * Timeframes a scan's conditions read that are still being computed, with their progress. While
+ * one is filling, pairs without a value yet fail the scan, so an empty result means "not ready"
+ * rather than "nothing matches".
+ */
+export function pendingForConditions(c: Coverage | undefined, fields: Iterable<string>): { tf: string; ready: number; total: number }[] {
+  if (!c || c.symbols <= 0) return [];
+  const tfs = new Set<string>();
+  for (const f of fields) {
+    const fam = familyOf(f);
+    if (fam) tfs.add(fam.tf === "1d" ? "1D" : fam.tf);
+  }
+  return coverageOf(c, ["15m", "1d"]).filter((x) => tfs.has(x.tf) && x.ready < x.total * COVERAGE_DONE);
+}
 
 /** Delay before the next fetch after `failures` failed fetches in a row: 30 s, 60 s, 120 s, 240 s, then 5 min. */
 export const retryDelay = (failures: number) => (failures <= 0 ? POLL_MS : Math.min(POLL_MS * 2 ** (failures - 1), MAX_RETRY_MS));
@@ -383,8 +399,14 @@ export function deleteScreen(id: string): boolean {
   if (!r) return false;
   updateScreens(() => r.state, false);
   deleted.set(r.deleted);
+  // The undo window closes on its own, whether or not the screener is still on screen.
+  clearTimeout(deletedTimer);
+  deletedTimer = setTimeout(() => {
+    if (deleted.get() === r.deleted) deleted.set(null);
+  }, UNDO_DELETE_MS);
   return true;
 }
+let deletedTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function undoDelete(): boolean {
   const d = deleted.get();

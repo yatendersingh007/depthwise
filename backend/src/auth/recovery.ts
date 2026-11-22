@@ -57,12 +57,13 @@ function retryAfter(res: Response, waitMs: number) {
 /**
  * Password reset and email confirmation, mounted on the auth router (/api/auth):
  * - POST /forgot        { email }            → 200 always (no account enumeration), mails a 30 min reset link
- * - GET  /reset?token=                       → { status, email? } without using the link
+ * - POST /reset/check   { token }            → { status, email? } without using the link
  * - POST /reset         { token, password }  → 200, sets the password and signs out every session
  * - POST /verify/send                        → 200 (signed in), mails a 24 h confirmation link
- * - GET  /verify?token=                      → { status } without using the link
+ * - POST /verify/check  { token }            → { status } without using the link
  * - POST /verify        { token }            → 200, marks the account email confirmed
  * Links point at the frontend (`/reset-password#token=…`, `/verify-email#token=…`), which calls these.
+ * The token only ever travels in a JSON body, never in a query string that proxies and CDNs log.
  */
 export function recoveryRoutes(ctx: AppContext) {
   const tokens = authTokensRepo(ctx.db);
@@ -82,8 +83,11 @@ export function recoveryRoutes(ctx: AppContext) {
     return { wait: 0, ok: sent.ok };
   }
 
-  /** A query or body token as a string ("" when absent). */
-  const tokenOf = (req: Request) => (typeof req.query.token === "string" ? req.query.token.trim() : "");
+  /** The token from a JSON body ("" when absent); never read from the query string. */
+  const tokenOf = (req: Request) => {
+    const t = (req.body as { token?: unknown } | undefined)?.token;
+    return typeof t === "string" ? t.trim().slice(0, 200) : "";
+  };
 
   const forgot: RequestHandler = (req, res) => {
     const body = forgotBody.safeParse(req.body);
@@ -186,10 +190,10 @@ export function recoveryRoutes(ctx: AppContext) {
     /** Adds the routes to the auth router (which already parses JSON bodies). */
     mount(router: Router) {
       router.post("/forgot", mailIp, forgot);
-      router.get("/reset", tokenIp, checkReset);
+      router.post("/reset/check", tokenIp, checkReset);
       router.post("/reset", tokenIp, reset);
       router.post("/verify/send", requireAuth, mailIp, sendVerify);
-      router.get("/verify", tokenIp, checkVerify);
+      router.post("/verify/check", tokenIp, checkVerify);
       router.post("/verify", tokenIp, verify);
     },
     /** Mails the first confirmation link after registration; failures only get logged. */

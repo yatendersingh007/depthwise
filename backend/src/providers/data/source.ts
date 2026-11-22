@@ -16,6 +16,14 @@ export interface SourceCredit {
   text: string;
   url: string;
   notice?: string;
+  /** The source asks for the data's date in the credit itself (EIA: "Source: … (date)"); the envelope adds it. */
+  dated?: boolean;
+}
+
+/** The credit line of one answer: a dated source gets its data date appended, e.g. "(2026-11-20)". */
+export function creditFor(credit: SourceCredit, asOf: number): SourceCredit {
+  if (!credit.dated || !Number.isFinite(asOf)) return credit;
+  return { ...credit, text: `${credit.text} (${new Date(asOf).toISOString().slice(0, 10)})` };
 }
 
 export interface DataSourceInfo {
@@ -144,6 +152,8 @@ export interface Loaded<T> {
   data: T;
   /** When the source produced the data (ms); defaults to the fetch time. */
   asOf?: number;
+  /** False keeps this value out of the snapshot table (e.g. an empty answer for an unknown coin). */
+  persist?: boolean;
 }
 
 export interface Cached<T> {
@@ -170,7 +180,14 @@ export interface SourceCacheOptions {
   /** After a failure, wait this long before trying the source again (default min(ttl, 60 s)). */
   retryMs?: number;
   /** Persist each fresh value, and fall back to the newest stored one after a restart. */
-  snapshots?: { sink: SnapshotSink; source: string; kind: string; minIntervalMs?: number };
+  snapshots?: {
+    sink: SnapshotSink;
+    source: string;
+    kind: string;
+    minIntervalMs?: number;
+    /** Which keys may be stored (default all). Keys that come from user input should be limited to a known list. */
+    keep?: (key: string) => boolean;
+  };
   now?: () => number;
 }
 
@@ -184,6 +201,8 @@ export class SourceCache<T> {
   private entries = new Map<string, Entry<T>>();
   private inflight = new Map<string, Promise<Cached<T>>>();
   private lastSnapshot = new Map<string, number>();
+  /** Keys whose last refresh failed with no value to fall back on, and until when to answer that error. */
+  private failures = new Map<string, { error: unknown; until: number }>();
   private readonly now: () => number;
 
   constructor(private readonly opts: SourceCacheOptions) {
@@ -204,6 +223,10 @@ export class SourceCache<T> {
   async get(key: string, load: () => Promise<Loaded<T>>): Promise<Cached<T>> {
     const hit = this.entries.get(key);
     if (hit && this.now() < hit.nextAt) return hit.value;
+    // A failure with nothing to fall back on is remembered for the retry window too, so a source
+    // that keeps failing is not called again on every request until its budget is gone.
+    const failed = hit ? undefined : this.failures.get(key);
+    if (failed && this.now() < failed.until) throw failed.error;
     const running = this.inflight.get(key);
     if (running) return running;
     const p = this.refresh(key, load, hit);
@@ -221,13 +244,20 @@ export class SourceCache<T> {
       const at = this.now();
       const value: Cached<T> = { data: loaded.data, asOf: loaded.asOf ?? at, fetchedAt: at, stale: false };
       this.store(key, { value, nextAt: at + this.opts.ttlMs });
-      this.persist(key, value);
+      this.failures.delete(key);
+      if (loaded.persist !== false) this.persist(key, value);
       return value;
     } catch (err) {
       const error = err instanceof Error ? err.message : "Source failed";
       const last = prev?.value ?? this.fromSnapshot(key);
-      if (!last) throw err;
       const retry = err instanceof BudgetExhaustedError ? Math.max(1000, err.retryAfterMs) : (this.opts.retryMs ?? Math.min(this.opts.ttlMs, 60_000));
+      if (!last) {
+        this.failures.delete(key);
+        this.failures.set(key, { error: err, until: this.now() + retry });
+        const max = this.opts.maxEntries ?? 50;
+        while (this.failures.size > max) this.failures.delete(this.failures.keys().next().value as string);
+        throw err;
+      }
       const value: Cached<T> = { ...last, stale: true, error };
       this.store(key, { value, nextAt: this.now() + retry });
       return value;
@@ -243,7 +273,7 @@ export class SourceCache<T> {
 
   private persist(key: string, value: Cached<T>) {
     const s = this.opts.snapshots;
-    if (!s) return;
+    if (!s || (s.keep && !s.keep(key))) return;
     const last = this.lastSnapshot.get(key) ?? 0;
     if (value.fetchedAt - last < (s.minIntervalMs ?? 0)) return;
     try {
@@ -288,7 +318,7 @@ export function envelope<T>(info: DataSourceInfo, c: Cached<T>): DataEnvelope<T>
   return {
     source: info.id,
     label: info.label,
-    credit: info.credit,
+    credit: creditFor(info.credit, c.asOf),
     feed: info.feed,
     delaySec: info.delaySec,
     asOf: c.asOf,

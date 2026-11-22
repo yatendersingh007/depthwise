@@ -742,11 +742,14 @@
 .ix-legend-row {
   position: relative;
 }
+/* Anchored to the row's left edge: the legend sits at the cell's left, so a right-anchored
+   menu wider than the row spilled under the drawing rail (and off-screen on phones). */
 .ix-more-menu {
   top: calc(100% + 4px);
-  left: auto;
-  right: 0;
+  left: 0;
+  right: auto;
   width: 250px;
+  max-width: calc(100vw - 16px);
   max-height: min(60dvh, 420px);
   overflow-y: auto;
   padding: 6px;

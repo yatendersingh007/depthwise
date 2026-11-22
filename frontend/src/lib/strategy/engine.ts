@@ -13,8 +13,11 @@ import type { Side, Sizing } from "./spec";
  *   stop fills included. Take-profit is a resting limit order: no slippage, and
  *   it pays the maker rate (`makerCommissionPct`) when one is set.
  * - Funding (perpetual futures): with `funding` set, every position open at a
- *   funding time (00:00, 08:00 and 16:00 UTC by default) pays or receives
- *   position value × rate. Longs pay a positive rate, shorts receive it.
+ *   funding time pays or receives position value × rate. With settled history,
+ *   every settled row is a funding time (venues settle every 8, 4 or 1 hours);
+ *   elsewhere 00:00, 08:00 and 16:00 UTC by default. Longs pay a positive rate,
+ *   shorts receive it. A position counts from its real fill (a bar's close for
+ *   close fills).
  * - Intrabar ordering: only OHLC is known, so when a bar touches both the stop
  *   and the target, the stop is assumed to fill first (the cautious case). A
  *   bar that gaps through a level fills at its open. Trailing stops ratchet on
@@ -237,6 +240,8 @@ interface Lot {
   qty: number;
   entryPrice: number;
   entryTime: number;
+  /** When the position was really filled (the bar's close for close fills): funding counts from here. */
+  heldFrom: number;
   entryFee: number;
   entryIndex: number;
   entryReason: string;
@@ -314,6 +319,57 @@ export function fundingRateAt(history: readonly FundingRate[] | undefined, time:
     else hi = mid - 1;
   }
   return time - history[lo].time < intervalSec ? history[lo].ratePct : fallbackPct;
+}
+
+/**
+ * Typical spacing (seconds) between settled funding rows: the median gap, so a missing row or two
+ * doesn't skew it. Null with fewer than two rows.
+ */
+export function fundingSpacing(history: readonly FundingRate[] | undefined): number | null {
+  if (!history || history.length < 2) return null;
+  const gaps: number[] = [];
+  for (let i = 1; i < history.length; i++) {
+    const g = history[i].time - history[i - 1].time;
+    if (g > 0) gaps.push(g);
+  }
+  if (!gaps.length) return null;
+  gaps.sort((a, b) => a - b);
+  return Math.max(60, gaps[gaps.length >> 1]);
+}
+
+/**
+ * The funding payments due in (from, to]. Where settled history covers the span, one payment per
+ * settled row (so venues that settle every 4 h or every hour are charged every time they really
+ * did); outside it, a grid of the history's own spacing (or `intervalSec`) aligned to 00:00 UTC at
+ * the estimated rate.
+ */
+export function fundingEvents(
+  history: readonly FundingRate[] | undefined,
+  from: number,
+  to: number,
+  intervalSec: number,
+  fallbackPct: number,
+): FundingRate[] {
+  const out: FundingRate[] = [];
+  if (!(to > from)) return out;
+  const iv = Math.max(60, fundingSpacing(history) ?? intervalSec);
+  const first = history?.length ? history[0].time : Infinity;
+  const last = history?.length ? history[history.length - 1].time : -Infinity;
+  const grid = (lo: number, hi: number) => {
+    // Grid times in (lo, hi].
+    for (let f = Math.floor(lo / iv) * iv + iv; f <= hi; f += iv) out.push({ time: f, ratePct: fallbackPct });
+  };
+  if (!history?.length) {
+    grid(from, to);
+    return out;
+  }
+  // Before the history starts: the estimate on the grid.
+  if (from < first) grid(from, Math.min(to, first - 1));
+  // Inside it: each settled row.
+  for (const h of history) if (h.time > from && h.time <= to) out.push({ time: h.time, ratePct: h.ratePct });
+  // After the last settled row: the estimate on the grid.
+  if (to > last) grid(Math.max(from, last), to);
+  return out.sort((a, b) => a.time - b.time);
 }
 
 export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineConfig): EngineResult {
@@ -429,7 +485,7 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
     st.pos = null;
   };
 
-  const open = (st: AssetState, o: EntryOrder, rawPrice: number, time: number, index: number) => {
+  const open = (st: AssetState, o: EntryOrder, rawPrice: number, time: number, index: number, heldFrom = time) => {
     const existing = st.pos && st.pos.side === o.side ? st.pos : null;
     // Pyramiding: the first entry plus up to `pyramiding` adds.
     if (existing && existing.lots.length > pyramiding) return;
@@ -473,6 +529,7 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
       qty,
       entryPrice: price,
       entryTime: time,
+      heldFrom,
       entryFee: f,
       entryIndex: index,
       entryReason: o.reason || (existing ? (o.side === "long" ? "Long add" : "Short add") : o.side === "long" ? "Long entry" : "Short entry"),
@@ -487,35 +544,48 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
     st.pos = { side: o.side, lots: [lot], stop: validStop, take, trail: o.trail ?? null, extreme: price, trailStop: null };
   };
 
-  const execute = (st: AssetState, o: Order, price: number, time: number, index: number) => {
+  /** `heldFrom`: when the fill really happens (a bar's close for close fills), for funding. */
+  const execute = (st: AssetState, o: Order, price: number, time: number, index: number, heldFrom = time) => {
     const p = st.pos;
     if (o.type === "exit") {
       if (p) close(st, price, time, index, "signal", true, o.reason);
       return;
     }
     if (p && p.side !== o.side) close(st, price, time, index, "signal", true, `Reversed: ${o.reason || (o.side === "long" ? "long entry" : "short entry")}`);
-    open(st, o, price, time, index);
+    open(st, o, price, time, index, heldFrom);
   };
 
-  /** Settles funding for every funding time since the last bar; positions pay at this bar's open. */
-  const settleFunding = (st: AssetState, c: Candle) => {
+  /**
+   * Settles funding for every funding time in (last settled, `upTo`]; positions pay at `price`
+   * (the bar's open, or its close just before a close fill). A lot only pays for funding times
+   * after it was really filled.
+   */
+  const settleFunding = (st: AssetState, upTo: number, price: number) => {
     if (!fundingCfg) return;
     const from = st.fundedTo;
-    st.fundedTo = c.time;
+    if (from != null && upTo <= from) return;
+    st.fundedTo = upTo;
     const p = st.pos;
     if (!p || from == null) return;
     const dir = p.side === "long" ? 1 : -1;
     const history = fundingCfg.history?.[st.data.symbol];
-    for (let f = Math.floor(from / fundingIv) * fundingIv + fundingIv; f <= c.time; f += fundingIv) {
-      const rate = fundingRateAt(history, f, fundingIv, fundingCfg.ratePct) / 100;
+    for (const ev of fundingEvents(history, from, upTo, fundingIv, fundingCfg.ratePct)) {
+      const rate = ev.ratePct / 100;
       for (const lot of p.lots) {
-        if (lot.entryTime >= f) continue;
-        const paid = dir * lot.qty * c.open * rate;
+        if (lot.heldFrom >= ev.time) continue;
+        const paid = dir * lot.qty * price * rate;
         lot.funding += paid;
         cash -= paid;
         funding += paid;
       }
     }
+  };
+
+  /** When bar `i` closes: the next bar's open, or one bar length after its own open for the last bar. */
+  const closeTimeOf = (st: AssetState, i: number) => {
+    const cs = st.data.candles;
+    if (cs[i + 1]) return cs[i + 1].time;
+    return i > 0 ? cs[i].time + (cs[i].time - cs[i - 1].time) : cs[i].time;
   };
 
   /** One risk check against a price range (a bar, or one finer candle inside it); exits are stamped `time`. */
@@ -616,7 +686,7 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
     for (const [st, i] of active) {
       const c = st.data.candles[i];
       if (trading) {
-        settleFunding(st, c);
+        settleFunding(st, c.time, c.open);
         if (st.pending) execute(st, st.pending, c.open, c.time, i);
         st.pending = null;
         manageRisk(st, c, i);
@@ -636,8 +706,13 @@ export function runEngine(assets: AssetData[], strategy: Strategy, cfg: EngineCo
         cash,
       });
       if (order) {
-        if (cfg.fill === "close") execute(st, order, st.data.candles[i].close, time, i);
-        else st.pending = order;
+        if (cfg.fill === "close") {
+          // The fill happens at the bar's close: a position closed there still paid the funding
+          // times inside this bar, and a new one pays none of them.
+          const closeAt = closeTimeOf(st, i);
+          settleFunding(st, closeAt, st.data.candles[i].close);
+          execute(st, order, st.data.candles[i].close, time, i, closeAt);
+        } else st.pending = order;
       }
     }
 

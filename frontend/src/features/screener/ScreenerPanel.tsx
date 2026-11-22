@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { formatTime } from "@/lib/format";
 import { utcClock } from "@/lib/markets";
@@ -30,13 +30,12 @@ import {
   coverageOf,
   coveragePending,
   deleteScreen,
-  dismissDeleted,
   freshnessOf,
   inText,
+  pendingForConditions,
   selectScreen,
   undoDelete,
   UNDO_DELETE_MS,
-  useDeletedScan,
   useDraftHistory,
   useScreenerData,
   useScreenerQuery,
@@ -76,34 +75,6 @@ function SkeletonRows() {
   );
 }
 
-/** "Scan deleted · Undo", shown in the panel until undone, dismissed or timed out. */
-function UndoDeleteToast() {
-  const deleted = useDeletedScan();
-  useEffect(() => {
-    if (!deleted) return;
-    const t = setTimeout(dismissDeleted, UNDO_DELETE_MS);
-    return () => clearTimeout(t);
-  }, [deleted]);
-  return (
-    <div className={styles.toastSlot} role="status" aria-live="polite">
-      {deleted && (
-        <div className={`toast ${styles.undoToast}`}>
-          <span className="toast-text">
-            <b>Scan deleted</b>
-            <span>“{deleted.screen.name}”</span>
-          </span>
-          <button className="btn small primary" onClick={undoDelete}>
-            <Icon name="undo" size={14} /> Undo
-          </button>
-          <button className="icon-btn ghost small" onClick={dismissDeleted} aria-label="Dismiss">
-            <Icon name="close" size={14} />
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /**
  * The screener: the scan picker, search, result count and freshness in the header; active
  * conditions as chips; column sets, chooser and CSV export above the table; the condition editor
@@ -117,6 +88,15 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
   const [query, setQuery] = useScreenerQuery();
   const now = useNow(1000);
   const expanded = !!onClose;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusAfterRemove = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const sel = focusAfterRemove.current;
+    if (!sel || !rootRef.current) return;
+    focusAfterRemove.current = null;
+    const target = rootRef.current.querySelector<HTMLButtonElement>(sel) ?? rootRef.current.querySelector<HTMLButtonElement>("[data-scan-undo]");
+    (target && !target.disabled ? target : rootRef.current).focus({ preventScroll: true });
+  });
 
   const source = sourceOf(state);
   const dirty = isDirty(state);
@@ -138,7 +118,19 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
     ws.setSymbol(symbol);
     onClose?.();
   };
-  const removeCondition = (id: string) => setDraft({ conditions: conditions.filter((c) => c.id !== id) });
+  const removeCondition = (id: string) => {
+    // Focus moves to the next chip (or the previous one, or the Undo button) so it never falls to
+    // the page, where Ctrl+Z would no longer reach the panel.
+    const i = conditions.findIndex((c) => c.id === id);
+    const neighbour = conditions[i + 1] ?? conditions[i - 1];
+    focusAfterRemove.current = neighbour ? `[data-chip-remove="${CSS.escape(neighbour.id)}"]` : "[data-scan-undo]";
+    setDraft({ conditions: conditions.filter((c) => c.id !== id) });
+  };
+  const deleteScan = (s: Screen) => {
+    if (!deleteScreen(s.id)) return;
+    // Through the app's toast stack, so it never sits under (or over) another toast.
+    ws.notify({ kind: "fill", title: "Scan deleted", body: `“${s.name}”`, key: "screener-delete", ms: UNDO_DELETE_MS, action: { label: "Undo", run: undoDelete } });
+  };
 
   // Undo / redo scan edits inside the panel; the chart's drawing history is never touched from here.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -160,6 +152,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
   const extras = draftTimeframes(state.draft);
   const warmingUp = coverage ? coveragePending(coverage, extras) : false;
   const parts = coverage ? coverageOf(coverage, extras) : [];
+  const conditionsWaiting = pendingForConditions(coverage, conditions.map((c) => c.field));
   const progress = parts.length ? parts.reduce((a, p) => a + Math.min(1, p.total ? p.ready / p.total : 1), 0) / parts.length : 0;
 
   let body;
@@ -182,6 +175,13 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
             Try again now
           </button>
         </div>
+      </div>
+    );
+  } else if (rows.length === 0 && conditionsWaiting.length > 0) {
+    // Pairs without a value yet fail the scan: say the data isn't ready rather than "nothing matches".
+    body = (
+      <div className="empty-state" role="status">
+        Computing {conditionsWaiting.map((p) => `${p.tf} ${p.ready}/${p.total}`).join(" · ")} for this scan… Pairs appear here as their values come in.
       </div>
     );
   } else if (rows.length === 0) {
@@ -230,12 +230,12 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
   }
 
   return (
-    <div className={`${styles.root} ${expanded ? styles.expanded : ""}`} data-panel="screener" onKeyDown={onKeyDown}>
+    <div ref={rootRef} tabIndex={-1} className={`${styles.root} ${expanded ? styles.expanded : ""}`} data-panel="screener" onKeyDown={onKeyDown}>
       <aside className={styles.side} aria-label="Conditions">
         <div className={styles.labelRow}>
           <span className={styles.label}>Conditions</span>
           <span className={styles.historyBtns}>
-            <button className="icon-btn ghost small" onClick={history.undo} disabled={!history.canUndo} aria-label="Undo scan edit" title="Undo (Ctrl+Z)">
+            <button className="icon-btn ghost small" data-scan-undo="" onClick={history.undo} disabled={!history.canUndo} aria-label="Undo scan edit" title="Undo (Ctrl+Z)">
               <Icon name="undo" size={14} />
             </button>
             <button className="icon-btn ghost small" onClick={history.redo} disabled={!history.canRedo} aria-label="Redo scan edit" title="Redo (Ctrl+Shift+Z)">
@@ -262,7 +262,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
             edited={(id) => isEdited(state, id)}
             onSelect={selectScreen}
             onRename={rename}
-            onDelete={(s) => deleteScreen(s.id)}
+            onDelete={deleteScan}
           />
           <label className={styles.search}>
             <Icon name="search" size={14} />
@@ -332,7 +332,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
                   <button className={styles.condChipText} onClick={() => focusCondition(c.id)} title="Edit this condition">
                     {label}
                   </button>
-                  <button className={styles.condChipRemove} onClick={() => removeCondition(c.id)} aria-label={`Remove condition: ${label}`} title="Remove">
+                  <button className={styles.condChipRemove} data-chip-remove={c.id} onClick={() => removeCondition(c.id)} aria-label={`Remove condition: ${label}`} title="Remove">
                     <Icon name="close" size={12} />
                   </button>
                 </li>
@@ -348,7 +348,6 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
         )}
         {status === "ready" && <TableBar columns={state.draft.columns} onColumns={(columns) => setDraft({ columns })} rows={rows} allRows={allRows} scanName={source.name} />}
         {body}
-        <UndoDeleteToast />
       </section>
     </div>
   );

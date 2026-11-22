@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { SegTabs, tabPanelProps } from "@/components/shell/Tabs";
 import { drawingMovable, useCanvasModes } from "@/lib/canvasModes";
 import { formatPrice, formatQty } from "@/lib/format";
+import { pricePrecisionFor } from "@/lib/markets";
 import type { OverlayProps } from "@/lib/registry";
 import { intervalLabel, type Interval } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -106,7 +107,10 @@ function NumberField({
   );
 }
 
-const priceText = (p: number) => String(Number(p.toPrecision(12)));
+/** A price as shown in the fields: the instrument's own decimals, so 61221.9329162 reads 61221.93. */
+const priceText = (p: number, decimals: number) => p.toFixed(Math.max(0, Math.min(12, decimals)));
+/** A typed price rounded to the instrument's decimals before it is stored. */
+const roundPrice = (p: number, decimals: number) => Number(priceText(p, decimals));
 
 /**
  * Drawing settings: look (color, line, fill, text, name), exact anchor times and prices, the
@@ -190,7 +194,7 @@ function SettingsForm({ symbol, saved, close }: { symbol: string; saved: Drawing
       <SegTabs scope={`dset-${uid}`} label="Settings sections" tabs={tabs} selected={tab} onSelect={setTab} />
       <div {...tabPanelProps(`dset-${uid}`, tab)} className={styles.settingsPanel}>
         {tab === "look" && <LookTab draft={draft} set={set} onDefault={(msg) => setNote(msg)} />}
-        {tab === "position" && <PositionTab draft={draft} setDraft={setDraft} movable={movable} onValidity={onValidity} uid={uid} />}
+        {tab === "position" && <PositionTab symbol={symbol} draft={draft} setDraft={setDraft} movable={movable} onValidity={onValidity} uid={uid} />}
         {tab === "show" && <ShowTab draft={draft} set={set} current={ws.interval} />}
         {tab === "trade" && planner && (
           <TradeTab draft={draft} set={set} setDraft={setDraft} onValidity={onValidity} uid={uid} remember={rememberPlanner} setRemember={setRememberPlanner} fallback={prefs.sizing} />
@@ -339,12 +343,14 @@ function LookTab({ draft, set, onDefault }: { draft: Drawing; set: (p: Partial<D
 }
 
 function PositionTab({
+  symbol,
   draft,
   setDraft,
   movable,
   onValidity,
   uid,
 }: {
+  symbol: string;
   draft: Drawing;
   setDraft: (fn: (d: Drawing) => Drawing) => void;
   movable: boolean;
@@ -352,12 +358,14 @@ function PositionTab({
   uid: string;
 }) {
   const rows = anchorFields(draft.type, draft.points.length);
+  // Decimals of the market's tick size (or what suits the price before the instrument loads).
+  const decimals = pricePrecisionFor(symbol, draft.points[0]?.price ?? 0);
   // The text in each field, so a half-typed value is not lost or reformatted.
   const [text, setText] = useState<Record<string, string>>(() => {
     const out: Record<string, string> = {};
     draft.points.forEach((p, i) => {
       out[`t${i}`] = toUtcInput(p.time);
-      out[`p${i}`] = priceText(p.price);
+      out[`p${i}`] = priceText(p.price, decimals);
     });
     return out;
   });
@@ -368,7 +376,8 @@ function PositionTab({
 
   const edit = (key: string, value: string, i: number, kind: "time" | "price") => {
     setText((t) => ({ ...t, [key]: value }));
-    const n = kind === "time" ? fromUtcInput(value) : parsePrice(value);
+    const parsed = kind === "time" ? fromUtcInput(value) : parsePrice(value);
+    const n = parsed != null && kind === "price" ? roundPrice(parsed, decimals) : parsed;
     if (n != null) setDraft((d) => ({ ...d, points: withAnchor(d.points, d.type, i, kind === "time" ? { time: n } : { price: n }) }));
   };
 

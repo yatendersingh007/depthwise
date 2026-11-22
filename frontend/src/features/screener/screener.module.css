@@ -6,6 +6,10 @@
   height: 100%;
   min-height: 0;
 }
+/* Focus parks on the panel itself after the last chip is removed, so Ctrl+Z still reaches it. */
+.root:focus {
+  outline: none;
+}
 .expanded {
   flex: 1;
   grid-template-columns: 320px minmax(0, 1fr);
@@ -179,8 +183,16 @@
   min-height: 26px;
   font-size: var(--fs-xs);
 }
+/* The word options keep their own padding (no "betweenoutside" in the narrow side column) and the
+   group wraps rather than squeezing them together. */
 .condOp {
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.condOp button {
+  padding: 0 8px;
+  white-space: nowrap;
 }
 
 /* Searchable field picker; the list opens in place (the side column scrolls). */
@@ -589,26 +601,6 @@
   transform: rotate(-90deg);
 }
 
-/* Undo toast for a deleted scan, inside the panel. */
-.toastSlot {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 5;
-  max-width: calc(100% - 24px);
-  pointer-events: none;
-}
-.undoToast {
-  align-items: center;
-  width: auto;
-  max-width: 100%;
-  padding: 8px 8px 8px 14px;
-  pointer-events: auto;
-}
-.undoToast :global(.toast-text) {
-  padding-top: 0;
-  min-width: 0;
-}
 
 /* Table (inside the shared `.trades` recipe) */
 .tableWrap {

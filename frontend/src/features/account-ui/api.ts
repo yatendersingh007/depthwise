@@ -19,10 +19,9 @@ export const requestPasswordReset = (email: string) =>
 
 export type LinkStatus = "valid" | "used" | "expired" | "unknown";
 
-/** Checks a reset link without using it up. */
+/** Checks a reset link without using it up (the token goes in the body, never in a logged URL). */
 export const checkResetLink = (token: string) =>
-  apiRequest<{ status: LinkStatus; email?: string }>(`/api/auth/reset?token=${encodeURIComponent(token)}`);
-
+  apiRequest<{ status: LinkStatus; email?: string }>("/api/auth/reset/check", { method: "POST", json: { token } });
 /** Sets a new password; every session (this one too) is signed out. */
 export const resetPassword = (token: string, password: string) =>
   apiRequest<{ ok: true; email: string }>("/api/auth/reset", { method: "POST", json: { token, password } });

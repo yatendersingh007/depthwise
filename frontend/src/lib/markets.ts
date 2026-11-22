@@ -555,10 +555,17 @@ export const INDEX_LIKE_NOTE = "Crypto token. Not the stock index or fund with a
 
 // ---- Price step ----------------------------------------------------------------------
 
-/** Decimal places of a price step: 0.01 -> 2, 0.5 -> 1, 5 -> 0, 1e-8 -> 8. */
+/**
+ * Decimal places of a price step: 0.01 -> 2, 0.5 -> 1, 5 -> 0, 1e-8 -> 8, 0.25 -> 2, 0.025 -> 3.
+ * Counted from the step's decimal digits, not its order of magnitude, so steps that aren't powers
+ * of ten keep every digit they need (capped at 12).
+ */
 export function decimalsOf(step: number): number {
   if (!(step > 0) || !Number.isFinite(step)) return 0;
-  return Math.min(12, Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
+  const frac = (step.toFixed(12).split(".")[1] ?? "").replace(/0+$/, "");
+  // Smaller than 12 places can show: as many as there are.
+  if (frac === "" && step < 1) return 12;
+  return frac.length;
 }
 
 /**

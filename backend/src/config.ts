@@ -7,9 +7,28 @@ const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).fi
 export const PORT = Number(env.PORT ?? 4000);
 
 // Public market-data endpoints, no API key required.
-// Override with data-api.binance.vision / data-stream.binance.vision if binance.com is blocked.
+// For development / CI where binance.com is blocked: data-api.binance.vision / data-stream.binance.vision.
 export const BINANCE_REST = env.BINANCE_REST ?? "https://api.binance.com";
 export const BINANCE_WS = env.BINANCE_WS ?? "wss://stream.binance.com:9443/stream";
+
+/**
+ * A startup warning when production reads Binance's Vision mirrors: their dataset terms
+ * (CC BY-NC-SA) exclude commercial use, so they are for development and CI only. Null when fine.
+ */
+export function visionMirrorWarning(isProd: boolean, urls: readonly string[]): string | null {
+  if (!isProd) return null;
+  const hits = urls.filter((u) => {
+    try {
+      const host = new URL(u).hostname;
+      return host === "binance.vision" || host.endsWith(".binance.vision");
+    } catch {
+      return false;
+    }
+  });
+  return hits.length
+    ? `BINANCE_REST / BINANCE_WS point at binance.vision (${hits.join(", ")}). Those mirrors are for development and CI only: the Binance Vision terms exclude commercial use. Host in a region Binance serves instead.`
+    : null;
+}
 
 export const INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "3d", "1w", "1M"] as const;
 export type Interval = (typeof INTERVALS)[number];

@@ -290,12 +290,11 @@
   min-height: 0;
 }
 
+/* No radius or overflow clipping: nothing of the vendor's iframe (its logo included) is cut off. */
 .widgetFrame {
   position: relative;
   flex: 1;
   min-height: 0;
-  border-radius: var(--r-md);
-  overflow: hidden;
   background: var(--chart-bg);
 }
 
@@ -316,10 +315,16 @@
   text-align: center;
 }
 
-.widget figcaption {
+/* Our caption row; the vendor's copyright element inside it keeps its own styling. */
+.widgetCaption {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 4px;
+}
+.widgetCaption > span {
   font-size: var(--fs-2xs);
   color: var(--text-3);
-  text-align: right;
 }
 
 .widgetFill {
@@ -327,9 +332,10 @@
   min-height: 420px;
 }
 
+/* The tape's height follows its iframe (the adaptive tape can grow). */
 .widgetTape .widgetFrame {
   min-height: 46px;
-  flex: 0 0 46px;
+  flex: 0 0 auto;
 }
 
 /* ---- World markets full view ---- */

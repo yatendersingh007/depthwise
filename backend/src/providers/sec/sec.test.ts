@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeFetch, freshBudgets } from "../data/fakeFetch.js";
-import { extractMetric, METRICS, normalizeTicker, recentFilings, SecProvider, UnknownTickerError } from "./index.js";
+import { extractMetric, isOfferedTicker, METRICS, normalizeTicker, recentFilings, SEC_TICKERS, SecProvider, UnknownTickerError } from "./index.js";
 
 const TICKERS = { "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." }, "1": { cik_str: 1067983, ticker: "BRK-B", title: "Berkshire" } };
 
@@ -100,5 +100,15 @@ describe("SecProvider", () => {
     process.env.SEC_USER_AGENT = "x y@example.com";
     const p = new SecProvider({ fetch: routes().fetch, budget: freshBudgets() });
     await expect(p.fundamentals("SPY")).rejects.toBeInstanceOf(UnknownTickerError);
+  });
+
+  it("only fetches the US stocks the widget view offers, so nobody can walk EDGAR through us", async () => {
+    process.env.SEC_USER_AGENT = "x y@example.com";
+    const f = routes();
+    const p = new SecProvider({ fetch: f.fetch, budget: freshBudgets() });
+    await expect(p.fundamentals("IBM")).rejects.toMatchObject({ code: "unknown_ticker" });
+    expect(f.calls).toHaveLength(0);
+    expect(isOfferedTicker("aapl")).toBe(true);
+    expect([...SEC_TICKERS]).toEqual(["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AMD", "PLTR"]);
   });
 });

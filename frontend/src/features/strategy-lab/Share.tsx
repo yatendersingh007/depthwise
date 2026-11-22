@@ -1,11 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { ApiError, apiRequest } from "@/lib/api";
 import type { BacktestOutput } from "@/lib/strategy/job";
 import { buildSnapshot } from "@/lib/strategy/share";
 import { intervalLabel } from "@/lib/types";
+import { useWorkspace } from "@/lib/workspace";
 import type { RunContext } from "./store";
+
+const SIGN_IN_TEXT = "Sign in to create share links. Anyone with a link can view it, no account needed.";
 
 /** Path of the read-only page for a shared report (app/lab/report/[id]/page.tsx). */
 export const reportPath = (id: string) => `/lab/report/${encodeURIComponent(id)}`;
@@ -27,13 +32,21 @@ type State = { status: "idle" } | { status: "busy" } | { status: "done"; id: str
  * them); anyone with the link can view it.
  */
 export function ShareButton({ title, kind, description, output, context }: { title: string; kind: "rules" | "script"; description?: string; output: BacktestOutput; context: RunContext }) {
+  const ws = useWorkspace();
+  const auth = useAuth();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<State>({ status: "idle" });
+  // Signed out (or the session expired since: the API said 401), the popover offers sign-in instead.
+  const signedOut = auth.status === "anonymous" || (state.status === "error" && state.signIn === true);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
 
   // A new run makes any earlier link stale.
   useEffect(() => setState({ status: "idle" }), [output]);
+  // Signing in clears an earlier "sign in" answer.
+  useEffect(() => {
+    if (auth.status === "authenticated") setState((s) => (s.status === "error" && s.signIn ? { status: "idle" } : s));
+  }, [auth.status]);
 
   useEffect(() => {
     if (!open) return;
@@ -84,7 +97,7 @@ export function ShareButton({ title, kind, description, output, context }: { tit
       setState({ status: "done", id: res.id, url, copied });
     } catch (err) {
       const signIn = err instanceof ApiError && err.status === 401;
-      setState({ status: "error", message: signIn ? "Sign in to create share links. Anyone with a link can view it, no account needed." : err instanceof Error ? err.message : String(err), signIn });
+      setState({ status: "error", message: signIn ? SIGN_IN_TEXT : err instanceof Error ? err.message : String(err), signIn });
     }
   };
 
@@ -126,14 +139,30 @@ export function ShareButton({ title, kind, description, output, context }: { tit
             </>
           ) : (
             <>
-              {state.status === "error" && (
+              {state.status === "error" && !signedOut && (
                 <p className="lab-hint warn" role="alert">
                   {state.message}
                 </p>
               )}
-              <button type="button" className="btn small primary" disabled={state.status === "busy"} onClick={() => void create()}>
-                {state.status === "busy" ? "Creating…" : "Create link"}
-              </button>
+              {signedOut ? (
+                <>
+                  <p className="lab-hint">{SIGN_IN_TEXT}</p>
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    onClick={() => {
+                      setOpen(false);
+                      ws.openOverlay(ACCOUNT_OVERLAY.signIn, { mode: "signin" });
+                    }}
+                  >
+                    Sign in
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn small primary" disabled={state.status === "busy" || auth.status === "loading"} onClick={() => void create()}>
+                  {state.status === "busy" ? "Creating…" : "Create link"}
+                </button>
+              )}
             </>
           )}
         </div>

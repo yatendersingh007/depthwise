@@ -1,12 +1,15 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { SourceCredit } from "@/components/Attribution";
 import { useNow } from "@/features/markets/useNow";
 import type { Envelope } from "./api";
 import { freshness } from "./format";
 import type { EnvelopeState } from "./useEnvelope";
 import styles from "./markets-data.module.css";
+
+/** How long a card loads before its `slowNote` shows. */
+const SLOW_AFTER_MS = 5_000;
 
 /**
  * A data panel card: title, the source's freshness badge and "updated" line, the body, and the
@@ -19,6 +22,7 @@ export function DataCard<T>({
   children,
   skeletonHeight = 96,
   empty,
+  slowNote,
 }: {
   title: string;
   state: EnvelopeState<T>;
@@ -26,8 +30,17 @@ export function DataCard<T>({
   skeletonHeight?: number;
   /** Message when the data is there but has nothing to show. */
   empty?: (env: Envelope<T>) => string | null;
+  /** Shown under the skeleton when loading takes longer than a few seconds (slow sources). */
+  slowNote?: string;
 }) {
   const now = useNow(15_000);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!state.loading || !slowNote) return;
+    const t = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [state.loading, slowNote]);
   if (state.off) return null;
   const env = state.data;
   const fresh = env ? freshness(env, now) : null;
@@ -44,6 +57,11 @@ export function DataCard<T>({
         )}
       </div>
       {state.loading && <div className="skeleton" style={{ height: skeletonHeight, borderRadius: "var(--r-sm)" }} aria-hidden />}
+      {state.loading && slow && (
+        <p className={styles.updated} role="status">
+          {slowNote}
+        </p>
+      )}
       {!state.loading && !env && (
         <div role="alert" className={styles.errorBox}>
           <div className="empty-state">{state.error ?? "No data from this source right now."}</div>

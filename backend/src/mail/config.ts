@@ -55,7 +55,11 @@ export function mailSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): MailS
     notes.push("MAIL_API_URL must be https:// in production; using off");
     provider = "off";
   }
-  if (isProd && provider === "console") notes.push("MAIL_PROVIDER=console in production prints reset links to the log");
+  if (isProd && provider === "console") {
+    // The console transport prints whole messages, single-use reset links included. Never in production.
+    notes.push("MAIL_PROVIDER=console would print reset links to the log in production; using off");
+    provider = "off";
+  }
   if (isProd && provider === "off") notes.push("email is off: password reset and email confirmation links can't be sent");
   if (isProd && from === DEFAULT_MAIL_FROM && provider !== "off") notes.push("set MAIL_FROM to an address on your sending domain");
 

@@ -21,3 +21,34 @@ export function useFitHeight(open: boolean, popup: RefObject<HTMLElement | null>
   }, [open, popup, min]);
   return open ? max : undefined;
 }
+
+/**
+ * Sideways shift (px) that brings a box spanning [left, right] inside [margin, viewport - margin].
+ * A box wider than the room is pinned to the left margin so its start (the labels) stays readable.
+ */
+export function clampShiftX(left: number, right: number, viewport: number, margin = MARGIN): number {
+  if (left < margin) return margin - left;
+  const over = right - (viewport - margin);
+  if (over <= 0) return 0;
+  return -Math.min(over, left - margin);
+}
+
+/**
+ * Sideways nudge for an anchored popup so it never opens off the edge of a narrow screen
+ * (e.g. a right-aligned menu whose trigger sits near the left on a phone). Apply as `translate`.
+ */
+export function useClampX(open: boolean, popup: RefObject<HTMLElement | null>): number {
+  const [dx, setDx] = useState(0);
+  useLayoutEffect(() => {
+    if (!open) {
+      setDx(0);
+      return;
+    }
+    const el = popup.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const viewport = document.documentElement.clientWidth || window.innerWidth;
+    setDx(Math.round(clampShiftX(r.left, r.right, viewport)));
+  }, [open, popup]);
+  return open ? dx : 0;
+}

@@ -3,7 +3,7 @@ import type { Candle } from "../binance/rest.js";
 import { openDatabase } from "../db/index.js";
 import type { KlineQuery } from "../exchanges/types.js";
 import { startTestApp } from "../test/harness.js";
-import { barCloseMs, readKlines, snapshotStore, sqliteCandleStore, type CandleKey } from "./candleCache.js";
+import { barCloseMs, readKlines, SNAPSHOT_RETENTION_MS, snapshotStore, sqliteCandleStore, type CandleKey } from "./candleCache.js";
 
 const H = 3600;
 const key: CandleKey = { source: "binance:spot", symbol: "BTCUSDT", interval: "1h" };
@@ -99,6 +99,20 @@ describe("readKlines", () => {
     snaps.put("binance", "funding", "BTCUSDT", 1, { rate: 0.0001 });
     snaps.put("binance", "funding", "BTCUSDT", 2, { rate: 0.0002 });
     expect(snaps.list("binance", "funding", "BTCUSDT").map((s) => s.time)).toEqual([2, 1]);
+  });
+
+  it("drops snapshots past their retention, keeping the history kinds longer", () => {
+    const now = 1_000 * 24 * 3600_000;
+    const snaps = snapshotStore(openDatabase(":memory:"), () => now);
+    const daysAgo = (d: number) => now - d * 24 * 3600_000;
+    snaps.put("gdelt", "headlines", "BTC", daysAgo(30), []);
+    snaps.put("gdelt", "headlines", "BTC", daysAgo(1), []);
+    snaps.put("coinalyze", "aggregate", "BTC", daysAgo(30), {});
+    snaps.put("coinalyze", "aggregate", "BTC", daysAgo(500), {});
+    expect(snaps.prune()).toBe(2);
+    expect(snaps.list("gdelt", "headlines", "BTC").map((s) => s.time)).toEqual([daysAgo(1)]);
+    expect(snaps.list("coinalyze", "aggregate", "BTC").map((s) => s.time)).toEqual([daysAgo(30)]);
+    expect(SNAPSHOT_RETENTION_MS.history).toBeGreaterThan(SNAPSHOT_RETENTION_MS.fallback);
   });
 });
 

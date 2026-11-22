@@ -43,6 +43,11 @@ describe("RateBudget", () => {
     expect(b.tryTake(1)).toBe(true);
   });
 
+  it("keeps monthly-capped sources inside their allowance even in a 31-day month", () => {
+    expect(SOURCE_LIMITS.cmc.perDay * 31).toBeLessThanOrEqual(15_000);
+    expect(SOURCE_LIMITS.metalprice.perDay * 31).toBeLessThanOrEqual(10_000);
+  });
+
   it("refuses everything while paused (a 429 with Retry-After)", () => {
     let now = 1000;
     const b = new RateBudget("x", { perMinute: 100 }, () => now);

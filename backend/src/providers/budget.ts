@@ -180,10 +180,10 @@ export function budgetFor(name: string, limits: BudgetLimits): RateBudget {
 export const SOURCE_LIMITS = {
   /** 1 call per 5 s. */
   gdelt: { perMinute: 12 },
-  /** 15k calls per month, about 500 a day. */
-  cmc: { perDay: 500 },
-  /** 10k calls per month, about 330 a day. */
-  metalprice: { perDay: 330 },
+  /** 15k credits per month: 15000 / 31 days, so even a 31-day month stays inside it. */
+  cmc: { perDay: 480 },
+  /** 10k calls per month: 10000 / 31 days. */
+  metalprice: { perDay: 320 },
   /** 10 calls per second. */
   sec: { perMinute: 600 },
   fred: { perMinute: 120 },

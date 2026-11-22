@@ -17,6 +17,17 @@ export default function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismi
             <b>{t.title}</b>
             <span>{t.body}</span>
           </div>
+          {t.action && (
+            <button
+              className="btn small primary toast-action"
+              onClick={() => {
+                t.action?.run();
+                onDismiss(t.id);
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
           <button className="icon-btn ghost small" aria-label="Dismiss" onClick={() => onDismiss(t.id)}>
             <Icon name="close" size={14} />
           </button>

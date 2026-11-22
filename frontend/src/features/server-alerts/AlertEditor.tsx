@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { fetchTickers } from "@/lib/api";
 import { uid } from "@/lib/drawings";
 import { formatPrice } from "@/lib/format";
@@ -152,10 +153,11 @@ export default function AlertEditor({ data, close }: OverlayProps) {
   const quota = device ? null : quotaLine(usage, form.active && (!alert || !alert.active));
   const saveDisabledByQuota = quota?.full === true && form.active && (!alert || !alert.active);
 
+  const needsAccount = device && form.conditions.some((c) => c.kind !== "price") ? "Device alerts watch the price only. Sign in to run indicator rules on the server." : null;
   const problems = [
     !SYMBOL_RE.test(form.symbol) && "Enter a symbol such as BTCUSDT",
     ...form.conditions.map(conditionProblem),
-    device && form.conditions.some((c) => c.kind !== "price") && "Device alerts watch the price only. Sign in to run indicator rules on the server.",
+    needsAccount,
     form.expiresAt != null && form.expiresAt <= Date.now() && "The expiry is in the past",
   ].filter((p): p is string => Boolean(p));
 
@@ -235,6 +237,15 @@ export default function AlertEditor({ data, close }: OverlayProps) {
 
       <fieldset className={s.group}>
         <legend>Rules</legend>
+        {needsAccount && (
+          // A rule handed over from elsewhere (e.g. a strategy's entry rule) that device alerts can't watch.
+          <p className={s.notice} role="alert">
+            {needsAccount}{" "}
+            <button type="button" className="btn small" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.signIn, { mode: "signin" })}>
+              Sign in
+            </button>
+          </p>
+        )}
         {form.conditions.map((c, i) => (
           <ConditionRow
             key={i}

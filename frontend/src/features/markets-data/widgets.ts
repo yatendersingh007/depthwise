@@ -148,8 +148,12 @@ export function widgetConfig(kind: WidgetKind, theme: WidgetTheme, opts: { symbo
 /** Which widget market a symbol opens in. */
 export const marketOf = (id: string): Exclude<WidgetMarket, "calendar"> => widgetSymbol(id)?.market ?? "global";
 
-/** The caption shown with every widget (data plan, Tier 0 table). */
-export const WIDGET_CAPTION = "Delayed · Data by TradingView";
+/** Our label next to every widget; it stays outside the vendor's copyright slot. */
+export const WIDGET_DELAY_LABEL = "Delayed";
+/** The credit link inside the vendor's copyright slot. */
+export const WIDGET_CREDIT = "Data by TradingView";
+/** The caption shown with every widget, as read (data plan, Tier 0 table). */
+export const WIDGET_CAPTION = `${WIDGET_DELAY_LABEL} · ${WIDGET_CREDIT}`;
 
 /** Overlay id of the widget view, and what it opens on. */
 export const WORLD_OVERLAY = "world-markets";

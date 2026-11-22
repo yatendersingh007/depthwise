@@ -17,6 +17,7 @@ import {
   MAX_RETRY_MS,
   neededTimeframes,
   openLinkedDraft,
+  pendingForConditions,
   POLL_MS,
   screenerPath,
   searchWithDraft,
@@ -28,6 +29,7 @@ import {
   retryDelay,
   undoDelete,
   undoScreens,
+  UNDO_DELETE_MS,
   updateScreens,
   WARMING_RETRY_MS,
   WARMUP_POLL_MS,
@@ -205,6 +207,20 @@ describe("scan edits undo / redo", () => {
   });
 });
 
+describe("pendingForConditions", () => {
+  const cov = { symbols: 516, ready1h: 516, ready4h: 516, ready15m: 516, ready1d: 0 };
+
+  it("names a timeframe the conditions read that is still filling", () => {
+    expect(pendingForConditions(cov, ["rsi1d", "quoteVolume"])).toEqual([{ tf: "1D", ready: 0, total: 516 }]);
+  });
+
+  it("ignores timeframes the conditions don't use, and finished ones", () => {
+    expect(pendingForConditions(cov, ["rsi1h", "changePct"])).toEqual([]);
+    expect(pendingForConditions({ ...cov, ready1d: 516 }, ["rsi1d"])).toEqual([]);
+    expect(pendingForConditions(undefined, ["rsi1d"])).toEqual([]);
+  });
+});
+
 describe("delete with undo", () => {
   const mine: Screen = { id: "m1", name: "Mine", conditions: [], sort: { key: "price", dir: "asc" }, columns: setColumns("momentum") };
   beforeEach(() => _resetScreensForTests({ saved: [mine], activeId: "m1", draft: definitionOf(mine), stash: {} }));
@@ -218,6 +234,18 @@ describe("delete with undo", () => {
     expect(_getScreensForTests().activeId).toBe("m1");
     // The toast is gone after an undo; a second undo does nothing.
     expect(undoDelete()).toBe(false);
+  });
+
+  it("closes the undo window after the toast's time", () => {
+    vi.useFakeTimers();
+    try {
+      deleteScreen("m1");
+      vi.advanceTimersByTime(UNDO_DELETE_MS + 1);
+      expect(undoDelete()).toBe(false);
+      expect(_getScreensForTests().saved).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("can't be undone once dismissed", () => {
