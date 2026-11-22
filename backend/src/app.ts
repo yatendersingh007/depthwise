@@ -23,6 +23,7 @@ import { devBillingRouter, plansRouter } from "./routes/plans.js";
 import { screenerRouter } from "./screener/routes.js";
 import { stateRouter } from "./routes/state.js";
 import { strategyRouter } from "./strategy/reports.js";
+import { testOutboxRouter } from "./mail/testOutbox.js";
 
 /** The HTTP API without the listening server or WebSocket hub, so tests can mount it on any port. */
 export function createApp(ctx: AppContext) {
@@ -54,6 +55,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/execution", executionRouter(ctx));
   app.use("/api/strategy", strategyRouter(ctx));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
+  if (ctx.testOutbox) app.use("/api/test", testOutboxRouter(ctx.testOutbox));
   // One shared per-IP budget: these proxies need no login and each call can spend upstream weight.
   const marketBudget = marketLimit(http.marketLimit);
   // Order flow, liquidations and derivatives stats are per-source plan capabilities (plans.ts).

@@ -27,12 +27,26 @@ import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { createRepos } from "./db/repos/index.js";
 import { executionChannel } from "./execution/index.js";
-import { mailerFromEnv } from "./mail/index.js";
+import { createMailer, mailerFromEnv, mailSettingsFromEnv, transportFor } from "./mail/index.js";
+import { createTestOutbox } from "./mail/testOutbox.js";
 import { clientIpResolver } from "./http/clientIp.js";
 import { startDataJobs } from "./providers/data/services.js";
 import { attachHub, registerHubChannel } from "./ws/hub.js";
 
 const db = openDatabase(DB_PATH);
+
+/**
+ * End-to-end runs (NODE_ENV=test, never production): mail is still printed, but also kept for
+ * GET /api/test/mail, and the per-IP auth and mail budgets are wide enough for a full suite.
+ */
+const E2E = process.env.NODE_ENV === "test" && !IS_PROD;
+const testOutbox = E2E ? createTestOutbox() : undefined;
+const e2eLimit = { windowMs: 60_000, max: 1000 };
+function accountMailer() {
+  if (!testOutbox) return mailerFromEnv();
+  const settings = mailSettingsFromEnv();
+  return createMailer(testOutbox.wrap(transportFor(settings)), settings.from);
+}
 
 const ctx: AppContext = {
   db,
@@ -42,20 +56,22 @@ const ctx: AppContext = {
     sessionTtlMs: 30 * 24 * 3600_000,
     cookieSecure: IS_PROD,
     bcryptRounds: 12,
-    loginLimit: { windowMs: 15 * 60_000, max: 10 },
-    registerLimit: { windowMs: 60 * 60_000, max: 5 },
+    loginLimit: E2E ? e2eLimit : { windowMs: 15 * 60_000, max: 10 },
+    registerLimit: E2E ? e2eLimit : { windowMs: 60 * 60_000, max: 5 },
+    ...(E2E ? { mailLimit: e2eLimit, accountMailLimit: e2eLimit } : {}),
   },
   frontendOrigins: FRONTEND_ORIGINS,
   publicApiUrl: PUBLIC_API_URL,
   google: GOOGLE_OAUTH,
-  mail: mailerFromEnv(),
+  mail: accountMailer(),
+  testOutbox,
   devBilling: !IS_PROD,
   trustProxy: TRUST_PROXY,
   http: {
     ...DEFAULT_HTTP_SETTINGS,
     hsts: IS_PROD,
     logRequests: LOG_REQUESTS,
-    marketLimit: { windowMs: 60_000, max: MARKET_RATE_LIMIT_PER_MIN },
+    marketLimit: { windowMs: 60_000, max: E2E ? Math.max(MARKET_RATE_LIMIT_PER_MIN, 10_000) : MARKET_RATE_LIMIT_PER_MIN },
   },
 };
 

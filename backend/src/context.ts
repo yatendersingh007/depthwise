@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Repos } from "./db/repos/index.js";
+import type { TestOutbox } from "./mail/testOutbox.js";
 import type { Mailer } from "./mail/types.js";
 
 export interface RateLimitSettings {
@@ -54,6 +55,8 @@ export interface AppContext {
   trustProxy?: number | boolean | string;
   /** Hardening knobs; DEFAULT_HTTP_SETTINGS when absent (tests). */
   http?: HttpSettings;
+  /** End-to-end runs only (NODE_ENV=test): keeps sent mail and mounts GET /api/test/mail. */
+  testOutbox?: TestOutbox;
 }
 
 export const DEFAULT_HTTP_SETTINGS: HttpSettings = {
