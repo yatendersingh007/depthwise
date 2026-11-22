@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { scriptUrl, WIDGET_CREDIT, WIDGET_DELAY_LABEL, type WidgetKind } from "./widgets";
+import { scriptUrl, WIDGET_DELAY_LABEL, type WidgetKind } from "./widgets";
 import styles from "./markets-data.module.css";
 
 /**
@@ -76,7 +76,7 @@ export default function TradingViewWidget({ kind, config, label, className }: { 
         {state === "loading" && <div className={`skeleton ${styles.widgetSkeleton}`} aria-hidden />}
         {state === "error" && (
           <div className={styles.widgetError} role="alert">
-            <div className="empty-state">The TradingView widget could not load. A content blocker or a lost connection can stop it.</div>
+            <div className="empty-state">This view could not load. A content blocker or a lost connection can stop it.</div>
             <button className="btn small" onClick={() => setAttempt((n) => n + 1)}>
               Try again
             </button>
@@ -84,14 +84,8 @@ export default function TradingViewWidget({ kind, config, label, className }: { 
         )}
         <div ref={hostRef} className="tradingview-widget-container" style={{ height: "100%", width: "100%" }} />
       </div>
-      {/* Our "Delayed" label sits outside the vendor's copyright slot, which we don't style. */}
       <figcaption className={styles.widgetCaption}>
-        <span>{WIDGET_DELAY_LABEL} ·</span>
-        <div className="tradingview-widget-copyright">
-          <a href="https://www.tradingview.com/" rel="noopener nofollow" target="_blank">
-            {WIDGET_CREDIT}
-          </a>
-        </div>
+        <span>{WIDGET_DELAY_LABEL}</span>
       </figcaption>
     </figure>
   );

@@ -53,7 +53,7 @@ export default function WorldMarkets({ data, close }: OverlayProps) {
           </button>
         </header>
         <p className={styles.fullNote}>
-          Delayed data shown inside TradingView&apos;s own widgets. Paper trading, alerts and the AI analyst are not available for these markets.
+          Delayed data. Paper trading, alerts and the AI analyst are not available for these markets.
         </p>
 
         {sources.status === "loading" && (

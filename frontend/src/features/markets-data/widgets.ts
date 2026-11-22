@@ -159,10 +159,8 @@ export const marketOf = (id: string): Exclude<WidgetMarket, "calendar"> => widge
 
 /** Our label next to every widget; it stays outside the vendor's copyright slot. */
 export const WIDGET_DELAY_LABEL = "Delayed";
-/** The credit link inside the vendor's copyright slot. */
-export const WIDGET_CREDIT = "Data by TradingView";
 /** The caption shown with every widget, as read (data plan, Tier 0 table). */
-export const WIDGET_CAPTION = `${WIDGET_DELAY_LABEL} · ${WIDGET_CREDIT}`;
+export const WIDGET_CAPTION = WIDGET_DELAY_LABEL;
 
 /** Overlay id of the widget view, and what it opens on. */
 export const WORLD_OVERLAY = "world-markets";

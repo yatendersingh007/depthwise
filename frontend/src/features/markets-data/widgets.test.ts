@@ -106,7 +106,7 @@ describe("widget configuration", () => {
   });
 
   it("captions every widget as delayed data by the vendor", () => {
-    expect(WIDGET_CAPTION).toBe("Delayed · Data by TradingView");
+    expect(WIDGET_CAPTION).toBe("Delayed");
   });
 
   it("opens on the requested market or the symbol's own", () => {
