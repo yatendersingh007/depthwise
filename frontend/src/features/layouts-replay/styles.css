@@ -33,6 +33,25 @@
   display: inline-grid;
   color: var(--accent);
 }
+/* Unsaved changes on the active layout: a solid dot (a pulsing one while auto-save is about to run). */
+.lr-unsaved {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--warn-soft);
+}
+.lr-unsaved.saving {
+  background: var(--text-3);
+  box-shadow: none;
+  animation: lr-pulse var(--dur-3) var(--ease-out) infinite alternate;
+}
+@keyframes lr-pulse {
+  to {
+    opacity: 0.35;
+  }
+}
 .lr-menu-pop {
   width: 320px;
   max-width: calc(100vw - 24px);
@@ -114,11 +133,59 @@
   display: inline-grid;
   color: var(--text-3);
 }
-.lr-layout-name {
+.lr-layout-text {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 4px 0;
+}
+.lr-layout-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.lr-layout-sub {
+  overflow: hidden;
+  color: var(--text-3);
+  font: 500 var(--fs-2xs) / 1.3 var(--font-mono-stack);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-star {
+  flex: none;
+  color: var(--text-3);
+}
+.lr-star.on {
+  color: var(--warn);
+}
+.lr-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lr-sort button {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+}
+.lr-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.lr-search > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.lr-search .input {
+  flex: 1;
+  min-width: 0;
+  padding-left: 32px;
 }
 .lr-layout-actions {
   display: flex;
@@ -164,6 +231,77 @@
   width: 16px;
   height: 16px;
   accent-color: var(--accent);
+}
+
+/* ---------- Grid resize (wide screens; narrower ones stack the charts) ---------- */
+.chart-grid:has(> .lr-splits) {
+  position: relative;
+}
+.lr-splits {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+}
+.lr-split {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  border-radius: var(--r-pill);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.lr-split.col {
+  top: 0;
+  bottom: 0;
+  width: var(--gap-shell);
+  cursor: col-resize;
+}
+.lr-split.row {
+  left: 0;
+  right: 0;
+  height: var(--gap-shell);
+  cursor: row-resize;
+}
+.lr-split::after {
+  content: "";
+  position: absolute;
+  border-radius: var(--r-pill);
+  background: var(--border-strong);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.lr-split.col::after {
+  top: 50%;
+  left: calc(50% - 1.5px);
+  width: 3px;
+  height: 36px;
+  transform: translateY(-50%);
+}
+.lr-split.row::after {
+  left: 50%;
+  top: calc(50% - 1.5px);
+  height: 3px;
+  width: 36px;
+  transform: translateX(-50%);
+}
+.lr-split:hover::after,
+.lr-split:focus-visible::after,
+.lr-split[data-dragging]::after {
+  opacity: 1;
+}
+.lr-split[data-dragging] {
+  background: var(--accent-soft);
+}
+@media (min-width: 901px) {
+  .chart-grid[data-lr-sized] {
+    grid-template-columns: var(--lr-cols);
+    grid-template-rows: var(--lr-rows);
+  }
+}
+@media (max-width: 900px) {
+  .lr-splits {
+    display: none;
+  }
 }
 
 /* ---------- Per-cell layer ---------- */
@@ -299,11 +437,6 @@
   background: var(--accent);
   border-color: var(--accent);
 }
-@media (prefers-reduced-motion: reduce) {
-  .lr-link-legend {
-    transition: none;
-  }
-}
 
 /*
  * Room for the bottom bars. Chart.tsx lifts the canvas by --chart-reserve-bottom, so the date
@@ -399,6 +532,88 @@
   place-items: center;
   padding: 0;
 }
+/* The bar's wrapper only groups the bar and the go-to marker; both position against the cell. */
+.lr-range-root {
+  display: contents;
+}
+.lr-range-item {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-pill);
+}
+.lr-range-item.on {
+  background: var(--fill-active);
+}
+.lr-range-iv {
+  padding: 0 7px 0 1px;
+  color: var(--accent);
+  font: 600 var(--fs-2xs) / 1 var(--font-mono-stack);
+}
+/* Narrow cells hide the range pills; this names the range and timeframe in use instead. */
+.lr-range-now {
+  display: none;
+  padding: 0 6px;
+  color: var(--text-2);
+  font: 600 var(--fs-2xs) / 1 var(--font-mono-stack);
+  white-space: nowrap;
+}
+.lr-goto-mode {
+  align-self: flex-start;
+}
+.lr-goto-mode button {
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: var(--fs-xs);
+}
+.lr-goto {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lr-goto-field {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.lr-note.lr-error {
+  color: var(--warn);
+}
+/* Go-to marker: page markup over the canvas (never in a capture), gone after 3 s. */
+.lr-target {
+  position: absolute;
+  top: 0;
+  width: 0;
+  border-left: 1.5px dashed var(--accent);
+  pointer-events: none;
+  animation: lr-fade 3s var(--ease-out) forwards;
+}
+.lr-target-chip {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: var(--r-pill);
+  background: var(--glass-tint), var(--glass-2);
+  border: 1px solid var(--accent);
+  box-shadow: var(--shadow-1);
+  color: var(--text);
+  font: 600 var(--fs-2xs) / 1.2 var(--font-mono-stack);
+  white-space: nowrap;
+}
+@keyframes lr-fade {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
 .lr-date {
   position: relative;
 }
@@ -410,7 +625,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 260px;
+  width: 280px;
+  max-width: calc(100vw - 24px);
   padding: 12px;
   transform-origin: bottom right;
 }
@@ -430,6 +646,9 @@
   .lr-date-ranges {
     display: flex;
   }
+  .lr-range-now {
+    display: inline;
+  }
   .lr-ranges {
     right: 64px;
   }
@@ -448,13 +667,53 @@
   gap: 8px;
   width: max-content;
   max-width: calc(100% - 24px);
-  padding: 6px 8px 6px 12px;
-  border-radius: var(--r-lg);
+  padding: 6px 10px 6px 4px;
+  border-radius: var(--r-pill);
   background: var(--glass-tint), var(--glass-2);
   border: 1px solid var(--border-strong);
   box-shadow: var(--highlight), var(--shadow-2);
   font-size: var(--fs-sm);
   animation: lr-rise var(--dur-2) var(--ease-out);
+}
+/* Wrapped onto several rows in a narrow cell: a pill would clip the corners, so it becomes a card. */
+.lr-replay[data-wrapped="true"] {
+  border-radius: var(--r-lg);
+}
+/* Dragged off its dock: it floats over the chart, so it lifts a little further. */
+.lr-replay.undocked {
+  box-shadow: var(--highlight), var(--shadow-2), 0 0 0 1px var(--accent-soft);
+  animation: none;
+}
+.lr-grip {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 32px;
+  margin-right: -2px;
+  border-radius: var(--r-pill);
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.lr-grip:hover,
+.lr-grip:focus-visible {
+  color: var(--text);
+}
+.lr-grip:active {
+  cursor: grabbing;
+}
+.lr-replay-time {
+  width: 104px;
+  min-height: 28px;
+}
+.lr-blind.on {
+  background: var(--fill-active);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.lr-blind.on svg {
+  color: var(--accent);
 }
 @keyframes lr-rise {
   from {
@@ -486,8 +745,9 @@
   height: 14px;
   border-radius: 50%;
 }
+/* Errors use the notice color: up/down stay for price direction only. */
 .lr-replay-error {
-  color: var(--down);
+  color: var(--warn);
   font-weight: 600;
 }
 .lr-play {
@@ -535,7 +795,7 @@
   padding: 22px 16px;
 }
 .lr-error {
-  color: var(--down);
+  color: var(--warn);
 }
 .lr-results {
   display: flex;
@@ -610,4 +870,22 @@
 }
 .lr-summary-actions {
   justify-content: flex-end;
+}
+
+/* Last, so it wins over every animation and transition above. */
+@media (prefers-reduced-motion: reduce) {
+  .lr-link-legend,
+  .lr-split,
+  .lr-split::after,
+  .lr-grip {
+    transition: none;
+  }
+  .lr-unsaved.saving,
+  .lr-replay {
+    animation: none;
+  }
+  /* The go-to marker still leaves after 3 s (a timer removes it), just without the fade. */
+  .lr-target {
+    animation: none;
+  }
 }

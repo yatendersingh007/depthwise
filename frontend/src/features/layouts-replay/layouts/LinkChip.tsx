@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { focusMenuItem, menuKeys } from "@/lib/a11y";
 import { FIcon } from "../icons";
 import { useDismiss } from "../ui";
-import { LINK_GROUPS, LINK_NAMES, SYNC_LABELS, activeLayout, syncSummary, updateLayout, type LinkGroup, type SyncOptions } from "./model";
+import { LINK_GROUPS, LINK_NAMES, SYNC_HINTS, SYNC_LABELS, activeLayout, syncSummary, updateLayout, type LinkGroup, type SyncOptions } from "./model";
 import { setLayouts, useLayouts } from "./store";
 import { useSetLink } from "./useLayoutsBridge";
 
@@ -78,7 +78,7 @@ export default function LinkChip({ cell }: { cell: number }) {
             Linked charts share
           </span>
           {(Object.keys(SYNC_LABELS) as (keyof SyncOptions)[]).map((k) => (
-            <button key={k} role="menuitemcheckbox" aria-checked={layout.sync[k]} className="menu-row" onClick={() => toggleSync(k)}>
+            <button key={k} role="menuitemcheckbox" aria-checked={layout.sync[k]} className="menu-row" onClick={() => toggleSync(k)} title={SYNC_HINTS[k]}>
               <span className={`lr-tick ${layout.sync[k] ? "on" : ""}`} aria-hidden>
                 {layout.sync[k] && <FIcon name="check" size={12} />}
               </span>
