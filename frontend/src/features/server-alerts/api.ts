@@ -1,5 +1,5 @@
 import { apiRequest } from "@/lib/api";
-import type { AlertEvent, AlertInput, AlertsResponse, Channel, ChannelConfig, ChannelsInfo, Delivery, ServerAlert } from "./types";
+import type { AlertEvent, AlertInput, AlertsResponse, BulkAction, BulkResult, Channel, ChannelConfig, ChannelsInfo, Delivery, ServerAlert } from "./types";
 
 const BASE = "/api/alerts";
 
@@ -14,6 +14,13 @@ export const updateAlert = async (id: string, input: AlertInput) =>
 export const setAlertActive = async (id: string, active: boolean) =>
   (await apiRequest<{ alert: ServerAlert }>(`${BASE}/${id}`, { method: "PATCH", json: { active } })).alert;
 
+/** Switches on/off and/or moves the expiry; switching on re-arms, a new expiry alone does not. */
+export const patchAlert = async (id: string, patch: { active?: boolean; expiresAt?: number | null }) =>
+  (await apiRequest<{ alert: ServerAlert }>(`${BASE}/${id}`, { method: "PATCH", json: patch })).alert;
+
+export const bulkAlerts = (action: BulkAction, ids?: string[]) =>
+  apiRequest<BulkResult>(`${BASE}/bulk`, { method: "POST", json: ids ? { action, ids } : { action } });
+
 export const deleteAlert = (id: string) => apiRequest<void>(`${BASE}/${id}`, { method: "DELETE" });
 
 export const fetchEvents = async (limit: number, before?: number) =>
@@ -26,7 +33,7 @@ export const clearEvents = () => apiRequest<void>(`${BASE}/events`, { method: "D
 
 export const fetchChannels = () => apiRequest<ChannelsInfo>(`${BASE}/channels`);
 
-export type ChannelsPatch = Partial<Pick<ChannelConfig, "telegramChatId" | "webhookUrl" | "email">> & { rotateWebhookSecret?: boolean };
+export type ChannelsPatch = Partial<Pick<ChannelConfig, "telegramChatId" | "webhookUrl" | "email" | "webhookFormat">> & { rotateWebhookSecret?: boolean };
 
 export const saveChannels = (patch: ChannelsPatch) => apiRequest<ChannelsInfo>(`${BASE}/channels`, { method: "PUT", json: patch });
 

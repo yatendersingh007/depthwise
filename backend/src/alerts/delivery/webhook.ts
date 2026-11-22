@@ -30,7 +30,7 @@ function postOnce(url: URL, body: string, headers: Record<string, string>, opts:
       url,
       {
         method: "POST",
-        headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), "user-agent": "TradeView-Alerts/1", ...headers },
+        headers: { "content-type": JSON_TYPE, "content-length": Buffer.byteLength(body), "user-agent": "TradeView-Alerts/1", ...headers },
         timeout: opts.timeoutMs,
         ...(opts.allowPrivate ? {} : { lookup: safeLookup }),
       },
@@ -46,32 +46,73 @@ function postOnce(url: URL, body: string, headers: Record<string, string>, opts:
   });
 }
 
+export const JSON_TYPE = "application/json";
+export const TEXT_TYPE = "text/plain; charset=utf-8";
+
+/** A webhook body and its content type. */
+export interface WebhookBody {
+  body: string;
+  contentType: string;
+}
+
 /**
- * POSTs `payload` as JSON with an HMAC signature. Retries network errors, 429 and 5xx with
- * backoff; 3xx (redirects are not followed) and other 4xx fail at once, as do blocked hosts.
+ * The body for "message" format: the alert's own message, sent as application/json when it is a
+ * JSON object or array (so bots can read fields), else as text/plain.
+ */
+export function messageBody(message: string): WebhookBody {
+  return isJsonText(message) ? { body: message.trim(), contentType: JSON_TYPE } : { body: message, contentType: TEXT_TYPE };
+}
+
+/** True when `text` is a JSON object or array. */
+export function isJsonText(text: string): boolean {
+  const t = text.trim();
+  if (!(t.startsWith("{") || t.startsWith("["))) return false;
+  try {
+    JSON.parse(t);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * POSTs `payload` as JSON (or a prepared `WebhookBody` as is) with an HMAC signature over the body.
+ * Retries network errors, 429 and 5xx with backoff; 3xx (redirects are not followed) and other 4xx
+ * fail at once, as do blocked hosts. The Delivery carries the last HTTP status received.
  */
 export async function sendWebhook(rawUrl: string, secret: string, payload: unknown, options: WebhookOptions = {}): Promise<Delivery> {
+  return sendWebhookBody(rawUrl, secret, { body: JSON.stringify(payload), contentType: JSON_TYPE }, options);
+}
+
+export async function sendWebhookBody(rawUrl: string, secret: string, { body, contentType }: WebhookBody, options: WebhookOptions = {}): Promise<Delivery> {
   const opts: Required<WebhookOptions> = { backoffMs: [1000, 4000, 15000], timeoutMs: 8000, allowPrivate: false, ...options };
   const problem = opts.allowPrivate ? null : webhookUrlProblem(rawUrl);
   if (problem) return { ok: false, attempts: 0, error: problem };
   const url = new URL(rawUrl);
-  const body = JSON.stringify(payload);
 
   let attempts = 0;
   let error = "";
+  let last: number | undefined;
+  const withStatus = (d: Delivery): Delivery => (last != null ? { ...d, status: last } : d);
   for (let i = 0; i <= opts.backoffMs.length; i++) {
     if (i > 0) await sleep(opts.backoffMs[i - 1]);
     attempts++;
     const ts = Math.floor(Date.now() / 1000);
     try {
-      const status = await postOnce(url, body, { [SIGNATURE_HEADER]: signPayload(secret, ts, body), [TIMESTAMP_HEADER]: String(ts) }, opts);
-      if (status >= 200 && status < 300) return { ok: true, attempts };
+      const status = await postOnce(
+        url,
+        body,
+        { "content-type": contentType, [SIGNATURE_HEADER]: signPayload(secret, ts, body), [TIMESTAMP_HEADER]: String(ts) },
+        opts,
+      );
+      last = status;
+      if (status >= 200 && status < 300) return { ok: true, attempts, status };
       error = `HTTP ${status}`;
       if (status !== 429 && status < 500) throw new PermanentError(error);
     } catch (err) {
-      if (err instanceof PermanentError || err instanceof BlockedAddressError) return { ok: false, attempts, error: err.message };
+      if (err instanceof PermanentError || err instanceof BlockedAddressError) return withStatus({ ok: false, attempts, error: err.message });
       error = err instanceof Error ? err.message : String(err);
     }
   }
-  return { ok: false, attempts, error };
+  return withStatus({ ok: false, attempts, error });
 }

@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { ApiError } from "@/lib/api";
 import * as api from "./api";
 import { markSignedOut } from "./session";
-import type { AlertEvent, AlertInput, AlertsResponse, ChannelsInfo, ServerAlert } from "./types";
+import type { AlertEvent, AlertInput, AlertsResponse, BulkAction, ChannelsInfo, ServerAlert } from "./types";
 
 /**
  * Client cache of the signed-in user's server alerts, history and channel settings.
@@ -116,6 +116,21 @@ export async function updateServerAlert(id: string, input: AlertInput) {
 export async function toggleServerAlert(id: string, active: boolean) {
   putAlert(await api.setAlertActive(id, active));
 }
+
+/** Moves an alert's expiry; `activate` also switches it back on (an expired alert being extended). */
+export async function setServerAlertExpiry(id: string, expiresAt: number | null, activate = false) {
+  putAlert(await api.patchAlert(id, activate ? { expiresAt, active: true } : { expiresAt }));
+}
+
+/** Runs a bulk action on the server and takes its fresh list. Resolves to the server's report. */
+export async function bulkServerAlerts(action: BulkAction, ids?: string[]) {
+  const r = await api.bulkAlerts(action, ids);
+  alertsStore.set((s) => ({ ...s, phase: "ready", alerts: r.alerts, usage: r.usage, error: null }));
+  return r;
+}
+
+/** The cached alerts, outside React (e.g. to look up a firing's toast / sound switches). */
+export const getServerAlerts = () => alertsStore.get().alerts;
 
 export async function removeServerAlert(id: string) {
   const before = alertsStore.get();

@@ -6,7 +6,7 @@ import { cachedKlines } from "../providers/candleCache.js";
 import { subscribeStream } from "../ws/hub.js";
 import { alertSettingsFromEnv, type AlertChannelSettings } from "./config.js";
 import type { Mailer } from "./delivery/email.js";
-import { createNotifier, type Notifier } from "./delivery/index.js";
+import { createNotifier, type Notifier, type NotifierDeps } from "./delivery/index.js";
 import type { WebhookOptions } from "./delivery/webhook.js";
 import { AlertEngine } from "./engine.js";
 import { alertsRepo, type AlertsRepo } from "./repo.js";
@@ -25,6 +25,7 @@ export interface AlertServiceOptions {
   settings?: AlertChannelSettings;
   webhook?: WebhookOptions;
   mailer?: Mailer;
+  transports?: NotifierDeps["transports"];
 }
 
 /**
@@ -37,7 +38,14 @@ export function alertService(ctx: AppContext, options: AlertServiceOptions = {})
   if (!s) {
     const repo = alertsRepo(ctx.db);
     const settings = options.settings ?? alertSettingsFromEnv();
-    const notifier = createNotifier({ repo, users: ctx.repos.users, settings, webhook: options.webhook, mailer: options.mailer });
+    const notifier = createNotifier({
+      repo,
+      users: ctx.repos.users,
+      settings,
+      webhook: options.webhook,
+      mailer: options.mailer,
+      transports: options.transports,
+    });
     const engine = new AlertEngine({ repo, notifier, ...alertMarket(ctx) });
     s = { repo, notifier, engine, settings };
     services.set(ctx, s);

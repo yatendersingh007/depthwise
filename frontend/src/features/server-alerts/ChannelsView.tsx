@@ -2,10 +2,11 @@
 
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { testChannel } from "./api";
+import { testOutcome } from "./describe";
 import { AlertIcon } from "./icons";
 import { currentSubscription, disablePush, enablePush, pushSupport } from "./push";
 import { bumpPushDevices, errorMessage, loadChannels, patchChannels, useAlertChannels } from "./store";
-import type { Channel, ChannelsInfo, Delivery } from "./types";
+import type { Channel, ChannelsInfo, Delivery, WebhookFormat } from "./types";
 import type { ChannelsPatch } from "./api";
 import s from "./alerts.module.css";
 
@@ -29,9 +30,11 @@ function useAction() {
   return { busy, outcome, run };
 }
 
-const deliveryText = (d: Delivery) => {
-  if (!d.ok) throw new Error(d.error ?? "Not delivered");
-  return "Test sent. Check that it arrived.";
+/** The status line after a test: resolves with the success text, throws with the failure text. */
+const testResultText = (d: Delivery) => {
+  const r = testOutcome(d);
+  if (!r.ok) throw new Error(r.text);
+  return r.text;
 };
 
 function Status({ outcome }: { outcome: Outcome }) {
@@ -56,7 +59,7 @@ function ChannelCard({ title, badge, children }: { title: string; badge?: ReactN
 
 function TestButton({ channel, disabled, onResult }: { channel: Channel; disabled?: boolean; onResult: ReturnType<typeof useAction> }) {
   return (
-    <button type="button" className="btn small" disabled={disabled || onResult.busy} onClick={() => void onResult.run(async () => deliveryText(await testChannel(channel)))}>
+    <button type="button" className="btn small" disabled={disabled || onResult.busy} onClick={() => void onResult.run(async () => testResultText(await testChannel(channel)))}>
       <AlertIcon name="send" size={14} /> Test
     </button>
   );
@@ -139,7 +142,7 @@ function PushCard({ info }: { info: ChannelsInfo }) {
     subscribed == null ? (
       <span className="skeleton skeleton-text" style={{ width: 54 }} />
     ) : (
-      <span className={`badge ${subscribed ? "badge-up" : ""}`}>{subscribed ? "On here" : "Off here"}</span>
+      <span className={`badge ${subscribed ? "badge-accent" : ""}`}>{subscribed ? "On here" : "Off here"}</span>
     );
 
   return (
@@ -174,7 +177,7 @@ function TelegramCard({ info }: { info: ChannelsInfo }) {
     );
   }
   return (
-    <ChannelCard title="Telegram" badge={info.config.telegramChatId ? <span className="badge badge-up">Linked</span> : undefined}>
+    <ChannelCard title="Telegram" badge={info.config.telegramChatId ? <span className="badge badge-accent">Linked</span> : undefined}>
       <p>
         Send any message to {info.telegramBot ? <b>@{info.telegramBot}</b> : "the bot"}, then paste your chat id (a bot such as @userinfobot shows it).
       </p>
@@ -190,6 +193,8 @@ function TelegramCard({ info }: { info: ChannelsInfo }) {
 function WebhookCard({ info }: { info: ChannelsInfo }) {
   const test = useAction();
   const secretAction = useAction();
+  const formatAction = useAction();
+  const formatLabelId = useId();
   const [reveal, setReveal] = useState(false);
   if (!info.available.webhook) {
     return (
@@ -199,13 +204,36 @@ function WebhookCard({ info }: { info: ChannelsInfo }) {
     );
   }
   const secret = info.config.webhookSecret;
+  const format = info.config.webhookFormat ?? "envelope";
+  const setFormat = (next: WebhookFormat) =>
+    void formatAction.run(async () => {
+      await patchChannels({ webhookFormat: next });
+      return next === "message" ? "Each firing now sends the alert's message as the body." : "Each firing now sends the signed JSON envelope.";
+    });
   return (
-    <ChannelCard title="Webhook" badge={info.config.webhookUrl ? <span className="badge badge-up">Set</span> : undefined}>
+    <ChannelCard title="Webhook" badge={info.config.webhookUrl ? <span className="badge badge-accent">Set</span> : undefined}>
       <p>
-        Each firing is POSTed as JSON, signed in <code>X-TradeView-Signature</code> (HMAC-SHA256 of <code>timestamp.body</code>, timestamp in{" "}
-        <code>X-TradeView-Timestamp</code>). Failed deliveries are retried. Private and local addresses are refused.
+        Each firing is POSTed to your endpoint, signed in <code>X-TradeView-Signature</code> (HMAC-SHA256 of <code>timestamp.body</code>, timestamp in{" "}
+        <code>X-TradeView-Timestamp</code>). Failed deliveries are retried. Private and local addresses are refused. Don&apos;t put secrets in alert
+        messages.
       </p>
       <SettingForm label="Endpoint URL" type="url" initial={info.config.webhookUrl ?? ""} placeholder="https://example.com/hook" toPatch={(v) => ({ webhookUrl: v || null })} />
+      <span className={s.label} id={formatLabelId}>
+        Body
+      </span>
+      <div className="seg" role="group" aria-labelledby={formatLabelId}>
+        {(["envelope", "message"] as const).map((f) => (
+          <button key={f} type="button" className={format === f ? "on" : ""} aria-pressed={format === f} disabled={formatAction.busy} onClick={() => format !== f && setFormat(f)}>
+            {f === "envelope" ? "JSON envelope" : "Alert message only"}
+          </button>
+        ))}
+      </div>
+      <p>
+        {format === "envelope"
+          ? "JSON with the event, alert, price, message and rule readings (application/json)."
+          : "The alert's message as written: sent as application/json when it is valid JSON, otherwise as text/plain. Alerts without a message send the rule readings."}
+      </p>
+      <Status outcome={formatAction.outcome} />
       <span className={s.label}>Signing secret</span>
       <div className={s.inline}>
         <code className={s.secret} aria-label={reveal ? "Signing secret" : "Signing secret (hidden)"}>

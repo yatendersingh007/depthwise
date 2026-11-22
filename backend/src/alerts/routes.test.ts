@@ -110,6 +110,90 @@ describe("alerts API", () => {
     expect((await c.get("/api/alerts/channels")).body.pushDevices).toBe(0);
   });
 
+  it("stores the per-alert toast and sound switches", async () => {
+    const created = (await c.post("/api/alerts", alert({ toast: false }))).body.alert;
+    expect(created).toMatchObject({ toast: false, sound: true });
+    const edited = await c.put(`/api/alerts/${created.id}`, alert({ toast: true, sound: false }));
+    expect(edited.body.alert).toMatchObject({ toast: true, sound: false });
+    // A plain on/off switch keeps them.
+    const off = await c.request("PATCH", `/api/alerts/${created.id}`, { active: false });
+    expect(off.body.alert).toMatchObject({ active: false, toast: true, sound: false });
+  });
+
+  it("stores range conditions", async () => {
+    const r = await c.post("/api/alerts", alert({ conditions: [{ kind: "price", op: "enters", value: 60000, high: 65000 }] }));
+    expect(r.status).toBe(201);
+    expect(r.body.alert.conditions).toEqual([{ kind: "price", op: "enters", value: 60000, high: 65000 }]);
+    expect((await c.post("/api/alerts", alert({ conditions: [{ kind: "price", op: "inside", value: 60000 }] }))).status).toBe(400);
+  });
+
+  it("extends the expiry without re-arming a running alert, and restarts an expired one", async () => {
+    const soon = Date.now() + 3600_000;
+    const created = (await c.post("/api/alerts", alert({ triggerMode: "every_time", expiresAt: soon }))).body.alert;
+    const { repo } = alertService(app.ctx);
+    repo.markFired(created.id, Date.now(), 1);
+
+    const later = soon + 7 * 86_400_000;
+    const extended = await c.request("PATCH", `/api/alerts/${created.id}`, { expiresAt: later });
+    expect(extended.status).toBe(200);
+    expect(extended.body.alert).toMatchObject({ expiresAt: later, active: true });
+    expect(extended.body.alert.lastTriggeredAt).not.toBeNull();
+
+    // Expired and switched off by the engine: extending and switching on together brings it back.
+    app.ctx.db.prepare("UPDATE alerts SET expires_at = ?, active = 0 WHERE id = ?").run(Date.now() - 1000, created.id);
+    expect((await c.request("PATCH", `/api/alerts/${created.id}`, { active: true })).status).toBe(400);
+    const restarted = await c.request("PATCH", `/api/alerts/${created.id}`, { active: true, expiresAt: later });
+    expect(restarted.body.alert).toMatchObject({ active: true, expiresAt: later, lastTriggeredAt: null });
+
+    expect((await c.request("PATCH", `/api/alerts/${created.id}`, { expiresAt: null })).body.alert.expiresAt).toBeNull();
+    expect((await c.request("PATCH", `/api/alerts/${created.id}`, {})).status).toBe(400);
+  });
+
+  it("pauses, resumes and deletes inactive alerts in bulk", async () => {
+    const limit = PLANS.free.limits.serverAlerts;
+    const ids: string[] = [];
+    for (let i = 0; i < limit; i++) ids.push((await c.post("/api/alerts", alert({ name: `a${i}` }))).body.alert.id);
+    const parked = (await c.post("/api/alerts", alert({ name: "parked", active: false }))).body.alert.id;
+
+    const paused = await c.post("/api/alerts/bulk", { action: "pause" });
+    expect(paused.body).toMatchObject({ changed: limit, skipped: 0, usage: { active: 0, limit } });
+    expect(paused.body.alerts.every((a: { active: boolean }) => !a.active)).toBe(true);
+
+    // limit + 1 paused alerts, room for `limit`: one waits, with the reason.
+    const resumed = await c.post("/api/alerts/bulk", { action: "resume" });
+    expect(resumed.body).toMatchObject({ changed: limit, skipped: 1, usage: { active: limit } });
+    expect(resumed.body.reason).toMatch(/plan allows/);
+    const waiting = resumed.body.alerts.filter((a: { active: boolean }) => !a.active);
+    expect(waiting).toHaveLength(1);
+
+    // Limited to some ids.
+    const running = [parked, ...ids].find((id) => id !== waiting[0].id)!;
+    const one = await c.post("/api/alerts/bulk", { action: "pause", ids: [running] });
+    expect(one.body).toMatchObject({ changed: 1, usage: { active: limit - 1 } });
+
+    const removed = await c.post("/api/alerts/bulk", { action: "delete_inactive" });
+    expect(removed.body.changed).toBe(2);
+    expect(removed.body.alerts).toHaveLength(limit - 1);
+    expect((await c.post("/api/alerts/bulk", { action: "explode" })).status).toBe(400);
+  });
+
+  it("bulk actions never touch another user's alerts", async () => {
+    const theirs = app.client();
+    await theirs.register("other@example.com");
+    const id = (await theirs.post("/api/alerts", alert({ active: false }))).body.alert.id;
+    await c.post("/api/alerts/bulk", { action: "delete_inactive", ids: [id] });
+    await c.post("/api/alerts/bulk", { action: "resume", ids: [id] });
+    expect((await theirs.get("/api/alerts")).body.alerts).toMatchObject([{ id, active: false }]);
+  });
+
+  it("does not resume expired alerts in bulk", async () => {
+    const id = (await c.post("/api/alerts", alert({ active: false, expiresAt: Date.now() + 60_000 }))).body.alert.id;
+    app.ctx.db.prepare("UPDATE alerts SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, id);
+    const r = await c.post("/api/alerts/bulk", { action: "resume" });
+    expect(r.body).toMatchObject({ changed: 0, skipped: 1 });
+    expect(r.body.reason).toMatch(/Expired/);
+  });
+
   it("lists, polls and clears history", async () => {
     const created = (await c.post("/api/alerts", alert())).body.alert;
     const { repo } = alertService(app.ctx);

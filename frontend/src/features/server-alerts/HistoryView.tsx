@@ -3,16 +3,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { formatDateTime, formatPrice } from "@/lib/format";
-import type { PriceAlert } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { CHANNEL_LABEL } from "./describe";
+import { CHANNEL_LABEL, deliveryCode, deliveryText } from "./describe";
+import { AlertIcon } from "./icons";
+import { describeLocal, type LocalAlert } from "./local";
 import { clearHistory, errorMessage, loadEvents, loadMoreEvents, useAlertEvents } from "./store";
 import type { AlertEvent, Channel } from "./types";
 import s from "./alerts.module.css";
 
 interface HistoryProps {
   signedIn: boolean;
-  local: PriceAlert[];
+  local: LocalAlert[];
   onSelect: (symbol: string) => void;
   /** Empty-state action: back to the list with the price field focused. */
   onCreate: () => void;
@@ -161,21 +162,34 @@ function EventRow({ event: e, onSelect }: { event: AlertEvent; onSelect: (symbol
           {e.message} <span className="num">· {formatPrice(e.price)}</span>
         </span>
         {deliveries.length > 0 && (
-          <div className={s.deliveries}>
+          // Delivery status is not price direction: neutral when it went out, the warn tint when it failed, and always in words.
+          <ul className={s.deliveries} aria-label="Delivery">
             {deliveries.map(([c, d]) => (
-              <span key={c} className={`badge ${d.ok ? "badge-up" : "badge-down"}`} title={d.ok ? `Delivered${d.attempts > 1 ? ` after ${d.attempts} attempts` : ""}` : d.error}>
-                {d.ok ? "✓" : "✕"} {CHANNEL_LABEL[c]}
-              </span>
+              <li key={c} className={`badge ${d.ok ? "" : "badge-warn"} ${s.delivery}`} title={deliveryText(d)}>
+                <AlertIcon name={d.ok ? "check" : "warn"} size={12} />
+                <span>{CHANNEL_LABEL[c]}</span>
+                <span className={`num ${s.deliveryCode}`}>{deliveryCode(d)}</span>
+                <span className="sr-only">: {deliveryText(d)}</span>
+              </li>
             ))}
-          </div>
+          </ul>
+        )}
+        {deliveries.some(([, d]) => !d.ok) && (
+          <p className={s.deliveryError}>
+            {deliveries
+              .filter(([, d]) => !d.ok)
+              .map(([c, d]) => `${CHANNEL_LABEL[c]}: ${deliveryText(d)}`)
+              .join(" · ")}
+          </p>
         )}
       </div>
     </li>
   );
 }
 
-function LocalHistory({ alerts, onSelect, onCreate }: { alerts: PriceAlert[]; onSelect: (symbol: string) => void; onCreate: () => void }) {
-  const fired = alerts.filter((a) => a.triggeredAt).sort((a, b) => b.triggeredAt! - a.triggeredAt!);
+function LocalHistory({ alerts, onSelect, onCreate }: { alerts: LocalAlert[]; onSelect: (symbol: string) => void; onCreate: () => void }) {
+  const firedAt = (a: LocalAlert) => a.triggeredAt ?? a.lastFiredAt;
+  const fired = alerts.filter((a) => firedAt(a) != null).sort((a, b) => firedAt(b)! - firedAt(a)!);
   if (fired.length === 0)
     return <EmptyHistory onCreate={onCreate}>No device alerts have triggered yet. Sign in to keep a full history of server alerts.</EmptyHistory>;
   return (
@@ -190,10 +204,12 @@ function LocalHistory({ alerts, onSelect, onCreate }: { alerts: PriceAlert[]; on
               <button type="button" className={s.symbolBtn} onClick={() => onSelect(a.symbol)} title="Show on chart">
                 {a.symbol}
               </button>
-              <time className="muted">{formatDateTime(a.triggeredAt!)}</time>
+              <time className="muted">{formatDateTime(firedAt(a)!)}</time>
             </div>
             <span className={`${s.eventMsg} num`}>
-              {a.direction === "above" ? "Rose to" : "Fell to"} {formatPrice(a.price)}
+              {a.name ? `${a.name} · ` : ""}
+              {a.rules?.length ? describeLocal(a) : `${a.direction === "above" ? "Rose to" : "Fell to"} ${formatPrice(a.price)}`}
+              {a.fireCount && a.fireCount > 1 ? ` · ${a.fireCount}×` : ""}
             </span>
           </div>
         </li>

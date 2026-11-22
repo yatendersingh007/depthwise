@@ -2,6 +2,7 @@ import type { Candle } from "../binance/rest.js";
 import type { StreamMessage } from "../binance/stream.js";
 import type { Interval } from "../config.js";
 import type { Notifier } from "./delivery/index.js";
+import { isJsonText } from "./delivery/webhook.js";
 import { evaluateAlert, fmt, isExpired, shouldFire, type Evaluation } from "./evaluate.js";
 import type { AlertsRepo } from "./repo.js";
 import { lookback, type Alert } from "./schema.js";
@@ -49,27 +50,32 @@ const EXPIRY_SWEEP_MS = 60_000;
 /** Extra bars kept beyond the deepest lookback. */
 const SLACK = 50;
 
-const TOKEN_RE = /\{\{\s*(symbol|interval|price|time)\s*\}\}|\{\s*(symbol|interval|price|time)\s*\}/g;
+const TOKEN_RE = /\{\{\s*(symbol|interval|price|time|name)\s*\}\}|\{\s*(symbol|interval|price|time|name)\s*\}/g;
 
 /** "2026-11-22 10:15 UTC": the firing time in a custom message, always UTC so it reads the same everywhere. */
 const utcStamp = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
+type MessageAlert = Pick<Alert, "message" | "symbol" | "interval"> & { name?: string };
+
+function fill(a: MessageAlert, price: string, firedAt: number) {
+  return a.message!.replace(TOKEN_RE, (_, legacy: string | undefined, key: string | undefined) => {
+    const k = legacy ?? key;
+    return k === "symbol" ? a.symbol : k === "interval" ? a.interval : k === "time" ? utcStamp(firedAt) : k === "name" ? (a.name ?? "") : price;
+  });
+}
+
 /**
- * Fills {symbol}, {price}, {interval} and {time} in a custom alert message. The older
+ * Fills {symbol}, {price}, {interval}, {time} and {name} in a custom alert message. The older
  * double-brace form ({{symbol}}) is still accepted for messages saved before the switch.
+ * A message that is JSON once filled gets a plain price (64250.5, no grouping) so it stays valid
+ * JSON for webhook receivers; any other message gets the readable price (64,250.5).
  * With no custom message, the condition readings are sent.
  */
-export const renderMessage = (
-  a: Pick<Alert, "message" | "symbol" | "interval">,
-  ev: Pick<Evaluation, "price" | "readings">,
-  firedAt: number,
-) =>
-  a.message
-    ? a.message.replace(TOKEN_RE, (_, legacy: string | undefined, key: string | undefined) => {
-        const k = legacy ?? key;
-        return k === "symbol" ? a.symbol : k === "interval" ? a.interval : k === "time" ? utcStamp(firedAt) : fmt(ev.price);
-      })
-    : `${a.symbol} ${a.interval}: ${ev.readings.join(" · ")}`;
+export function renderMessage(a: MessageAlert, ev: Pick<Evaluation, "price" | "readings">, firedAt: number): string {
+  if (!a.message) return `${a.symbol} ${a.interval}: ${ev.readings.join(" · ")}`;
+  const plain = fill(a, String(ev.price), firedAt);
+  return isJsonText(plain) ? plain : fill(a, fmt(ev.price), firedAt);
+}
 
 /**
  * Evaluates every active alert against the live Binance kline streams: on each tick (the

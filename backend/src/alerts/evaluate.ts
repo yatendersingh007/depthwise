@@ -1,6 +1,6 @@
 import type { Candle } from "../binance/rest.js";
 import { bollinger, ema, macd, rsi, sma, type Series } from "./indicators.js";
-import type { Alert, Condition } from "./schema.js";
+import { isRangeOp, type Alert, type Condition, type RangeOp } from "./schema.js";
 
 /**
  * Pure alert evaluation, shared by the engine and its tests.
@@ -34,6 +34,36 @@ const OP_TEXT = {
 } as const;
 
 type LevelOp = keyof typeof OP_TEXT;
+
+const RANGE_TEXT: Record<RangeOp, string> = { enters: "entered", leaves: "left", inside: "inside", outside: "outside" };
+
+const within = (x: number, low: number, high: number) => x >= low && x <= high;
+
+/**
+ * Range operators on [low, high], edges included. enters / leaves compare the previous value with
+ * the current one (from outside to inside, and back); inside / outside look at the current value only.
+ */
+export function compareRange(op: RangeOp, prev: number | null, cur: number, low: number, high: number): boolean {
+  switch (op) {
+    case "inside":
+      return within(cur, low, high);
+    case "outside":
+      return !within(cur, low, high);
+    case "enters":
+      return prev != null && !within(prev, low, high) && within(cur, low, high);
+    case "leaves":
+      return prev != null && within(prev, low, high) && !within(cur, low, high);
+  }
+}
+
+/** Level or range test of `cur` (and `prev`) against a condition's level, or its range [value, high]. */
+function test(op: LevelOp | RangeOp, prev: number | null, cur: number, value: number, high: number | undefined): boolean {
+  if (isRangeOp(op)) return high != null && compareRange(op, prev, cur, value, high);
+  return compare(op, prev == null ? null : prev - value, cur - value);
+}
+
+const target = (op: LevelOp | RangeOp, value: number, high: number | undefined, f: (n: number) => string) =>
+  isRangeOp(op) ? `${RANGE_TEXT[op]} ${f(value)} to ${f(high ?? value)}` : `${OP_TEXT[op]} ${f(value)}`;
 
 /** `prev`/`cur` are differences (value - level); a cross is a sign change that reaches the level. */
 function compare(op: LevelOp, prev: number | null, cur: number): boolean {
@@ -69,8 +99,8 @@ export function evaluateCondition(c: Condition, { candles, prevPrice }: EvalInpu
   switch (c.kind) {
     case "price": {
       const prev = prevPrice ?? (n >= 2 ? candles[n - 2].close : null);
-      const met = compare(c.op, prev == null ? null : prev - c.value, price - c.value);
-      return { met, text: `Price ${fmt(price)} ${OP_TEXT[c.op]} ${fmt(c.value)}` };
+      const met = test(c.op, prev, price, c.value, c.high);
+      return { met, text: `Price ${fmt(price)} ${target(c.op, c.value, c.high, fmt)}` };
     }
     case "change": {
       if (n <= c.bars) return NOT_READY;
@@ -84,8 +114,18 @@ export function evaluateCondition(c: Condition, { candles, prevPrice }: EvalInpu
     case "rsi": {
       const [prev, cur] = lastTwo(rsi(closes(), c.period));
       if (cur == null) return NOT_READY;
-      const met = compare(c.op, prev == null ? null : prev - c.value, cur - c.value);
-      return { met, text: `RSI(${c.period}) ${cur.toFixed(1)} ${OP_TEXT[c.op]} ${c.value}` };
+      const met = test(c.op, prev, cur, c.value, c.high);
+      return { met, text: `RSI(${c.period}) ${cur.toFixed(1)} ${target(c.op, c.value, c.high, String)}` };
+    }
+    case "price_ma": {
+      const avg = (c.ma === "ema" ? ema : sma)(closes(), c.period);
+      const cur = avg[n - 1];
+      if (cur == null) return NOT_READY;
+      // A live tick compares the previous tick with the current average; a close, the previous bar with its own.
+      const prevAvg = n >= 2 ? avg[n - 2] : null;
+      const prev = prevPrice != null ? prevPrice - cur : prevAvg != null ? candles[n - 2].close - prevAvg : null;
+      const met = compare(c.op, prev, price - cur);
+      return { met, text: `Price ${fmt(price)} ${OP_TEXT[c.op]} ${c.ma.toUpperCase()}(${c.period}) ${fmt(cur)}` };
     }
     case "ma_cross": {
       const v = closes();

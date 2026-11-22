@@ -4,11 +4,15 @@ import type { Interval } from "@/lib/types";
 
 export type LevelOp = "above" | "below" | "crosses_above" | "crosses_below" | "crosses";
 export type CrossOp = "crosses_above" | "crosses_below";
+/** Range operators on [value, high] (edges included). */
+export type RangeOp = "enters" | "leaves" | "inside" | "outside";
+export type LevelOrRangeOp = LevelOp | RangeOp;
 
 export type Condition =
-  | { kind: "price"; op: LevelOp; value: number }
+  | { kind: "price"; op: LevelOrRangeOp; value: number; high?: number }
   | { kind: "change"; direction: "up" | "down" | "either"; pct: number; bars: number }
-  | { kind: "rsi"; period: number; op: LevelOp; value: number }
+  | { kind: "rsi"; period: number; op: LevelOrRangeOp; value: number; high?: number }
+  | { kind: "price_ma"; ma: "sma" | "ema"; period: number; op: LevelOp }
   | { kind: "ma_cross"; ma: "sma" | "ema"; fast: number; slow: number; op: CrossOp }
   | { kind: "macd_cross"; fast: number; slow: number; signal: number; op: CrossOp }
   | { kind: "bb_touch"; period: number; mult: number; band: "upper" | "lower" | "either" };
@@ -33,6 +37,10 @@ export interface AlertInput {
   message: string | null;
   expiresAt: number | null;
   active: boolean;
+  /** In-app toast when it fires while the app is open. Absent on alerts saved before the switch: on. */
+  toast?: boolean;
+  /** In-app chime when it fires while the app is open. Absent: on. */
+  sound?: boolean;
 }
 
 export interface ServerAlert extends AlertInput {
@@ -48,6 +56,24 @@ export interface Delivery {
   ok: boolean;
   attempts: number;
   error?: string;
+  /** HTTP status of the last attempt (webhook, Telegram). */
+  status?: number;
+}
+
+/** Webhook body: our signed JSON envelope, or the alert's own message (JSON or plain text). */
+export type WebhookFormat = "envelope" | "message";
+
+export type BulkAction = "pause" | "resume" | "delete_inactive";
+
+export interface BulkResult extends AlertsUsage {
+  changed: number;
+  skipped: number;
+  reason?: string;
+  alerts: ServerAlert[];
+}
+
+interface AlertsUsage {
+  usage: { active: number; limit: number };
 }
 
 export interface AlertEvent {
@@ -74,6 +100,8 @@ export interface ChannelConfig {
   telegramChatId: string | null;
   webhookUrl: string | null;
   webhookSecret: string;
+  /** Absent from servers older than migration 008: the envelope. */
+  webhookFormat?: WebhookFormat;
   /** Confirmed alert address; null means the account email. */
   email: string | null;
   /** Address waiting for its confirmation link. */

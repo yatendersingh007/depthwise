@@ -59,15 +59,32 @@ export interface PushPayload {
   data: Record<string, unknown>;
 }
 
+/** What sends one Web Push message (web-push's sendNotification); tests pass a fake. */
+export type PushSender = (
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+  body: string,
+  options: Parameters<typeof sendNotification>[2],
+) => Promise<unknown>;
+
+/** The push service's HTTP status on a failed send (WebPushError or a fake with `statusCode`). */
+const statusOf = (err: unknown) =>
+  err instanceof WebPushError ? err.statusCode : typeof (err as { statusCode?: unknown })?.statusCode === "number" ? (err as { statusCode: number }).statusCode : null;
+
 /** Sends to every subscription of the user; subscriptions the push service reports gone are removed. */
-export async function sendPush(repo: AlertsRepo, vapid: VapidKeys, userId: string, payload: PushPayload): Promise<Delivery> {
+export async function sendPush(
+  repo: AlertsRepo,
+  vapid: VapidKeys,
+  userId: string,
+  payload: PushPayload,
+  send: PushSender = sendNotification,
+): Promise<Delivery> {
   const subs = repo.pushSubscriptions(userId).filter((s) => pushEndpointProblem(s.endpoint) === null);
   if (subs.length === 0) return { ok: false, attempts: 0, error: "No browser is subscribed to push" };
   const body = JSON.stringify(payload);
   const results = await Promise.all(
     subs.map(async (s) => {
       try {
-        await sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, {
+        await send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, {
           vapidDetails: vapid,
           agent,
           TTL: 3600,
@@ -76,7 +93,8 @@ export async function sendPush(repo: AlertsRepo, vapid: VapidKeys, userId: strin
         });
         return null;
       } catch (err) {
-        if (err instanceof WebPushError && (err.statusCode === 404 || err.statusCode === 410)) repo.forgetPush(s.endpoint);
+        const status = statusOf(err);
+        if (status === 404 || status === 410) repo.forgetPush(s.endpoint);
         return err instanceof Error ? err.message : String(err);
       }
     }),
