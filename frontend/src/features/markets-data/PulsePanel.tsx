@@ -6,7 +6,7 @@ import { baseOf, isWidgetOnly } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
 import { Sparkline } from "@/features/markets/MiniCharts";
 import { useNow } from "@/features/markets/useNow";
-import { api, sourceShown, useDataSources, type CryptoOverview, type Envelope, type Headline, type Sentiment } from "./api";
+import { api, sourceShown, useDataSources, type CalendarEvent, type CryptoOverview, type Envelope, type FxNewsItem, type Headline, type Sentiment } from "./api";
 import { DataCard } from "./DataCard";
 import { ago, compactUsd, direction, sentimentBand, signedPct } from "./format";
 import { useEnvelope } from "./useEnvelope";
@@ -14,7 +14,8 @@ import styles from "./markets-data.module.css";
 
 /**
  * "Pulse" sidebar tab: the crypto market at a glance (CoinMarketCap), the daily sentiment index
- * (alternative.me) and recent headlines about the coin on the focused chart (GDELT). A card whose
+ * (alternative.me), recent headlines about the coin on the focused chart (GDELT), and forex news
+ * plus upcoming economic events (Myfxbook RSS, non-commercial use only). A card whose
  * source is off or has no key on this server is not shown at all.
  */
 export default function PulsePanel() {
@@ -22,7 +23,7 @@ export default function PulsePanel() {
   const sources = useDataSources();
   const coin = isWidgetOnly(ws.symbol) ? "BTC" : baseOf(ws.symbol).toUpperCase();
   const shown = (id: string) => sourceShown(sources, id);
-  const none = sources.status === "ready" && !["cmc", "feargreed", "gdelt"].some(shown);
+  const none = sources.status === "ready" && !["cmc", "feargreed", "gdelt", "myfxbook"].some(shown);
 
   return (
     <div className={styles.panel}>
@@ -30,6 +31,8 @@ export default function PulsePanel() {
       {shown("cmc") && <OverviewCard />}
       {shown("feargreed") && <SentimentCard />}
       {shown("gdelt") && <NewsCard coin={coin} />}
+      {shown("myfxbook") && <CalendarCard />}
+      {shown("myfxbook") && <FxNewsCard />}
       {none && <div className="empty-state">No market-wide data sources are enabled on this server. The operator can add them in the server settings.</div>}
     </div>
   );
@@ -181,3 +184,74 @@ function NewsCard({ coin }: { coin: string }) {
     </DataCard>
   );
 }
+
+const IMPACT_LABEL: Record<string, string> = { high: "High", medium: "Medium", low: "Low", none: "Holiday / no impact" };
+
+/** "Sun 22 Nov, 21:45 UTC". */
+function eventTime(ms: number): string {
+  const d = new Date(ms);
+  const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" });
+  return `${day}, ${time} UTC`;
+}
+
+function CalendarCard() {
+  const state = useEnvelope<CalendarEvent[]>("fx-calendar", (s) => api.fxCalendar(s), 10 * 60_000);
+  return (
+    <DataCard
+      title="Economic calendar"
+      state={state}
+      skeletonHeight={120}
+      empty={(env) => (env.data.length ? null : "No upcoming events in the feed right now.")}>
+      {(env) => (
+        <ul className={styles.news}>
+          {env.data.slice(0, 12).map((e) => {
+            const numbers = [e.actual && `Actual ${e.actual}`, e.consensus && `Cons. ${e.consensus}`, e.previous && `Prev. ${e.previous}`].filter(Boolean).join(" · ");
+            return (
+              <li key={e.url + e.at}>
+                <a href={e.url} target="_blank" rel="noopener noreferrer nofollow" className={styles.headline}>
+                  {e.impact && e.impact !== "none" && (
+                    <span className={styles.impact} data-impact={e.impact} title={`${IMPACT_LABEL[e.impact]} impact`} aria-label={`${IMPACT_LABEL[e.impact]} impact`} />
+                  )}
+                  {e.title}
+                </a>
+                <span className={styles.newsMeta}>
+                  {[e.country, eventTime(e.at), numbers].filter(Boolean).join(" · ")}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </DataCard>
+  );
+}
+
+function FxNewsCard() {
+  const state = useEnvelope<FxNewsItem[]>("fx-news", (s) => api.fxNews(s), 10 * 60_000);
+  const now = useNow(60_000);
+  return (
+    <DataCard
+      title="Forex news"
+      state={state}
+      skeletonHeight={160}
+      empty={(env) => (env.data.length ? null : "No forex news in the feed right now.")}>
+      {(env) => (
+        <ul className={styles.news}>
+          {env.data.slice(0, 10).map((n) => (
+            <li key={n.url}>
+              <a href={n.url} target="_blank" rel="noopener noreferrer nofollow" className={styles.headline}>
+                {n.title}
+              </a>
+              {n.summary && <span className={styles.newsSummary}>{n.summary}</span>}
+              <span className={styles.newsMeta}>
+                <time dateTime={new Date(n.publishedAt).toISOString()}>{ago(n.publishedAt, now)}</time>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </DataCard>
+  );
+}
+

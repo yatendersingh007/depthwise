@@ -329,6 +329,31 @@
   color: var(--text-3);
 }
 
+.newsSummary {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+/* Economic-event importance: a small dot. Not a price direction, so no --up/--down. */
+.impact {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--text-3);
+}
+
+.impact[data-impact="medium"] {
+  background: var(--warn);
+}
+
+.impact[data-impact="high"] {
+  background: var(--danger);
+}
+
 /* ---- Widgets (our wrapper only) ---- */
 
 .widget {

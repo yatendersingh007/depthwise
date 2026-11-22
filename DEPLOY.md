@@ -100,6 +100,7 @@ by the server only, once per cache period whatever the number of users, inside i
 | Coinalyze (`coinalyze`) | `COINALYZE_API_KEY` (free signup at coinalyze.net) | 40 calls/min, each symbol counts; one refresh is at most 20 | 5 min | "Cross-venue derivatives data: Coinalyze" with a link back (their terms) |
 | alternative.me Fear & Greed (`feargreed`) | none | 60/min | 10 min | "Fear & Greed Index: alternative.me", right next to the value (their terms) |
 | GDELT DOC 2.0 (`gdelt`) | none | 1 call per 5 s, through one server queue | 20 min per coin | "News index: GDELT Project"; headline and link only, never article text |
+| Myfxbook RSS (`myfxbook`) | none | self-imposed 6/min | 10 min | "Forex news and calendar: Myfxbook"; headline, first paragraph and link back. **Non-commercial use only** (myfxbook.com/rss): switches itself off when `BILLING_ENABLED=true`, until Myfxbook grants commercial use in writing |
 | Frankfurter (`frankfurter`) | none | no published quota; we allow 20/min | 1 h | "FX reference rates: Frankfurter" |
 | fawazahmed0 currency API (`metals`) | none (CC0, two mirrors) | we allow 20/min | 3 h | "Metal reference prices: fawazahmed0 currency API (CC0)" |
 | U.S. Treasury XML feed (`treasury`) | none | we allow 10/min | 2 h | "Yields: U.S. Department of the Treasury" |

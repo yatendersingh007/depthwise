@@ -390,6 +390,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/data/derivs/aggregate?base=BTC` / `…/aggregate/history?base=BTC&days=30` | Coinalyze open interest, OI-weighted funding and 24h liquidations across venues; stored snapshot history |
 | `GET /api/data/sentiment/fear-greed` | alternative.me index, latest and 31 days |
 | `GET /api/data/news?base=BTC` | GDELT headlines (title, outlet, time, link) about a coin |
+| `GET /api/data/fx/news`, `GET /api/data/fx/calendar` | Myfxbook RSS forex news and upcoming economic events (non-commercial use only; off while billing is on) |
 | `GET /api/data/macro/fx` · `/macro/metals` · `/macro/yields` · `/macro/rates` · `/macro/energy` · `/macro/world` | Frankfurter FX, metal reference prices, Treasury par yields, FRED rates, EIA crude (latest and previous value each); World Bank annual indicators per economy (latest and previous year) |
 | `GET /api/data/fundamentals/:ticker` | SEC EDGAR figures (latest year and quarter) and recent filings; 404 `unknown_ticker` for funds |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |

@@ -106,6 +106,28 @@ export interface Headline {
   country: string | null;
 }
 
+/** Myfxbook forex news (RSS, non-commercial use only). */
+export interface FxNewsItem {
+  title: string;
+  url: string;
+  publishedAt: number;
+  summary: string;
+}
+
+export type EventImpact = "none" | "low" | "medium" | "high";
+
+/** Myfxbook economic-calendar event (RSS, non-commercial use only). */
+export interface CalendarEvent {
+  title: string;
+  url: string;
+  at: number;
+  country: string | null;
+  impact: EventImpact | null;
+  previous: string | null;
+  consensus: string | null;
+  actual: string | null;
+}
+
 export interface SeriesValue {
   id: string;
   label: string;
@@ -198,6 +220,8 @@ export const api = {
     get<{ source: string; credit: SourceCredit; base: string; points: AggregatePoint[] }>(`/derivs/aggregate/history?base=${enc(base)}&days=${days}`, signal),
   fearGreed: (signal?: AbortSignal) => get<Envelope<Sentiment>>("/sentiment/fear-greed", signal),
   news: (base: string, signal?: AbortSignal) => get<Envelope<Headline[]>>(`/news?base=${enc(base)}`, signal),
+  fxNews: (signal?: AbortSignal) => get<Envelope<FxNewsItem[]>>("/fx/news", signal),
+  fxCalendar: (signal?: AbortSignal) => get<Envelope<CalendarEvent[]>>("/fx/calendar", signal),
   fx: (signal?: AbortSignal) => get<Envelope<FxBoard>>("/macro/fx", signal),
   metals: (signal?: AbortSignal) => get<Envelope<MetalsBoard>>("/macro/metals", signal),
   yields: (signal?: AbortSignal) => get<Envelope<YieldBoard>>("/macro/yields", signal),

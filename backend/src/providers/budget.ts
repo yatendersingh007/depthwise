@@ -180,6 +180,8 @@ export function budgetFor(name: string, limits: BudgetLimits): RateBudget {
 export const SOURCE_LIMITS = {
   /** 1 call per 5 s. */
   gdelt: { perMinute: 12 },
+  /** No published limit; self-imposed (two RSS feeds cached 10 minutes). */
+  myfxbook: { perMinute: 6, perDay: 600 },
   /** 15k credits per month: 15000 / 31 days, so even a 31-day month stays inside it. */
   cmc: { perDay: 480 },
   /** 10k calls per month: 10000 / 31 days. */

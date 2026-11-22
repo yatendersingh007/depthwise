@@ -43,6 +43,11 @@ export interface DataSourceInfo {
   envKey?: string;
   /** Short description for the sources list (what we use it for). */
   use: string;
+  /**
+   * The source's terms allow only non-commercial use (Myfxbook RSS): it switches itself off while
+   * paid plans are live (BILLING_ENABLED), until the provider grants commercial use in writing.
+   */
+  nonCommercialOnly?: boolean;
 }
 
 /** process.env value with blanks treated as unset. Read per call so tests and hot reloads can flip it. */
@@ -51,11 +56,18 @@ export const envValue = (name: string): string | undefined => {
   return v ? v : undefined;
 };
 
+/** Paid plans are live (BILLING_ENABLED): sources licensed only for non-commercial use go dark. */
+export const commercialMode = (): boolean => {
+  const v = envValue("BILLING_ENABLED")?.toLowerCase();
+  return v === "1" || v === "true";
+};
+
 export type Availability = { enabled: true } | { enabled: false; reason: "disabled" | "no_key" };
 
 /** Whether this server may call the source now: not switched off (DISABLED_SOURCES) and its key set. */
 export function availability(info: DataSourceInfo): Availability {
   if (!isSourceEnabled(info.id)) return { enabled: false, reason: "disabled" };
+  if (info.nonCommercialOnly && commercialMode()) return { enabled: false, reason: "disabled" };
   if (info.envKey && !envValue(info.envKey)) return { enabled: false, reason: "no_key" };
   return { enabled: true };
 }

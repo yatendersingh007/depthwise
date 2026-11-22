@@ -7,6 +7,7 @@ import { FRANKFURTER, FrankfurterProvider } from "../frankfurter/index.js";
 import { FRED, FredProvider } from "../fred/index.js";
 import { GDELT, GdeltProvider } from "../gdelt/index.js";
 import { METALS, MetalsProvider } from "../metals/index.js";
+import { MYFXBOOK, MyfxbookProvider } from "../myfxbook/index.js";
 import { SEC, SecProvider } from "../sec/index.js";
 import { TREASURY, TreasuryProvider } from "../treasury/index.js";
 import { WORLD_BANK, WorldBankProvider } from "../worldbank/index.js";
@@ -30,7 +31,7 @@ export const TRADINGVIEW_WIDGETS: DataSourceInfo = {
 };
 
 /** Every Tier 0 data source, in display order. */
-export const DATA_SOURCES: readonly DataSourceInfo[] = [CMC, COINALYZE, FEAR_GREED, GDELT, FRANKFURTER, METALS, TREASURY, FRED, EIA, WORLD_BANK, SEC, TRADINGVIEW_WIDGETS];
+export const DATA_SOURCES: readonly DataSourceInfo[] = [CMC, COINALYZE, FEAR_GREED, GDELT, MYFXBOOK, FRANKFURTER, METALS, TREASURY, FRED, EIA, WORLD_BANK, SEC, TRADINGVIEW_WIDGETS];
 
 export interface SourceStatus {
   id: string;
@@ -71,6 +72,7 @@ export interface DataServices {
   coinalyze: CoinalyzeProvider;
   fearGreed: FearGreedProvider;
   gdelt: GdeltProvider;
+  myfxbook: MyfxbookProvider;
   fx: FrankfurterProvider;
   metals: MetalsProvider;
   treasury: TreasuryProvider;
@@ -86,6 +88,7 @@ export function createDataServices(deps: ProviderDeps = {}): DataServices {
     coinalyze: new CoinalyzeProvider(deps),
     fearGreed: new FearGreedProvider(deps),
     gdelt: new GdeltProvider(deps),
+    myfxbook: new MyfxbookProvider(deps),
     fx: new FrankfurterProvider(deps),
     metals: new MetalsProvider(deps),
     treasury: new TreasuryProvider(deps),

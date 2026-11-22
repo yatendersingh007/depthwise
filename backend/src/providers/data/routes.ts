@@ -85,6 +85,9 @@ export function dataRouter(services: DataServices) {
     if (base) void send(res, services.gdelt.info, () => services.gdelt.headlines(base));
   });
 
+  r.get("/fx/news", (_req, res) => send(res, services.myfxbook.info, () => services.myfxbook.news()));
+  r.get("/fx/calendar", (_req, res) => send(res, services.myfxbook.info, () => services.myfxbook.calendar()));
+
   r.get("/macro/fx", (_req, res) => send(res, services.fx.info, () => services.fx.board()));
   r.get("/macro/metals", (_req, res) => send(res, services.metals.info, () => services.metals.board()));
   r.get("/macro/yields", (_req, res) => send(res, services.treasury.info, () => services.treasury.curve()));
