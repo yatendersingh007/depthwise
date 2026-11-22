@@ -263,11 +263,14 @@ npm run dev
   disclaimer. Every market-data tool result says its source, feed and age. Signed out, the composer
   stays visible but disabled with a Sign in button, and an unsent draft survives a reload. The panel is
   called "Analyst" everywhere; the model id stays on the server. One credit per question from the plan's
-  monthly allowance. Signed-in users can also add their own Anthropic API key in Settings → AI: it takes
-  over when the credits run out (or always, with "Always use my key"), spends no credits and is billed by
-  Anthropic to their own account. The key is checked with Anthropic before it is saved, stored encrypted,
-  and only its last four characters are ever shown; a failing key is reported in the answer, never
-  silently replaced by the server's. Analysis, not financial advice.
+  monthly allowance. Signed-in users can also add their own key for an AI provider in Settings → AI:
+  Anthropic, OpenAI, OpenRouter, Novita AI, AI/ML API (aimlapi.com), Groq, Together AI, DeepSeek, Mistral,
+  Google Gemini, xAI, or any OpenAI-compatible endpoint (Custom), with a model picked from the key's own
+  model list. It takes over when the credits run out (or always, with "Always use my key"), spends no
+  credits and is billed by that provider to their own account; the answer footer names the provider and
+  model and shows token usage when reported. The key is checked with the provider before it is saved,
+  stored encrypted, and only its last four characters are ever shown; a failing key is reported in the
+  answer, never silently replaced by the server's. Analysis, not financial advice.
 
 - **Accounts and plans:** email + password or Google sign-in. "Forgot password?" mails a 30-minute reset
   link (the same answer for any address; a reset signs out every session), and a new account gets a 24-hour
@@ -403,11 +406,12 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/state` | All synced state for the signed-in user |
 | `PUT /api/state/:key` | `{ value, version }`; optimistic concurrency (409 with `current` on mismatch), 256 KB per key |
 | `DELETE /api/state/:key[?version=n]` | Removes a key |
-| `GET /api/ai/status` | `{ enabled, signedIn, credits, byok }` for the Analyst (the model id stays on the server); `byok` is `{ available, present, alwaysUse }` for signed-in users |
-| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range?, visible?, indicators? } }` → `text/event-stream` (`meta` with `using: "plan" \| "own_key"`, `text`, `tool`, `proposal`, `notice`, `done` / `error`); signed in, 1 credit (none on the user's own key), per-user rate limit (402 when credits run out and no own key is saved, 503 when not configured) |
-| `GET /api/ai/byok` | The user's own Anthropic key: `{ available, present, last4, addedAt, lastUsedAt, lastError, lastErrorAt, alwaysUse }`, never the key |
-| `PUT /api/ai/byok` | `{ apiKey }` (`sk-ant-…`); checked live with Anthropic, then stored encrypted (422 `byok_rejected`, 502 `byok_unverified`, 503 `byok_unavailable` without `KEY_ENCRYPTION_SECRET`); 5 saves per user per 10 min |
-| `PATCH /api/ai/byok` / `DELETE /api/ai/byok` | `{ alwaysUse }` (use the key even while credits remain) / remove the key |
+| `GET /api/ai/status` | `{ enabled, signedIn, credits, byok }` for the Analyst (the server's model id stays on the server); `byok` is `{ available, present, alwaysUse, provider }` for signed-in users |
+| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range?, visible?, indicators? } }` → `text/event-stream` (`meta` with `using: "plan" \| "own_key"` and, for own-key answers, `provider` and the user's own `model`; `text`, `tool`, `proposal`, `notice`, `done` (with `usage` tokens for own-key answers when reported) / `error`); signed in, 1 credit (none on the user's own key), per-user rate limit (402 when credits run out and no own key is saved, 503 when not configured) |
+| `GET /api/ai/byok` | The user's own AI provider keys: `{ available, customAllowed, providers, saved: [{ provider, label, baseUrl, model, last4, addedAt, lastUsedAt, lastError, lastErrorAt, active }], present, provider, model, alwaysUse, … }`, never a key |
+| `POST /api/ai/byok/test` | `{ provider, apiKey?, baseUrl?, model? }` → `{ ok, models }`: checks the typed (or saved) key with the provider and lists its models; saves nothing; counts toward the key-check limit |
+| `PUT /api/ai/byok` | `{ provider, apiKey?, baseUrl?, model? }` (`provider` defaults to `anthropic`); checked live with the provider, stored encrypted and made active (422 `byok_rejected` / `byok_model_unknown` / `byok_base_url`, 502 `byok_unverified`, 503 `byok_unavailable` without `KEY_ENCRYPTION_SECRET`); without `apiKey` it only changes the saved key's model; 5 key checks per user per 10 min |
+| `PATCH /api/ai/byok` / `DELETE /api/ai/byok[/:provider]` | `{ alwaysUse?, active? }` (use the key even while credits remain / switch the active provider) / remove one provider's key or all |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
 | `GET /api/billing/config?tz=` | `{ enabled, sandbox, suggestedCurrency, graceDays, providers }` with public identifiers only (Razorpay key id, Paddle client token) |
 | `POST /api/billing/checkout` | `{ plan, currency?: "INR" \| "USD", timeZone? }`; signed in with a confirmed email (403 `email_unverified`); 503 `billing_disabled` while `BILLING_ENABLED` is off → Razorpay subscription id or Paddle price id + custom data |
@@ -441,9 +445,12 @@ thinking, server-side refusal fallback, and prompt caching on the frozen system 
 (`prompt.ts`, `tools.ts`). Tools read Binance through `marketData.ts` and compute with `quant/`, ports of the
 frontend indicator and backtest math so quoted numbers match the chart. Alert and strategy proposals are
 validated with zod (`schemas.ts`) and sent to the browser as cards. Credits per user and month live in
-`ai_usage` (migration 005). Users' own Anthropic keys (`byok.ts`, table `ai_byok`, migration 042) are
+`ai_usage` (migration 005). Users' own provider keys (`byok.ts`, table `ai_byok_keys`, migration 044) are
 sealed with the shared AES-256-GCM box in `backend/src/security/secretBox.ts` (also used for exchange
-keys); `routes.ts` decides per request whether a plan credit and the server key or the user's key answers. The panel, range tool and chart overlay are in `frontend/src/features/ai-analyst/`.
+keys); `routes.ts` decides per request whether a plan credit and the server key or the user's key answers.
+`providers/` holds the provider presets, the OpenAI-compatible Chat Completions adapter
+(`openaiCompat.ts`, same events as the Anthropic loop), the SSRF-guarded HTTP transport (`netGuard.ts`)
+and key redaction (`redact.ts`); see DEPLOY.md "AI Analyst: plan credits and users' own keys". The panel, range tool and chart overlay are in `frontend/src/features/ai-analyst/`.
 
 ### Live execution
 
@@ -483,6 +490,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `AI_MODEL` | `claude-opus-5-5` |
 | `AI_EFFORT` | `medium` (`low` … `max`) |
 | `AI_RATE_PER_MINUTE` | `6` chat requests per user per minute |
+| `BYOK_ALLOW_CUSTOM_BASE_URL` | `true`; `false` hides the "Custom (OpenAI-compatible)" provider (users can't enter their own base URL) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
 | `ORDERFLOW_HEATMAP_BUCKET_MS` / `ORDERFLOW_HEATMAP_RETENTION_MIN` | `5000` / `240` (heatmap column width and history kept per symbol) |
 | `ORDERFLOW_HEATMAP_STEP_BPS` / `ORDERFLOW_HEATMAP_MAX_ROWS` | `1` / `400` (price bucket in basis points, rows per column) |
@@ -506,7 +514,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@depthwise.invalid` |
 | `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users store their chat id in the Channels view |
 | `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `Depthwise Alerts <alerts@localhost>` |
-| `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys and users' own Anthropic keys (AES-256-GCM). Changing it makes stored keys unreadable |
+| `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys and users' own AI provider keys (AES-256-GCM). Changing it makes stored keys unreadable |
 | `ALLOW_LIVE_TRADING` | unset; `true` allows mainnet keys and live mode (each user must still opt in with a typed confirmation) |
 | `BINANCE_TESTNET_REST`, `BINANCE_TESTNET_WS` | `https://testnet.binance.vision`, `wss://stream.testnet.binance.vision/ws` |
 | `BINANCE_TRADE_REST`, `BINANCE_TRADE_WS` | `https://api.binance.com`, `wss://stream.binance.com:9443/ws` (mainnet trading; separate from the market-data `BINANCE_REST`) |
@@ -554,8 +562,11 @@ backtests and the screener work out of the box). Set these to turn on the rest:
 - The WebSocket hub caps connections per address, streams per connection and distinct upstream topics,
   and rejects unknown markets; the WS origin allowlist is enforced in production.
 - Strategy scripts run in a locked-down Web Worker with no network, storage or messaging, and a time limit.
-- Users' own Anthropic keys are encrypted the same way, checked with Anthropic before saving, never returned
-  by the API or logged (error text is redacted), and never sent to the browser after saving.
+- Users' own AI provider keys are encrypted the same way, checked with the provider before saving, never
+  returned by the API or logged (error text is redacted), and never sent to the browser after saving.
+  Requests to OpenAI-compatible providers are SSRF-guarded: https only, no IP literals, no host resolving
+  to a private, loopback, link-local or metadata address (checked at save and per request), no redirects,
+  and time and size limits.
 - AI requests need an account, are rate-limited and metered by plan credits; the model only sees our own
   market data through tools. Plan gates in the UI are presentation; the server enforces alert, webhook,
   AI and sync limits.

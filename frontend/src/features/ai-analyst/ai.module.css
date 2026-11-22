@@ -729,6 +729,15 @@
   opacity: 0.7;
 }
 
+/* "Answered with your <provider> key · <model> · tokens" under own-key answers */
+.answeredBy {
+  margin: 0;
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
 /* "Data used" line under an answer */
 .used {
   margin: 0;

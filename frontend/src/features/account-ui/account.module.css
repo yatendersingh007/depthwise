@@ -1113,6 +1113,105 @@
   filter: brightness(1.08);
 }
 
+/* ---------- Settings → AI provider ---------- */
+.formWarn {
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--warn);
+}
+/* Provider picker: text marks only (no third-party logos). */
+.providerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--s-2);
+}
+.providerChip {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--fill-sunken);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-1) var(--ease-out),
+    background var(--dur-1) var(--ease-out);
+}
+.providerChip:hover {
+  border-color: var(--border-strong);
+  background: var(--fill-hover);
+}
+.providerChip[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.providerChip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.providerMark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-xs);
+  background: var(--fill-active);
+  color: var(--text-2);
+  font: 700 var(--fs-2xs) var(--font-mono-stack);
+  letter-spacing: 0.02em;
+}
+.providerName {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.providerSaved {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+.savedKeys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.savedKey {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--s-2) 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.savedKeyText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 180px;
+}
+.savedKeyText strong {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+}
+.savedKeyText small {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Synced-workspace notice ---------- */
 .syncNotice {
   position: fixed;

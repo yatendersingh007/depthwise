@@ -11,7 +11,11 @@ import { PLANS } from "../plans.js";
 import { createSecretBox } from "../security/secretBox.js";
 import { fakeMarket, scriptedClient } from "../test/aiFakes.js";
 import { TestClient } from "../test/harness.js";
-import { byokRepo, keyCheckFailure, ownKeyFailure, redactKeys, type KeyCheck } from "./byok.js";
+import { byokRepo, keyCheckFailure, ownKeyFailure, redactKeys, type KeyCheck, type KeyTarget } from "./byok.js";
+import { DatabaseSync } from "node:sqlite";
+import { loadMigrations, migrate } from "../db/migrate.js";
+import { fakeTransport, textCompletion } from "../test/providerFakes.js";
+import type { HttpTransport } from "./providers/netGuard.js";
 import type { ChatClient } from "./chat.js";
 import { aiRouter, type AiRouterDeps } from "./routes.js";
 import type { AiSettings } from "./settings.js";
@@ -47,9 +51,13 @@ function parseSse(text: string) {
 interface Options {
   withServerKey?: boolean;
   secret?: string;
-  check?: (key: string) => Promise<KeyCheck>;
+  check?: (target: KeyTarget) => Promise<KeyCheck>;
   own?: (key: string) => ChatClient;
   saveLimit?: AiRouterDeps["byokSaveLimit"];
+  http?: HttpTransport;
+  resolveHost?: AiRouterDeps["resolveHost"];
+  production?: boolean;
+  allowCustomBaseUrl?: boolean;
 }
 
 async function startApp(opts: Options = {}) {
@@ -73,6 +81,7 @@ async function startApp(opts: Options = {}) {
   const ownKeys: string[] = [];
   const ownRequests = scriptedClient(Array.from({ length: 10 }, () => ({ text: "Own-key answer." })));
   const checked: string[] = [];
+  const targets: KeyTarget[] = [];
   const withServerKey = opts.withServerKey ?? true;
   const app = express();
   app.use("/api/auth", authRouter(ctx));
@@ -87,11 +96,18 @@ async function startApp(opts: Options = {}) {
         ownKeys.push(key);
         return opts.own ? opts.own(key) : ownRequests.client;
       },
-      checkKey: async (key) => {
-        checked.push(key);
-        return opts.check ? opts.check(key) : { ok: true };
+      checkKey: async (target) => {
+        checked.push(target.key);
+        targets.push(target);
+        return opts.check ? opts.check(target) : { ok: true, models: null };
       },
       byokSaveLimit: opts.saveLimit,
+      http: opts.http ?? (async () => {
+        throw new Error("no network in tests");
+      }),
+      resolveHost: opts.resolveHost ?? (async () => ["93.184.216.34"]),
+      production: opts.production ?? false,
+      allowCustomBaseUrl: opts.allowCustomBaseUrl,
     }),
   );
   const http: Server = createServer(app);
@@ -104,6 +120,7 @@ async function startApp(opts: Options = {}) {
     ownRequests: ownRequests.requests,
     ownKeys,
     checked,
+    targets,
     close: () => new Promise<void>((resolve) => http.close(() => (db.close(), resolve()))),
   };
 }
@@ -125,7 +142,7 @@ const chat = async (app: App, c: TestClient) => {
 
 const useAllCredits = (app: App, userId: string) =>
   app.ctx.db
-    .prepare("INSERT INTO ai_usage (user_id, month, requests, updated_at) VALUES (?, ?, ?, ?)")
+    .prepare("INSERT INTO ai_usage (user_id, month, requests, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, month) DO UPDATE SET requests = excluded.requests")
     .run(userId, new Date().toISOString().slice(0, 7), PLANS.free.limits.aiCreditsPerMonth, Date.now());
 
 const creditsUsed = (app: App, userId: string) =>
@@ -138,17 +155,18 @@ describe("BYOK storage", () => {
     const a = repos.users.create({ email: "a@example.com", passwordHash: "x", displayName: "A" });
     const b = repos.users.create({ email: "b@example.com", passwordHash: "x", displayName: "B" });
     const repo = byokRepo(db, createSecretBox(SECRET));
-    const saved = repo.save(a.id, USER_KEY);
+    const anthropic = (key: string) => ({ provider: "anthropic", label: "Anthropic", baseUrl: null, model: null, key });
+    const saved = repo.save(a.id, anthropic(USER_KEY));
     expect(saved).toMatchObject({ present: true, last4: "WXyz", alwaysUse: false, lastUsedAt: null, lastError: null });
     expect(JSON.stringify(saved)).not.toContain(USER_KEY);
 
-    const row = db.prepare("SELECT * FROM ai_byok WHERE user_id = ?").get(a.id) as Record<string, unknown>;
+    const row = db.prepare("SELECT * FROM ai_byok_keys WHERE user_id = ?").get(a.id) as Record<string, unknown>;
     expect(String(row.key_enc)).toMatch(/^v1\./);
     expect(String(row.key_enc)).not.toContain("userOwnKey");
-    expect(repo.load(a.id)).toEqual({ key: USER_KEY, alwaysUse: false });
+    expect(repo.load(a.id)).toEqual({ provider: "anthropic", label: "Anthropic", baseUrl: null, model: null, key: USER_KEY, alwaysUse: false });
 
     // A ciphertext copied to another user's row does not decrypt (AAD), and is reported as unreadable.
-    db.prepare("INSERT INTO ai_byok (user_id, key_enc, key_last4, created_at) VALUES (?, ?, ?, ?)").run(b.id, row.key_enc as string, "WXyz", 1);
+    db.prepare("INSERT INTO ai_byok_keys (user_id, provider, label, key_enc, key_last4, active, created_at) VALUES (?, 'anthropic', 'Anthropic', ?, ?, 1, ?)").run(b.id, row.key_enc as string, "WXyz", 1);
     expect(repo.load(b.id)).toBeNull();
     expect(repo.summary(b.id).lastError).toMatch(/can't be read/);
 
@@ -158,9 +176,9 @@ describe("BYOK storage", () => {
     expect(repo.setAlwaysUse(a.id, true)).toBe(true);
     expect(repo.load(a.id)?.alwaysUse).toBe(true);
     // Replacing the key keeps the choice and clears the history.
-    repo.markFailed(a.id, `HTTP 401 for ${USER_KEY}`);
+    repo.markFailed(a.id, "anthropic", `HTTP 401 for ${USER_KEY}`);
     expect(repo.summary(a.id).lastError).toBe("HTTP 401 for sk-ant-[redacted]");
-    const replaced = repo.save(a.id, USER_KEY.replace("WXyz", "abcd"));
+    const replaced = repo.save(a.id, anthropic(USER_KEY.replace("WXyz", "abcd")));
     expect(replaced).toMatchObject({ last4: "abcd", alwaysUse: true, lastError: null });
     expect(repo.remove(a.id)).toBe(true);
     expect(repo.summary(a.id).present).toBe(false);
@@ -172,7 +190,7 @@ describe("BYOK storage", () => {
     const db = openDatabase(":memory:");
     const repo = byokRepo(db, createSecretBox(undefined));
     expect(repo.available).toBe(false);
-    expect(() => repo.save("u", USER_KEY)).toThrow();
+    expect(() => repo.save("u", { provider: "anthropic", label: "Anthropic", baseUrl: null, model: null, key: USER_KEY })).toThrow();
     db.close();
   });
 
@@ -247,9 +265,10 @@ describe("/api/ai/byok", () => {
     expect(saved.body.addedAt).toBeGreaterThan(0);
     expect(saved.headers.get("cache-control")).toBe("no-store");
     const got = await c.get("/api/ai/byok");
-    expect(got.body).toEqual(saved.body);
+    const { models: _models, ...savedView } = saved.body;
+    expect(got.body).toEqual(savedView);
     expect(JSON.stringify(got.body)).not.toContain("userOwnKey");
-    expect((await c.get("/api/ai/status")).body.byok).toEqual({ available: true, present: true, alwaysUse: false });
+    expect((await c.get("/api/ai/status")).body.byok).toEqual({ available: true, present: true, alwaysUse: false, provider: "Anthropic" });
 
     expect((await c.request("PATCH", "/api/ai/byok", { alwaysUse: "yes" })).status).toBe(400);
     const on = await c.request("PATCH", "/api/ai/byok", { alwaysUse: true });
@@ -270,7 +289,7 @@ describe("/api/ai/byok", () => {
     expect(res.body.error).toContain("KEY_ENCRYPTION_SECRET");
     expect(app.checked).toEqual([]);
     expect((await c.get("/api/ai/byok")).body).toMatchObject({ available: false, present: false });
-    expect((await c.get("/api/ai/status")).body.byok).toEqual({ available: false, present: false, alwaysUse: false });
+    expect((await c.get("/api/ai/status")).body.byok).toEqual({ available: false, present: false, alwaysUse: false, provider: null });
   });
 
   it("rate-limits saves per user", async () => {
@@ -405,7 +424,7 @@ describe("/api/ai/chat routing with an own key", () => {
         expect(text).not.toContain("userOwnKey");
       }
       // The bug was logged, redacted.
-      expect(lines.some((l) => l.includes("own-key request failed") && l.includes("sk-ant-[redacted]"))).toBe(true);
+      expect(lines.some((l) => l.includes("own-key request failed") && l.includes("[redacted]"))).toBe(true);
     } finally {
       spies.forEach((s) => s.mockRestore());
     }
@@ -422,11 +441,228 @@ describe("BYOK with an unreadable saved key", () => {
   it("says to add the key again instead of failing obscurely", async () => {
     const { c, user } = await signedIn(app);
     await c.put("/api/ai/byok", { apiKey: USER_KEY });
-    app.ctx.db.prepare("UPDATE ai_byok SET key_enc = ? WHERE user_id = ?").run("v1.AAAA.BBBB.CCCC", user.id);
+    app.ctx.db.prepare("UPDATE ai_byok_keys SET key_enc = ? WHERE user_id = ?").run("v1.AAAA.BBBB.CCCC", user.id);
     const res = await chat(app, c);
     expect(res.status).toBe(503);
     expect(res.body.code).toBe("byok_unreadable");
     expect(creditsUsed(app, user.id)).toBe(0);
     expect((await c.get("/api/ai/byok")).body.lastError).toMatch(/Add your key again/);
+  });
+});
+
+// ---- Other providers ------------------------------------------------------------------------------
+
+const OR_KEY = "sk-or-v1-0123456789abcdef0123456789abcdef0123";
+const okModels = (models: string[] | null) => async (): Promise<KeyCheck> => ({ ok: true, models });
+
+describe("BYOK for OpenAI-compatible providers", () => {
+  let app: App;
+  afterEach(() => app.close());
+
+  it("lists the presets and saves an OpenRouter key with a model from its list", async () => {
+    app = await startApp({ check: okModels(["acme/model-1", "acme/model-2"]) });
+    const { c } = await signedIn(app);
+    const view = (await c.get("/api/ai/byok")).body;
+    expect(view.providers.map((p: { id: string }) => p.id)).toEqual(
+      expect.arrayContaining(["anthropic", "openai", "openrouter", "novita", "aimlapi", "groq", "together", "deepseek", "mistral", "gemini", "xai", "custom"]),
+    );
+    expect(view.providers.find((p: { id: string }) => p.id === "aimlapi").label).toBe("AI/ML API (aimlapi.com)");
+    expect(view.providers.find((p: { id: string }) => p.id === "custom").help).toMatch(/OpenAI-compatible \/chat\/completions/);
+
+    const saved = await c.put("/api/ai/byok", { provider: "openrouter", apiKey: OR_KEY, model: "acme/model-2" });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ present: true, provider: "openrouter", providerLabel: "OpenRouter", model: "acme/model-2", last4: OR_KEY.slice(-4), models: ["acme/model-1", "acme/model-2"] });
+    expect(JSON.stringify(saved.body)).not.toContain(OR_KEY);
+    expect(app.targets[0]).toMatchObject({ kind: "openai-compatible", baseUrl: "https://openrouter.ai/api/v1", headers: { "X-Title": "Depthwise" }, model: "acme/model-2" });
+    expect((await c.get("/api/ai/status")).body.byok).toMatchObject({ present: true, provider: "OpenRouter" });
+  });
+
+  it("requires a model, and one the key lists", async () => {
+    app = await startApp({ check: okModels(["acme/model-1"]), saveLimit: { windowMs: 60_000, max: 10 } });
+    const { c } = await signedIn(app);
+    expect((await c.put("/api/ai/byok", { provider: "groq", apiKey: OR_KEY })).body.code).toBe("byok_model_required");
+    const unknown = await c.put("/api/ai/byok", { provider: "groq", apiKey: OR_KEY, model: "acme/other" });
+    expect(unknown.status).toBe(422);
+    expect(unknown.body.code).toBe("byok_model_unknown");
+    expect((await c.put("/api/ai/byok", { provider: "groq", apiKey: "has spaces in it", model: "m" })).status).toBe(400);
+    expect((await c.put("/api/ai/byok", { provider: "nope", apiKey: OR_KEY, model: "m" })).body.code).toBe("byok_provider");
+    expect((await c.get("/api/ai/byok")).body.present).toBe(false);
+  });
+
+  it("tests a connection (new or saved key) and returns the model list", async () => {
+    let answer: KeyCheck = { ok: true, models: ["m1", "m2"] };
+    app = await startApp({ check: async () => answer, saveLimit: { windowMs: 60_000, max: 10 } });
+    const { c } = await signedIn(app);
+    const tested = await c.request("POST", "/api/ai/byok/test", { provider: "together", apiKey: OR_KEY });
+    expect(tested.body).toEqual({ ok: true, provider: "together", models: ["m1", "m2"] });
+    expect((await c.get("/api/ai/byok")).body.present).toBe(false); // testing saves nothing
+    expect((await c.request("POST", "/api/ai/byok/test", { provider: "together" })).body.code).toBe("byok_key_required");
+    await c.put("/api/ai/byok", { provider: "together", apiKey: OR_KEY, model: "m1" });
+    expect((await c.request("POST", "/api/ai/byok/test", { provider: "together" })).body.models).toEqual(["m1", "m2"]);
+    expect(app.checked.at(-1)).toBe(OR_KEY);
+    answer = { ok: false, reason: "needs_model", message: "Type the model id" };
+    expect((await c.request("POST", "/api/ai/byok/test", { provider: "together" })).body).toMatchObject({ code: "byok_model_required" });
+  });
+
+  it("changes only the model without the key, and never points a saved key at a new base URL", async () => {
+    app = await startApp({ check: okModels(null), saveLimit: { windowMs: 60_000, max: 10 } });
+    const { c } = await signedIn(app);
+    await c.put("/api/ai/byok", { provider: "custom", baseUrl: "https://llm.example.com/v1", apiKey: OR_KEY, model: "m1" });
+    expect(app.checked).toHaveLength(1);
+    const changed = await c.put("/api/ai/byok", { provider: "custom", baseUrl: "https://llm.example.com/v1/", model: "m2" });
+    expect(changed.body).toMatchObject({ model: "m2", providerLabel: "llm.example.com" });
+    expect(app.checked).toHaveLength(1); // no request for a model change
+    const moved = await c.put("/api/ai/byok", { provider: "custom", baseUrl: "https://evil.example.net/v1", model: "m2" });
+    expect(moved.status).toBe(400);
+    expect(moved.body.code).toBe("byok_key_required");
+    expect((await c.request("POST", "/api/ai/byok/test", { provider: "custom", baseUrl: "https://evil.example.net/v1" })).body.code).toBe("byok_key_required");
+    expect(app.checked).toHaveLength(1);
+  });
+
+  it("checks a custom base URL's shape and DNS before contacting it", async () => {
+    let dns = ["10.0.0.8"];
+    app = await startApp({ resolveHost: async () => dns, production: true, saveLimit: { windowMs: 60_000, max: 10 } });
+    const { c } = await signedIn(app);
+    const body = (baseUrl: string) => ({ provider: "custom", baseUrl, apiKey: OR_KEY, model: "m" });
+    expect((await c.put("/api/ai/byok", body("http://localhost:11434/v1"))).body.code).toBe("byok_base_url");
+    expect((await c.put("/api/ai/byok", body("https://169.254.169.254/v1"))).body.code).toBe("byok_base_url");
+    const privateDns = await c.put("/api/ai/byok", body("https://rebind.example.com/v1"));
+    expect(privateDns.status).toBe(422);
+    expect(privateDns.body).toMatchObject({ code: "byok_base_url", error: expect.stringContaining("private") });
+    expect(app.checked).toEqual([]);
+    dns = ["93.184.216.34"];
+    expect((await c.put("/api/ai/byok", body("https://rebind.example.com/v1"))).status).toBe(200);
+  });
+
+  it("hides and refuses Custom when BYOK_ALLOW_CUSTOM_BASE_URL is off", async () => {
+    app = await startApp({ allowCustomBaseUrl: false });
+    const { c } = await signedIn(app);
+    const view = (await c.get("/api/ai/byok")).body;
+    expect(view.customAllowed).toBe(false);
+    expect(view.providers.some((p: { id: string }) => p.id === "custom")).toBe(false);
+    expect((await c.put("/api/ai/byok", { provider: "custom", baseUrl: "https://llm.example.com/v1", apiKey: OR_KEY, model: "m" })).body.code).toBe("byok_provider");
+  });
+
+  it("keeps a key per provider, switches the active one, and falls back to another on removal", async () => {
+    app = await startApp({ check: okModels(null), saveLimit: { windowMs: 60_000, max: 10 } });
+    const { c } = await signedIn(app);
+    await c.put("/api/ai/byok", { apiKey: USER_KEY });
+    await c.put("/api/ai/byok", { provider: "deepseek", apiKey: OR_KEY, model: "deepseek-chat" });
+    let view = (await c.get("/api/ai/byok")).body;
+    expect(view.provider).toBe("deepseek");
+    expect(view.saved.map((s: { provider: string; active: boolean }) => [s.provider, s.active])).toEqual([["deepseek", true], ["anthropic", false]]);
+    view = (await c.request("PATCH", "/api/ai/byok", { active: "anthropic" })).body;
+    expect(view.provider).toBe("anthropic");
+    expect((await c.request("PATCH", "/api/ai/byok", { active: "groq" })).body.code).toBe("byok_missing");
+    expect((await c.del("/api/ai/byok/anthropic")).status).toBe(204);
+    view = (await c.get("/api/ai/byok")).body;
+    expect(view.provider).toBe("deepseek");
+    expect(view.saved).toHaveLength(1);
+  });
+});
+
+describe("/api/ai/chat with an OpenAI-compatible key", () => {
+  let app: App;
+  afterEach(() => app.close());
+
+  async function withOpenRouter(handler: Parameters<typeof fakeTransport>[0]) {
+    const fake = fakeTransport(handler);
+    app = await startApp({ http: fake.transport, check: okModels(null) });
+    const { c, user } = await signedIn(app);
+    await c.put("/api/ai/byok", { provider: "openrouter", apiKey: OR_KEY, model: "acme/model-1" });
+    return { c, user, requests: fake.requests };
+  }
+
+  it("uses plan credits first, then the user's provider, spending no credits and naming it", async () => {
+    const { c, user, requests } = await withOpenRouter(() => ({ body: textCompletion("Own provider answer.", { usage: { prompt_tokens: 120, completion_tokens: 30 } }) }));
+    const plan = await chat(app, c);
+    expect(plan.events[0].data).toEqual({ credits: expect.any(Object), using: "plan" });
+    expect(requests).toHaveLength(0);
+
+    useAllCredits(app, user.id);
+    const own = await chat(app, c);
+    expect(own.events.map((e) => e.event)).toEqual(["meta", "text", "text", "done"]);
+    expect(own.events[0].data).toMatchObject({ using: "own_key", provider: "OpenRouter", model: "acme/model-1" });
+    expect(own.events.at(-1)!.data.usage).toEqual({ inputTokens: 120, outputTokens: 30 });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(requests[0].headers.authorization).toBe(`Bearer ${OR_KEY}`);
+    expect(app.serverRequests).toHaveLength(1);
+    expect(creditsUsed(app, user.id)).toBe(PLANS.free.limits.aiCreditsPerMonth);
+    expect(own.text).not.toContain(SETTINGS.model);
+  });
+
+  it("always uses the user's provider when asked", async () => {
+    const { c, user, requests } = await withOpenRouter(() => ({ body: textCompletion("Mine.") }));
+    await c.request("PATCH", "/api/ai/byok", { alwaysUse: true });
+    const res = await chat(app, c);
+    expect(res.events[0].data.using).toBe("own_key");
+    expect(requests).toHaveLength(1);
+    expect(app.serverRequests).toHaveLength(0);
+    expect(creditsUsed(app, user.id)).toBe(0);
+    // No usage reported by the provider: none is shown.
+    expect(res.events.at(-1)!.data.usage).toBeUndefined();
+  });
+
+  it("reports a failing provider key, redacted, and never falls back to the server key", async () => {
+    const { c, user } = await withOpenRouter(() => ({ status: 401, body: JSON.stringify({ error: { message: `Invalid key ${OR_KEY}`, code: 401 } }) }));
+    useAllCredits(app, user.id);
+    const res = await chat(app, c);
+    const last = res.events.at(-1)!;
+    expect(last.event).toBe("error");
+    expect(last.data).toMatchObject({ code: "byok_rejected", using: "own_key", provider: "OpenRouter", message: expect.stringContaining("OpenRouter rejected your API key (HTTP 401)") });
+    expect(res.text).not.toContain(OR_KEY);
+    expect(app.serverRequests).toHaveLength(0);
+    const after = (await c.get("/api/ai/byok")).body;
+    expect(after.lastError).toContain("HTTP 401");
+    expect(after.lastError).not.toContain(OR_KEY);
+  });
+
+  it("answers without tools, with a note, when the model can't take them", async () => {
+    const { c, user } = await withOpenRouter((req) =>
+      req.json?.tools ? { status: 404, body: JSON.stringify({ error: { message: "No endpoints found that support tool use." } }) } : { body: textCompletion("Plain answer.") },
+    );
+    useAllCredits(app, user.id);
+    const res = await chat(app, c);
+    expect(res.events.map((e) => e.event)).toEqual(["meta", "notice", "text", "text", "done"]);
+    expect(res.events[1].data.message).toMatch(/chart actions .* are unavailable/);
+  });
+
+  it("uses the user's chosen Anthropic model for an Anthropic key, and names it", async () => {
+    app = await startApp({ check: okModels(["claude-own-pick"]) });
+    const { c, user } = await signedIn(app);
+    await c.put("/api/ai/byok", { provider: "anthropic", apiKey: USER_KEY, model: "claude-own-pick" });
+    useAllCredits(app, user.id);
+    const res = await chat(app, c);
+    expect(res.events[0].data).toMatchObject({ using: "own_key", provider: "Anthropic", model: "claude-own-pick" });
+    expect(app.ownRequests[0].model).toBe("claude-own-pick");
+  });
+});
+
+describe("migration 044", () => {
+  it("moves existing Anthropic keys (and always-use) into the provider table, still readable", async () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec("PRAGMA foreign_keys = ON");
+    const all = loadMigrations();
+    migrate(db, all.filter((m) => m.version < 44));
+    const users = createRepos(db).users;
+    const a = users.create({ email: "a@example.com", passwordHash: "x", displayName: "A" });
+    const b = users.create({ email: "b@example.com", passwordHash: "x", displayName: "B" });
+    const box = createSecretBox(SECRET)!;
+    const insert = db.prepare("INSERT INTO ai_byok (user_id, key_enc, key_last4, always_use, created_at, last_used_at, last_error, last_error_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    insert.run(a.id, box.seal(USER_KEY, `${a.id}|anthropic|byok`), "WXyz", 1, 1000, 2000, null, null);
+    insert.run(b.id, box.seal(USER_KEY, `${b.id}|anthropic|byok`), "WXyz", 0, 1500, null, "old error", 1600);
+
+    expect(migrate(db, all)).toEqual(all.filter((m) => m.version >= 44).map((m) => m.version));
+    const rows = db.prepare("SELECT user_id, provider, base_url, model, label, key_last4, active, created_at, last_used_at, last_error FROM ai_byok_keys ORDER BY created_at").all();
+    expect(rows.map((r) => ({ ...r }))).toEqual([
+      { user_id: a.id, provider: "anthropic", base_url: null, model: null, label: "Anthropic", key_last4: "WXyz", active: 1, created_at: 1000, last_used_at: 2000, last_error: null },
+      { user_id: b.id, provider: "anthropic", base_url: null, model: null, label: "Anthropic", key_last4: "WXyz", active: 1, created_at: 1500, last_used_at: null, last_error: "old error" },
+    ]);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'ai_byok'").get()).toBeUndefined();
+    const repo = byokRepo(db, box);
+    expect(repo.load(a.id)).toMatchObject({ provider: "anthropic", key: USER_KEY, alwaysUse: true });
+    expect(repo.load(b.id)).toMatchObject({ key: USER_KEY, alwaysUse: false });
+    db.close();
   });
 });

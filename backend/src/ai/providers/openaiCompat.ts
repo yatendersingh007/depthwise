@@ -1,0 +1,398 @@
+import type { BetaTool } from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import type { ChatEvent, ChatResult } from "../chat.js";
+import { executeTool, TOOL_DEFINITIONS, type ToolDeps } from "../tools.js";
+import { readText, type HttpResponse, type HttpTransport } from "./netGuard.js";
+import { redactKeys } from "./redact.js";
+
+/**
+ * The "openai-compatible" adapter: Chat Completions (POST {base}/chat/completions, stream: true) with
+ * function calling, producing the same ChatEvents as the Anthropic loop in chat.ts. Used only for
+ * users' own keys (OpenAI, OpenRouter, Novita, Groq, … or a custom base URL).
+ */
+
+export interface OpenAiTarget {
+  /** Display name for messages ("OpenRouter"). */
+  label: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  headers?: Record<string, string>;
+  streamUsage?: boolean;
+  maxTokensParam?: "max_tokens" | "max_completion_tokens";
+}
+
+/** One analyst request in provider-neutral form; each adapter builds its own messages from it. */
+export interface Conversation {
+  system: string;
+  /** Earlier turns, plain text. */
+  history: { role: "user" | "assistant"; content: string }[];
+  /** The chart context block, sent with the latest question. */
+  context: string;
+  question: string;
+}
+
+/** Output tokens per turn. Small enough for every common model's limit, plenty for an analyst answer. */
+export const OPENAI_MAX_TOKENS = 8192;
+
+export const TOOLS_UNAVAILABLE_NOTE =
+  "This model doesn't support tool calls, so chart actions (live data lookups, drawings, alerts and strategies) are unavailable with it. The answer uses only the chart context.";
+
+// ---- Wire types (only the fields read) ----------------------------------------------------------
+
+export interface OpenAiFunctionTool {
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
+export interface OpenAiToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+export type OpenAiMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: OpenAiToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+interface StreamChunk {
+  choices?: {
+    index?: number;
+    delta?: {
+      content?: string | null;
+      tool_calls?: { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }[];
+    };
+    finish_reason?: string | null;
+  }[];
+  usage?: Usage | null;
+  x_groq?: { usage?: Usage };
+  error?: unknown;
+}
+
+interface Usage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number } | null;
+}
+
+// ---- Tool schema translation --------------------------------------------------------------------
+
+/** Anthropic tool definitions (input_schema) → OpenAI function tools (function.parameters). */
+export function toOpenAiTools(defs: readonly BetaTool[] = TOOL_DEFINITIONS): OpenAiFunctionTool[] {
+  return defs.map((d) => {
+    const { type: _type, ...rest } = d.input_schema as Record<string, unknown>;
+    return { type: "function", function: { name: d.name, description: d.description ?? "", parameters: { type: "object", ...rest } } };
+  });
+}
+
+/** The request's opening messages: system prompt, earlier turns, then context + question as one user turn. */
+export function toOpenAiMessages(c: Conversation): OpenAiMessage[] {
+  return [
+    { role: "system", content: c.system },
+    ...c.history.map((m): OpenAiMessage => ({ role: m.role, content: m.content })),
+    { role: "user", content: `${c.context}\n\n${c.question}` },
+  ];
+}
+
+// ---- Errors -------------------------------------------------------------------------------------
+
+/** A non-2xx answer (or an in-stream error) from an OpenAI-compatible provider; the message is redacted. */
+export class ProviderHttpError extends Error {
+  constructor(
+    readonly status: number,
+    /** The provider's own error text, redacted and shortened (may be empty). */
+    readonly detail: string,
+  ) {
+    super(`HTTP ${status}${detail ? `: ${detail}` : ""}`);
+    this.name = "ProviderHttpError";
+  }
+}
+
+const MAX_DETAIL = 240;
+
+/** The readable part of an error body (`{ error: { message } }` and the common variants), redacted. */
+export function errorDetail(body: string, ...keys: string[]): string {
+  let text = "";
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    const first = Array.isArray(parsed) ? parsed[0] : parsed;
+    const err = (first as { error?: unknown })?.error ?? first;
+    if (typeof err === "string") text = err;
+    else if (err && typeof err === "object") {
+      const e = err as { message?: unknown; detail?: unknown; metadata?: { raw?: unknown } };
+      text = typeof e.message === "string" ? e.message : typeof e.detail === "string" ? e.detail : "";
+      // OpenRouter wraps the upstream provider's own message.
+      if (typeof e.metadata?.raw === "string" && e.metadata.raw.length < 400) text = `${text} (${e.metadata.raw})`;
+    }
+  } catch {
+    text = /^\s*</.test(body) ? "" : body; // an HTML error page says nothing useful
+  }
+  text = redactKeys(text.replace(/\s+/g, " ").trim(), ...keys);
+  return text.length > MAX_DETAIL ? `${text.slice(0, MAX_DETAIL - 1)}…` : text;
+}
+
+/** True when a refused request says the model can't take tools / function calling. */
+export function rejectsTools(status: number, detail: string): boolean {
+  return (status === 400 || status === 404 || status === 422) && /\btools?\b|tool[ _-]?(use|call|choice)|function[ _-]?call/i.test(detail);
+}
+
+// ---- SSE ----------------------------------------------------------------------------------------
+
+/**
+ * Parses an OpenAI-style SSE body into JSON chunks, across arbitrary network splits. Comment lines
+ * (": keep-alive") are skipped and `data: [DONE]` ends the stream.
+ */
+export async function* sseChunks(body: AsyncIterable<string>): AsyncGenerator<StreamChunk> {
+  let buffer = "";
+  let data: string[] = [];
+  const flush = function* (): Generator<StreamChunk | "done"> {
+    if (data.length === 0) return;
+    const payload = data.join("\n");
+    data = [];
+    if (payload.trim() === "[DONE]") {
+      yield "done";
+      return;
+    }
+    try {
+      yield JSON.parse(payload) as StreamChunk;
+    } catch {
+      // A malformed chunk is skipped rather than ending the answer.
+    }
+  };
+  for await (const part of body) {
+    buffer += part;
+    let nl: number;
+    while ((nl = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, nl).replace(/\r$/, "");
+      buffer = buffer.slice(nl + 1);
+      if (line === "") {
+        for (const c of flush()) {
+          if (c === "done") return;
+          yield c;
+        }
+      } else if (line.startsWith("data:")) {
+        data.push(line.slice(5).replace(/^ /, ""));
+      }
+      // "event:", "id:", "retry:" and ":" comment lines are ignored.
+    }
+  }
+  if (buffer.startsWith("data:")) data.push(buffer.slice(5).replace(/^ /, ""));
+  for (const c of flush()) {
+    if (c === "done") return;
+    yield c;
+  }
+}
+
+export interface AssembledTurn {
+  text: string;
+  toolCalls: OpenAiToolCall[];
+  finishReason: string | null;
+  usage: Usage | null;
+}
+
+/** Folds one streamed completion: text deltas go to `onText`, tool-call deltas are joined by index. */
+export async function assembleTurn(chunks: AsyncIterable<StreamChunk>, onText: (delta: string) => void, keys: string[] = []): Promise<AssembledTurn> {
+  let text = "";
+  let finishReason: string | null = null;
+  let usage: Usage | null = null;
+  const calls = new Map<number, { id?: string; name: string; arguments: string }>();
+  for await (const chunk of chunks) {
+    if (chunk.error) throw new ProviderHttpError(errorStatus(chunk.error), errorDetail(JSON.stringify({ error: chunk.error }), ...keys));
+    const u = chunk.usage ?? chunk.x_groq?.usage;
+    if (u) usage = u;
+    const choice = chunk.choices?.[0];
+    if (!choice) continue;
+    const delta = choice.delta;
+    if (typeof delta?.content === "string" && delta.content) {
+      text += delta.content;
+      onText(delta.content);
+    }
+    for (const [position, tc] of (delta?.tool_calls ?? []).entries()) {
+      const index = typeof tc.index === "number" ? tc.index : position;
+      const call = calls.get(index) ?? { name: "", arguments: "" };
+      if (tc.id) call.id = tc.id;
+      if (tc.function?.name) call.name += tc.function.name;
+      if (tc.function?.arguments) call.arguments += tc.function.arguments;
+      calls.set(index, call);
+    }
+    if (choice.finish_reason) finishReason = choice.finish_reason;
+  }
+  const toolCalls = [...calls.entries()]
+    .sort(([a], [b]) => a - b)
+    .filter(([, c]) => c.name)
+    .map(([index, c]): OpenAiToolCall => ({ id: c.id ?? `call_${index}`, type: "function", function: { name: c.name, arguments: c.arguments } }));
+  return { text, toolCalls, finishReason, usage };
+}
+
+function errorStatus(err: unknown): number {
+  const code = (err as { code?: unknown; status?: unknown })?.code ?? (err as { status?: unknown })?.status;
+  const n = Number(code);
+  return Number.isInteger(n) && n >= 400 && n < 600 ? n : 502;
+}
+
+// ---- Requests -----------------------------------------------------------------------------------
+
+const authHeaders = (t: Pick<OpenAiTarget, "apiKey" | "headers">) => ({ ...t.headers, authorization: `Bearer ${t.apiKey}` });
+
+async function failure(res: HttpResponse, key: string): Promise<ProviderHttpError> {
+  let body = "";
+  try {
+    body = await readText(res);
+  } catch {
+    body = "";
+  }
+  return new ProviderHttpError(res.status, errorDetail(body, key));
+}
+
+/**
+ * Runs one analyst request on an OpenAI-compatible provider: streams text, runs tool calls (sent back
+ * as role "tool" messages) until the model stops. A model that refuses tools is asked again without
+ * them, with a visible note.
+ */
+export async function runOpenAiChat(opts: {
+  transport: HttpTransport;
+  target: OpenAiTarget;
+  conversation: Conversation;
+  maxTurns: number;
+  deps: ToolDeps;
+  emit: (e: ChatEvent) => void;
+  signal?: AbortSignal;
+}): Promise<ChatResult> {
+  const { transport, target, deps, emit, signal } = opts;
+  const messages = toOpenAiMessages(opts.conversation);
+  const result: ChatResult = { stopReason: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, answered: false };
+  const tools = toOpenAiTools();
+  let withTools = true;
+
+  for (let turn = 0; turn < opts.maxTurns; turn++) {
+    const body: Record<string, unknown> = {
+      model: target.model,
+      messages,
+      stream: true,
+      [target.maxTokensParam ?? "max_tokens"]: OPENAI_MAX_TOKENS,
+      ...(withTools ? { tools, tool_choice: "auto" } : {}),
+      ...(target.streamUsage ? { stream_options: { include_usage: true } } : {}),
+    };
+    const res = await transport({
+      url: `${target.baseUrl}/chat/completions`,
+      method: "POST",
+      headers: { ...authHeaders(target), "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      const err = await failure(res, target.apiKey);
+      if (withTools && rejectsTools(err.status, err.detail)) {
+        withTools = false;
+        emit({ type: "notice", message: TOOLS_UNAVAILABLE_NOTE });
+        turn--; // the same turn again, without tools
+        continue;
+      }
+      throw err;
+    }
+
+    const assembled = await assembleTurn(
+      sseChunks(res.body),
+      (delta) => {
+        result.answered = true;
+        emit({ type: "text", delta });
+      },
+      [target.apiKey],
+    );
+    if (assembled.usage) {
+      result.inputTokens += assembled.usage.prompt_tokens ?? 0;
+      result.outputTokens += assembled.usage.completion_tokens ?? 0;
+      result.cacheReadTokens += assembled.usage.prompt_tokens_details?.cached_tokens ?? 0;
+    }
+
+    const finish = assembled.finishReason;
+    if (finish === "content_filter") {
+      result.stopReason = "refusal";
+      emit({ type: "notice", message: "The model declined this request. Try rephrasing it as a question about the chart." });
+      return result;
+    }
+    if (finish === "length") {
+      result.stopReason = "max_tokens";
+      emit({ type: "notice", message: "The answer hit the length limit and was cut short." });
+      return result;
+    }
+    if (assembled.toolCalls.length === 0) {
+      result.stopReason = "end_turn";
+      return result;
+    }
+
+    result.stopReason = "tool_use";
+    messages.push({ role: "assistant", content: assembled.text || null, tool_calls: assembled.toolCalls });
+    const outcomes = await Promise.all(
+      assembled.toolCalls.map(async (call) => {
+        emit({ type: "tool", id: call.id, name: call.function.name, status: "running" });
+        let input: unknown;
+        try {
+          input = call.function.arguments.trim() ? JSON.parse(call.function.arguments) : {};
+        } catch {
+          emit({ type: "tool", id: call.id, name: call.function.name, status: "error", summary: `Rejected ${call.function.name} input` });
+          return { call, content: "Invalid input: the arguments were not valid JSON. Send a JSON object." };
+        }
+        const outcome = await executeTool(call.function.name, input, deps);
+        emit({ type: "tool", id: call.id, name: call.function.name, status: outcome.isError ? "error" : "done", summary: outcome.summary });
+        if (outcome.proposal) emit({ type: "proposal", proposal: outcome.proposal });
+        return { call, content: outcome.isError ? `Error: ${outcome.content}` : outcome.content };
+      }),
+    );
+    for (const o of outcomes) messages.push({ role: "tool", tool_call_id: o.call.id, content: o.content });
+  }
+
+  emit({ type: "notice", message: "Stopped after the maximum number of tool rounds. Ask a narrower question to continue." });
+  return { ...result, stopReason: "max_turns" };
+}
+
+// ---- Key check and model list -------------------------------------------------------------------
+
+export type ModelList = { kind: "ok"; models: string[] } | { kind: "no_endpoint" };
+
+const MAX_MODELS = 3000;
+const MODEL_ID_RE = /^[\w.:/@+-]{1,200}$/;
+const CHECK_LIMITS = { idleTimeoutMs: 15_000, totalTimeoutMs: 20_000, maxBytes: 8 * 1024 * 1024 } as const;
+
+/** GET {base}/models: the ids the key can use, or "no_endpoint" when the provider has none (404/405/501). */
+export async function listModels(transport: HttpTransport, target: Omit<OpenAiTarget, "model">, signal?: AbortSignal): Promise<ModelList> {
+  const res = await transport({ url: `${target.baseUrl}/models`, method: "GET", headers: { ...authHeaders(target), accept: "application/json" }, signal, ...CHECK_LIMITS });
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    await readText(res).catch(() => "");
+    return { kind: "no_endpoint" };
+  }
+  if (res.status < 200 || res.status >= 300) throw await failure(res, target.apiKey);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readText(res));
+  } catch {
+    // A 200 that isn't JSON (an HTML page at that path): treat as no models endpoint.
+    return { kind: "no_endpoint" };
+  }
+  const list = Array.isArray(parsed) ? parsed : (parsed as { data?: unknown; models?: unknown })?.data ?? (parsed as { models?: unknown })?.models;
+  if (!Array.isArray(list)) return { kind: "no_endpoint" };
+  const ids = new Set<string>();
+  for (const m of list) {
+    const raw = typeof m === "string" ? m : (m as { id?: unknown; name?: unknown })?.id ?? (m as { name?: unknown })?.name;
+    if (typeof raw !== "string") continue;
+    // Google lists "models/gemini-…" but chat completions takes the bare id.
+    const id = raw.startsWith("models/") ? raw.slice(7) : raw;
+    if (MODEL_ID_RE.test(id)) ids.add(id);
+    if (ids.size >= MAX_MODELS) break;
+  }
+  return { kind: "ok", models: [...ids].sort((a, b) => a.localeCompare(b)) };
+}
+
+/** A 1-token, non-streamed completion: checks key and model when there is no models endpoint. */
+export async function pingModel(transport: HttpTransport, target: OpenAiTarget, signal?: AbortSignal): Promise<void> {
+  const res = await transport({
+    url: `${target.baseUrl}/chat/completions`,
+    method: "POST",
+    headers: { ...authHeaders(target), "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ model: target.model, messages: [{ role: "user", content: "ping" }], [target.maxTokensParam ?? "max_tokens"]: 1, stream: false }),
+    signal,
+    ...CHECK_LIMITS,
+  });
+  if (res.status < 200 || res.status >= 300) throw await failure(res, target.apiKey);
+  await readText(res).catch(() => "");
+}
