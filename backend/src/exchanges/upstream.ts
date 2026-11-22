@@ -3,16 +3,38 @@ import WebSocket from "ws";
 import { isRegionBlock, regionMessage } from "./http.js";
 import type { StreamMessage, TopicSource, UpstreamStatus } from "./types.js";
 
-/** How one venue's public WebSocket speaks. */
+/** Connection details resolved before each connection attempt (see UpstreamProtocol.url). */
+export interface UpstreamEndpoint {
+  url: string;
+  /** Extra headers on the upgrade request, e.g. an Authorization bearer token. */
+  headers?: Record<string, string>;
+}
+
+/** How one venue's WebSocket speaks. */
 export interface UpstreamProtocol {
   /** Log/display name, e.g. "Bybit spot". */
   name: string;
-  url: string;
+  /**
+   * Where to connect. A function runs before every connection attempt, so a feed that needs a
+   * token (a broker's daily access token) can fetch or refresh it and put it in the URL or the
+   * upgrade headers. If it throws, the attempt counts as a failed connection and is retried with
+   * backoff; the status says the feed could not sign in.
+   */
+  url: string | (() => string | UpstreamEndpoint | Promise<string | UpstreamEndpoint>);
+  /** Frames sent once the socket opens and before any subscribe (a login frame carrying the token). */
+  login?(): string[] | Promise<string[]>;
+  /**
+   * Reconnect this often (ms) even when healthy, so `url()` / `login()` run again with a fresh token
+   * before the old one expires. Topics are re-subscribed on the new connection.
+   */
+  refreshEveryMs?: number;
   /** Frames that subscribe / unsubscribe these topics (chunk them to the venue's limits). */
   subscribe(topics: string[], id: number): string[];
   unsubscribe(topics: string[], id: number): string[];
-  /** Normalizes one incoming frame. Frames that are acks, pongs or unknown yield []. */
+  /** Normalizes one incoming text frame (binary frames too, as UTF-8, unless parseBinary is set). Acks, pongs and unknown frames yield []. */
   parse(frame: string): StreamMessage[];
+  /** Normalizes one binary frame (packed broker ticks). Without it binary frames are decoded as text. */
+  parseBinary?(frame: Buffer): StreamMessage[];
   /** Application-level keepalive some venues require. */
   heartbeat?: { everyMs: number; frame: string };
   /** Drops per-topic parser state (local order books, merged tickers); no topic = everything. */
@@ -46,6 +68,13 @@ export class Upstream extends EventEmitter implements TopicSource {
   private nextId = 1;
   private batch = new Map<string, StreamMessage>();
   private batchTimer: NodeJS.Timeout | null = null;
+  /** Resolving the endpoint (url()) for the next connection. */
+  private connecting = false;
+  /** The socket is open and login frames (if any) have been sent: subscribes may go out. */
+  private ready = false;
+  private refreshTimer: NodeJS.Timeout | null = null;
+  /** The current socket is being closed on purpose to refresh its token. */
+  private refreshing = false;
   status: UpstreamStatus = { ok: true };
 
   constructor(private readonly protocol: UpstreamProtocol) {
@@ -102,24 +131,88 @@ export class Upstream extends EventEmitter implements TopicSource {
   }
 
   private ensureConnected() {
-    if (this.ws) return;
-    const ws = new WebSocket(this.protocol.url);
+    if (this.ws || this.connecting) return;
+    const { url } = this.protocol;
+    if (typeof url === "string") return this.open({ url });
+    // Token-bearing feeds resolve their endpoint (and fresh token) before every attempt.
+    this.connecting = true;
+    Promise.resolve()
+      .then(url)
+      .then(
+        (ep) => {
+          this.connecting = false;
+          if (this.refs.size === 0 || this.ws) return;
+          this.open(typeof ep === "string" ? { url: ep } : ep);
+        },
+        (err: unknown) => {
+          this.connecting = false;
+          const why = err instanceof Error ? err.message : String(err);
+          this.setStatus({ ok: false, blocked: false, error: `${this.name} could not sign in: ${why}` });
+          this.retryLater();
+        },
+      );
+  }
+
+  /** Schedules the next connection attempt with exponential backoff (blocked regions wait longest). */
+  private retryLater() {
+    if (this.refs.size === 0) return;
+    console.warn(`[${this.name}] disconnected, retrying in ${this.reconnectDelay}ms`);
+    setTimeout(() => this.ensureConnected(), this.reconnectDelay);
+    // Region blocks won't heal quickly; back off to the max straight away.
+    this.reconnectDelay = !this.status.ok && this.status.blocked ? 60_000 : Math.min(this.reconnectDelay * 2, 30_000);
+  }
+
+  /** Subscribes everything still referenced once the socket is open and signed in. */
+  private onReady(ws: WebSocket) {
+    if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+    this.ready = true;
+    this.reconnectDelay = 1000;
+    this.setStatus({ ok: true });
+    this.protocol.reset?.();
+    this.pendingUnsub.clear();
+    this.pendingSub = new Set(this.refs.keys());
+    this.flush();
+    const hb = this.protocol.heartbeat;
+    if (hb) {
+      this.heartbeat = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(hb.frame);
+      }, hb.everyMs);
+    }
+    const every = this.protocol.refreshEveryMs;
+    if (every && every > 0) {
+      this.refreshTimer = setTimeout(() => {
+        this.refreshTimer = null;
+        if (this.ws !== ws) return;
+        this.refreshing = true;
+        ws.close();
+      }, every);
+      this.refreshTimer.unref?.();
+    }
+  }
+
+  private open(endpoint: UpstreamEndpoint) {
+    const ws = new WebSocket(endpoint.url, endpoint.headers ? { headers: endpoint.headers } : undefined);
     this.ws = ws;
+    this.ready = false;
 
     ws.on("open", () => {
       console.log(`[${this.name}] connected (${this.refs.size} topics)`);
-      this.reconnectDelay = 1000;
-      this.setStatus({ ok: true });
-      this.protocol.reset?.();
-      this.pendingUnsub.clear();
-      this.pendingSub = new Set(this.refs.keys());
-      this.flush();
-      const hb = this.protocol.heartbeat;
-      if (hb) {
-        this.heartbeat = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) ws.send(hb.frame);
-        }, hb.everyMs);
-      }
+      const login = this.protocol.login;
+      if (!login) return this.onReady(ws);
+      Promise.resolve()
+        .then(() => login.call(this.protocol))
+        .then(
+          (frames) => {
+            if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+            for (const f of frames) ws.send(f);
+            this.onReady(ws);
+          },
+          (err: unknown) => {
+            const why = err instanceof Error ? err.message : String(err);
+            this.setStatus({ ok: false, blocked: false, error: `${this.name} could not sign in: ${why}` });
+            ws.close();
+          },
+        );
     });
 
     ws.on("unexpected-response", (_req, res) => {
@@ -133,10 +226,11 @@ export class Upstream extends EventEmitter implements TopicSource {
       ws.terminate();
     });
 
-    ws.on("message", (buf) => {
+    ws.on("message", (data, isBinary) => {
       let messages: StreamMessage[];
       try {
-        messages = this.protocol.parse(buf.toString());
+        const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
+        messages = isBinary && this.protocol.parseBinary ? this.protocol.parseBinary(buf) : this.protocol.parse(buf.toString());
       } catch (err) {
         console.error(`[${this.name}] bad frame:`, err instanceof Error ? err.message : err);
         return;
@@ -149,15 +243,24 @@ export class Upstream extends EventEmitter implements TopicSource {
     });
 
     ws.on("close", () => {
-      if (this.ws === ws) this.ws = null;
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.ready = false;
       if (this.heartbeat) clearInterval(this.heartbeat);
       this.heartbeat = null;
+      if (this.refreshTimer) clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+      const planned = this.refreshing;
+      this.refreshing = false;
       if (this.refs.size === 0) return;
+      if (planned) {
+        // A token refresh: reconnect at once, without reporting an outage.
+        console.log(`[${this.name}] refreshing its connection`);
+        this.ensureConnected();
+        return;
+      }
       if (this.status.ok) this.setStatus({ ok: false, blocked: false, error: `${this.name} disconnected; reconnecting` });
-      console.warn(`[${this.name}] disconnected, retrying in ${this.reconnectDelay}ms`);
-      setTimeout(() => this.ensureConnected(), this.reconnectDelay);
-      // Region blocks won't heal quickly; back off to the max straight away.
-      this.reconnectDelay = !this.status.ok && this.status.blocked ? 60_000 : Math.min(this.reconnectDelay * 2, 30_000);
+      this.retryLater();
     });
 
     ws.on("error", (err) => console.error(`[${this.name}] error:`, err.message));
@@ -186,7 +289,7 @@ export class Upstream extends EventEmitter implements TopicSource {
 
   private flush() {
     const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return; // the "open" handler flushes later
+    if (!ws || ws.readyState !== WebSocket.OPEN || !this.ready) return; // onReady() flushes later
     if (this.pendingUnsub.size) {
       const topics = [...this.pendingUnsub];
       for (const f of this.protocol.unsubscribe(topics, this.nextId++)) ws.send(f);
