@@ -2,7 +2,33 @@ import { describe, expect, it } from "vitest";
 import type { Condition, Operand, StrategySpec } from "@/lib/strategy/spec";
 import { SPEC_TEMPLATES } from "@/lib/strategy/templates";
 import { conditionProblem } from "../server-alerts/ConditionRow";
-import { BAND_NOTE, entrySides, mapCondition, strategyAlertDraft } from "./alertDraft";
+import { readFileSync } from "node:fs";
+import { ALERT_EDITOR_OVERLAY_ID, BAND_NOTE, entrySides, mapCondition, openAlertFromStrategy, strategyAlertDraft } from "./alertDraft";
+
+describe("hand-off to the alert editor (strategy-36)", () => {
+  it("opens the server-alerts editor sheet with the draft", () => {
+    const calls: [string, unknown][] = [];
+    const r = openAlertFromStrategy(SPEC_TEMPLATES[0].spec, "long", "SOLUSDT", "15m", (id, data) => calls.push([id, data]));
+    expect(r.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe(ALERT_EDITOR_OVERLAY_ID);
+    expect(calls[0][1]).toMatchObject({ overlayTitle: "New alert · SOLUSDT · 15m", draft: { symbol: "SOLUSDT", interval: "15m" } });
+    // The id must match the editor's registration.
+    const editor = readFileSync(new URL("../server-alerts/AlertEditor.tsx", import.meta.url), "utf8");
+    expect(editor).toContain(`EDITOR_OVERLAY_ID = "${ALERT_EDITOR_OVERLAY_ID}"`);
+  });
+
+  it("opens nothing when the rule can't be watched", () => {
+    const calls: unknown[] = [];
+    const spec: StrategySpec = {
+      ...SPEC_TEMPLATES[0].spec,
+      direction: "long",
+      entry: { long: { type: "group", logic: "and", conditions: [{ type: "trend", operand: { type: "price", source: "close" }, op: "falling", bars: 2 }] } },
+    };
+    expect(openAlertFromStrategy(spec, "long", "X", "1h", (...a) => calls.push(a)).ok).toBe(false);
+    expect(calls).toEqual([]);
+  });
+});
 
 const ind = (indicator: string, params: Record<string, number>, output?: string): Operand => ({ type: "indicator", indicator, params, ...(output ? { output } : {}) }) as Operand;
 const k = (value: number): Operand => ({ type: "const", value });

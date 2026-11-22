@@ -1,6 +1,6 @@
 import { describeCondition } from "@/lib/strategy/describe";
 import type { CompareOp, Condition as RuleCondition, ConditionGroup, Operand, Side, StrategySpec } from "@/lib/strategy/spec";
-import type { Interval } from "@/lib/types";
+import { intervalLabel, type Interval } from "@/lib/types";
 import type { AlertInput, Condition as AlertCondition, LevelOp } from "../server-alerts/types";
 import { MAX_CONDITIONS } from "../server-alerts/types";
 
@@ -162,4 +162,20 @@ export function strategyAlertDraft(spec: StrategySpec, side: Side, symbol: strin
       notes,
     },
   };
+}
+
+/**
+ * The hand-off: builds the draft and opens the server-alerts editor sheet on it, where the user
+ * reviews, picks channels and saves. Returns the draft result so the caller can say what was left out.
+ */
+export function openAlertFromStrategy(
+  spec: StrategySpec,
+  side: Side,
+  symbol: string,
+  interval: Interval,
+  openOverlay: (id: string, data?: unknown) => void,
+): AlertDraftResult {
+  const r = strategyAlertDraft(spec, side, symbol, interval);
+  if (r.ok) openOverlay(ALERT_EDITOR_OVERLAY_ID, { draft: r.value.draft, overlayTitle: `New alert · ${symbol} · ${intervalLabel(interval)}` });
+  return r;
 }

@@ -27,6 +27,8 @@ export interface LogRow {
   pnl: number;
   pnlPct: number;
   fees: number;
+  /** Funding paid while held (negative when received); 0 without funding. */
+  funding: number;
   /** Best and worst price move while held, percent of the entry price (mfe >= 0 >= mae). */
   mfePct: number;
   maePct: number;
@@ -62,6 +64,7 @@ export function buildLogRows(trades: readonly Trade[], open: readonly OpenTrade[
       pnl: t.pnl,
       pnlPct: t.pnlPct,
       fees: t.fees,
+      funding: t.funding ?? 0,
       mfePct: t.mfePct ?? 0,
       maePct: t.maePct ?? 0,
       cumPnl: cum,
@@ -87,6 +90,7 @@ export function buildLogRows(trades: readonly Trade[], open: readonly OpenTrade[
       pnl: t.pnl,
       pnlPct: t.pnlPct,
       fees: t.fees,
+      funding: t.funding ?? 0,
       mfePct: t.mfePct ?? 0,
       maePct: t.maePct ?? 0,
       cumPnl: null,
@@ -113,6 +117,7 @@ export type ColumnId =
   | "pnlPct"
   | "cumPnl"
   | "fees"
+  | "funding"
   | "mfe"
   | "mae";
 
@@ -144,6 +149,7 @@ export const LOG_COLUMNS: readonly LogColumn[] = [
   { id: "pnlPct", label: "P&L %", title: "Profit or loss, percent of entry value", numeric: true, value: (r) => r.pnlPct, defaultOn: true },
   { id: "cumPnl", label: "Cum. P&L", title: "Cumulative closed P&L", numeric: true, value: (r) => r.cumPnl, defaultOn: true },
   { id: "fees", label: "Fees", title: "Commission paid", numeric: true, value: (r) => r.fees, defaultOn: false },
+  { id: "funding", label: "Funding", title: "Funding paid while held (perpetuals; negative = received)", numeric: true, value: (r) => r.funding, defaultOn: false },
   { id: "mfe", label: "Best move", title: "Best move while held (max favorable excursion), percent", numeric: true, value: (r) => r.mfePct, defaultOn: false },
   { id: "mae", label: "Worst move", title: "Worst move while held (max adverse excursion), percent", numeric: true, value: (r) => r.maePct, defaultOn: false },
 ];

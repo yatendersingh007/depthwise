@@ -52,7 +52,9 @@ export function pickBest(rows: BatchRow[], metric: RankMetric, minTrades: number
  * in-sample bars as indicator warm-up). Only out-of-sample results count.
  */
 export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: WalkForwardOptions, exec: Executor): Promise<WalkForwardResult> {
-  const timeline = job.assets[0]?.candles.map((c) => c.time) ?? [];
+  // A date range's warm-up bars (before startTime) are not part of any window.
+  const from = job.config.startTime ?? -Infinity;
+  const timeline = job.assets[0]?.candles.filter((c) => c.time >= from).map((c) => c.time) ?? [];
   const windows = walkForwardWindows(timeline, opts.folds, opts.isRatio);
   if (windows.length === 0) throw new Error("Not enough history for that many folds. Load more bars or use fewer folds.");
   const combos = gridCombos(ranges);

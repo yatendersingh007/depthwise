@@ -67,7 +67,7 @@ function WalkResults({ r, ranges, metricLabel }: { r: WalkForwardResult; ranges:
         <span className="lab-hint">Ranked by {metricLabel}</span>
       </div>
       <StatsGrid m={r.metrics} compact />
-      <ResultChart equity={r.combined.equity} benchmark={r.combined.benchmark} capital={r.combined.capital} label="Out-of-sample equity" />
+      <ResultChart equity={r.combined.equity} benchmark={r.combined.benchmark} capital={r.combined.capital} label="Out-of-sample equity" trades={r.combined.trades} open={r.combined.open} />
       <div className="trades">
         <table>
           <caption className="sr-only">Walk-forward folds</caption>
