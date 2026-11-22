@@ -268,11 +268,16 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/orderflow/footprint?symbol=BTCUSDT[&since=ms]` | 1-minute footprint bars `{ tick, coverageStart, threshold, bars: [{ t, lv: [[idx, bid, ask]], b, s }], large }`; live updates on the `footprint` channel |
 | `GET /api/orderflow/delta?symbol=BTCUSDT&interval=1h&limit=500[&startTime=ms][&endTime=ms]` | Taker buy / sell volume per candle `[{ t, b, s }]` (for CVD) |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
-| `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie |
+| `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie and mails a confirmation link |
 | `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |
 | `POST /api/auth/logout` | Revokes the session, clears the cookie |
 | `GET /api/auth/me` | `{ user, plan }` with plan limits, or `{ user: null }` when signed out |
-| `GET /api/auth/providers` | `{ password, google }` |
+| `GET /api/auth/providers` | `{ password, google, passwordReset }` (`passwordReset`: the server can mail links) |
+| `POST /api/auth/forgot` | `{ email }` → always 200 (no account enumeration); mails a 30-minute reset link (rate-limited per IP and per address) |
+| `GET /api/auth/reset?token=` | `{ status: valid \| used \| expired \| unknown, email? }` without using the link |
+| `POST /api/auth/reset` | `{ token, password }` → sets the password, signs out every session |
+| `POST /api/auth/verify/send` | Signed in: mails a 24-hour confirmation link (`503 mail_off` when mail isn't configured) |
+| `GET /api/auth/verify?token=` / `POST /api/auth/verify` | Checks / uses a confirmation link → `{ verified, already, email }` |
 | `GET /api/auth/google` | Google sign-in redirect (only when configured) |
 | `GET /api/plans` | Plan catalogue (`free`, `pro`) with limits |
 | `GET /api/state` | All synced state for the signed-in user |
