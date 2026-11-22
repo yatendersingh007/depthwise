@@ -28,6 +28,10 @@ export interface ProviderPreset {
   streamUsage?: boolean;
   /** OpenAI-compatible only: name of the output-token limit parameter. */
   maxTokensParam?: "max_tokens" | "max_completion_tokens";
+  /** OpenAI-compatible only: extra request fields the provider needs (never secrets). */
+  extraBody?: Record<string, unknown>;
+  /** OpenAI-compatible only: accepts `reasoning_effort` (low | high | max); the server key sends AI_EFFORT. */
+  reasoningEffort?: boolean;
 }
 
 /** Sent to OpenRouter (X-Title) so requests are attributed to the app (https://openrouter.ai/docs/api-reference/overview). */
@@ -67,8 +71,23 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     baseUrl: "https://api.novita.ai/openai",
     keysUrl: "https://novita.ai/settings/key-management",
     keyPlaceholder: "sk_…",
-    modelExample: "deepseek/deepseek-v3-0324",
+    modelExample: "zai-org/glm-5.3",
     streamUsage: true,
+    // Reasoning models (GLM-5.3 thinks on every request) return their thinking in reasoning_content
+    // instead of inside the answer (https://docs.novita.ai/api-reference/model-apis-llm-create-chat-completion).
+    extraBody: { separate_reasoning: true },
+  },
+  {
+    id: "isoquant",
+    label: "Isoquant",
+    kind: "openai-compatible",
+    // https://isoquant.ai/docs: OpenAI-compatible Chat Completions, models list, streaming, tools, reasoning_effort.
+    baseUrl: "https://api.isoquant.ai/v1",
+    keysUrl: "https://console.isoquant.ai/keys",
+    keyPlaceholder: "Your Isoquant API key",
+    modelExample: "glm-5.3-flash",
+    streamUsage: true,
+    reasoningEffort: true,
   },
   {
     id: "aimlapi",

@@ -13,6 +13,7 @@ import {
   rejectsTools,
   runOpenAiChat,
   sseChunks,
+  thinkFilter,
   toOpenAiMessages,
   toOpenAiTools,
   TOOLS_UNAVAILABLE_NOTE,
@@ -268,3 +269,35 @@ describe("models list and key check", () => {
     expect(errorDetail("x".repeat(1000)).length).toBeLessThanOrEqual(240);
   });
 });
+
+describe("reasoning models", () => {
+  const run = (f: ReturnType<typeof thinkFilter>, ...parts: string[]) => parts.map(f).join("");
+
+  it("drops a leading <think> block across chunk boundaries and keeps ordinary text", () => {
+    expect(run(thinkFilter(), "<thi", "nk>plan the answer</th", "ink>\n\nBTC is up.")).toBe("BTC is up.");
+    expect(run(thinkFilter(), "BTC <think> is literal")).toBe("BTC <think> is literal");
+    expect(run(thinkFilter(), "<", "b>bold</b>")).toBe("<b>bold</b>");
+    expect(run(thinkFilter(), "  ", "<think>x</think>Answer")).toBe("Answer");
+  });
+
+  it("never shows reasoning_content and sends the token budget and extra fields", async () => {
+    const body =
+      sseData({ choices: [{ index: 0, delta: { reasoning_content: "secret thoughts" } }] }) +
+      sseData({ choices: [{ index: 0, delta: { content: "Answer." }, finish_reason: "stop" }] }) +
+      sseData("[DONE]");
+    const { transport, requests } = fakeTransport(() => ({ body }));
+    const events: ChatEvent[] = [];
+    await runOpenAiChat({
+      transport,
+      target: { ...TARGET, maxTokens: 64_000, extraBody: { separate_reasoning: true, reasoning_effort: "max" } },
+      conversation: CONVO,
+      maxTurns: 2,
+      deps: { market: fakeMarket() },
+      emit: (e) => events.push(e),
+    });
+    expect(events.filter((e) => e.type === "text").map((e) => (e as { delta: string }).delta).join("")).toBe("Answer.");
+    expect(JSON.stringify(events)).not.toContain("secret thoughts");
+    expect(requests[0].json).toMatchObject({ max_tokens: 64_000, separate_reasoning: true, reasoning_effort: "max" });
+  });
+});
+

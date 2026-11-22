@@ -19,6 +19,10 @@ export interface OpenAiTarget {
   headers?: Record<string, string>;
   streamUsage?: boolean;
   maxTokensParam?: "max_tokens" | "max_completion_tokens";
+  /** Output-token limit per turn (default OPENAI_MAX_TOKENS). Reasoning models count their thinking here. */
+  maxTokens?: number;
+  /** Extra provider-specific request fields (never secrets), e.g. { separate_reasoning: true } or reasoning_effort. */
+  extraBody?: Record<string, unknown>;
 }
 
 /** One analyst request in provider-neutral form; each adapter builds its own messages from it. */
@@ -196,6 +200,7 @@ export async function assembleTurn(chunks: AsyncIterable<StreamChunk>, onText: (
   let finishReason: string | null = null;
   let usage: Usage | null = null;
   const calls = new Map<number, { id?: string; name: string; arguments: string }>();
+  const visible = thinkFilter();
   for await (const chunk of chunks) {
     if (chunk.error) throw new ProviderHttpError(errorStatus(chunk.error), errorDetail(JSON.stringify({ error: chunk.error }), ...keys));
     const u = chunk.usage ?? chunk.x_groq?.usage;
@@ -203,9 +208,12 @@ export async function assembleTurn(chunks: AsyncIterable<StreamChunk>, onText: (
     const choice = chunk.choices?.[0];
     if (!choice) continue;
     const delta = choice.delta;
-    if (typeof delta?.content === "string" && delta.content) {
-      text += delta.content;
-      onText(delta.content);
+    // Reasoning sent separately (delta.reasoning_content / delta.reasoning) is never shown; reasoning
+    // inlined as <think>…</think> at the start of the answer is dropped too.
+    const shown = typeof delta?.content === "string" && delta.content ? visible(delta.content) : "";
+    if (shown) {
+      text += shown;
+      onText(shown);
     }
     for (const [position, tc] of (delta?.tool_calls ?? []).entries()) {
       const index = typeof tc.index === "number" ? tc.index : position;
@@ -222,6 +230,42 @@ export async function assembleTurn(chunks: AsyncIterable<StreamChunk>, onText: (
     .filter(([, c]) => c.name)
     .map(([index, c]): OpenAiToolCall => ({ id: c.id ?? `call_${index}`, type: "function", function: { name: c.name, arguments: c.arguments } }));
   return { text, toolCalls, finishReason, usage };
+}
+
+/**
+ * Drops a leading <think>…</think> block from streamed text, across chunk boundaries. Text that
+ * doesn't start with <think> passes through unchanged (after at most a few buffered characters).
+ */
+export function thinkFilter(): (delta: string) => string {
+  const OPEN = "<think>";
+  const CLOSE = "</think>";
+  let state: "start" | "thinking" | "answer" = "start";
+  let buf = "";
+  return (delta) => {
+    if (state === "answer") return delta;
+    buf += delta;
+    if (state === "start") {
+      const trimmed = buf.trimStart();
+      if (trimmed.length < OPEN.length && OPEN.startsWith(trimmed)) return ""; // could still be <think>
+      if (!trimmed.startsWith(OPEN)) {
+        state = "answer";
+        const out = buf;
+        buf = "";
+        return out;
+      }
+      state = "thinking";
+    }
+    const end = buf.indexOf(CLOSE);
+    if (end < 0) {
+      // keep only a tail that could hold the start of </think>
+      buf = buf.slice(-CLOSE.length);
+      return "";
+    }
+    state = "answer";
+    const out = buf.slice(end + CLOSE.length).replace(/^\s+/, "");
+    buf = "";
+    return out;
+  };
 }
 
 function errorStatus(err: unknown): number {
@@ -269,7 +313,8 @@ export async function runOpenAiChat(opts: {
       model: target.model,
       messages,
       stream: true,
-      [target.maxTokensParam ?? "max_tokens"]: OPENAI_MAX_TOKENS,
+      [target.maxTokensParam ?? "max_tokens"]: target.maxTokens ?? OPENAI_MAX_TOKENS,
+      ...(target.extraBody ?? {}),
       ...(withTools ? { tools, tool_choice: "auto" } : {}),
       ...(target.streamUsage ? { stream_options: { include_usage: true } } : {}),
     };

@@ -169,6 +169,11 @@ type RunMessages = { anthropic: BetaMessageParam[]; neutral: Conversation };
  * while credits remain, then the user's key. A failing user key is reported in the stream and
  * recorded; the request is never retried on the server's key.
  */
+/** AI_EFFORT on the scale OpenAI-compatible reasoning models take (low | high | max). */
+export function reasoningEffortFor(effort: AiSettings["effort"]): "low" | "high" | "max" {
+  return effort === "low" ? "low" : effort === "xhigh" || effort === "max" ? "max" : "high";
+}
+
 export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   const settings = deps.settings ?? aiSettingsFromEnv();
   const ownClient = deps.ownClient ?? ((apiKey: string): ChatClient => new Anthropic({ apiKey }));
@@ -194,6 +199,9 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
           headers: serverPreset.headers,
           streamUsage: serverPreset.streamUsage,
           maxTokensParam: serverPreset.maxTokensParam,
+          // Reasoning models spend thinking tokens from the same limit, so the server key gets the full budget.
+          maxTokens: settings.maxTokens,
+          extraBody: { ...serverPreset.extraBody, ...(serverPreset.reasoningEffort ? { reasoning_effort: reasoningEffortFor(settings.effort) } : {}) },
         }
       : null;
   /** Whether plan credits can be answered on the server's key. */
@@ -402,7 +410,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     }
     const baseUrl = own.baseUrl ?? preset.baseUrl;
     if (!baseUrl || !own.model) return null;
-    const target = { label: own.label, baseUrl, apiKey: own.key, model: own.model, headers: preset.headers, streamUsage: preset.streamUsage, maxTokensParam: preset.maxTokensParam };
+    const target = { label: own.label, baseUrl, apiKey: own.key, model: own.model, headers: preset.headers, streamUsage: preset.streamUsage, maxTokensParam: preset.maxTokensParam, extraBody: preset.extraBody };
     return (m: RunMessages, emit: (e: ChatEvent) => void, signal: AbortSignal) =>
       runOpenAiChat({ transport: http, target, conversation: m.neutral, maxTurns: settings.maxTurns, deps: { market }, emit, signal });
   };
