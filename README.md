@@ -466,10 +466,18 @@ backtests and the screener work out of the box). Set these to turn on the rest:
 | --- | --- |
 | `npm test` | Vitest, two projects: `backend` (API, auth, sync, WS hub, Binance paging with mocked fetch) and `frontend` (indicators, backtest, paper trading, drawings geometry, formatting) |
 | `npm run test:watch` | Vitest in watch mode; `npx vitest --project frontend` runs one project |
-| `npm run typecheck` | `tsc --noEmit` for both workspaces |
+| `npm run typecheck` | `tsc --noEmit` for both workspaces and the e2e specs |
 | `npm run ci` | Typecheck + tests, as in `.github/workflows/ci.yml` (which also builds the app and Docker images) |
 | `npm run dev` | Backend (tsx watch, :4000) and frontend (Next dev, :3000) together |
 | `npm run build` | Production build of both workspaces |
+| `npm run e2e` | Playwright end-to-end suite (`e2e/`) in the installed Chrome; starts its own backend on :4100 and frontend on :3100 |
+
+The e2e suite needs live Binance market data. Its backend runs with `NODE_ENV=test`, which keeps sent
+account mail for `GET /api/test/mail` (sign-up, reset and confirmation links) and widens the auth rate
+limits; that route never exists in development or production. `E2E_PROD=1` serves a prior `next build`
+(made with `NEXT_PUBLIC_API_URL=http://localhost:4100`) instead of `next dev`, as CI does;
+`E2E_CHROME_PATH` picks a Chrome binary and `E2E_SHOTS_DIR` where the QA screenshots go
+(default `../qa-shots/v6`).
 
 `docker compose up --build` runs the production images locally (set `JWT_SECRET` in `.env` first).
 [DEPLOY.md](DEPLOY.md) covers Vercel + Fly.io / Render / VM, environment variables, scaling, SQLite

@@ -1,0 +1,234 @@
+import fs from "node:fs";
+import path from "node:path";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { SHOTS_DIR, cell, chartBox, legend, legendFeedBadge, openApp, shot } from "./helpers";
+
+/**
+ * The checks that were manual until V6: each one asserts what it can and saves a screenshot to
+ * ../qa-shots/v6 for a human look.
+ */
+
+type Box = { x: number; y: number; width: number; height: number };
+const overlapY = (a: Box, b: Box) => Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+const overlapX = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+const intersects = (a: Box, b: Box) => overlapX(a, b) > 0.5 && overlapY(a, b) > 0.5;
+
+/** The rows of the chart's pane table: price pane, separators, more panes, then the time axis. */
+const paneRows = (page: Page) => cell(page).locator(".chart table > tr, .chart table > tbody > tr");
+
+/** The box of the last indicator pane (the RSI pane in the default set): the row before the time axis. */
+async function lastPaneBox(page: Page): Promise<Box> {
+  const rows = paneRows(page);
+  const n = await rows.count();
+  const box = await rows.nth(n - 2).boundingBox();
+  if (!box) throw new Error("no indicator pane");
+  return box;
+}
+
+/**
+ * The tallest run of saturated (label coloured) pixels in the main pane's price axis, 3 px in from
+ * its right edge, in CSS px. The last-price tag is the only label there when no indicator is shown.
+ */
+async function priceTagHeight(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const td = document.querySelector<HTMLElement>('[data-cell="0"] .chart table tr td:nth-child(3)');
+    const canvases = [...(td?.querySelectorAll("canvas") ?? [])];
+    if (!canvases.length) return 0;
+    const { width, height } = canvases[0];
+    const ratio = width / canvases[0].getBoundingClientRect().width;
+    const layers = canvases.map((c) => c.getContext("2d")!.getImageData(0, 0, width, height).data);
+    const x = width - Math.round(3 * ratio);
+    let best = 0;
+    let run = 0;
+    for (let y = 0; y < height; y++) {
+      // The topmost layer that painted this pixel.
+      let px: number[] | null = null;
+      for (let l = layers.length - 1; l >= 0 && !px; l--) {
+        const i = (y * width + x) * 4;
+        if (layers[l][i + 3] > 200) px = [layers[l][i], layers[l][i + 1], layers[l][i + 2]];
+      }
+      const saturated = !!px && Math.max(...px) - Math.min(...px) > 50;
+      run = saturated ? run + 1 : 0;
+      best = Math.max(best, run);
+    }
+    return best / ratio;
+  });
+}
+
+/** A chart with no indicators, so the price axis holds only the last-price tag. */
+async function openBareChart(page: Page) {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("e2e-seeded")) return;
+    sessionStorage.setItem("e2e-seeded", "1");
+    localStorage.setItem(
+      "tradeview:v1",
+      JSON.stringify({ charts: [{ symbol: "BTCUSDT", interval: "1h", indicators: [], chartType: "candles", scale: "normal" }], layout: "1", active: 0 }),
+    );
+  });
+  await openApp(page);
+}
+
+async function setCountdown(page: Page, on: boolean) {
+  await page.locator(".topbar").getByRole("button", { name: "Default" }).click();
+  const menu = page.getByRole("dialog", { name: "Layouts" });
+  const box = menu.getByRole("checkbox", { name: "Bar close countdown on the price scale" });
+  await box.setChecked(on);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+}
+
+const axisCell = (page: Page): Locator => cell(page).locator(".chart table tr").first().locator("td").nth(2);
+
+test.describe("V5 manual checks", () => {
+  test("the bar-close countdown shows on 1H", async ({ page }) => {
+    await openBareChart(page);
+    await expect(page.getByRole("group", { name: "Timeframe" }).getByRole("button", { name: "1H" })).toHaveAttribute("aria-pressed", "true");
+    await expect(legendFeedBadge(page)).toContainText("LIVE");
+    // Price row plus timer row (20 + 15 px) with the countdown; the library's plain label without it.
+    await expect.poll(() => priceTagHeight(page)).toBeGreaterThanOrEqual(30);
+    const withCountdown = await priceTagHeight(page);
+    await shot(page, "qa-countdown-1h", { locator: axisCell(page) });
+
+    await setCountdown(page, false);
+    await expect.poll(() => priceTagHeight(page)).toBeLessThan(withCountdown - 8);
+    await setCountdown(page, true);
+    await expect.poll(() => priceTagHeight(page)).toBeGreaterThanOrEqual(30);
+  });
+
+  test("the Rewind badge shows and the transport keeps clear of the RSI pane", async ({ page }) => {
+    await openApp(page);
+    await page.locator(".topbar").getByRole("button", { name: "Rewind", exact: true }).click();
+    await page.getByRole("region", { name: "Rewind: pick a start" }).getByRole("group", { name: "Start bars back" }).getByRole("button").first().click();
+    const controls = page.getByRole("region", { name: "Rewind controls" });
+    await expect(controls).toBeVisible({ timeout: 30_000 });
+    const badge = cell(page).locator(".lr-rewind-badge");
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveText(/\S/);
+    // Settle the bar's reserve measurement, then check nothing overlaps.
+    await page.waitForTimeout(500);
+    const [badgeBox, legendBox, controlsBox, rsi] = await Promise.all([badge.boundingBox(), legend(page).boundingBox(), controls.boundingBox(), lastPaneBox(page)]);
+    expect(intersects(badgeBox!, legendBox!), "Rewind badge covers the legend").toBe(false);
+    expect(overlapY(controlsBox!, rsi), "Rewind bar covers the RSI pane").toBeLessThanOrEqual(1);
+    await shot(page, "qa-rewind-badge");
+    await controls.getByRole("button", { name: "Exit" }).click();
+    await expect(controls).toBeHidden();
+  });
+
+  test("the date-range bar keeps clear of the RSI pane", async ({ page }) => {
+    await openApp(page);
+    const range = cell(page).getByRole("toolbar", { name: "Date range" });
+    await expect(range).toBeVisible();
+    await expect(cell(page).getByRole("toolbar", { name: "RSI 14 pane" })).toBeVisible();
+    const [rangeBox, rsi] = await Promise.all([range.boundingBox(), lastPaneBox(page)]);
+    expect(overlapY(rangeBox!, rsi), "date-range bar covers the RSI pane").toBeLessThanOrEqual(1);
+    await shot(page, "qa-rsi-range-bar", { locator: cell(page) });
+  });
+
+  test("the PNG export has the footer band", async ({ page }) => {
+    await openApp(page);
+    await page.locator(".topbar").getByRole("button", { name: "Chart image or bar export" }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("menu", { name: "Screenshot" }).getByRole("menuitem", { name: "Download chart image" }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/\.png$/);
+    fs.mkdirSync(SHOTS_DIR, { recursive: true });
+    const file = path.join(SHOTS_DIR, "qa-export.png");
+    await download.saveAs(file);
+    const png = fs.readFileSync(file);
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    const w = png.readUInt32BE(16);
+    const h = png.readUInt32BE(20);
+    const chart = await chartBox(page);
+    const dpr = await page.evaluate(() => window.devicePixelRatio);
+    // The image is the chart plus a footer band (wordmark, symbol, OHLC, time, credit) under it.
+    expect(w).toBeGreaterThanOrEqual(Math.floor(chart.width * dpr) - 2);
+    expect(h).toBeGreaterThan(chart.height * dpr + 20);
+  });
+
+  test("every chart legend carries a LIVE badge", async ({ page }) => {
+    await openApp(page);
+    await page.getByRole("group", { name: "Chart layout" }).getByRole("button", { name: "2 charts side by side" }).click();
+    await expect(cell(page, 1)).toBeVisible();
+    await expect(legend(page, 1)).toBeVisible({ timeout: 60_000 });
+    await expect(legendFeedBadge(page, 0)).toContainText("LIVE");
+    await expect(legendFeedBadge(page, 1)).toContainText("LIVE");
+    await expect(page.locator(".topbar .quote [data-feed-badge]")).toContainText("LIVE");
+    await shot(page, "qa-legend-live");
+  });
+
+  test("+ Indicators snap puts a level on the moving average", async ({ page }) => {
+    await openApp(page);
+    // Canvas controls: hard snap plus indicator lines.
+    await page.getByRole("group", { name: "Drawing tools" }).getByRole("button", { name: /^Canvas controls/ }).click();
+    const snap = page.getByRole("region", { name: "Snap" }).or(page.locator("section[aria-label=Snap]"));
+    await snap.getByRole("button", { name: "Snap hard" }).click();
+    const plus = snap.getByRole("button", { name: "+ Indicators" });
+    if ((await plus.getAttribute("aria-pressed")) !== "true") await plus.click();
+    await expect(plus).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+
+    // Find the SMA 20 line's pixel row a third of the way across the price pane.
+    const swatch = await cell(page)
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("button", { name: "SMA 20", exact: true }) })
+      .locator(".ix-legend-values > span")
+      .first()
+      .evaluate((el) => getComputedStyle(el).color);
+    expect(swatch, "SMA 20 legend colour").toBeTruthy();
+    const box = await chartBox(page);
+    const xCss = Math.round(box.width * 0.33);
+    const yCss = await page.evaluate(
+      ({ xCss, color }) => {
+        const [r, g, b] = color.match(/\d+/g)!.map(Number);
+        const td = document.querySelector<HTMLElement>('[data-cell="0"] .chart table tr td:nth-child(2)');
+        const canvases = [...(td?.querySelectorAll("canvas") ?? [])];
+        const c0 = canvases[0];
+        const ratio = c0.width / c0.getBoundingClientRect().width;
+        const x = Math.round(xCss * ratio);
+        let best = -1;
+        let bestD = Infinity;
+        for (const c of canvases) {
+          const d = c.getContext("2d")!.getImageData(x, 0, 1, c.height).data;
+          for (let y = 0; y < c.height; y++) {
+            const i = y * 4;
+            if (d[i + 3] < 200) continue;
+            const dist = Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b);
+            if (dist < bestD) {
+              bestD = dist;
+              best = y;
+            }
+          }
+        }
+        return bestD < 60 ? best / ratio : null;
+      },
+      { xCss, color: swatch! },
+    );
+    expect(yCss, "SMA 20 line found on the canvas").not.toBeNull();
+
+    // The SMA value at that bar, from the legend while the crosshair is there.
+    await page.mouse.move(box.x + xCss, box.y + yCss!);
+    const sma = Number(
+      (
+        await cell(page)
+          .getByRole("listitem")
+          .filter({ has: page.getByRole("button", { name: "SMA 20", exact: true }) })
+          .innerText()
+      )
+        .match(/[\d,]+\.\d+/)![0]
+        .replace(/,/g, ""),
+    );
+
+    // A horizontal line placed 4 px off the line lands exactly on the average.
+    await page.keyboard.press("h");
+    await page.mouse.click(box.x + xCss, box.y + yCss! + 4);
+    await expect.poll(() => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("tradeview:drawings") ?? "{}")).flat().length)).toBeGreaterThan(0);
+    const price = await page.evaluate(() => {
+      const all = Object.values(JSON.parse(localStorage.getItem("tradeview:drawings") ?? "{}")).flat() as { type: string; points: { price: number }[] }[];
+      return all.find((d) => d.type === "hline" || /horizontal/i.test(d.type))?.points[0].price ?? all.at(-1)?.points[0].price;
+    });
+    await shot(page, "qa-snap-indicators", { locator: cell(page) });
+    expect(price).toBeDefined();
+    expect(Math.abs(price! - sma) / sma, `level ${price} vs SMA ${sma}`).toBeLessThan(0.0005);
+  });
+});

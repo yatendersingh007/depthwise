@@ -8,12 +8,14 @@
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,magenta \"npm:dev -w backend\" \"npm:dev -w frontend\"",
     "build": "npm run build -w backend && npm run build -w frontend",
-    "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend",
+    "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend && tsc --noEmit -p e2e",
     "test": "vitest run",
     "test:watch": "vitest",
-    "ci": "npm run typecheck && npm test"
+    "ci": "npm run typecheck && npm test",
+    "e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "concurrently": "^10.0.6",
     "vitest": "^5.1.1"
   }

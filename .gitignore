@@ -19,5 +19,11 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
+# end-to-end runs (playwright.config.ts)
+e2e/.data/
+e2e/.results/
+e2e/.report/
+e2e/_*.mjs
+
 # agent worktrees
 .claude/
