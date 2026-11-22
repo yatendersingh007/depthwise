@@ -32,7 +32,7 @@ function setup(perMinute = 10_000) {
     }
     const m = /symbol=(\w+)&interval=(\w+)&limit=(\d+)/.exec(path);
     if (!m) throw new Error(`unexpected ${path}`);
-    if (m[1] === "CCCUSDT") throw new UpstreamError(400, "Invalid symbol");
+    if (m[1] === "CCCUSDT") throw new UpstreamError("Binance", 400, "Invalid symbol");
     const step = STEP_MS[m[2]];
     const limit = Number(m[3]);
     const lastOpen = Math.floor(now / step) * step;
@@ -147,7 +147,7 @@ function market(count: number, perMinute: number, invalid = 0) {
     const m = /symbol=(\w+)&interval=(\w+)&limit=(\d+)/.exec(path);
     if (!m) throw new Error(`unexpected ${path}`);
     spend.push({ at: now, weight: 2 });
-    if (bad.has(m[1])) throw new UpstreamError(400, "Invalid symbol");
+    if (bad.has(m[1])) throw new UpstreamError("Binance", 400, "Invalid symbol");
     const step = STEP_MS[m[2]];
     const limit = Number(m[3]);
     const lastOpen = Math.floor(now / step) * step;
