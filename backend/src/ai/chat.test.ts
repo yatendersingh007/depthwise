@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import express from "express";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,7 +10,7 @@ import { createRepos } from "../db/repos/index.js";
 import { PLANS } from "../plans.js";
 import { fakeMarket, scriptedClient, type ScriptedTurn } from "../test/aiFakes.js";
 import { TestClient } from "../test/harness.js";
-import { runChat, type ChatEvent } from "./chat.js";
+import { EFFORT_UNSUPPORTED_NOTE, runChat, type ChatClient, type ChatEvent } from "./chat.js";
 import { aiRouter } from "./routes.js";
 import type { AiSettings } from "./settings.js";
 import { SYSTEM_PROMPT } from "./prompt.js";
@@ -259,5 +260,47 @@ describe("/api/ai without a key or with a tight rate limit", () => {
     expect(second.status).toBe(429);
     expect(second.headers.get("retry-after")).toBeTruthy();
     await app.close();
+  });
+});
+
+describe("runChat effort", () => {
+  /** A client whose first request is refused with `err`, then plays `turns`. */
+  const refusingFirst = (err: unknown, turns: ScriptedTurn[]) => {
+    const scripted = scriptedClient(turns);
+    const sent: unknown[] = [];
+    let first = true;
+    const client: ChatClient = {
+      beta: {
+        messages: {
+          stream(body, options) {
+            sent.push(structuredClone(body));
+            if (first) {
+              first = false;
+              throw err;
+            }
+            return scripted.client.beta.messages.stream(body, options);
+          },
+        },
+      },
+    };
+    return { client, sent };
+  };
+  const badRequest = (message: string) => Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message } }, message, new Headers());
+
+  it("asks again at the model's default effort, with a note, when the model doesn't take the level", async () => {
+    const { client, sent } = refusingFirst(badRequest("effort 'xhigh' is not supported by this model"), [{ text: "Answer." }]);
+    const events: ChatEvent[] = [];
+    const result = await runChat({ client, settings: { ...SETTINGS, effort: "xhigh" }, messages: [{ role: "user", content: "Hi" }], deps: { market: fakeMarket() }, emit: (e) => events.push(e) });
+    expect(result.stopReason).toBe("end_turn");
+    expect(events[0]).toEqual({ type: "notice", message: EFFORT_UNSUPPORTED_NOTE });
+    expect(sent).toHaveLength(2);
+    expect((sent[0] as { output_config?: unknown }).output_config).toEqual({ effort: "xhigh" });
+    expect((sent[1] as { output_config?: unknown }).output_config).toBeUndefined();
+  });
+
+  it("does not retry other bad requests", async () => {
+    const { client, sent } = refusingFirst(badRequest("messages: invalid"), [{ text: "never" }]);
+    await expect(runChat({ client, settings: SETTINGS, messages: [{ role: "user", content: "Hi" }], deps: { market: fakeMarket() }, emit: () => undefined })).rejects.toBeInstanceOf(Anthropic.BadRequestError);
+    expect(sent).toHaveLength(1);
   });
 });

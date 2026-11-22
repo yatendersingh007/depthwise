@@ -16,7 +16,8 @@ import { DatabaseSync } from "node:sqlite";
 import { loadMigrations, migrate } from "../db/migrate.js";
 import { fakeTransport, textCompletion } from "../test/providerFakes.js";
 import type { HttpTransport } from "./providers/netGuard.js";
-import type { ChatClient } from "./chat.js";
+import { EFFORT_UNSUPPORTED_NOTE, type ChatClient } from "./chat.js";
+import { OPENAI_MAX_TOKENS, OPENAI_REASONING_MAX_TOKENS } from "./providers/openaiCompat.js";
 import { aiRouter, type AiRouterDeps } from "./routes.js";
 import { aiSettingsFromEnv, type AiSettings } from "./settings.js";
 
@@ -165,7 +166,7 @@ describe("BYOK storage", () => {
     const row = db.prepare("SELECT * FROM ai_byok_keys WHERE user_id = ?").get(a.id) as Record<string, unknown>;
     expect(String(row.key_enc)).toMatch(/^v1\./);
     expect(String(row.key_enc)).not.toContain("userOwnKey");
-    expect(repo.load(a.id)).toEqual({ provider: "anthropic", label: "Anthropic", baseUrl: null, model: null, key: USER_KEY, alwaysUse: false });
+    expect(repo.load(a.id)).toEqual({ provider: "anthropic", label: "Anthropic", baseUrl: null, model: null, effort: null, key: USER_KEY, alwaysUse: false });
 
     // A ciphertext copied to another user's row does not decrypt (AAD), and is reported as unreadable.
     db.prepare("INSERT INTO ai_byok_keys (user_id, provider, label, key_enc, key_last4, active, created_at) VALUES (?, 'anthropic', 'Anthropic', ?, ?, 1, ?)").run(b.id, row.key_enc as string, "WXyz", 1);
@@ -638,6 +639,187 @@ describe("/api/ai/chat with an OpenAI-compatible key", () => {
     const res = await chat(app, c);
     expect(res.events[0].data).toMatchObject({ using: "own_key", provider: "Anthropic", model: "claude-own-pick" });
     expect(app.ownRequests[0].model).toBe("claude-own-pick");
+  });
+});
+
+describe("model and effort per saved key", () => {
+  let app: App | undefined;
+  afterEach(async () => {
+    await app?.close();
+    app = undefined;
+  });
+
+  it("stores an effort per key and changes model and effort without the key (repo)", () => {
+    const db = openDatabase(":memory:");
+    const user = createRepos(db).users.create({ email: "a@example.com", passwordHash: "x", displayName: "A" });
+    const repo = byokRepo(db, createSecretBox(SECRET));
+    repo.save(user.id, { provider: "openrouter", label: "OpenRouter", baseUrl: null, model: "acme/m1", effort: "high", key: OR_KEY });
+    repo.save(user.id, { provider: "anthropic", label: "Anthropic", baseUrl: null, model: null, key: USER_KEY });
+    expect(repo.summary(user.id).saved.map((s) => [s.provider, s.model, s.effort, s.active])).toEqual([
+      ["anthropic", null, null, true],
+      ["openrouter", "acme/m1", "high", false],
+    ]);
+    // Changing the choice touches neither the key nor which key is active.
+    const before = db.prepare("SELECT key_enc FROM ai_byok_keys WHERE provider = 'openrouter'").get() as { key_enc: string };
+    expect(repo.setChoice(user.id, "openrouter", { effort: "low" })).toBe(true);
+    expect(repo.setChoice(user.id, "openrouter", { model: "acme/m2" })).toBe(true);
+    expect(repo.setChoice(user.id, "groq", { effort: "low" })).toBe(false);
+    expect(repo.saved(user.id, "openrouter")).toMatchObject({ model: "acme/m2", effort: "low", active: false });
+    expect(repo.loadProvider(user.id, "openrouter")).toMatchObject({ model: "acme/m2", effort: "low", key: OR_KEY });
+    expect((db.prepare("SELECT key_enc FROM ai_byok_keys WHERE provider = 'openrouter'").get() as { key_enc: string }).key_enc).toBe(before.key_enc);
+    expect(repo.summary(user.id)).toMatchObject({ provider: "anthropic", effort: null });
+    repo.setChoice(user.id, "openrouter", { effort: null });
+    expect(repo.saved(user.id, "openrouter")?.effort).toBeNull();
+    db.close();
+  });
+
+  it("lists each provider's effort levels, or none when it has no effort control", async () => {
+    app = await startApp();
+    const { c } = await signedIn(app);
+    const providers = (await c.get("/api/ai/byok")).body.providers as { id: string; efforts: string[] | null; effortHelp: string | null }[];
+    const of = (id: string) => providers.find((p) => p.id === id)!;
+    expect(of("anthropic").efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(of("openrouter").efforts).toEqual(expect.arrayContaining(["low", "medium", "high"]));
+    expect(of("isoquant").efforts).toEqual(["none", "low", "high", "max"]);
+    expect(of("openai").effortHelp).toMatch(/Reasoning models/);
+    expect(of("novita").efforts).toBeNull();
+    expect(of("custom").effortHelp).toMatch(/Advanced/);
+    // Only what the page needs: never how requests are built.
+    expect(JSON.stringify(providers)).not.toContain("effortParam");
+  });
+
+  it("saves an effort with a key, and changes model and effort later without the key or a live check", async () => {
+    app = await startApp({ check: okModels(["acme/model-1", "acme/model-2"]), saveLimit: { windowMs: 60_000, max: 10 } });
+    const { c } = await signedIn(app);
+    expect((await c.put("/api/ai/byok", { provider: "openrouter", apiKey: OR_KEY, model: "acme/model-1", effort: "bogus" })).body.code).toBe("byok_effort");
+    expect(app.checked).toHaveLength(0); // refused before any request to the provider
+    const saved = await c.put("/api/ai/byok", { provider: "openrouter", apiKey: OR_KEY, model: "acme/model-1", effort: "high" });
+    expect(saved.body).toMatchObject({ provider: "openrouter", model: "acme/model-1", effort: "high" });
+    expect(saved.body.saved[0]).toMatchObject({ provider: "openrouter", effort: "high" });
+    expect(app.checked).toHaveLength(1);
+
+    // PATCH the active key's effort, then another provider's model + effort; no key, no check.
+    let view = (await c.request("PATCH", "/api/ai/byok", { effort: "low" })).body;
+    expect(view).toMatchObject({ provider: "openrouter", effort: "low" });
+    await c.put("/api/ai/byok", { apiKey: USER_KEY });
+    view = (await c.request("PATCH", "/api/ai/byok", { provider: "openrouter", model: "acme/model-2", effort: "xhigh" })).body;
+    expect(view.provider).toBe("anthropic"); // the active key stays active
+    expect(view.saved.find((s: { provider: string }) => s.provider === "openrouter")).toMatchObject({ model: "acme/model-2", effort: "xhigh" });
+    view = (await c.request("PATCH", "/api/ai/byok", { effort: "max" })).body;
+    expect(view).toMatchObject({ provider: "anthropic", effort: "max" });
+    expect((await c.request("PATCH", "/api/ai/byok", { effort: null })).body.effort).toBeNull();
+    expect(app.checked).toHaveLength(2);
+
+    // PUT without the key keeps working too, and keeps the effort unless sent.
+    view = (await c.put("/api/ai/byok", { provider: "openrouter", model: "acme/model-1" })).body;
+    expect(view).toMatchObject({ provider: "openrouter", model: "acme/model-1", effort: "xhigh" });
+    view = (await c.put("/api/ai/byok", { provider: "openrouter", model: "acme/model-1", effort: null })).body;
+    expect(view.effort).toBeNull();
+    expect(app.checked).toHaveLength(2);
+
+    // Refusals: a level the provider doesn't take, an empty model, an unknown or unsaved provider.
+    expect((await c.request("PATCH", "/api/ai/byok", { provider: "openrouter", effort: "ultra" })).body.code).toBe("byok_effort");
+    expect((await c.request("PATCH", "/api/ai/byok", { provider: "openrouter", model: null })).body.code).toBe("byok_model_required");
+    expect((await c.request("PATCH", "/api/ai/byok", { provider: "openrouter", model: "bad model" })).status).toBe(400);
+    expect((await c.request("PATCH", "/api/ai/byok", { provider: "groq", effort: "low" })).body.code).toBe("byok_missing");
+    expect((await c.request("PATCH", "/api/ai/byok", {})).status).toBe(400);
+  });
+
+  it("refuses an effort for a provider without effort control", async () => {
+    app = await startApp({ check: okModels(null) });
+    const { c } = await signedIn(app);
+    await c.put("/api/ai/byok", { provider: "novita", apiKey: OR_KEY, model: "zai-org/glm-5.3" });
+    const res = await c.request("PATCH", "/api/ai/byok", { effort: "high" });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ code: "byok_effort", error: expect.stringContaining("no effort setting") });
+  });
+});
+
+describe("/api/ai/chat with an own key's effort", () => {
+  let app: App;
+  afterEach(() => app.close());
+
+  async function ownKey(provider: string, effort: string | null, handler: Parameters<typeof fakeTransport>[0] = () => ({ body: textCompletion("Answer.") })) {
+    const fake = fakeTransport(handler);
+    app = await startApp({ http: fake.transport, check: okModels(null) });
+    const { c } = await signedIn(app);
+    await c.put("/api/ai/byok", { provider, apiKey: provider === "anthropic" ? USER_KEY : OR_KEY, model: provider === "anthropic" ? null : "acme/model-1", effort });
+    await c.request("PATCH", "/api/ai/byok", { alwaysUse: true });
+    return { c, requests: fake.requests };
+  }
+
+  it("sends OpenRouter's reasoning object with a larger budget, and names the effort", async () => {
+    const { c, requests } = await ownKey("openrouter", "high");
+    const res = await chat(app, c);
+    expect(res.events[0].data).toMatchObject({ using: "own_key", provider: "OpenRouter", model: "acme/model-1", effort: "high" });
+    expect(requests[0].json).toMatchObject({ reasoning: { effort: "high", exclude: true }, max_tokens: OPENAI_REASONING_MAX_TOKENS });
+    expect(requests[0].json).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("sends reasoning_effort to OpenAI-style providers", async () => {
+    const { c, requests } = await ownKey("openai", "minimal");
+    await chat(app, c);
+    expect(requests[0].json).toMatchObject({ reasoning_effort: "minimal", max_completion_tokens: OPENAI_REASONING_MAX_TOKENS });
+  });
+
+  it("sends nothing extra, at the default budget, when the effort is Default", async () => {
+    const { c, requests } = await ownKey("openai", null);
+    const res = await chat(app, c);
+    expect(res.events[0].data.effort).toBeUndefined();
+    expect(requests[0].json).not.toHaveProperty("reasoning_effort");
+    expect(requests[0].json).toMatchObject({ max_completion_tokens: OPENAI_MAX_TOKENS });
+  });
+
+  it("answers at the model's default, with a note, when the model refuses the effort", async () => {
+    const { c, requests } = await ownKey("openai", "high", (req) =>
+      req.json?.reasoning_effort ? { status: 400, body: JSON.stringify({ error: { message: "Unsupported parameter: 'reasoning_effort' is not supported with this model." } }) } : { body: textCompletion("Plain.") },
+    );
+    const res = await chat(app, c);
+    expect(res.events.map((e) => e.event)).toEqual(["meta", "notice", "text", "text", "done"]);
+    expect(res.events[1].data.message).toBe(EFFORT_UNSUPPORTED_NOTE);
+    expect(requests).toHaveLength(2);
+    expect((await c.get("/api/ai/byok")).body.lastError).toBeNull(); // not a key problem
+  });
+
+  it("uses the user's effort for an Anthropic key, and the analyst's default otherwise", async () => {
+    let { c } = await ownKey("anthropic", "max");
+    let res = await chat(app, c);
+    expect(app.ownRequests[0].output_config).toEqual({ effort: "max" });
+    expect(res.events[0].data).toMatchObject({ provider: "Anthropic", effort: "max" });
+    await app.close();
+    ({ c } = await ownKey("anthropic", null));
+    res = await chat(app, c);
+    expect(app.ownRequests[0].output_config).toEqual({ effort: SETTINGS.effort });
+    expect(res.events[0].data.effort).toBeUndefined();
+  });
+
+  it("sends the server's AI_EFFORT to Isoquant on its own levels", async () => {
+    const fake = fakeTransport(() => ({ body: textCompletion("Iso.") }));
+    app = await startApp({ http: fake.transport, serverSettings: { provider: "isoquant", model: "glm-5.3-flash", effort: "medium" } });
+    const { c } = await signedIn(app);
+    await chat(app, c);
+    expect(fake.requests[0].json).toMatchObject({ reasoning_effort: "high", max_tokens: SETTINGS.maxTokens });
+  });
+});
+
+describe("migration 045", () => {
+  it("adds an effort column (NULL = provider default) to saved keys, which stay readable", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec("PRAGMA foreign_keys = ON");
+    const all = loadMigrations();
+    migrate(db, all.filter((m) => m.version < 45));
+    const user = createRepos(db).users.create({ email: "a@example.com", passwordHash: "x", displayName: "A" });
+    const box = createSecretBox(SECRET)!;
+    db.prepare("INSERT INTO ai_byok_keys (user_id, provider, model, label, key_enc, key_last4, active, created_at) VALUES (?, 'openrouter', 'acme/m1', 'OpenRouter', ?, 'abcd', 1, 1)").run(
+      user.id,
+      box.seal(OR_KEY, `${user.id}|openrouter|byok`),
+    );
+    expect(migrate(db, all)).toEqual(all.filter((m) => m.version >= 45).map((m) => m.version));
+    const repo = byokRepo(db, box);
+    expect(repo.load(user.id)).toMatchObject({ provider: "openrouter", model: "acme/m1", effort: null, key: OR_KEY });
+    repo.setChoice(user.id, "openrouter", { effort: "high" });
+    expect(db.prepare("SELECT effort FROM ai_byok_keys WHERE user_id = ?").get(user.id)).toEqual({ effort: "high" });
+    db.close();
   });
 });
 

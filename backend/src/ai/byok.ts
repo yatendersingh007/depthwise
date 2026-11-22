@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { DatabaseSync } from "node:sqlite";
 import type { SecretBox } from "../security/secretBox.js";
 import { TransportError, type HttpTransport } from "./providers/netGuard.js";
-import { listModels, pingModel, ProviderHttpError } from "./providers/openaiCompat.js";
+import { listModels, pingModel, ProviderHttpError, type ModelInfo } from "./providers/openaiCompat.js";
 import type { ProviderKind } from "./providers/presets.js";
 import { redactKeys } from "./providers/redact.js";
 
@@ -33,6 +33,8 @@ export interface SavedKeySummary {
   baseUrl: string | null;
   /** The user's chosen model; null = the server's model (Anthropic only; its id is never sent). */
   model: string | null;
+  /** The user's reasoning effort for this key; null = the provider's default (Anthropic: the analyst's). */
+  effort: string | null;
   last4: string;
   addedAt: number;
   lastUsedAt: number | null;
@@ -56,6 +58,7 @@ export interface ByokSummary {
   provider: string | null;
   providerLabel: string | null;
   model: string | null;
+  effort: string | null;
   saved: SavedKeySummary[];
 }
 
@@ -64,6 +67,7 @@ interface KeyRow {
   provider: string;
   base_url: string | null;
   model: string | null;
+  effort: string | null;
   label: string;
   key_enc: string;
   key_last4: string;
@@ -80,6 +84,7 @@ export interface LoadedKey {
   label: string;
   baseUrl: string | null;
   model: string | null;
+  effort: string | null;
   key: string;
   alwaysUse: boolean;
 }
@@ -89,7 +94,14 @@ export interface SaveInput {
   label: string;
   baseUrl: string | null;
   model: string | null;
+  effort?: string | null;
   key: string;
+}
+
+/** A change to a saved key's choices; fields left out keep their value. */
+export interface ChoiceInput {
+  model?: string | null;
+  effort?: string | null;
 }
 
 const toSaved = (r: KeyRow): SavedKeySummary => ({
@@ -97,6 +109,7 @@ const toSaved = (r: KeyRow): SavedKeySummary => ({
   label: r.label,
   baseUrl: r.base_url,
   model: r.model,
+  effort: r.effort ?? null,
   last4: r.key_last4,
   addedAt: r.created_at,
   lastUsedAt: r.last_used_at,
@@ -126,12 +139,13 @@ export function byokRepo(db: DatabaseSync, box: SecretBox | null) {
   const activate = db.prepare("UPDATE ai_byok_keys SET active = 1 WHERE user_id = ? AND provider = ?");
   // Replacing a key starts its history afresh.
   const upsert = db.prepare(
-    `INSERT INTO ai_byok_keys (user_id, provider, base_url, model, label, key_enc, key_last4, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-     ON CONFLICT (user_id, provider) DO UPDATE SET base_url = excluded.base_url, model = excluded.model, label = excluded.label,
+    `INSERT INTO ai_byok_keys (user_id, provider, base_url, model, effort, label, key_enc, key_last4, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+     ON CONFLICT (user_id, provider) DO UPDATE SET base_url = excluded.base_url, model = excluded.model, effort = excluded.effort, label = excluded.label,
        key_enc = excluded.key_enc, key_last4 = excluded.key_last4, active = 1, created_at = excluded.created_at,
        last_used_at = NULL, last_error = NULL, last_error_at = NULL`,
   );
   const setModel = db.prepare("UPDATE ai_byok_keys SET model = ?, last_error = NULL, last_error_at = NULL WHERE user_id = ? AND provider = ?");
+  const setEffort = db.prepare("UPDATE ai_byok_keys SET effort = ? WHERE user_id = ? AND provider = ?");
   const delOne = db.prepare("DELETE FROM ai_byok_keys WHERE user_id = ? AND provider = ?");
   const delAll = db.prepare("DELETE FROM ai_byok_keys WHERE user_id = ?");
   const newest = db.prepare("SELECT provider FROM ai_byok_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 1");
@@ -155,6 +169,15 @@ export function byokRepo(db: DatabaseSync, box: SecretBox | null) {
   };
   const alwaysUse = (userId: string) => (prefs.get(userId) as { always_use: number } | undefined)?.always_use === 1;
   const rows = (userId: string) => all.all(userId) as unknown as KeyRow[];
+  const loaded = (userId: string, r: KeyRow, key: string): LoadedKey => ({
+    provider: r.provider,
+    label: r.label,
+    baseUrl: r.base_url,
+    model: r.model,
+    effort: r.effort ?? null,
+    key,
+    alwaysUse: alwaysUse(userId),
+  });
 
   const summary = (userId: string): ByokSummary => {
     const saved = rows(userId).map(toSaved);
@@ -170,6 +193,7 @@ export function byokRepo(db: DatabaseSync, box: SecretBox | null) {
       provider: active?.provider ?? null,
       providerLabel: active?.label ?? null,
       model: active?.model ?? null,
+      effort: active?.effort ?? null,
       saved,
     };
   };
@@ -198,13 +222,25 @@ export function byokRepo(db: DatabaseSync, box: SecretBox | null) {
       const sealed = box.seal(input.key, aad(userId, input.provider, input.baseUrl));
       tx(() => {
         deactivate.run(userId);
-        upsert.run(userId, input.provider, input.baseUrl, input.model, input.label, sealed, input.key.slice(-4), now);
+        upsert.run(userId, input.provider, input.baseUrl, input.model, input.effort ?? null, input.label, sealed, input.key.slice(-4), now);
       });
       return summary(userId);
     },
     /** Changes a saved key's model and makes it active; false when that provider has no saved key. */
     setModel(userId: string, provider: string, model: string | null): boolean {
       return tx(() => setModel.run(model, userId, provider).changes > 0 && makeActive(userId, provider));
+    },
+    /**
+     * Changes a saved key's model and/or effort (fields left out stay), without touching the key or
+     * which key is active; false when that provider has no saved key.
+     */
+    setChoice(userId: string, provider: string, choice: ChoiceInput): boolean {
+      if (!one.get(userId, provider)) return false;
+      tx(() => {
+        if (choice.model !== undefined) setModel.run(choice.model, userId, provider);
+        if (choice.effort !== undefined) setEffort.run(choice.effort, userId, provider);
+      });
+      return true;
     },
     /** Makes a saved key the active one; false when there is none for that provider. */
     activate(userId: string, provider: string): boolean {
@@ -248,14 +284,14 @@ export function byokRepo(db: DatabaseSync, box: SecretBox | null) {
       const r = activeRow.get(userId) as KeyRow | undefined;
       if (!r) return null;
       const key = open(userId, r);
-      return key === null ? null : { provider: r.provider, label: r.label, baseUrl: r.base_url, model: r.model, key, alwaysUse: alwaysUse(userId) };
+      return key === null ? null : loaded(userId, r, key);
     },
     /** One provider's saved key, decrypted (for "Test connection" on a saved key). */
     loadProvider(userId: string, provider: string): LoadedKey | null {
       const r = one.get(userId, provider) as KeyRow | undefined;
       if (!r) return null;
       const key = open(userId, r);
-      return key === null ? null : { provider: r.provider, label: r.label, baseUrl: r.base_url, model: r.model, key, alwaysUse: alwaysUse(userId) };
+      return key === null ? null : loaded(userId, r, key);
     },
     markUsed(userId: string, provider: string, now = Date.now()) {
       used.run(now, userId, provider);
@@ -284,7 +320,7 @@ export type KeyTarget =
 
 /** `models` is the key's model list when the provider has one (null otherwise). */
 export type KeyCheck =
-  | { ok: true; models: string[] | null }
+  | { ok: true; models: string[] | null; info?: Record<string, ModelInfo> }
   | { ok: false; reason: "rejected" | "unverified" | "needs_model"; message: string };
 export type KeyChecker = (target: KeyTarget) => Promise<KeyCheck>;
 
@@ -314,7 +350,7 @@ export function createKeyChecker(transport: HttpTransport): KeyChecker {
     const t = { label: target.label, baseUrl: target.baseUrl, apiKey: target.key, headers: target.headers, maxTokensParam: target.maxTokensParam };
     try {
       const list = await listModels(transport, t);
-      if (list.kind === "ok") return { ok: true, models: list.models };
+      if (list.kind === "ok") return list.info ? { ok: true, models: list.models, info: list.info } : { ok: true, models: list.models };
       if (!target.model) {
         return { ok: false, reason: "needs_model", message: `${target.label} doesn't list its models here. Type the model id you want to use and test again.` };
       }

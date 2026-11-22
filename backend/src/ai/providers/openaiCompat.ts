@@ -1,5 +1,5 @@
 import type { BetaTool } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import type { ChatEvent, ChatResult } from "../chat.js";
+import { EFFORT_UNSUPPORTED_NOTE, type ChatEvent, type ChatResult } from "../chat.js";
 import { executeTool, TOOL_DEFINITIONS, type ToolDeps } from "../tools.js";
 import { readText, type HttpResponse, type HttpTransport } from "./netGuard.js";
 import { redactKeys } from "./redact.js";
@@ -21,8 +21,14 @@ export interface OpenAiTarget {
   maxTokensParam?: "max_tokens" | "max_completion_tokens";
   /** Output-token limit per turn (default OPENAI_MAX_TOKENS). Reasoning models count their thinking here. */
   maxTokens?: number;
-  /** Extra provider-specific request fields (never secrets), e.g. { separate_reasoning: true } or reasoning_effort. */
+  /** Extra provider-specific request fields (never secrets), e.g. { separate_reasoning: true }. */
   extraBody?: Record<string, unknown>;
+  /**
+   * A chosen reasoning effort: its request fields (`reasoning_effort` or OpenRouter's `reasoning`) and
+   * the output budget while it is on (reasoning tokens count against it). A model that refuses the
+   * fields is asked again without them, at `maxTokens`, with a visible note.
+   */
+  effort?: { body: Record<string, unknown>; maxTokens?: number };
 }
 
 /** One analyst request in provider-neutral form; each adapter builds its own messages from it. */
@@ -37,6 +43,9 @@ export interface Conversation {
 
 /** Output tokens per turn. Small enough for every common model's limit, plenty for an analyst answer. */
 export const OPENAI_MAX_TOKENS = 8192;
+
+/** Output tokens per turn for an own key with an effort set: room for the model's reasoning as well as the answer. */
+export const OPENAI_REASONING_MAX_TOKENS = 32_000;
 
 export const TOOLS_UNAVAILABLE_NOTE =
   "This model doesn't support tool calls, so chart actions (live data lookups, drawings, alerts and strategies) are unavailable with it. The answer uses only the chart context.";
@@ -138,6 +147,23 @@ export function errorDetail(body: string, ...keys: string[]): string {
 /** True when a refused request says the model can't take tools / function calling. */
 export function rejectsTools(status: number, detail: string): boolean {
   return (status === 400 || status === 404 || status === 422) && /\btools?\b|tool[ _-]?(use|call|choice)|function[ _-]?call/i.test(detail);
+}
+
+/**
+ * True when a refused request is about the reasoning/effort field: it names reasoning or effort, or
+ * is a generic "unsupported/unknown parameter" error that doesn't name tools or the token limit.
+ */
+export function rejectsEffort(status: number, detail: string): boolean {
+  if (status !== 400 && status !== 404 && status !== 422) return false;
+  if (/reasoning|effort/i.test(detail)) return true;
+  if (status === 404) return false;
+  return /(unsupported|unrecognized|unknown|not supported|not permitted|not allowed|extra)\b.{0,40}\b(param|parameter|argument|field|input|property)s?\b/i.test(detail) &&
+    !/\btools?\b|function|max_(completion_)?tokens/i.test(detail);
+}
+
+/** True when a refused request says the output-token limit is too large for the model. */
+export function rejectsBudget(status: number, detail: string): boolean {
+  return (status === 400 || status === 422) && /max_(completion_)?tokens|max(imum)?[ _-]?(output[ _-]?)?tokens|output tokens/i.test(detail);
 }
 
 // ---- SSE ----------------------------------------------------------------------------------------
@@ -307,14 +333,18 @@ export async function runOpenAiChat(opts: {
   const result: ChatResult = { stopReason: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, answered: false };
   const tools = toOpenAiTools();
   let withTools = true;
+  let effort = target.effort;
+  const defaultBudget = target.maxTokens ?? OPENAI_MAX_TOKENS;
+  let budgetCapped = false;
 
   for (let turn = 0; turn < opts.maxTurns; turn++) {
     const body: Record<string, unknown> = {
       model: target.model,
       messages,
       stream: true,
-      [target.maxTokensParam ?? "max_tokens"]: target.maxTokens ?? OPENAI_MAX_TOKENS,
+      [target.maxTokensParam ?? "max_tokens"]: effort?.maxTokens && !budgetCapped ? effort.maxTokens : defaultBudget,
       ...(target.extraBody ?? {}),
+      ...(effort?.body ?? {}),
       ...(withTools ? { tools, tool_choice: "auto" } : {}),
       ...(target.streamUsage ? { stream_options: { include_usage: true } } : {}),
     };
@@ -331,6 +361,18 @@ export async function runOpenAiChat(opts: {
         withTools = false;
         emit({ type: "notice", message: TOOLS_UNAVAILABLE_NOTE });
         turn--; // the same turn again, without tools
+        continue;
+      }
+      if (effort && rejectsEffort(err.status, err.detail)) {
+        // Asked again without the effort (and its larger budget): the model answers at its own default.
+        effort = undefined;
+        emit({ type: "notice", message: EFFORT_UNSUPPORTED_NOTE });
+        turn--;
+        continue;
+      }
+      if (effort?.maxTokens && effort.maxTokens > defaultBudget && !budgetCapped && rejectsBudget(err.status, err.detail)) {
+        budgetCapped = true; // the model's output limit is smaller than the reasoning budget
+        turn--;
         continue;
       }
       throw err;
@@ -393,7 +435,39 @@ export async function runOpenAiChat(opts: {
 
 // ---- Key check and model list -------------------------------------------------------------------
 
-export type ModelList = { kind: "ok"; models: string[] } | { kind: "no_endpoint" };
+/**
+ * What a models endpoint says about one model beyond its id, when it says it (OpenRouter does:
+ * `context_length`, `pricing.prompt` / `pricing.completion` in USD per token, `supported_parameters`).
+ */
+export interface ModelInfo {
+  contextLength?: number;
+  /** USD per million input / output tokens. */
+  inputPerM?: number;
+  outputPerM?: number;
+  /** The model takes a reasoning / effort setting. */
+  reasoning?: boolean;
+}
+
+export type ModelList = { kind: "ok"; models: string[]; info?: Record<string, ModelInfo> } | { kind: "no_endpoint" };
+
+const perMillion = (raw: unknown): number | undefined => {
+  const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN;
+  return Number.isFinite(n) && n >= 0 && n < 1 ? Math.round(n * 1e6 * 1e4) / 1e4 : undefined;
+};
+
+/** The extra fields of one models-list entry, or null when it has none. */
+export function modelInfoOf(m: unknown): ModelInfo | null {
+  if (!m || typeof m !== "object") return null;
+  const e = m as { context_length?: unknown; pricing?: { prompt?: unknown; completion?: unknown } | null; supported_parameters?: unknown };
+  const info: ModelInfo = {};
+  if (typeof e.context_length === "number" && Number.isInteger(e.context_length) && e.context_length > 0) info.contextLength = e.context_length;
+  const input = perMillion(e.pricing?.prompt);
+  const output = perMillion(e.pricing?.completion);
+  if (input !== undefined) info.inputPerM = input;
+  if (output !== undefined) info.outputPerM = output;
+  if (Array.isArray(e.supported_parameters)) info.reasoning = e.supported_parameters.includes("reasoning") || e.supported_parameters.includes("reasoning_effort");
+  return Object.keys(info).length > 0 ? info : null;
+}
 
 const MAX_MODELS = 3000;
 const MODEL_ID_RE = /^[\w.:/@+-]{1,200}$/;
@@ -417,15 +491,20 @@ export async function listModels(transport: HttpTransport, target: Omit<OpenAiTa
   const list = Array.isArray(parsed) ? parsed : (parsed as { data?: unknown; models?: unknown })?.data ?? (parsed as { models?: unknown })?.models;
   if (!Array.isArray(list)) return { kind: "no_endpoint" };
   const ids = new Set<string>();
+  const info: Record<string, ModelInfo> = {};
   for (const m of list) {
     const raw = typeof m === "string" ? m : (m as { id?: unknown; name?: unknown })?.id ?? (m as { name?: unknown })?.name;
     if (typeof raw !== "string") continue;
     // Google lists "models/gemini-…" but chat completions takes the bare id.
     const id = raw.startsWith("models/") ? raw.slice(7) : raw;
-    if (MODEL_ID_RE.test(id)) ids.add(id);
+    if (!MODEL_ID_RE.test(id)) continue;
+    ids.add(id);
+    const extra = modelInfoOf(m);
+    if (extra) info[id] = extra;
     if (ids.size >= MAX_MODELS) break;
   }
-  return { kind: "ok", models: [...ids].sort((a, b) => a.localeCompare(b)) };
+  const models = [...ids].sort((a, b) => a.localeCompare(b));
+  return Object.keys(info).length > 0 ? { kind: "ok", models, info } : { kind: "ok", models };
 }
 
 /** A 1-token, non-streamed completion: checks key and model when there is no models endpoint. */

@@ -30,8 +30,57 @@ export interface ProviderPreset {
   maxTokensParam?: "max_tokens" | "max_completion_tokens";
   /** OpenAI-compatible only: extra request fields the provider needs (never secrets). */
   extraBody?: Record<string, unknown>;
-  /** OpenAI-compatible only: accepts `reasoning_effort` (low | high | max); the server key sends AI_EFFORT. */
-  reasoningEffort?: boolean;
+  /**
+   * Reasoning-effort levels the provider documents, lowest first (Settings → AI provider shows them
+   * plus "Default"). Absent: the provider has no effort control, the model decides by itself.
+   */
+  efforts?: readonly string[];
+  /** How a chosen effort is sent (required with `efforts`). */
+  effortParam?: EffortParam;
+  /** A line under the effort control (which models take it, or that it is an advanced option). */
+  effortHelp?: string;
+  /** The server key sends AI_EFFORT (mapped onto `efforts`) when this preset is AI_PROVIDER. */
+  serverEffort?: boolean;
+}
+
+/**
+ * Where an effort goes in a request:
+ * - "anthropic": the Messages API effort setting (`output_config.effort`, chat.ts)
+ * - "reasoning_effort": top-level `reasoning_effort` (OpenAI Chat Completions and compatibles)
+ * - "openrouter_reasoning": OpenRouter's normalized `reasoning: { effort }` object
+ */
+export type EffortParam = "anthropic" | "reasoning_effort" | "openrouter_reasoning";
+
+/** Every effort name any preset uses, lowest first (the order the settings page draws them in). */
+export const EFFORT_SCALE = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/** The request fields for an effort on an OpenAI-compatible provider ({} for Anthropic, which uses ChatSettings). */
+export function effortBody(param: EffortParam | undefined, effort: string | null | undefined): Record<string, unknown> {
+  if (!effort || !param || param === "anthropic") return {};
+  if (param === "openrouter_reasoning") return { reasoning: { effort, exclude: true } };
+  return { reasoning_effort: effort };
+}
+
+/**
+ * The allowed effort nearest to `wanted` on EFFORT_SCALE (ties go to the higher one), for mapping
+ * AI_EFFORT onto a provider's own levels: medium → high on low|high|max.
+ */
+export function nearestEffort(wanted: string, allowed: readonly string[]): string | null {
+  if (allowed.length === 0) return null;
+  if (allowed.includes(wanted)) return wanted;
+  const rank = (e: string) => EFFORT_SCALE.indexOf(e as (typeof EFFORT_SCALE)[number]);
+  const w = rank(wanted);
+  let best: string | null = null;
+  let bestDist = Infinity;
+  for (const e of allowed) {
+    if (rank(e) < 0 || e === "none") continue;
+    const d = Math.abs(rank(e) - w);
+    if (d < bestDist || (d === bestDist && best !== null && rank(e) > rank(best))) {
+      best = e;
+      bestDist = d;
+    }
+  }
+  return best;
 }
 
 /** Sent to OpenRouter (X-Title) so requests are attributed to the app (https://openrouter.ai/docs/api-reference/overview). */
@@ -40,7 +89,16 @@ export const APP_TITLE = "Depthwise";
 const APP_URL = process.env.FRONTEND_ORIGIN?.split(",")[0]?.trim() || "http://localhost:3000";
 
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
-  { id: "anthropic", label: "Anthropic", kind: "anthropic", keysUrl: "https://console.anthropic.com/settings/keys", keyPlaceholder: "sk-ant-…" },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    kind: "anthropic",
+    keysUrl: "https://console.anthropic.com/settings/keys",
+    keyPlaceholder: "sk-ant-…",
+    // The same effort setting the server key uses (AI_EFFORT, chat.ts); "Default" keeps the analyst's.
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    effortParam: "anthropic",
+  },
   {
     id: "openai",
     label: "OpenAI",
@@ -52,6 +110,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     streamUsage: true,
     // Reasoning models refuse max_tokens; max_completion_tokens works for every current OpenAI model.
     maxTokensParam: "max_completion_tokens",
+    // https://developers.openai.com/api/reference/resources/chat (reasoning_effort) and /api/docs/guides/reasoning.
+    efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    effortParam: "reasoning_effort",
+    effortHelp: "Reasoning models only (GPT-5 and later, o-series), and not every model takes every level.",
   },
   {
     id: "openrouter",
@@ -63,6 +125,11 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyPlaceholder: "sk-or-…",
     modelExample: "anthropic/claude-sonnet-4.5",
     streamUsage: false,
+    // Normalized reasoning object (https://openrouter.ai/docs/use-cases/reasoning-tokens); OpenRouter maps
+    // it onto each model's own setting and ignores it for models that don't reason.
+    efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    effortParam: "openrouter_reasoning",
+    effortHelp: "OpenRouter passes it to models that reason (marked in the list) and maps it onto each model's own setting.",
   },
   {
     id: "novita",
@@ -76,6 +143,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     // Reasoning models (GLM-5.3 thinks on every request) return their thinking in reasoning_content
     // instead of inside the answer (https://docs.novita.ai/api-reference/model-apis-llm-create-chat-completion).
     extraBody: { separate_reasoning: true },
+    // No effort setting: Novita's API reference documents no reasoning-effort parameter (only enable_thinking).
   },
   {
     id: "isoquant",
@@ -87,7 +155,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyPlaceholder: "Your Isoquant API key",
     modelExample: "glm-5.3-flash",
     streamUsage: true,
-    reasoningEffort: true,
+    // https://isoquant.ai/docs: "low, high, max, or none; default high".
+    efforts: ["none", "low", "high", "max"],
+    effortParam: "reasoning_effort",
+    serverEffort: true,
   },
   {
     id: "aimlapi",
@@ -98,6 +169,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyPlaceholder: "Your AI/ML API key",
     modelExample: "gpt-4o",
     streamUsage: false,
+    // https://docs.aimlapi.com/capabilities/thinking-reasoning: low | medium | high on its reasoning models.
+    efforts: ["low", "medium", "high"],
+    effortParam: "reasoning_effort",
+    effortHelp: "Reasoning models only (GPT-5, o3, gpt-oss, Qwen3, DeepSeek and others).",
   },
   {
     id: "groq",
@@ -108,6 +183,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyPlaceholder: "gsk_…",
     modelExample: "llama-3.3-70b-versatile",
     streamUsage: false,
+    // https://console.groq.com/docs/reasoning: levels differ per model (gpt-oss low–high, Qwen none–high).
+    efforts: ["none", "low", "medium", "high", "xhigh"],
+    effortParam: "reasoning_effort",
+    effortHelp: "Reasoning models only, and levels differ per model (gpt-oss: low to high).",
   },
   {
     id: "together",
@@ -118,6 +197,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyPlaceholder: "Your Together API key",
     modelExample: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
     streamUsage: false,
+    // https://docs.together.ai/reference/chat-completions-1
+    efforts: ["low", "medium", "high"],
+    effortParam: "reasoning_effort",
+    effortHelp: "Reasoning models only.",
   },
   {
     id: "deepseek",
@@ -128,6 +211,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyPlaceholder: "sk-…",
     modelExample: "deepseek-chat",
     streamUsage: true,
+    // https://api-docs.deepseek.com/guides/thinking_mode: reasoning_effort low | high | max (default high).
+    efforts: ["low", "high", "max"],
+    effortParam: "reasoning_effort",
+    effortHelp: "Applies while the model is thinking (on by default for current DeepSeek models).",
   },
   {
     id: "mistral",
@@ -139,6 +226,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     modelExample: "mistral-large-latest",
     // Mistral reports usage in the final chunk on its own; it does not document stream_options.
     streamUsage: false,
+    // https://docs.mistral.ai/capabilities/reasoning/: levels differ per model.
+    efforts: ["none", "low", "medium", "high", "max"],
+    effortParam: "reasoning_effort",
+    effortHelp: "Levels differ per model: Large 4 takes low to high, Small 4 and Medium 3.5 take none or high.",
   },
   {
     id: "gemini",
@@ -149,6 +240,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyPlaceholder: "AIza…",
     modelExample: "gemini-2.5-flash",
     streamUsage: true,
+    // https://aistudio.google.com/docs/openai: reasoning_effort (none on 2.5 models only, xhigh on Gemini 4).
+    efforts: ["none", "minimal", "low", "medium", "high", "xhigh"],
+    effortParam: "reasoning_effort",
+    effortHelp: "None works on Gemini 2.5 only; extra high on Gemini 4 models.",
   },
   {
     id: "xai",
@@ -161,6 +256,10 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     streamUsage: true,
     // max_tokens is deprecated on xAI.
     maxTokensParam: "max_completion_tokens",
+    // https://docs.x.ai/docs/guides/reasoning: Grok 4.5 and later (xhigh from 4.6); reasoning can't be turned off.
+    efforts: ["low", "medium", "high", "xhigh"],
+    effortParam: "reasoning_effort",
+    effortHelp: "Grok 4.5 and later; extra high from Grok 4.6.",
   },
   {
     id: "custom",
@@ -170,6 +269,9 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     help: "Works with any provider that offers an OpenAI-compatible /chat/completions endpoint. Enter its base URL (the part before /chat/completions).",
     modelExample: "model-id",
     streamUsage: false,
+    efforts: ["low", "medium", "high", "max"],
+    effortParam: "reasoning_effort",
+    effortHelp: "Advanced: sent as reasoning_effort. Choose one only if your provider documents it.",
   },
 ];
 
@@ -189,6 +291,9 @@ export function publicPresets(customAllowed: boolean) {
     keyPlaceholder: p.keyPlaceholder,
     modelExample: p.modelExample ?? null,
     help: p.help ?? null,
+    // Effort levels the provider takes (null: no effort control, the model decides).
+    efforts: p.efforts && p.effortParam ? [...p.efforts] : null,
+    effortHelp: p.effortHelp ?? null,
   }));
 }
 
