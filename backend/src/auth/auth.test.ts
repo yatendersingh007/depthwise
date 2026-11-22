@@ -90,7 +90,7 @@ describe("auth", () => {
 
   it("reports providers, plans, health and supports the dev upgrade", async () => {
     const c = app.client();
-    expect((await c.get("/api/auth/providers")).body).toEqual({ password: true, google: false });
+    expect((await c.get("/api/auth/providers")).body).toEqual({ password: true, google: false, passwordReset: true });
     expect((await c.get("/api/plans")).body.plans.map((p: { id: string }) => p.id)).toEqual(["free", "pro"]);
     expect((await c.get("/api/health")).body).toMatchObject({ ok: true, db: "ok" });
 

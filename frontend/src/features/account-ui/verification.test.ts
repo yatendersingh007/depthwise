@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import type { User } from "@/lib/auth";
+import { ApiError } from "@/lib/api";
+import { errorCode } from "./api";
+import {
+  canResetByEmail,
+  isUnverified,
+  linkProblem,
+  readLinkToken,
+  readSignInIntent,
+  resendWait,
+  signInHref,
+  stripLinkToken,
+} from "./verification";
+
+const user = (extra: object = {}) => ({ id: "u", email: "a@example.com", displayName: "A", plan: "free", createdAt: 0, ...extra }) as User;
+const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd";
+
+describe("verification helpers", () => {
+  it("only flags accounts the server says are unconfirmed", () => {
+    expect(isUnverified(user({ emailVerified: false }))).toBe(true);
+    expect(isUnverified(user({ emailVerified: true }))).toBe(false);
+    expect(isUnverified(user())).toBe(false);
+    expect(isUnverified(null)).toBe(false);
+  });
+
+  it("assumes reset by email works unless the server says otherwise", () => {
+    expect(canResetByEmail({ password: true, google: false })).toBe(true);
+    expect(canResetByEmail({ password: true, google: false, passwordReset: false } as never)).toBe(false);
+    expect(canResetByEmail(null)).toBe(true);
+  });
+
+  it("reads the link code from the fragment or the query", () => {
+    expect(readLinkToken(`#token=${TOKEN}`)).toBe(TOKEN);
+    expect(readLinkToken("", `?token=${TOKEN}`)).toBe(TOKEN);
+    expect(readLinkToken(`#token=${encodeURIComponent(TOKEN)}&x=1`)).toBe(TOKEN);
+    expect(readLinkToken("#token=short")).toBe("");
+    expect(readLinkToken("#token=<script>alert(1)</script>xxxxxxxxxxxx")).toBe("");
+    expect(readLinkToken("")).toBe("");
+  });
+
+  it("removes the code from the address bar but keeps the rest", () => {
+    expect(stripLinkToken(`https://app.example.com/reset-password#token=${TOKEN}`)).toBe("/reset-password");
+    expect(stripLinkToken(`https://app.example.com/verify-email?a=1&token=${TOKEN}#token=${TOKEN}&b=2`)).toBe("/verify-email?a=1#b=2");
+  });
+
+  it("counts down the resend pause", () => {
+    expect(resendWait(null, 1000)).toBe(0);
+    expect(resendWait(0, 1, 60_000)).toBe(60);
+    expect(resendWait(0, 59_001, 60_000)).toBe(1);
+    expect(resendWait(0, 60_000, 60_000)).toBe(0);
+  });
+
+  it("explains each link problem in our own words", () => {
+    expect(linkProblem("reset", "expired").body).toMatch(/30 minutes/);
+    expect(linkProblem("verify", "expired").body).toMatch(/24 hours/);
+    expect(linkProblem("reset", "used").title).toMatch(/already used/);
+    expect(linkProblem("verify", "missing").title).toMatch(/needs the link/);
+    expect(linkProblem("reset", "invalid").title).toBe(linkProblem("reset", "unknown").title);
+  });
+
+  it("round-trips the sign-in intent through the main page URL", () => {
+    expect(signInHref("forgot")).toBe("/?signin=forgot");
+    expect(readSignInIntent("?signin=forgot")).toBe("forgot");
+    expect(readSignInIntent("?signin=register&x=1")).toBe("register");
+    expect(readSignInIntent("?signin=admin")).toBeNull();
+    expect(readSignInIntent("")).toBeNull();
+  });
+
+  it("reads server error codes", () => {
+    expect(errorCode(new ApiError(400, "x", { error: "x", code: "expired" }))).toBe("expired");
+    expect(errorCode(new ApiError(400, "x", { error: "x" }))).toBeUndefined();
+    expect(errorCode(new Error("x"))).toBeUndefined();
+  });
+});

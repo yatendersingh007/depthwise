@@ -7,12 +7,72 @@ import { ACCOUNT_OVERLAY, type SettingsTabId } from "@/lib/account";
 import { flushCloudSync } from "@/lib/cloudSync";
 import { useWorkspace } from "@/lib/workspace";
 import Avatar from "./Avatar";
-import { toFormError } from "./api";
+import { sendVerificationEmail, toFormError } from "./api";
 import { useDismiss, useNow } from "./hooks";
 import { AccountIcon } from "./icons";
 import PlanBadge from "./PlanBadge";
 import { SYNC_TONE, syncLabel } from "./format";
+import { isUnverified, resendWait } from "./verification";
 import styles from "./account.module.css";
+
+type SendState = { kind: "idle" } | { kind: "sending" } | { kind: "sent"; at: number } | { kind: "error"; message: string; at: number | null };
+
+/** Survives the menu closing, so reopening it doesn't reset the resend pause. */
+let lastSend: SendState = { kind: "idle" };
+
+/**
+ * Asks an unconfirmed account to confirm its email, with a resend button. Confirming is what lets
+ * alert emails go to the account address; nothing else is held back.
+ */
+function VerifyBanner({ email }: { email: string }) {
+  const auth = useAuth();
+  const [state, setLocal] = useState<SendState>(() => (lastSend.kind === "sending" ? { kind: "idle" } : lastSend));
+  const setState = (next: SendState) => {
+    lastSend = next;
+    setLocal(next);
+  };
+  const now = useNow(1000);
+  const lastAt = state.kind === "sent" ? state.at : state.kind === "error" ? state.at : null;
+  const wait = resendWait(lastAt, now);
+
+  const resend = async () => {
+    if (state.kind === "sending" || wait > 0) return;
+    setState({ kind: "sending" });
+    try {
+      const res = await sendVerificationEmail();
+      if (res.verified) {
+        // Confirmed in another tab meanwhile: the banner goes away with the refreshed account.
+        await auth.refresh();
+        return;
+      }
+      setState({ kind: "sent", at: Date.now() });
+    } catch (err) {
+      // After a limit or a failed send, pause the button like after a success.
+      setState({ kind: "error", message: toFormError(err).message, at: Date.now() });
+    }
+  };
+
+  return (
+    <div className={styles.verifyBanner}>
+      <span className={styles.verifyIcon} aria-hidden>
+        <AccountIcon name="mail" size={16} />
+      </span>
+      <div className={styles.verifyText}>
+        <strong>Confirm your email</strong>
+        <small aria-live="polite">
+          {state.kind === "sent"
+            ? `Sent to ${email}. The link works for 24 hours.`
+            : state.kind === "error"
+              ? state.message
+              : "Open the link we emailed you so alert emails can reach this address."}
+        </small>
+      </div>
+      <button role="menuitem" className="btn small" onClick={resend} disabled={state.kind === "sending" || wait > 0}>
+        {state.kind === "sending" ? "Sending…" : wait > 0 ? `Resend in ${wait} s` : "Resend link"}
+      </button>
+    </div>
+  );
+}
 
 /** Top-bar account control: "Sign in" when signed out; avatar + menu (plan, sync, settings, sign out) when signed in. */
 export default function AccountMenu() {
@@ -49,6 +109,7 @@ export default function AccountMenu() {
 
   const { user, plan, sync } = auth;
   const label = syncLabel(sync, now);
+  const unverified = isUnverified(user);
   const go = (fn: () => void) => () => {
     setOpen(false);
     buttonRef.current?.focus();
@@ -90,12 +151,13 @@ export default function AccountMenu() {
         className={styles.avatarBtn}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Account: ${user.displayName}, ${plan?.name ?? "Free"} plan. ${label}`}
-        title={`${user.displayName} · ${label}`}
+        aria-label={`Account: ${user.displayName}, ${plan?.name ?? "Free"} plan. ${label}${unverified ? ". Email not confirmed" : ""}`}
+        title={`${user.displayName} · ${label}${unverified ? " · Email not confirmed" : ""}`}
         onClick={() => setOpen((o) => !o)}
       >
         <Avatar name={user.displayName} size={30} />
         <span className={styles.syncDot} data-tone={SYNC_TONE[sync.status]} aria-hidden />
+        {unverified && <span className={styles.attnDot} aria-hidden />}
       </button>
       {open && (
         <div ref={menuRef} className={`dropdown ${styles.menu}`} role="menu"
@@ -110,9 +172,12 @@ export default function AccountMenu() {
             <div className={styles.menuWho}>
               <strong>{user.displayName}</strong>
               <span>{user.email}</span>
+              {unverified && <span className={`badge badge-warn ${styles.unverifiedBadge}`}>Unconfirmed</span>}
             </div>
             <PlanBadge plan={user.plan} name={plan?.name} />
           </div>
+
+          {unverified && <VerifyBanner email={user.email} />}
 
           <div className={styles.menuSync} aria-live="polite">
             <span className={styles.syncDotInline} data-tone={SYNC_TONE[sync.status]} aria-hidden />

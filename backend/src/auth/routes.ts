@@ -6,10 +6,12 @@ import { showPlanPrices } from "../config.js";
 import { planFor } from "../plans.js";
 import { toPublicPlan } from "../publicPlan.js";
 import { validationError } from "../http/validation.js";
+import { mailerFor } from "../mail/index.js";
 import { googleRouter } from "./google.js";
 import { createAuthMiddleware } from "./middleware.js";
 import { hashPassword, newPassword, verifyPassword } from "./password.js";
 import { rateLimit } from "./rateLimit.js";
+import { recoveryRoutes } from "./recovery.js";
 import { endSession, startSession } from "./session.js";
 
 const email = z.email().max(254);
@@ -34,6 +36,7 @@ export function authRouter(ctx: AppContext): Router {
   const router = Router();
   const { optionalAuth } = createAuthMiddleware(ctx);
   router.use(express.json({ limit: "10kb" }));
+  const recovery = recoveryRoutes(ctx);
 
   router.post("/register", rateLimit(ctx.auth.registerLimit), async (req, res) => {
     const body = registerBody.safeParse(req.body);
@@ -54,6 +57,7 @@ export function authRouter(ctx: AppContext): Router {
       return;
     }
     startSession(ctx, req, res, user);
+    recovery.welcome(user);
     res.status(201).json(accountJson(user));
   });
 
@@ -81,8 +85,12 @@ export function authRouter(ctx: AppContext): Router {
     res.json(req.user ? accountJson(req.user) : { user: null, plan: null });
   });
 
+  // Password reset and email confirmation (forgot, reset, verify/send, verify).
+  recovery.mount(router);
+
   router.get("/providers", (_req, res) => {
-    res.json({ password: true, google: Boolean(ctx.google) });
+    // passwordReset: whether this server can mail reset and confirmation links.
+    res.json({ password: true, google: Boolean(ctx.google), passwordReset: mailerFor(ctx).enabled });
   });
 
   if (ctx.google) router.use("/google", googleRouter(ctx, ctx.google));

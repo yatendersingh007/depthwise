@@ -2,10 +2,11 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { Router, type Response } from "express";
 import { z } from "zod";
 import type { AppContext, GoogleOAuthSettings } from "../context.js";
-import type { User } from "../db/repos/users.js";
+import { normalizeEmail, type User } from "../db/repos/users.js";
 import { baseCookie, readCookie } from "./cookies.js";
 import { sessionsRevoked } from "./sessionEvents.js";
 import { startSession } from "./session.js";
+import { authTokensRepo } from "./tokens.js";
 
 /**
  * Google sign-in (OAuth 2.0 authorization code flow) with plain fetch. Mounted at
@@ -96,7 +97,15 @@ export function googleRouter(ctx: AppContext, google: GoogleOAuthSettings): Rout
 export function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): User {
   const { users } = ctx.repos;
   const linked = users.findByGoogleSub(info.sub);
-  if (linked) return linked;
+  if (linked) {
+    // Google vouching for the same address counts as confirming it (e.g. an account created
+    // before Google had verified the address).
+    if (!linked.emailVerified && info.email_verified && normalizeEmail(info.email) === linked.email) {
+      users.markEmailVerified(linked.id);
+      return { ...linked, emailVerified: true };
+    }
+    return linked;
+  }
   const existing = users.findCredentials(info.email);
   if (existing) {
     if (!info.email_verified) throw new Error("unverified Google email matches an existing account");
@@ -104,6 +113,10 @@ export function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): U
     const { user } = existing;
     if (existing.passwordHash && !user.emailVerified) {
       users.claimForGoogle(user.id, info.sub);
+      // A reset link the previous registrant asked for must not hand the password back.
+      const tokens = authTokensRepo(ctx.db);
+      tokens.revokeAll(user.id, "reset");
+      tokens.revokeAll(user.id, "verify");
       sessionsRevoked(user.id);
     } else users.linkGoogle(user.id, info.sub);
     return { ...user, emailVerified: true };

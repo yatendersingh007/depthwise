@@ -1,19 +1,28 @@
 "use client";
 
-import { cloneElement, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactElement, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import BrandMark from "@/components/shell/BrandMark";
 import { Icon } from "@/components/shell/Icon";
 import { useAuth } from "@/hooks/useAuth";
 import { fetchProviders, googleSignInUrl } from "@/lib/auth";
 import type { OverlayProps } from "@/lib/registry";
 import { useWorkspace } from "@/lib/workspace";
-import { toFormError, type FormError } from "./api";
+import { requestPasswordReset, toFormError, type FormError } from "./api";
 import { PASSWORD_SCORE_LABEL, passwordScore } from "./format";
-import { useFocusTrap, useReducedMotion } from "./hooks";
-import { AccountIcon, type AccountIconName } from "./icons";
+import { useFocusTrap, useNow, useReducedMotion } from "./hooks";
+import Field, { PasswordToggle } from "./Field";
+import { AccountIcon } from "./icons";
+import { Notice } from "./links/LinkPageFrame";
+import { canResetByEmail, resendWait } from "./verification";
 import styles from "./account.module.css";
 
-type Mode = "signin" | "register";
+type Mode = "signin" | "register" | "forgot";
+
+/** Overlay data: which view to open on, and an address to start with (e.g. after a password reset). */
+interface SignInData {
+  mode?: Mode;
+  email?: string;
+}
 /** idle → out (form fades, chips dock) → in (mode swapped, chips return); success docks and closes. */
 type Phase = "idle" | "out" | "in" | "success";
 
@@ -33,7 +42,15 @@ const COPY: Record<Mode, { eyebrow: string; title: string; sub: string; submit: 
     sub: "No card needed. Everything already on this device comes with you.",
     submit: "Create account",
   },
+  forgot: {
+    eyebrow: "Locked out?",
+    title: "Get a new password",
+    sub: "Enter the email you signed up with. We'll send a one-time link to choose a new password; it works for 30 minutes.",
+    submit: "Email me a link",
+  },
 };
+
+const MODES: Mode[] = ["signin", "register", "forgot"];
 
 /** Glass sign-in / create-account dialog (registered as a "bare" overlay, so it draws its own chrome). */
 export default function SignInDialog({ data, close }: OverlayProps) {
@@ -48,12 +65,17 @@ export default function SignInDialog({ data, close }: OverlayProps) {
   /** Set while a submit is in flight or finishing, so the already-signed-in check below does not close early. */
   const handling = useRef(false);
 
-  const [mode, setMode] = useState<Mode>((data as { mode?: Mode } | null)?.mode === "register" ? "register" : "signin");
+  const initial = (data ?? {}) as SignInData;
+  const [mode, setMode] = useState<Mode>(initial.mode && MODES.includes(initial.mode) ? initial.mode : "signin");
   const [phase, setPhase] = useState<Phase>("idle");
   const [spark, setSpark] = useState(false);
   const [dock, setDock] = useState({ x: 0, y: 0 });
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(typeof initial.email === "string" ? initial.email.slice(0, 254) : "");
+  /** Where the last reset link went, and when (the "check your inbox" view and its resend pause). */
+  const [resetSent, setResetSent] = useState<{ to: string; at: number } | null>(null);
+  const [canReset, setCanReset] = useState(true);
+  const now = useNow(1000);
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -64,7 +86,11 @@ export default function SignInDialog({ data, close }: OverlayProps) {
   useEffect(() => {
     let live = true;
     fetchProviders()
-      .then((p) => live && setGoogle(p.google))
+      .then((p) => {
+        if (!live) return;
+        setGoogle(p.google);
+        setCanReset(canResetByEmail(p));
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -93,6 +119,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
   const switchMode = (next: Mode) => {
     if (next === mode || phase !== "idle") return;
     setError(null);
+    setResetSent(null);
     if (reduced) {
       setMode(next);
       return;
@@ -113,9 +140,29 @@ export default function SignInDialog({ data, close }: OverlayProps) {
     });
   };
 
+  /** Asks for a reset link. The answer is the same whether or not the address has an account. */
+  const sendResetLink = async () => {
+    const to = email.trim();
+    if (!to || submitting || resendWait(resetSent?.at ?? null, Date.now()) > 0) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await requestPasswordReset(to);
+      setResetSent({ to, at: Date.now() });
+    } catch (err) {
+      setError(toFormError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting || phase !== "idle") return;
+    if (mode === "forgot") {
+      await sendResetLink();
+      return;
+    }
     if (mode === "register" && password.length < 8) {
       setError({ message: "Use at least 8 characters for your password.", fields: { password: "At least 8 characters" } });
       return;
@@ -197,90 +244,117 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                     <p className={styles.sub}>{copy.sub}</p>
                   </header>
 
-                  <form className={styles.form} onSubmit={submit}>
-                    {mode === "register" && (
-                      <Field label="Display name" hint="Optional" icon="user" error={fieldErr("displayName")}>
+                  {mode === "forgot" && resetSent ? (
+                    <div className={styles.sentView}>
+                      <Notice tone="ok" icon="mail" title="Check your inbox" live>
+                        If an account uses <b>{resetSent.to}</b>, a link to choose a new password is on its way. It works once, for 30
+                        minutes. Nothing arriving? Look in spam, or send it again.
+                      </Notice>
+                      <div className={styles.formError} role="alert" aria-live="assertive">
+                        {error?.message}
+                      </div>
+                      <button type="button" className={`btn ${styles.submit}`} onClick={sendResetLink} disabled={submitting || resendWait(resetSent.at, now) > 0}>
+                        {submitting ? (
+                          <>
+                            <span className={styles.spinner} aria-hidden />
+                            Sending…
+                          </>
+                        ) : resendWait(resetSent.at, now) > 0 ? (
+                          `Send again in ${resendWait(resetSent.at, now)} s`
+                        ) : (
+                          "Send again"
+                        )}
+                      </button>
+                    </div>
+                  ) : (
+                    <form className={styles.form} onSubmit={submit}>
+                      {mode === "register" && (
+                        <Field label="Display name" hint="Optional" icon="user" error={fieldErr("displayName")}>
+                          <input
+                            type="text"
+                            autoComplete="nickname"
+                            maxLength={60}
+                            placeholder="How should we greet you?"
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                          />
+                        </Field>
+                      )}
+                      <Field label="Email" icon="mail" error={fieldErr("email")}>
                         <input
-                          type="text"
-                          autoComplete="nickname"
-                          maxLength={60}
-                          placeholder="How should we greet you?"
-                          value={name}
-                          onChange={(e) => setName(e.target.value)}
+                          ref={emailRef}
+                          type="email"
+                          autoComplete="email"
+                          inputMode="email"
+                          required
+                          autoFocus
+                          placeholder="you@example.com"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
                         />
                       </Field>
-                    )}
-                    <Field label="Email" icon="mail" error={fieldErr("email")}>
-                      <input
-                        ref={emailRef}
-                        type="email"
-                        autoComplete="email"
-                        inputMode="email"
-                        required
-                        autoFocus
-                        placeholder="you@example.com"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                      />
-                    </Field>
-                    <Field
-                      label="Password"
-                      icon="lock"
-                      error={fieldErr("password")}
-                      action={
-                        <button
-                          type="button"
-                          className={styles.pwToggle}
-                          onClick={() => setShowPw((s) => !s)}
-                          aria-pressed={showPw}
-                          aria-label={showPw ? "Hide password" : "Show password"}
-                          title={showPw ? "Hide password" : "Show password"}
+                      {mode !== "forgot" && (
+                        <Field
+                          label="Password"
+                          icon="lock"
+                          error={fieldErr("password")}
+                          action={<PasswordToggle shown={showPw} onToggle={() => setShowPw((s) => !s)} />}
                         >
-                          <AccountIcon name={showPw ? "eyeOff" : "eye"} size={16} />
-                        </button>
-                      }
-                    >
-                      <input
-                        type={showPw ? "text" : "password"}
-                        autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                        required
-                        minLength={mode === "register" ? 8 : undefined}
-                        placeholder={mode === "signin" ? "Your password" : "At least 8 characters"}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                      />
-                    </Field>
-                    {mode === "register" && password.length > 0 && (
-                      <div className={styles.strength} data-score={score}>
-                        <span className={styles.strengthBars} aria-hidden>
-                          {[1, 2, 3, 4].map((n) => (
-                            <span key={n} data-on={n <= score || undefined} />
-                          ))}
-                        </span>
-                        <span>{PASSWORD_SCORE_LABEL[score]}</span>
-                      </div>
-                    )}
-
-                    <div className={styles.formError} role="alert" aria-live="assertive">
-                      {error?.message}
-                    </div>
-
-                    <button type="submit" className={`btn primary ${styles.submit}`} disabled={submitting}>
-                      {submitting ? (
-                        <>
-                          <span className={styles.spinner} aria-hidden />
-                          {mode === "signin" ? "Signing in…" : "Creating account…"}
-                        </>
-                      ) : (
-                        <>
-                          {copy.submit}
-                          <AccountIcon name="arrowRight" size={16} />
-                        </>
+                          <input
+                            type={showPw ? "text" : "password"}
+                            autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                            required
+                            minLength={mode === "register" ? 8 : undefined}
+                            placeholder={mode === "signin" ? "Your password" : "At least 8 characters"}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                          />
+                        </Field>
                       )}
-                    </button>
-                  </form>
+                      {mode === "signin" && (
+                        <div className={styles.forgotRow}>
+                          <button type="button" className="link-btn" onClick={() => switchMode("forgot")}>
+                            Forgot password?
+                          </button>
+                        </div>
+                      )}
+                      {mode === "register" && password.length > 0 && (
+                        <div className={styles.strength} data-score={score}>
+                          <span className={styles.strengthBars} aria-hidden>
+                            {[1, 2, 3, 4].map((n) => (
+                              <span key={n} data-on={n <= score || undefined} />
+                            ))}
+                          </span>
+                          <span>{PASSWORD_SCORE_LABEL[score]}</span>
+                        </div>
+                      )}
+                      {mode === "forgot" && !canReset && (
+                        <Notice tone="warn" icon="shield" title="Email isn't set up on this server">
+                          Reset links can&apos;t be sent yet. If you signed up with Google, continue with Google instead.
+                        </Notice>
+                      )}
 
-                  {google && (
+                      <div className={styles.formError} role="alert" aria-live="assertive">
+                        {error?.message}
+                      </div>
+
+                      <button type="submit" className={`btn primary ${styles.submit}`} disabled={submitting || (mode === "forgot" && !canReset)}>
+                        {submitting ? (
+                          <>
+                            <span className={styles.spinner} aria-hidden />
+                            {mode === "signin" ? "Signing in…" : mode === "register" ? "Creating account…" : "Sending…"}
+                          </>
+                        ) : (
+                          <>
+                            {copy.submit}
+                            <AccountIcon name="arrowRight" size={16} />
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  )}
+
+                  {google && mode !== "forgot" && (
                     <>
                       <div className={styles.divider}>
                         <span>or</span>
@@ -293,7 +367,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                   )}
 
                   <p className={styles.switchPrompt}>
-                    {mode === "signin" ? "New to TradeView?" : "Already have an account?"}{" "}
+                    {mode === "signin" ? "New to TradeView?" : mode === "register" ? "Already have an account?" : "Remembered it?"}{" "}
                     <button type="button" className="link-btn" onClick={() => switchMode(mode === "signin" ? "register" : "signin")}>
                       {mode === "signin" ? "Create a free account" : "Sign in"}
                     </button>
@@ -312,41 +386,5 @@ export default function SignInDialog({ data, close }: OverlayProps) {
         </div>
       </div>
     </div>
-  );
-}
-
-function Field({
-  label,
-  hint,
-  icon,
-  error,
-  action,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  icon: AccountIconName;
-  error?: string;
-  action?: ReactNode;
-  children: ReactElement<{ "aria-invalid"?: boolean; "aria-describedby"?: string }>;
-}) {
-  const errorId = useId();
-  return (
-    <label className={styles.field}>
-      <span className={styles.fieldLabel}>
-        {label}
-        {hint && <em>{hint}</em>}
-      </span>
-      <span className={styles.inputWrap} data-invalid={error ? true : undefined}>
-        <AccountIcon name={icon} size={16} />
-        {cloneElement(children, { "aria-invalid": error ? true : undefined, "aria-describedby": error ? errorId : undefined })}
-        {action}
-      </span>
-      {error && (
-        <span id={errorId} className={styles.fieldError}>
-          {error}
-        </span>
-      )}
-    </label>
   );
 }

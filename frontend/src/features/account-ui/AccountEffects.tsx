@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { useWorkspace } from "@/lib/workspace";
 import { AccountIcon } from "./icons";
+import { readSignInIntent, SIGNIN_PARAM } from "./verification";
 import styles from "./account.module.css";
 
 const GOOGLE_ERRORS: Record<string, string> = {
@@ -35,6 +37,17 @@ export default function AccountEffects() {
     url.searchParams.delete("auth_error");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, [notify]);
+
+  // `/?signin=signin|register|forgot` (links from the reset and confirmation pages) opens the sign-in window.
+  const openOverlay = ws.openOverlay;
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const intent = readSignInIntent(url.search);
+    if (!url.searchParams.has(SIGNIN_PARAM)) return;
+    url.searchParams.delete(SIGNIN_PARAM);
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    if (intent) openOverlay(ACCOUNT_OVERLAY.signIn, { mode: intent });
+  }, [openOverlay]);
 
   useEffect(() => {
     if (googleReturn.current !== "ok" || auth.status !== "authenticated" || !auth.user) return;

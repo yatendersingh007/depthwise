@@ -6,6 +6,7 @@ import { hashPassword, newPassword, verifyPassword } from "../auth/password.js";
 import { rateLimit } from "../auth/rateLimit.js";
 import { sessionsRevoked } from "../auth/sessionEvents.js";
 import { endSession, readSession } from "../auth/session.js";
+import { authTokensRepo } from "../auth/tokens.js";
 import type { AppContext } from "../context.js";
 import { validationError } from "../http/validation.js";
 import { accountRepo } from "./repo.js";
@@ -25,13 +26,15 @@ const deleteBody = z.object({
 /**
  * Self-service account management for the signed-in user:
  * - PATCH  /profile   { displayName }                    → account
- * - POST   /password  { currentPassword?, newPassword }  → 204, signs out every other session
+ * - POST   /password  { currentPassword?, newPassword }  → 204, signs out every other session and
+ *                                                         voids unused reset links
  * - DELETE /          { password?, confirm: "DELETE" }   → 204, deletes all data and signs out
  * `currentPassword` / `password` are required unless the account has no password (Google only).
  */
 export function accountRouter(ctx: AppContext): Router {
   const router = Router();
   const repo = accountRepo(ctx.db);
+  const tokens = authTokensRepo(ctx.db);
   const { requireAuth } = createAuthMiddleware(ctx);
   const sensitive = rateLimit(ctx.auth.loginLimit);
   router.use(express.json({ limit: "4kb" }), requireAuth);
@@ -59,6 +62,8 @@ export function accountRouter(ctx: AppContext): Router {
     const user = currentUser(req);
     if (!(await checkPassword(user.id, body.data.currentPassword, res))) return;
     repo.setPasswordHash(user.id, await hashPassword(body.data.newPassword, ctx.auth.bcryptRounds));
+    // A reset link mailed before the change would otherwise still override the new password.
+    tokens.revokeAll(user.id, "reset");
     const session = readSession(ctx, req);
     if (session && repo.endOtherSessions(user.id, session.sessionId) > 0) sessionsRevoked(user.id);
     res.status(204).end();

@@ -30,6 +30,9 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `TRUST_PROXY` | backend | `1` behind one proxy (Fly, Render, nginx) so rate limits see client IPs |
 | `DATA_DIR` | backend | Mount point of the persistent volume, e.g. `/data` (the Docker image's default) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | backend | Optional Google sign-in |
+| `MAIL_PROVIDER` | backend | `resend`, `http` or `smtp` so password reset and email confirmation links can be sent (see below). Unset in production means no account mail |
+| `MAIL_FROM` | backend | `TradeView <no-reply@example.com>` on a domain your mail provider has verified |
+| `MAIL_API_KEY` / `MAIL_API_URL` / `MAIL_SMTP_URL` | backend | Credentials for the chosen provider; keep them in your secret store |
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
 | `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused |
@@ -42,6 +45,40 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 registrable domain (`app.example.com` + `api.example.com`) so the cookie is first-party. A
 `*.vercel.app` frontend talking to a `*.fly.dev` API is cross-site and browsers that block
 third-party cookies will drop the session; use custom domains for production.
+
+### Account email (password reset and confirmation)
+
+The backend mails two kinds of single-use links, both pointing at the first `FRONTEND_ORIGIN`:
+
+| Link | Page | Works for | Effect |
+| --- | --- | --- | --- |
+| Password reset (`POST /api/auth/forgot`) | `/reset-password#token=…` | 30 minutes | Sets a new password (same rules as sign-up) and signs the account out on every device |
+| Email confirmation (sent at sign-up, or `POST /api/auth/verify/send`) | `/verify-email#token=…` | 24 hours | Marks the account email confirmed |
+
+Only the SHA-256 of each token is stored (`auth_tokens`), a link works once, and asking for a new
+one voids the previous one. The token sits in the URL fragment, so it never reaches the frontend
+host's access logs. `/forgot` always answers 200 with the same body, whether or not the address has
+an account, and is limited to 5 requests per IP per 15 minutes and 3 emails per address per hour.
+
+Pick one provider with `MAIL_PROVIDER`:
+
+| Provider | Needs | Notes |
+| --- | --- | --- |
+| `resend` | `MAIL_API_KEY` | Resend's HTTPS API. Verify your sending domain there first |
+| `http` | `MAIL_API_KEY`, `MAIL_API_URL` (https) | Any API that takes `POST {from, to, subject, text, html}` with a bearer key |
+| `smtp` | `MAIL_SMTP_URL` (or `SMTP_URL`) | Uses nodemailer, already installed for alert mail, e.g. `smtps://user:pass@smtp.example.com:465` |
+| `console` | nothing | Development default: prints each email and its link to the backend log. Don't use it in production |
+| `off` | nothing | Production default when nothing is configured. The sign-in window then says reset by email is unavailable |
+
+The startup log line shows the active provider (`mail resend`), and misconfiguration (for example
+`resend` without a key) is logged as a warning and falls back to `off` in production.
+
+**What an unconfirmed account can do.** Everything: it signs in, syncs and uses every plan feature.
+The only thing tied to confirmation is mail to the account address: email alerts go to the account
+email only once it is confirmed (or to a separate alert address after that address's own
+confirmation link). Webhooks stay a plan feature and are not gated on confirmation. Google sign-ins
+count as confirmed when Google vouches for the address, and using a password reset link also
+confirms the address it was sent to.
 
 ## 2. Frontend on Vercel
 
@@ -188,6 +225,8 @@ node -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('/data/tra
 - [ ] `TRUST_PROXY` matches your proxy depth, so login/register rate limits key on real client IPs.
 - [ ] The data volume is private to the backend machine and backed up off-site; restores tested.
 - [ ] Google OAuth redirect URI registered exactly as `$PUBLIC_API_URL/api/auth/google/callback`.
+- [ ] A mail provider is configured (`MAIL_PROVIDER`, `MAIL_FROM` on a verified domain) and a
+      reset email arrives at a real inbox; `MAIL_PROVIDER=console` is not used in production (it logs links).
 - [ ] `/api/billing/dev-upgrade` is absent (it is only mounted when `NODE_ENV` is not production).
 - [ ] Containers run as non-root (the images do) with `no-new-privileges`; the backend filesystem
       can be read-only apart from `/data` and `/tmp` (see `docker-compose.yml`).
@@ -208,3 +247,5 @@ node -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('/data/tra
   production, and ping/pong heartbeat that drops dead clients.
 - Auth: bcrypt password hashes, HttpOnly SameSite cookies (Secure in production), login and register
   rate limits, Origin check on state-changing requests.
+- Account recovery: hashed single-use reset and confirmation tokens, no account enumeration on
+  `/api/auth/forgot`, per-IP and per-address mail limits, and every session revoked after a reset.

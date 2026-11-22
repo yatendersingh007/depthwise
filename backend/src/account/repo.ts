@@ -6,6 +6,7 @@ export function accountRepo(db: DatabaseSync) {
   const getHash = db.prepare("SELECT password_hash FROM users WHERE id = ?");
   const setHash = db.prepare("UPDATE users SET password_hash = ? WHERE id = ?");
   const removeOtherSessions = db.prepare("DELETE FROM sessions WHERE user_id = ? AND id <> ?");
+  const removeAllSessions = db.prepare("DELETE FROM sessions WHERE user_id = ?");
   const removeUser = db.prepare("DELETE FROM users WHERE id = ?");
 
   return {
@@ -18,6 +19,8 @@ export function accountRepo(db: DatabaseSync) {
     setPasswordHash: (userId: string, hash: string) => void setHash.run(hash, userId),
     /** Signs the user out everywhere except `keepSessionId`. Returns how many sessions ended. */
     endOtherSessions: (userId: string, keepSessionId: string) => Number(removeOtherSessions.run(userId, keepSessionId).changes),
+    /** Signs the user out everywhere (password reset). Returns how many sessions ended. */
+    endAllSessions: (userId: string) => Number(removeAllSessions.run(userId).changes),
     /** Deletes the user; sessions, synced state and feature rows cascade. */
     deleteUser: (userId: string) => void removeUser.run(userId),
   };
