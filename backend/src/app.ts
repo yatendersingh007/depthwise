@@ -16,6 +16,8 @@ import { requestContext } from "./http/requestLog.js";
 import { securityHeaders } from "./http/security.js";
 import { marketsRouter } from "./exchanges/routes.js";
 import { orderflowRouter } from "./orderflow/routes.js";
+import { dataRouter } from "./providers/data/routes.js";
+import { dataServicesFor } from "./providers/data/services.js";
 import { marketRouter } from "./routes/market.js";
 import { devBillingRouter, plansRouter } from "./routes/plans.js";
 import { screenerRouter } from "./screener/routes.js";
@@ -58,6 +60,8 @@ export function createApp(ctx: AppContext) {
   app.use("/api/markets/derivs", requireSourceEnabled("binance"), requireCapability(ctx, "binance", (req) => (req.path.startsWith("/liquidations") ? "liquidations" : "derivatives")));
   app.use("/api/markets", marketBudget, marketsRouter());
   app.use("/api/orderflow", marketBudget, requireSourceEnabled("binance"), requireCapability(ctx, "binance", "orderflow"), orderflowRouter());
+  // Tier 0 data panels (CoinMarketCap, Coinalyze, Fear & Greed, GDELT, FX, yields, energy, SEC).
+  app.use("/api/data", marketBudget, dataRouter(dataServicesFor(ctx.db)));
   app.use("/api", marketBudget, marketRouter(ctx));
 
   app.use(notFound);

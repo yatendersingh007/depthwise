@@ -1816,6 +1816,22 @@ input[type="checkbox"] {
 .attribution a {
   color: var(--text-2);
 }
+/* Per-source credit line right beside a data panel's values (components/Attribution.tsx SourceCredit). */
+.source-credit {
+  margin: 0;
+  font-size: var(--fs-2xs);
+  line-height: 1.45;
+  color: var(--text-3);
+}
+.source-credit a {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+}
+.source-credit a:hover {
+  color: var(--accent);
+}
 .sep {
   color: var(--border-strong);
 }

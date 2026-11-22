@@ -16,6 +16,7 @@ import {
   type Instrument,
   type MarketType,
 } from "@/lib/markets";
+import { useSearchExtras } from "@/lib/registry";
 import type { SymbolInfo } from "@/lib/types";
 import { useVenues } from "@/lib/useVenues";
 import MarketBadges from "./MarketBadges";
@@ -81,6 +82,8 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
   const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Rows features add below the results (e.g. widget-only markets); see registerSearchExtra.
+  const extras = useSearchExtras();
 
   // Search opens on the venue of the chart's market.
   const symbolRef = useRef(symbol);
@@ -310,6 +313,9 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                 );
               })}
             </div>
+            {extras.map((x) => (
+              <x.component key={x.id} query={query} close={() => setOpen(false)} />
+            ))}
           </div>
         </div>
       )}
