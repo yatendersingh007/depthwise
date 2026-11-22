@@ -338,7 +338,8 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                         {error?.message}
                       </div>
 
-                      <button type="submit" className={`btn primary ${styles.submit}`} disabled={submitting || (mode === "forgot" && !canReset)}>
+                      {/* Disabled while the mode-switch animation runs: submit() ignores presses until it settles. */}
+                      <button type="submit" className={`btn primary ${styles.submit}`} disabled={submitting || phase !== "idle" || (mode === "forgot" && !canReset)}>
                         {submitting ? (
                           <>
                             <span className={styles.spinner} aria-hidden />

@@ -39,8 +39,13 @@ export function Stat({ label, value, tone, hint }: { label: string; value: strin
   );
 }
 
+const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"]);
+
 /** True when a key event comes from a text field (shortcuts must not fire while typing). */
 export const typing = (e: KeyboardEvent) => {
   const el = e.target as HTMLElement | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+  if (!el) return false;
+  // Checkboxes, radios and buttons take no text, so Escape on them still closes the popup.
+  if (el.tagName === "INPUT") return !NON_TEXT_INPUTS.has((el as HTMLInputElement).type);
+  return el.tagName === "SELECT" || el.tagName === "TEXTAREA" || !!el.isContentEditable;
 };

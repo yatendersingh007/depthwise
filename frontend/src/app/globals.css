@@ -663,6 +663,10 @@ input[type="checkbox"] {
   gap: var(--gap-shell);
   padding: var(--gap-shell);
   height: 100dvh;
+  /* Nothing may widen the page: on phones a stray absolutely positioned node (e.g. an sr-only
+     label inside the scrolling toolbar, whose containing block is the top bar) made the layout
+     viewport wider than the screen, which pushed the fixed bottom nav off the bottom. */
+  overflow-x: clip;
   grid-template-columns: 60px minmax(0, 1fr) 320px;
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas:
