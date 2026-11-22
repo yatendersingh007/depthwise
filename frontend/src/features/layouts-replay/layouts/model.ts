@@ -16,17 +16,40 @@ export interface SyncOptions {
   symbol: boolean;
   interval: boolean;
   crosshair: boolean;
+  /** The visible range follows every pan and zoom of a linked chart. */
   time: boolean;
+  /** A click on one chart brings the clicked time to the middle of the linked charts (their zoom stays). */
+  align: boolean;
 }
 
 export const SYNC_LABELS: Record<keyof SyncOptions, string> = {
   symbol: "Symbol",
   interval: "Interval",
   crosshair: "Crosshair",
-  time: "Time range",
+  time: "Visible range",
+  align: "Center on clicked bar",
 };
 
-export const DEFAULT_SYNC: SyncOptions = { symbol: true, interval: false, crosshair: true, time: false };
+/** Longer words for each option, shown as the row's tooltip in the link chip. */
+export const SYNC_HINTS: Record<keyof SyncOptions, string> = {
+  symbol: "A new symbol on one chart goes to every chart in the group",
+  interval: "A new timeframe on one chart goes to every chart in the group",
+  crosshair: "The crosshair shows on every chart in the group",
+  time: "Panning or zooming one chart pans and zooms the others",
+  align: "Clicking a bar centers the others on that time without changing their zoom",
+};
+
+/**
+ * New layouts share the crosshair and the visible range, so a fresh grid reads as one view of the
+ * market; symbols stay per chart until the user links them.
+ */
+export const DEFAULT_SYNC: SyncOptions = { symbol: false, interval: false, crosshair: true, time: true, align: false };
+
+/** Share of the grid's width (cols) and height (rows) each track takes, each list summing to 1. */
+export interface GridSizes {
+  cols: number[];
+  rows: number[];
+}
 
 export interface SavedLayout {
   id: string;
@@ -37,13 +60,23 @@ export interface SavedLayout {
   links: (LinkGroup | null)[];
   sync: SyncOptions;
   updatedAt: number;
+  /** Starred layouts head the list. */
+  favorite: boolean;
+  /** Dragged track sizes per grid; a grid without an entry splits evenly. */
+  sizes: Partial<Record<Layout, GridSizes>>;
 }
+
+export type LayoutSort = "recent" | "name";
 
 export interface LayoutsState {
   activeId: string;
   items: SavedLayout[];
   /** Bar-close countdown on the price axis. */
   countdown: boolean;
+  /** Grid edits go into the active layout by themselves; off, they wait for Ctrl+S or Save. */
+  autosave: boolean;
+  /** Order of the saved layouts list. */
+  sort: LayoutSort;
 }
 
 export const MAX_LAYOUTS = 30;
@@ -70,6 +103,9 @@ export const newId = () => Math.random().toString(36).slice(2, 9) + Date.now().t
 
 export const noLinks = (): (LinkGroup | null)[] => Array.from({ length: MAX_CHARTS }, () => null);
 
+/** Every cell of `grid` in group 1, the rest unlinked. */
+export const allLinked = (grid: Layout): (LinkGroup | null)[] => noLinks().map((_, i) => (i < gridCount(grid) ? LINK_GROUPS[0] : null));
+
 export function cleanName(name: string, fallback: string) {
   const n = name.replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
   return n || fallback;
@@ -86,7 +122,18 @@ export function uniqueName(items: readonly SavedLayout[], base: string) {
 }
 
 export function makeLayout(name: string, grid: Layout, charts: readonly ChartConfig[], now: number): SavedLayout {
-  return { id: newId(), name, grid, charts: charts.map((c) => ({ ...c })), links: noLinks(), sync: { ...DEFAULT_SYNC }, updatedAt: now };
+  return {
+    id: newId(),
+    name,
+    grid,
+    charts: charts.map((c) => ({ ...c })),
+    // A new multi-chart layout starts with its charts in one group (crosshair and range shared).
+    links: gridCount(grid) > 1 ? allLinked(grid) : noLinks(),
+    sync: { ...DEFAULT_SYNC },
+    updatedAt: now,
+    favorite: false,
+    sizes: {},
+  };
 }
 
 /**
@@ -107,13 +154,43 @@ export function restoreLayouts(raw: unknown): LayoutsState | null {
       grid: it.grid,
       charts: it.charts.filter((c): c is ChartConfig => !!c && typeof c === "object" && typeof c.symbol === "string"),
       links,
-      sync: { ...DEFAULT_SYNC, ...(it.sync && typeof it.sync === "object" ? it.sync : {}) },
+      sync: restoreSync(it.sync),
       updatedAt: typeof it.updatedAt === "number" ? it.updatedAt : 0,
+      favorite: it.favorite === true,
+      sizes: restoreSizes(it.sizes),
     });
   }
   if (items.length === 0) return null;
   const activeId = items.some((l) => l.id === s.activeId) ? s.activeId! : items[0].id;
-  return { activeId, items: items.slice(0, MAX_LAYOUTS), countdown: s.countdown !== false };
+  return {
+    activeId,
+    items: items.slice(0, MAX_LAYOUTS),
+    countdown: s.countdown !== false,
+    autosave: s.autosave !== false,
+    sort: s.sort === "name" ? "name" : "recent",
+  };
+}
+
+/** Saved sync options: known boolean keys only; anything missing takes the default. */
+function restoreSync(raw: unknown): SyncOptions {
+  const out = { ...DEFAULT_SYNC };
+  if (!raw || typeof raw !== "object") return out;
+  for (const k of Object.keys(out) as (keyof SyncOptions)[]) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (typeof v === "boolean") out[k] = v;
+  }
+  return out;
+}
+
+function restoreSizes(raw: unknown): Partial<Record<Layout, GridSizes>> {
+  const out: Partial<Record<Layout, GridSizes>> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [grid, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isGrid(grid)) continue;
+    const sizes = normalizeSizes(v, grid);
+    if (sizes) out[grid] = sizes;
+  }
+  return out;
 }
 
 export const activeLayout = (s: LayoutsState) => s.items.find((l) => l.id === s.activeId) ?? s.items[0];
@@ -135,6 +212,7 @@ export function duplicateLayout(s: LayoutsState, id: string, now: number): Layou
     id: newId(),
     name: uniqueName(s.items, cleanName(`${src.name} copy`, "Layout copy")),
     updatedAt: now,
+    favorite: false,
   };
   return addLayout(s, copy);
 }
@@ -146,6 +224,11 @@ export function removeLayout(s: LayoutsState, id: string): LayoutsState {
   const items = s.items.filter((l) => l.id !== id);
   const activeId = s.activeId === id ? items[Math.min(i, items.length - 1)].id : s.activeId;
   return { ...s, items, activeId };
+}
+
+/** Stars or unstars a layout. It does not count as an edit, so the "edited" time stays. */
+export function toggleFavorite(s: LayoutsState, id: string): LayoutsState {
+  return { ...s, items: s.items.map((l) => (l.id === id ? { ...l, favorite: !l.favorite } : l)) };
 }
 
 /** Cells (below `count`) that share `cell`'s link group, excluding `cell` itself. */
@@ -192,4 +275,136 @@ export function propagateLinks(
     }
   }
   return out;
+}
+
+// --- Link defaults for new grids --------------------------------------------------------
+
+/**
+ * Links to use when a single chart grows into a grid: every cell in group 1, so crosshair and range
+ * are shared from the start. Null (leave the links alone) when some cell is already linked, or when
+ * the layout syncs symbol or interval, which would overwrite the other charts' symbols.
+ */
+export function linksForNewGrid(prev: Layout, next: Layout, links: readonly (LinkGroup | null)[], sync: SyncOptions): (LinkGroup | null)[] | null {
+  const n = gridCount(next);
+  if (gridCount(prev) !== 1 || n < 2) return null;
+  if (sync.symbol || sync.interval) return null;
+  if (links.slice(0, n).some((g) => g != null)) return null;
+  return allLinked(next);
+}
+
+// --- Unsaved changes ---------------------------------------------------------------------
+
+/** True when the grid on screen differs from what the layout holds. */
+export function layoutDirty(l: SavedLayout, grid: Layout, charts: readonly ChartConfig[]): boolean {
+  return l.grid !== grid || JSON.stringify(l.charts) !== JSON.stringify(charts);
+}
+
+// --- Grid track sizes (drag-to-resize) ------------------------------------------------
+
+/** Columns and rows of each grid on wide screens (globals.css `.layout-*`). */
+export const GRID_SHAPE: Record<Layout, { cols: number; rows: number }> = {
+  "1": { cols: 1, rows: 1 },
+  "2": { cols: 2, rows: 1 },
+  "2r": { cols: 1, rows: 2 },
+  "3": { cols: 3, rows: 1 },
+  "4": { cols: 2, rows: 2 },
+  "6": { cols: 3, rows: 2 },
+  "8": { cols: 4, rows: 2 },
+};
+
+/** Smallest share a dragged track keeps. */
+export const MIN_TRACK = 0.12;
+
+const even = (n: number) => Array.from({ length: n }, () => 1 / n);
+
+export const equalSizes = (grid: Layout): GridSizes => ({ cols: even(GRID_SHAPE[grid].cols), rows: even(GRID_SHAPE[grid].rows) });
+
+/** Shares that sum to 1 with every track at least `min`; null when the list does not fit the grid. */
+function cleanTrack(raw: unknown, n: number, min = MIN_TRACK): number[] | null {
+  if (!Array.isArray(raw) || raw.length !== n || !raw.every((v) => typeof v === "number" && Number.isFinite(v) && v > 0)) return null;
+  const list = raw as number[];
+  const sum = list.reduce((a, b) => a + b, 0);
+  const shares = list.map((v) => Math.max(min, v / sum));
+  const total = shares.reduce((a, b) => a + b, 0);
+  return shares.map((v) => v / total);
+}
+
+/** Validates stored sizes for `grid`; null when they are unusable (the grid then splits evenly). */
+export function normalizeSizes(raw: unknown, grid: Layout): GridSizes | null {
+  const r = raw as Partial<GridSizes> | null;
+  if (!r || typeof r !== "object") return null;
+  const shape = GRID_SHAPE[grid];
+  const cols = cleanTrack(r.cols, shape.cols);
+  const rows = cleanTrack(r.rows, shape.rows);
+  return cols && rows ? { cols, rows } : null;
+}
+
+export const sizesFor = (l: SavedLayout, grid: Layout): GridSizes => l.sizes[grid] ?? equalSizes(grid);
+
+/** True when every track has its even share (nothing to store). */
+export function isEven(s: GridSizes): boolean {
+  const flat = (xs: number[]) => xs.every((v) => Math.abs(v - 1 / xs.length) < 1e-3);
+  return flat(s.cols) && flat(s.rows);
+}
+
+/**
+ * Moves the edge between track `edge - 1` and track `edge` to `at` (a share of the whole, measured
+ * from the start). Only those two tracks change; both keep at least `min`.
+ */
+export function moveEdge(shares: readonly number[], edge: number, at: number, min = MIN_TRACK): number[] {
+  if (edge <= 0 || edge >= shares.length) return shares.slice();
+  const before = edgeAt(shares, edge - 1);
+  const pair = shares[edge - 1] + shares[edge];
+  const keep = Math.min(min, pair / 2);
+  const pos = Math.min(before + pair - keep, Math.max(before + keep, at));
+  const out = shares.slice();
+  out[edge - 1] = pos - before;
+  out[edge] = pair - out[edge - 1];
+  return out;
+}
+
+/** Share of the whole before edge `edge` (edge 1 sits after the first track). */
+export const edgeAt = (shares: readonly number[], edge: number) => shares.slice(0, edge).reduce((a, b) => a + b, 0);
+
+/** CSS track list: "minmax(0, 0.4fr) minmax(0, 0.6fr)". */
+export const trackTemplate = (shares: readonly number[]) => shares.map((v) => `minmax(0, ${Number(v.toFixed(4))}fr)`).join(" ");
+
+// --- Layout list: search, sort, favourites, subtitle ------------------------------------
+
+/**
+ * The saved layouts list: names or symbols matching `query` (every word, any order), starred ones
+ * first, then by most recently edited or by name.
+ */
+export function listLayouts(items: readonly SavedLayout[], query: string, sort: LayoutSort): SavedLayout[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = (l: SavedLayout) =>
+    `${l.name} ${l.charts
+      .slice(0, gridCount(l.grid))
+      .map((c) => c.symbol)
+      .join(" ")}`.toLowerCase();
+  const found = items.filter((l) => words.every((w) => hay(l).includes(w)));
+  return found.sort((a, b) => {
+    if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+    if (sort === "name") return a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+    return b.updatedAt - a.updatedAt;
+  });
+}
+
+/** "just now", "3 min ago", "5 h ago", "2 d ago", or the UTC date for anything older than a month. */
+export function editedAgo(at: number, now: number): string {
+  if (!at) return "a while ago";
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 30 * 86_400) return `${Math.floor(s / 86_400)} d ago`;
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+/** Row subtitle: "BTCUSDT 1h +3 · edited 5 h ago". */
+export function layoutSubtitle(l: SavedLayout, now: number): string {
+  const n = gridCount(l.grid);
+  const lead = l.charts[0];
+  const what = lead ? `${lead.symbol} ${lead.interval}${n > 1 ? ` +${n - 1}` : ""}` : `${n} chart${n > 1 ? "s" : ""}`;
+  return `${what} · edited ${editedAgo(l.updatedAt, now)}`;
 }

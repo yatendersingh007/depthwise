@@ -74,18 +74,60 @@ const PATHS = {
       <path d="M12 7.5V12l3 2" />
     </>
   ),
+  star: <path d="m12 4.2 2.35 4.76 5.25.77-3.8 3.7.9 5.23L12 16.07l-4.7 2.47.9-5.23-3.8-3.7 5.25-.77z" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6" />
+      <path d="m19.5 19.5-4.2-4.2" />
+    </>
+  ),
+  save: (
+    <>
+      <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h7.8L19 7.7v9.8a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 17.5z" />
+      <path d="M8.5 4v4h6V4M8.5 20v-5.5h7V20" />
+    </>
+  ),
+  shuffle: (
+    <>
+      <path d="M4 7h3.5c4.5 0 4.5 10 9 10H20M4 17h3.5c1.6 0 2.6-1.3 3.4-3M13.1 10c.8-1.7 1.8-3 3.4-3H20" />
+      <path d="m17.5 4.5 2.5 2.5-2.5 2.5M17.5 14.5l2.5 2.5-2.5 2.5" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="M3.5 12S6.5 6.5 12 6.5c1.4 0 2.6.35 3.7.9M20.5 12s-3 5.5-8.5 5.5c-1.4 0-2.6-.35-3.7-.9" />
+      <path d="M9.9 14.1a3 3 0 0 0 4.2-4.2M4 4l16 16" />
+    </>
+  ),
+  grip: (
+    <>
+      <circle cx="9" cy="7" r="1.1" />
+      <circle cx="15" cy="7" r="1.1" />
+      <circle cx="9" cy="12" r="1.1" />
+      <circle cx="15" cy="12" r="1.1" />
+      <circle cx="9" cy="17" r="1.1" />
+      <circle cx="15" cy="17" r="1.1" />
+    </>
+  ),
+  undo: <path d="M9 7 4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2" />,
+  table: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+      <path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type FeatureIconName = keyof typeof PATHS;
 
-export function FIcon({ name, size = 18 }: { name: FeatureIconName; size?: number }) {
+export function FIcon({ name, size = 18, filled = false }: { name: FeatureIconName; size?: number; filled?: boolean }) {
   return (
     <svg
       className="icon"
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill="none"
+      fill={filled ? "currentColor" : "none"}
       stroke="currentColor"
       strokeWidth="1.7"
       strokeLinecap="round"

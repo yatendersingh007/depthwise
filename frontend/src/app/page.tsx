@@ -31,6 +31,7 @@ import { rewindOwnsCell, useReplay } from "@/features/layouts-replay/replay/stor
 import { searchWithoutSymbol, symbolFromSearch } from "@/features/server-alerts/level";
 import { unseenLabel, useUnseen } from "@/features/server-alerts/unseen";
 import { cellsFor } from "@/features/layouts-replay/layouts/model";
+import GridResize from "@/features/layouts-replay/layouts/GridResize";
 import { useDockTabs, useRailGroups, useSidebarTabs, useTopBarActions } from "@/lib/registry";
 import { getCanvasModes, indicatorsEditable, shownOrderLines, useCanvasModes } from "@/lib/canvasModes";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
@@ -452,6 +453,7 @@ export default function Home() {
           ) : (
             <div className="chart-cell skeleton" />
           )}
+          {hydrated && count > 1 && <GridResize layout={layout} />}
         </section>
 
         <aside className="sidebar glass" aria-label="Markets">

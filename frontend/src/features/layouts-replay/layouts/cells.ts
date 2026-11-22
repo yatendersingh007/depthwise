@@ -1,8 +1,8 @@
 import type { IChartApi, ISeriesApi, LogicalRange, MouseEventParams, SeriesType, Time } from "lightweight-charts";
 import type { ChartPlugin, ChartPluginContext } from "@/lib/registry";
 import { MAX_CHARTS, type Candle, type Interval } from "@/lib/types";
-import { barAtOrBefore } from "../chart/time";
-import { linkedCells } from "./model";
+import { barAtOrBefore, centeredRange } from "../chart/time";
+import { linkedCells, type SyncOptions } from "./model";
 import { currentLayout } from "./store";
 
 /** A mounted chart cell, by grid index. Used for linked crosshair / time range and layout screenshots. */
@@ -29,13 +29,19 @@ export function cellIndexOf(el: Element | null): number | null {
   return Number.isInteger(n) ? n : null;
 }
 
-function peers(index: number, option: "crosshair" | "time"): CellEntry[] {
+function peers(index: number, option: keyof SyncOptions): CellEntry[] {
   const layout = currentLayout();
   if (!layout?.sync[option]) return [];
   return linkedCells(layout.links, index, MAX_CHARTS).flatMap((j) => cells.get(j) ?? []);
 }
 
-/** Mirrors the crosshair and the visible time range onto linked cells. */
+/** Linked cells that follow this one's visible range ("Visible range" on in the link chip). */
+export const timePeers = (index: number): number[] => peers(index, "time").map((p) => p.index);
+
+/**
+ * Mirrors the crosshair and the visible time range onto linked cells, and centers them on a
+ * clicked bar ("Center on clicked bar", separate from sharing the range).
+ */
 export const linkSyncPlugin: ChartPlugin = {
   id: "layouts.link-sync",
   mount(ctx: ChartPluginContext) {
@@ -94,9 +100,27 @@ export const linkSyncPlugin: ChartPlugin = {
       }
     };
 
+    // A click centers linked charts on the clicked time; each keeps its own zoom.
+    const onClick = (param: MouseEventParams<Time>) => {
+      const time = param.time as number | undefined;
+      if (time == null) return;
+      for (const p of peers(index, "align")) {
+        const i = barAtOrBefore(p.candles(), time);
+        const ts = p.chart.timeScale();
+        const range = ts.getVisibleLogicalRange();
+        if (i < 0 || !range) continue;
+        try {
+          ts.setVisibleLogicalRange(centeredRange(range, i));
+        } catch {
+          // The peer has no data yet.
+        }
+      }
+    };
+
     ctx.container.addEventListener("pointerenter", onEnter);
     ctx.container.addEventListener("pointerleave", onLeave);
     ctx.chart.subscribeCrosshairMove(onCrosshair);
+    ctx.chart.subscribeClick(onClick);
     ctx.chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
 
     return {
@@ -109,6 +133,7 @@ export const linkSyncPlugin: ChartPlugin = {
         ctx.container.removeEventListener("pointerenter", onEnter);
         ctx.container.removeEventListener("pointerleave", onLeave);
         ctx.chart.unsubscribeCrosshairMove(onCrosshair);
+        ctx.chart.unsubscribeClick(onClick);
         ctx.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
         if (source === index) source = null;
         if (cells.get(index) === entry) cells.delete(index);

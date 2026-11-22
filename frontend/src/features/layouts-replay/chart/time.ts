@@ -1,5 +1,5 @@
 /** Pure time helpers for the countdown, date ranges and go-to-date (unit tested). */
-import { INTERVAL_SECONDS, TIMEFRAMES, type Candle, type Interval } from "../../../lib/types";
+import { INTERVAL_SECONDS, TIMEFRAMES, intervalLabel, type Candle, type Interval } from "../../../lib/types";
 
 const DAY = 86_400;
 
@@ -118,6 +118,48 @@ export function rangeStart(key: RangeKey, now: number): number {
     case "All":
       return 0;
   }
+}
+
+/** A range keeps the chart's own timeframe when it shows at least this many bars... */
+export const RANGE_MIN_BARS = 20;
+/** ...and at most this many (scroll-back loads about 1000 bars a page). */
+export const RANGE_MAX_BARS = 3000;
+
+/**
+ * The timeframe a range button shows: the chart's own `current` one whenever the range fits in
+ * RANGE_MIN_BARS..RANGE_MAX_BARS of it, else the range's preset (RANGE_INTERVAL). "All" keeps
+ * any timeframe of a week or coarser.
+ */
+export function rangeInterval(key: RangeKey, current: Interval, now: number): Interval {
+  if (key === "All") return INTERVAL_SECONDS[current] >= INTERVAL_SECONDS["1w"] ? current : RANGE_INTERVAL.All;
+  const bars = (now - rangeStart(key, now)) / INTERVAL_SECONDS[current];
+  return bars >= RANGE_MIN_BARS && bars <= RANGE_MAX_BARS ? current : RANGE_INTERVAL[key];
+}
+
+/** Tooltip of a range button: the span, and the bars it will use (and whether that switches the timeframe). */
+export function rangeTip(key: RangeKey, current: Interval, now: number): string {
+  const iv = rangeInterval(key, current, now);
+  return iv === current ? `${RANGE_LABELS[key]} · stays on ${intervalLabel(iv)} bars` : `${RANGE_LABELS[key]} · switches to ${intervalLabel(iv)} bars`;
+}
+
+/** A logical range of the same width as `range`, centered on bar `index`. */
+export function centeredRange(range: { from: number; to: number }, index: number): { from: number; to: number } {
+  const half = (range.to - range.from) / 2;
+  return { from: index - half, to: index + half };
+}
+
+/** 1970-01-05, a Monday: weekly bars open on Mondays (UTC). */
+const MONDAY = 4 * DAY;
+
+/** Open time of the bar that contains `time` on `interval` (UTC): month starts, Mondays, else multiples of the bar length. */
+export function barOpenAt(time: number, interval: Interval): number {
+  if (interval === "1M") {
+    const d = new Date(time * 1000);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
+  }
+  const step = INTERVAL_SECONDS[interval];
+  if (interval === "1w") return Math.floor((time - MONDAY) / step) * step + MONDAY;
+  return Math.floor(time / step) * step;
 }
 
 /**

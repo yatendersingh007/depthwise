@@ -1,15 +1,27 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import type { Time } from "lightweight-charts";
 import { useChartInstance, type ChartInstance } from "@/lib/chartPluginHost";
+import { formatTime } from "@/lib/format";
 import { intervalLabel, type Interval } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
+import { chartKeysBlocked } from "../../drawings/coords";
+import { actionFor, resolveKeymap } from "../../drawings/shortcuts";
+import { getDrawingsState } from "../../drawings/store";
+import { shortcutLabel } from "../../drawings/tools";
+import { useRewindKeys } from "../replay/ReplayControls";
 import { FIcon } from "../icons";
 import { useDismiss } from "../ui";
-import { RANGES, RANGE_INTERVAL, RANGE_LABELS, barAtOrBefore, intervalToReach, rangeStart, type RangeKey } from "./time";
+import { formatGoTo, intervalForSpan, parseGoTo, parseRange, timeStep } from "./goto";
+import { RANGES, RANGE_LABELS, barAtOrBefore, intervalToReach, rangeInterval, rangeStart, rangeTip, type RangeKey } from "./time";
+import { popView, recordView, subscribeViews, viewDepth, viewKey, type ViewEntry } from "./viewHistory";
 
 /** Where the view should end up once enough history is loaded. */
-type Target = { interval: Interval; range: RangeKey; from: number } | { interval: Interval; date: number };
+type Target =
+  | { interval: Interval; range: RangeKey; from: number }
+  | { interval: Interval; date: number }
+  | { interval: Interval; span: { from: number; to: number } };
 
 /** Pages of scroll-back history to wait for before giving up on reaching a target. */
 const MAX_PAGES = 8;
@@ -19,11 +31,14 @@ const SETTLE_MS = 2500;
 const DATE_SPAN = 60;
 /** Most bars go-to-date will scroll back through before picking a coarser timeframe. */
 const MAX_DATE_BARS = 5000;
+/** How long the go-to marker stays (it fades over this time). */
+export const MARKER_MS = 3000;
 
 const nowSec = () => Math.floor(Date.now() / 1000);
+const want = (t: Target) => ("range" in t ? t.from : "date" in t ? t.date : t.span.from);
 
-/** Loads older history until the target is covered, then frames it. */
-function useHistoryTarget(cell: ChartInstance | null, onDone: (msg: string | null) => void) {
+/** Loads older history until the target is covered, then frames it. `onDone` gets a note and, for a date, the bar it landed on. */
+function useHistoryTarget(cell: ChartInstance | null, onDone: (msg: string | null, landed?: number) => void) {
   const [target, setTarget] = useState<Target | null>(null);
   const pages = useRef(0);
   const cellRef = useRef(cell);
@@ -39,7 +54,6 @@ function useHistoryTarget(cell: ChartInstance | null, onDone: (msg: string | nul
     const list = c.candles();
     if (list.length === 0) return;
     const ts = c.chart.timeScale();
-    const want = "range" in target ? target.from : target.date;
 
     const finish = () => {
       const bars = cellRef.current?.candles() ?? list;
@@ -52,18 +66,25 @@ function useHistoryTarget(cell: ChartInstance | null, onDone: (msg: string | nul
         doneRef.current(null);
         return;
       }
+      if ("span" in target) {
+        const a = Math.max(0, barAtOrBefore(bars, target.span.from));
+        const b = Math.max(a + 1, barAtOrBefore(bars, target.span.to));
+        ts.setVisibleLogicalRange({ from: a, to: b });
+        doneRef.current(target.span.from < bars[0].time ? `History starts on ${new Date(bars[0].time * 1000).toISOString().slice(0, 10)}` : null);
+        return;
+      }
       if (target.date < bars[0].time) {
         ts.setVisibleLogicalRange({ from: 0, to: DATE_SPAN * 2 });
-        doneRef.current(`History starts on ${new Date(bars[0].time * 1000).toLocaleDateString()}`);
+        doneRef.current(`History starts on ${new Date(bars[0].time * 1000).toISOString().slice(0, 10)}`, bars[0].time);
         return;
       }
       const i = barAtOrBefore(bars, target.date);
       if (i >= bars.length - 1) ts.scrollToRealTime();
       else ts.setVisibleLogicalRange({ from: i - DATE_SPAN, to: i + DATE_SPAN });
-      doneRef.current(null);
+      doneRef.current(null, bars[i].time);
     };
 
-    const covered = list[0].time <= want && !("range" in target && target.range === "All");
+    const covered = list[0].time <= want(target) && !("range" in target && target.range === "All");
     if (covered || pages.current >= MAX_PAGES) {
       finish();
       return;
@@ -84,92 +105,480 @@ function useHistoryTarget(cell: ChartInstance | null, onDone: (msg: string | nul
   };
 }
 
-/** Date-range quick buttons and go-to-date for the focused chart. */
-export default function RangeBar() {
+/** The view on screen, as a time span (unix seconds), or null before the chart has bars. */
+function currentSpan(cell: ChartInstance): { from: number; to: number } | null {
+  try {
+    const r = cell.chart.timeScale().getVisibleRange();
+    return r ? { from: r.from as number, to: r.to as number } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Date-range buttons (the active one lit, with the timeframe it shows), go-to by typed date or
+ * offset, a from–to range, and undo of those view changes, for the focused chart.
+ */
+export default function RangeBar({ cellIndex }: { cellIndex: number }) {
   const cell = useChartInstance();
   const ws = useWorkspace();
   const [dateOpen, setDateOpen] = useState(false);
-  const [date, setDate] = useState("");
-  const [time, setTime] = useState("");
+  const [active, setActive] = useState<{ range: RangeKey; interval: Interval } | null>(null);
+  const [marker, setMarker] = useState<{ time: number; id: number } | null>(null);
   const ref = useDismiss(dateOpen, () => setDateOpen(false));
-  const history = useHistoryTarget(cell, (msg) => msg && ws.notify({ kind: "alert", title: "Go to date", body: msg }));
-  if (!cell) return null;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const history = useHistoryTarget(cell, (msg, landed) => {
+    if (msg) ws.notify({ kind: "alert", title: "Go to", body: msg });
+    if (landed != null) setMarker({ time: landed, id: Date.now() });
+  });
+  const key = cell ? viewKey(cellIndex, cell.symbol) : "";
+  const depth = useSyncExternalStore(
+    subscribeViews,
+    () => (key ? viewDepth(key) : 0),
+    () => 0,
+  );
+  const { resolved: keymap } = useRewindKeys();
+  const goKey = shortcutLabel(keymap.goTo);
+  const backKey = shortcutLabel(keymap.viewBack);
 
-  const pickRange = (range: RangeKey) => {
-    const interval = RANGE_INTERVAL[range];
-    if (interval !== cell.interval) ws.setInterval(interval);
-    history.go({ interval, range, from: rangeStart(range, nowSec()) });
-  };
+  // --- View history: what each view change replaced -------------------------------------
+  const cellRef = useRef(cell);
+  cellRef.current = cell;
+  /** Set while this bar changes the timeframe itself (its own entry is already recorded). */
+  const ownSwitch = useRef(false);
+  /** Last visible span per timeframe: a reload on a new timeframe must not overwrite the old one. */
+  const spans = useRef(new Map<Interval, { from: number; to: number }>());
+  const chart = cell?.chart;
+  useEffect(() => {
+    if (!chart) return;
+    const ts = chart.timeScale();
+    const on = () => {
+      const c = cellRef.current;
+      const s = c && currentSpan(c);
+      if (c && s) spans.current.set(c.interval, s);
+    };
+    on();
+    ts.subscribeVisibleTimeRangeChange(on);
+    return () => {
+      try {
+        ts.unsubscribeVisibleTimeRangeChange(on);
+      } catch {
+        // chart already removed
+      }
+    };
+  }, [chart]);
 
-  const goToDate = (e: FormEvent) => {
-    e.preventDefault();
-    if (!date) return;
-    const at = Date.parse(`${date}T${time || "00:00"}:00Z`) / 1000;
-    if (!Number.isFinite(at)) return;
-    if (at > nowSec()) {
-      ws.notify({ kind: "error", title: "Go to date", body: "Pick a date in the past." });
+  const interval = cell?.interval;
+  const prevInterval = useRef(interval);
+  useEffect(() => {
+    const prev = prevInterval.current;
+    prevInterval.current = interval;
+    if (!prev || !interval || prev === interval) return;
+    if (active && active.interval !== interval) setActive(null);
+    if (ownSwitch.current) {
+      ownSwitch.current = false;
       return;
     }
-    const interval = intervalToReach(cell.interval, at, nowSec(), MAX_DATE_BARS);
-    if (interval !== cell.interval) {
-      ws.setInterval(interval);
-      ws.notify({ kind: "fill", title: "Timeframe changed", body: `Switched to ${intervalLabel(interval)} to reach ${date}.` });
+    // A timeframe picked in the toolbar: undo brings the old one back with its view.
+    const span = spans.current.get(prev);
+    if (key && span) recordView(key, { interval: prev, ...span });
+  }, [interval]); // only on a timeframe change; `active` and `key` are read as they are then
+
+  // A pan or zoom by hand ends the lit range (it no longer describes the view).
+  useEffect(() => {
+    const el = chart?.chartElement();
+    if (!el || !active) return;
+    let start: { x: number; y: number } | null = null;
+    const clear = () => setActive(null);
+    const down = (e: PointerEvent) => {
+      start = { x: e.clientX, y: e.clientY };
+    };
+    const move = (e: PointerEvent) => {
+      if (start && e.buttons && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) clear();
+    };
+    const up = () => {
+      start = null;
+    };
+    el.addEventListener("wheel", clear, { passive: true });
+    el.addEventListener("pointerdown", down);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => {
+      el.removeEventListener("wheel", clear);
+      el.removeEventListener("pointerdown", down);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [chart, active]);
+
+  // Chart keys: go to (J) and back to the previous view (U) by default, rebindable in the sheet.
+  const keysRef = useRef({ open: () => {}, back: () => {} });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || chartKeysBlocked(e.target)) return;
+      const a = actionFor(e, resolveKeymap(getDrawingsState().prefs.keymap));
+      if (a === "goTo") keysRef.current.open();
+      else if (a === "viewBack") keysRef.current.back();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  if (!cell) return null;
+
+  /** Saves the view on screen so the next change can be undone. */
+  const remember = () => {
+    const span = currentSpan(cell);
+    if (key && span) recordView(key, { interval: cell.interval, ...span });
+  };
+
+  const switchTo = (iv: Interval, why?: string) => {
+    if (iv === cell.interval) return;
+    ownSwitch.current = true;
+    ws.setInterval(iv);
+    if (why) ws.notify({ kind: "fill", title: "Timeframe changed", body: why });
+  };
+
+  const pickRange = (range: RangeKey) => {
+    const iv = rangeInterval(range, cell.interval, nowSec());
+    remember();
+    switchTo(iv);
+    setActive({ range, interval: iv });
+    history.go({ interval: iv, range, from: rangeStart(range, nowSec()) });
+  };
+
+  const goToTime = (at: number) => {
+    const iv = intervalToReach(cell.interval, at, nowSec(), MAX_DATE_BARS);
+    remember();
+    switchTo(iv, `Switched to ${intervalLabel(iv)} to reach ${formatGoTo(at, iv)}.`);
+    setActive(null);
+    history.go({ interval: iv, date: at });
+  };
+
+  const goToSpan = (from: number, to: number) => {
+    const iv = intervalForSpan(cell.interval, from, to, nowSec(), MAX_DATE_BARS);
+    remember();
+    switchTo(iv, `Showing ${intervalLabel(iv)} bars for this range.`);
+    setActive(null);
+    history.go({ interval: iv, span: { from, to } });
+  };
+
+  const back = () => {
+    const entry: ViewEntry | null = key ? popView(key) : null;
+    if (!entry) {
+      ws.notify({ kind: "alert", title: "Nothing to undo", body: "Range, go-to and timeframe changes can be undone here." });
+      return;
     }
-    history.go({ interval, date: at });
-    setDateOpen(false);
+    switchTo(entry.interval);
+    setActive(null);
+    history.go({ interval: entry.interval, span: { from: entry.from, to: entry.to } });
+  };
+
+  keysRef.current = {
+    open: () => setDateOpen(true),
+    back,
+  };
+
+  const now = nowSec();
+
+  return (
+    <div className="lr-range-root">
+      <div className="lr-ranges" role="toolbar" aria-label="Date range" aria-busy={history.busy}>
+        <div className="lr-range-list">
+          {RANGES.map((r) => {
+            const on = active?.range === r;
+            return (
+              <span key={r} className={`lr-range-item ${on ? "on" : ""}`}>
+                <button className={`lr-range ${on ? "on" : ""}`} aria-pressed={on} onClick={() => pickRange(r)} title={rangeTip(r, cell.interval, now)} aria-label={RANGE_LABELS[r]}>
+                  {r}
+                </button>
+                {on && (
+                  <span className="lr-range-iv num" title={`Showing ${intervalLabel(active.interval)} bars`}>
+                    {intervalLabel(active.interval)}
+                  </span>
+                )}
+              </span>
+            );
+          })}
+        </div>
+        {depth > 0 && (
+          <button
+            className="lr-range icon"
+            onClick={back}
+            aria-label="Back to the previous view"
+            aria-keyshortcuts={backKey || undefined}
+            title={`Back to the previous view${backKey ? ` · ${backKey}` : ""}`}
+          >
+            <FIcon name="undo" size={15} />
+          </button>
+        )}
+        <div className="lr-date" ref={ref}>
+          <button
+            ref={triggerRef}
+            className={`lr-range icon ${dateOpen ? "on" : ""}`}
+            aria-haspopup="dialog"
+            aria-expanded={dateOpen}
+            aria-label="Go to a date or range"
+            aria-keyshortcuts={goKey || undefined}
+            title={`Go to a date or range${goKey ? ` · ${goKey}` : ""}`}
+            onClick={() => setDateOpen((o) => !o)}
+          >
+            <FIcon name="calendar" size={15} />
+          </button>
+          {dateOpen && (
+            <GoToPanel
+              cell={cell}
+              active={active?.range ?? null}
+              onRange={(r) => {
+                pickRange(r);
+                setDateOpen(false);
+              }}
+              onDate={(at) => {
+                goToTime(at);
+                setDateOpen(false);
+                triggerRef.current?.focus();
+              }}
+              onSpan={(from, to) => {
+                goToSpan(from, to);
+                setDateOpen(false);
+                triggerRef.current?.focus();
+              }}
+              onClose={() => {
+                setDateOpen(false);
+                triggerRef.current?.focus();
+              }}
+            />
+          )}
+        </div>
+        {active && <span className="lr-range-now num">{`${active.range} · ${intervalLabel(active.interval)}`}</span>}
+        {history.busy && (
+          <span className="lr-busy" aria-live="polite">
+            Loading history…
+          </span>
+        )}
+      </div>
+      {marker && <TargetMarker key={marker.id} cell={cell} time={marker.time} onDone={() => setMarker(null)} />}
+    </div>
+  );
+}
+
+type Mode = "date" | "range";
+
+/** Popover: typed date or offset (with a native picker), or a from–to range prefilled with the view. */
+function GoToPanel({
+  cell,
+  active,
+  onRange,
+  onDate,
+  onSpan,
+  onClose,
+}: {
+  cell: ChartInstance;
+  active: RangeKey | null;
+  onRange: (r: RangeKey) => void;
+  onDate: (at: number) => void;
+  onSpan: (from: number, to: number) => void;
+  onClose: () => void;
+}) {
+  const [mode, setMode] = useState<Mode>("date");
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const span = currentSpan(cell);
+  const [from, setFrom] = useState(() => (span ? formatGoTo(span.from, cell.interval) : ""));
+  const [to, setTo] = useState(() => (span ? formatGoTo(span.to, cell.interval) : ""));
+  const now = nowSec();
+  const intraday = timeStep(cell.interval) < 86_400;
+  const parsed = text.trim() ? parseGoTo(text, now) : null;
+
+  // The native picker writes into the text field, so typed and picked dates are one value.
+  const [pickDate, pickTime] = (parsed?.ok ? formatGoTo(parsed.time, cell.interval) : "").split(" ");
+  const pick = (date: string, time: string) => {
+    if (!date) return;
+    setText(intraday && time ? `${date} ${time}` : date);
+    setError(null);
+  };
+
+  const submitDate = (e: FormEvent) => {
+    e.preventDefault();
+    const r = parseGoTo(text, nowSec());
+    if (!r.ok) return setError(r.error);
+    onDate(r.time);
+  };
+
+  const submitRange = (e: FormEvent) => {
+    e.preventDefault();
+    const r = parseRange(from, to, nowSec());
+    if (!r.ok) return setError(r.error);
+    onSpan(r.from, r.to);
   };
 
   return (
-    <div className="lr-ranges" role="toolbar" aria-label="Date range" aria-busy={history.busy}>
-      <div className="lr-range-list">
+    <div
+      className="dropdown lr-date-pop"
+      role="dialog"
+      aria-label="Go to"
+      onKeyDown={(e) => {
+        // The popup's fields leave Escape to it (see useDismiss): close and hand focus back.
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onClose();
+      }}
+    >
+      {/* Narrow cells hide the range buttons from the bar; they live here instead. */}
+      <div className="lr-date-ranges" role="group" aria-label="Date range">
         {RANGES.map((r) => (
-          <button key={r} className="lr-range" onClick={() => pickRange(r)} title={`${RANGE_LABELS[r]} (${intervalLabel(RANGE_INTERVAL[r])} bars)`} aria-label={RANGE_LABELS[r]}>
+          <button
+            key={r}
+            type="button"
+            className={`lr-range ${active === r ? "on" : ""}`}
+            aria-pressed={active === r}
+            onClick={() => onRange(r)}
+            aria-label={RANGE_LABELS[r]}
+            title={rangeTip(r, cell.interval, now)}
+          >
             {r}
           </button>
         ))}
       </div>
-      <div className="lr-date" ref={ref}>
-        <button
-          className={`lr-range icon ${dateOpen ? "on" : ""}`}
-          aria-haspopup="dialog"
-          aria-expanded={dateOpen}
-          aria-label="Go to date"
-          title="Go to date"
-          onClick={() => setDateOpen((o) => !o)}
-        >
-          <FIcon name="calendar" size={15} />
-        </button>
-        {dateOpen && (
-          <form className="dropdown lr-date-pop" onSubmit={goToDate} role="dialog" aria-label="Go to date">
-            {/* Narrow cells hide the range buttons from the bar; they live here instead. */}
-            <div className="lr-date-ranges" role="group" aria-label="Date range">
-              {RANGES.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  className="lr-range"
-                  onClick={() => {
-                    pickRange(r);
-                    setDateOpen(false);
-                  }}
-                  aria-label={RANGE_LABELS[r]}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-            <span className="lr-sec-title">Go to date (UTC)</span>
-            <div className="lr-row">
-              <input className="input" type="date" value={date} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setDate(e.target.value)} aria-label="Date" autoFocus required />
-              <input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time (optional)" />
-            </div>
-            <button type="submit" className="btn small primary" disabled={!date}>
-              Go to date
-            </button>
-          </form>
-        )}
+      <div className="seg lr-goto-mode" role="group" aria-label="Go to">
+        {(["date", "range"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            className={mode === m ? "on" : ""}
+            aria-pressed={mode === m}
+            onClick={() => {
+              setMode(m);
+              setError(null);
+            }}
+          >
+            {m === "date" ? "Date" : "From – to"}
+          </button>
+        ))}
       </div>
-      {history.busy && <span className="lr-busy" aria-live="polite">Loading history…</span>}
+      {mode === "date" ? (
+        <form className="lr-goto" onSubmit={submitDate}>
+          <label className="lr-sec-title" htmlFor="lr-goto-text">
+            Date, time or offset (UTC)
+          </label>
+          <input
+            id="lr-goto-text"
+            className="input num"
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setError(null);
+            }}
+            placeholder="2024-03-12 14:05 or -3d"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={!!error}
+            aria-describedby="lr-goto-help"
+          />
+          <div className="lr-row">
+            <input className="input" type="date" value={pickDate ?? ""} max={new Date().toISOString().slice(0, 10)} onChange={(e) => pick(e.target.value, pickTime ?? "")} aria-label="Pick a date" />
+            {intraday && (
+              <input
+                className="input"
+                type="time"
+                step={timeStep(cell.interval)}
+                value={pickTime ?? ""}
+                onChange={(e) => pick(pickDate || new Date().toISOString().slice(0, 10), e.target.value)}
+                aria-label={`Pick a time (${intervalLabel(cell.interval)} steps)`}
+              />
+            )}
+          </div>
+          <p id="lr-goto-help" className={`lr-note ${error ? "lr-error" : ""}`} aria-live="polite">
+            {error ?? (parsed?.ok ? `Goes to the ${intervalLabel(cell.interval)} bar at ${formatGoTo(parsed.time, cell.interval)} UTC` : "Also: -12h, -2w, -6mo, yesterday")}
+          </p>
+          <button type="submit" className="btn small primary" disabled={!text.trim()}>
+            Go
+          </button>
+        </form>
+      ) : (
+        <form className="lr-goto" onSubmit={submitRange}>
+          <span className="lr-sec-title">Show a range (UTC)</span>
+          <label className="lr-goto-field">
+            <span>From</span>
+            <input
+              className="input num"
+              value={from}
+              onChange={(e) => {
+                setFrom(e.target.value);
+                setError(null);
+              }}
+              placeholder="2024-03-01 or -2w"
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </label>
+          <label className="lr-goto-field">
+            <span>To</span>
+            <input
+              className="input num"
+              value={to}
+              onChange={(e) => {
+                setTo(e.target.value);
+                setError(null);
+              }}
+              placeholder="Empty for now"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </label>
+          <p className={`lr-note ${error ? "lr-error" : ""}`} aria-live="polite">
+            {error ?? "Filled with the range on screen. Offsets work here too."}
+          </p>
+          <button type="submit" className="btn small primary" disabled={!from.trim()}>
+            Show range
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A short-lived line and time chip on the bar a go-to landed on. It is page markup, not canvas, so
+ * screenshots never include it; it fades out over MARKER_MS.
+ */
+function TargetMarker({ cell, time, onDone }: { cell: ChartInstance; time: number; onDone: () => void }) {
+  const [box, setBox] = useState<{ x: number; height: number } | null>(null);
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+
+  useEffect(() => {
+    const ts = cell.chart.timeScale();
+    const place = () => {
+      try {
+        const x = ts.timeToCoordinate(time as Time);
+        const height = cell.chart.chartElement().clientHeight - ts.height();
+        setBox(x == null || x < 0 ? null : { x, height });
+      } catch {
+        setBox(null);
+      }
+    };
+    place();
+    ts.subscribeVisibleLogicalRangeChange(place);
+    const t = window.setTimeout(() => doneRef.current(), MARKER_MS);
+    return () => {
+      window.clearTimeout(t);
+      try {
+        ts.unsubscribeVisibleLogicalRangeChange(place);
+      } catch {
+        // chart already removed
+      }
+    };
+  }, [cell.chart, time]);
+
+  if (!box) return null;
+  return (
+    <div className="lr-target" style={{ left: box.x, height: box.height }} aria-hidden>
+      <span className="lr-target-chip num">{formatTime(time)}</span>
     </div>
   );
 }

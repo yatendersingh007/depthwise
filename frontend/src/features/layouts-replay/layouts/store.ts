@@ -42,6 +42,8 @@ export function initLayouts(grid: Layout, charts: readonly ChartConfig[]): Layou
     activeId: "",
     items: [],
     countdown: true,
+    autosave: true,
+    sort: "recent",
   };
   if (state.items.length === 0) {
     const first = makeLayout("Default", grid, charts, Date.now());

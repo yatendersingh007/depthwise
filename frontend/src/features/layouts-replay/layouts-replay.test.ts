@@ -63,18 +63,21 @@ const bar = (time: number, open: number, high: number, low: number, close: numbe
 
 describe("layouts model", () => {
   const links = (...g: (LinkGroup | null)[]) => [...g, ...noLinks()].slice(0, 8);
+  const symbolSync = { ...DEFAULT_SYNC, symbol: true };
 
   it("spreads a linked cell's symbol to its group only", () => {
     const prev = [cfg("BTCUSDT"), cfg("ETHUSDT"), cfg("SOLUSDT"), cfg("BNBUSDT")];
     const next = prev.map((c, i) => (i === 0 ? { ...c, symbol: "XRPUSDT" } : c));
-    const out = propagateLinks(prev, next, links(1, 1, null, 2), DEFAULT_SYNC, 4, 0);
+    const out = propagateLinks(prev, next, links(1, 1, null, 2), symbolSync, 4, 0);
     expect(out?.map((c) => c.symbol)).toEqual(["XRPUSDT", "XRPUSDT", "SOLUSDT", "BNBUSDT"]);
+    // New layouts share crosshair and range only, so linked charts keep their own symbols.
+    expect(propagateLinks(prev, next, links(1, 1, null, 2), DEFAULT_SYNC, 4, 0)).toBeNull();
   });
 
   it("ignores interval changes unless interval sync is on, and cells past the grid", () => {
     const prev = [cfg("BTCUSDT"), cfg("ETHUSDT"), cfg("SOLUSDT")];
     const next = [cfg("BTCUSDT", "4h"), cfg("ETHUSDT"), cfg("SOLUSDT")];
-    expect(propagateLinks(prev, next, links(1, 1, 1), DEFAULT_SYNC, 3, 0)).toBeNull();
+    expect(propagateLinks(prev, next, links(1, 1, 1), symbolSync, 3, 0)).toBeNull();
     const out = propagateLinks(prev, next, links(1, 1, 1), { ...DEFAULT_SYNC, interval: true }, 2, 0);
     expect(out?.map((c) => c.interval)).toEqual(["4h", "4h", "1h"]);
   });
@@ -82,7 +85,7 @@ describe("layouts model", () => {
   it("lets the focused cell win when two cells of a group change", () => {
     const prev = [cfg("BTCUSDT"), cfg("ETHUSDT")];
     const next = [cfg("SOLUSDT"), cfg("XRPUSDT")];
-    expect(propagateLinks(prev, next, links(3, 3), DEFAULT_SYNC, 2, 1)?.map((c) => c.symbol)).toEqual(["XRPUSDT", "XRPUSDT"]);
+    expect(propagateLinks(prev, next, links(3, 3), symbolSync, 2, 1)?.map((c) => c.symbol)).toEqual(["XRPUSDT", "XRPUSDT"]);
   });
 
   it("finds linked cells", () => {
@@ -92,7 +95,7 @@ describe("layouts model", () => {
 
   it("creates, duplicates and removes layouts", () => {
     const a = makeLayout("Default", "2", [cfg("BTCUSDT"), cfg("ETHUSDT")], 1);
-    let s: LayoutsState = { activeId: a.id, items: [a], countdown: true };
+    let s: LayoutsState = { activeId: a.id, items: [a], countdown: true, autosave: true, sort: "recent" };
     s = duplicateLayout(s, a.id, 2);
     expect(s.items).toHaveLength(2);
     expect(s.items[1].name).toBe("Default copy");
@@ -425,8 +428,8 @@ describe("grids are open to everyone (e)", () => {
   });
 
   it("describes what a link group shares", () => {
-    expect(syncSummary(DEFAULT_SYNC)).toBe("Shares symbol, crosshair");
-    expect(syncSummary({ symbol: false, interval: false, crosshair: false, time: false })).toBe("Shares nothing yet");
+    expect(syncSummary(DEFAULT_SYNC)).toBe("Shares crosshair, visible range");
+    expect(syncSummary({ symbol: false, interval: false, crosshair: false, time: false, align: false })).toBe("Shares nothing yet");
   });
 });
 
