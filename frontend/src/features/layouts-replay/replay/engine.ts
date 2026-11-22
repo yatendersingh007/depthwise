@@ -11,6 +11,12 @@ export type Speed = (typeof SPEEDS)[number];
 
 export const REPLAY_BALANCE = 10_000;
 
+/** The next speed up (dir 1) or down (dir -1), stopping at the ends. */
+export function nextSpeed(speed: Speed, dir: 1 | -1): Speed {
+  const i = SPEEDS.indexOf(speed);
+  return SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (i < 0 ? 0 : i) + dir))];
+}
+
 /** Price path through a bar: an up bar dips first, a down bar spikes first. */
 export function barPath(c: Candle): number[] {
   return c.close >= c.open ? [c.open, c.low, c.high, c.close] : [c.open, c.high, c.low, c.close];

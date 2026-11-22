@@ -14,16 +14,21 @@ import {
 import { formatQty, formatSignedMoney } from "@/lib/format";
 import { LINE_COLORS, unrealized } from "@/lib/paper";
 import type { ChartPlugin, ChartPluginContext } from "@/lib/registry";
+import { isCapturing, onCapture } from "../chart/screenshot";
 import { cellIndexOf } from "../layouts/cells";
-import { getReplay, startReplayAt, subscribeReplay, type ReplaySession } from "./store";
+import { getReplay, peerBars, startReplayAt, subscribeReplay, type ReplaySession } from "./store";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
-/** While picking the start bar: a vertical line under the pointer and a veil over the bars that will be hidden. */
+/**
+ * While picking the start bar: a vertical line under the pointer and a veil over the bars that will
+ * be hidden. It is working UI, so it hides while a screenshot is taken.
+ */
 class StartPicker implements ISeriesPrimitive<Time> {
   private param: SeriesAttachedParameter<Time> | null = null;
   private x: number | null = null;
   private readonly views: readonly IPrimitivePaneView[];
+  private offCapture: (() => void) | null = null;
 
   constructor(private color: () => { line: string; veil: string }) {
     const renderer: IPrimitivePaneRenderer = { draw: (t) => this.draw(t) };
@@ -32,9 +37,13 @@ class StartPicker implements ISeriesPrimitive<Time> {
 
   attached(param: SeriesAttachedParameter<Time>) {
     this.param = param;
+    // A capture redraws the chart with this layer empty, then it comes back.
+    this.offCapture = onCapture(() => this.param?.requestUpdate());
   }
 
   detached() {
+    this.offCapture?.();
+    this.offCapture = null;
     this.param = null;
   }
 
@@ -50,7 +59,7 @@ class StartPicker implements ISeriesPrimitive<Time> {
 
   private draw(target: Target) {
     const x = this.x;
-    if (x == null) return;
+    if (x == null || isCapturing()) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const { line, veil } = this.color();
       ctx.save();
@@ -72,7 +81,8 @@ class StartPicker implements ISeriesPrimitive<Time> {
 /**
  * Renders the replay session on its chart cell: the replayed candles (through
  * ctx.setCandles, so indicators recompute), the start-bar picker, and the
- * replay account's position / order lines and fill markers.
+ * replay account's position / order lines and fill markers. A linked cell that
+ * follows in lockstep shows its own candles up to the replay clock.
  */
 export const replayPlugin: ChartPlugin = {
   id: "replay.chart",
@@ -82,30 +92,66 @@ export const replayPlugin: ChartPlugin = {
     if (index == null) return;
     const picker = new StartPicker(() => ({ line: ctx.palette.line, veil: ctx.palette.bg }));
     let pickerOn = false;
-    let shown: { bars: ReplaySession["bars"]; cursor: number } | "blank" | null = null;
+    let shown: { bars: ReplaySession["bars"]; count: number } | "blank" | null = null;
     let lines: IPriceLine[] = [];
     let markers: ISeriesMarkersPluginApi<Time> | null = null;
     let tradeKey = "";
+    /** The time axis' visibility before blind practice hid it (restored after). */
+    let axisBefore: boolean | null = null;
 
     const mine = (s: ReplaySession | null): s is ReplaySession => !!s && s.cell === index && s.symbol === ctx.symbol;
+    /** This cell follows the session in lockstep (a linked cell sharing its visible range). */
+    const following = (s: ReplaySession | null): boolean => !!s && s.cell !== index && s.peers?.[index]?.symbol === ctx.symbol;
+
+    /** What the cell should show: replayed bars (source list and how many), a blank while loading, or its own history (null). */
+    const viewOf = (s: ReplaySession | null): { bars: ReplaySession["bars"]; count: number } | "blank" | null => {
+      if (!s) return null;
+      if (s.cell === index && s.symbol === ctx.symbol) {
+        if (s.phase === "active") return { bars: s.bars, count: s.cursor + 1 };
+        return s.phase === "loading" ? "blank" : null;
+      }
+      if (following(s) && (s.phase === "active" || s.phase === "loading")) {
+        const p = s.peers![index];
+        if (s.phase === "loading" || p.interval !== ctx.interval || p.bars.length === 0) return "blank";
+        return { bars: p.bars, count: peerBars(s, index)?.length ?? 0 };
+      }
+      return null;
+    };
 
     const showCandles = (s: ReplaySession | null) => {
-      if (mine(s) && s.phase === "active") {
-        if (shown !== "blank" && shown?.bars === s.bars && shown.cursor === s.cursor) return;
+      const view = viewOf(s);
+      if (view && view !== "blank") {
+        if (shown !== "blank" && shown?.bars === view.bars && shown.count === view.count) return;
         const ts = ctx.chart.timeScale();
         const first = shown === null || shown === "blank";
         const pos = ts.scrollPosition();
-        ctx.setCandles(s.bars.slice(0, s.cursor + 1));
+        ctx.setCandles(view.bars.slice(0, view.count));
         // Follow the newest bar unless the user scrolled back to look at history.
         if (first) ts.scrollToRealTime();
         else if (pos >= -1) ts.scrollToPosition(pos, false);
-        shown = { bars: s.bars, cursor: s.cursor };
-      } else if (mine(s) && s.phase === "loading") {
+        shown = { bars: view.bars, count: view.count };
+      } else if (view === "blank") {
         if (shown !== "blank") ctx.setCandles([]);
         shown = "blank";
       } else if (shown) {
         ctx.setCandles(null);
         shown = null;
+      }
+    };
+
+    /** Blind practice: the time axis (and with it the crosshair's date label) is hidden on every replaying cell. */
+    const showAxis = (s: ReplaySession | null) => {
+      const hide = !!s?.blind && (mine(s) || following(s)) && (s.phase === "active" || s.phase === "loading");
+      try {
+        if (hide && axisBefore == null) {
+          axisBefore = ctx.chart.options().timeScale.visible;
+          ctx.chart.applyOptions({ timeScale: { visible: false } });
+        } else if (!hide && axisBefore != null) {
+          ctx.chart.applyOptions({ timeScale: { visible: axisBefore } });
+          axisBefore = null;
+        }
+      } catch {
+        // chart torn down
       }
     };
 
@@ -163,6 +209,7 @@ export const replayPlugin: ChartPlugin = {
     const render = () => {
       const s = getReplay();
       showCandles(s);
+      showAxis(s);
       showPicker(s);
       showTrading(s);
     };
@@ -190,6 +237,7 @@ export const replayPlugin: ChartPlugin = {
         ctx.chart.unsubscribeCrosshairMove(onMove);
         ctx.chart.unsubscribeClick(onClick);
         if (pickerOn) ctx.mainSeries.detachPrimitive(picker);
+        showAxis(null);
         clearTrading();
         markers?.detach();
       },

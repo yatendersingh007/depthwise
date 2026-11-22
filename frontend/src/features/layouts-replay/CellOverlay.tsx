@@ -9,7 +9,7 @@ import { cellIndexOf } from "./layouts/cells";
 import LinkChip from "./layouts/LinkChip";
 import { gridCount } from "./layouts/model";
 import ReplayControls from "./replay/ReplayControls";
-import { rewindBadgeText, useReplay } from "./replay/store";
+import { followerBadgeText, rewindBadgeText, rewindFollows, useReplay } from "./replay/store";
 
 /** Per chart cell: the link chain (multi-chart grids), date ranges (focused chart) and Rewind controls. */
 export default function CellOverlay() {
@@ -25,7 +25,9 @@ export default function CellOverlay() {
 
   const multi = ws.grid ? gridCount(ws.grid.layout) > 1 : false;
   const replaying = replay != null && replay.cell === index && replay.symbol === cell?.symbol;
-  const badge = replaying ? rewindBadgeText(replay) : null;
+  // A linked cell replaying in lockstep: badge only (the Rewind bar lives on the replayed cell).
+  const follows = replay != null && index != null && !!cell && rewindFollows(replay, index, cell.symbol);
+  const badge = replaying ? rewindBadgeText(replay) : follows ? followerBadgeText(replay, index) : null;
   // The badge sits just left of the price axis; it re-renders with every replayed bar, so this keeps up.
   let axisW = 0;
   if (badge && cell) {
@@ -51,7 +53,7 @@ export default function CellOverlay() {
               {badge}
             </span>
           )}
-          {replaying ? <ReplayControls session={replay} /> : cell.active && <RangeBar />}
+          {replaying ? <ReplayControls session={replay} /> : !follows && cell.active && <RangeBar />}
         </>
       )}
     </div>

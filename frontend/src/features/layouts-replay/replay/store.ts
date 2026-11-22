@@ -6,14 +6,28 @@ import * as paper from "@/lib/paper";
 import { loadJson, saveJson } from "@/lib/storage";
 import { INTERVAL_SECONDS, type Candle, type Interval } from "@/lib/types";
 import { barAtOrBefore, barCloseTime } from "../chart/time";
-import { REPLAY_BALANCE, SPEEDS, downsample, mergeCandles, replayStats, runBar, type EquityPoint, type ReplayStats, type Speed } from "./engine";
+import { REPLAY_BALANCE, SPEEDS, downsample, mergeCandles, nextSpeed, replayStats, runBar, type EquityPoint, type ReplayStats, type Speed } from "./engine";
+import { closedBy, randomStartTime, type LockstepTarget } from "./start";
 
 /**
  * One Rewind session at a time, bound to a chart cell. The store owns the
  * replayed candles and a separate paper account; the chart plugin only renders
- * what is here. Not persisted, except the speed and past results.
+ * what is here. Linked cells that share their visible range follow the replay
+ * clock with their own symbol and timeframe (lockstep, view only). Not
+ * persisted, except the speed, the blind choice and past results.
  */
 export type ReplayPhase = "selecting" | "loading" | "active" | "error";
+
+/** A linked cell that replays in lockstep: its own candles, shown up to the replay clock. */
+export interface PeerFeed {
+  symbol: string;
+  interval: Interval;
+  /** Loaded closed bars, oldest first (may run past the clock; only the closed part is shown). */
+  bars: Candle[];
+  complete: boolean;
+  loading: boolean;
+  error: string | null;
+}
 
 export interface ReplaySession {
   phase: ReplayPhase;
@@ -38,6 +52,10 @@ export interface ReplaySession {
   /** Open time of the start bar, and its close (buy & hold reference). */
   startTime: number;
   startPrice: number;
+  /** Blind practice: dates stay hidden until the session ends. */
+  blind?: boolean;
+  /** Linked cells replaying in lockstep, by cell index. */
+  peers?: Record<number, PeerFeed>;
 }
 
 export interface ReplayResult {
@@ -55,6 +73,8 @@ export interface ReplayResult {
 
 interface Prefs {
   speed: Speed;
+  /** Start new sessions with dates hidden. */
+  blind: boolean;
   results: ReplayResult[];
 }
 
@@ -66,6 +86,8 @@ const PAGE = 1000;
 /** Fetch the next page when fewer bars than this are left ahead. */
 const AHEAD = 200;
 const CURVE_POINTS = 120;
+/** A random start before the symbol's history begins starts this many bars into it instead. */
+const RANDOM_CONTEXT = 100;
 
 let session: ReplaySession | null = null;
 let prefs: Prefs | null = null;
@@ -73,6 +95,9 @@ let timer: number | null = null;
 let ctrl: AbortController | null = null;
 let notify: (e: paper.PaperEvent) => void = () => {};
 const listeners = new Set<() => void>();
+/** Cells that should follow the replay (set by the UI from the link groups), and their loads. */
+let lockTargets: LockstepTarget[] = [];
+const peerCtrl = new Map<number, AbortController>();
 
 const emit = () => listeners.forEach((fn) => fn());
 const subscribe = (fn: () => void) => {
@@ -100,6 +125,7 @@ function getPrefs(): Prefs {
   const raw = loadJson<Partial<Prefs>>(REPLAY_KEY, {});
   prefs = {
     speed: SPEEDS.includes(raw.speed as Speed) ? (raw.speed as Speed) : 1,
+    blind: raw.blind === true,
     results: Array.isArray(raw.results) ? raw.results.filter((r) => r && typeof r.id === "string" && r.stats).slice(0, MAX_RESULTS) : [],
   };
   return prefs;
@@ -143,6 +169,7 @@ const closedBars = (list: readonly Candle[], interval: Interval) => {
 export function armReplay(cell: number, symbol: string, interval: Interval) {
   ctrl?.abort();
   stopTimer();
+  dropPeers();
   session = {
     phase: "selecting",
     cell,
@@ -160,12 +187,23 @@ export function armReplay(cell: number, symbol: string, interval: Interval) {
     equity: [],
     startTime: 0,
     startPrice: 0,
+    blind: getPrefs().blind,
+    peers: {},
   };
   emit();
 }
 
-/** Loads the window around `time` (unix seconds) and starts paused on the bar open at that time. */
-export async function startReplayAt(time: number) {
+/** Turns blind practice on or off for the next start (remembered for later sessions). */
+export function setBlind(blind: boolean) {
+  setPrefs({ blind });
+  if (session && session.phase !== "active") set({ blind });
+}
+
+/**
+ * Loads the window around `time` (unix seconds) and starts paused on the bar open at that time.
+ * A `random` start that falls before the symbol's history starts a little way into it instead.
+ */
+export async function startReplayAt(time: number, opts: { random?: boolean } = {}) {
   const s = session;
   if (!s || (s.phase !== "selecting" && s.phase !== "error")) return;
   ctrl?.abort();
@@ -179,7 +217,8 @@ export async function startReplayAt(time: number) {
     ]);
     if (c.signal.aborted || !session) return;
     const bars = closedBars(mergeCandles(past, ahead), interval);
-    const cursor = barAtOrBefore(bars, time);
+    let cursor = barAtOrBefore(bars, time);
+    if (cursor < 0 && opts.random && bars.length > 2) cursor = Math.min(bars.length - 2, RANDOM_CONTEXT);
     if (cursor < 0) throw new Error("No history at that date. Pick a later bar.");
     if (cursor >= bars.length - 1) throw new Error("That is the latest closed bar. Pick an earlier one to replay from.");
     set({
@@ -193,6 +232,7 @@ export async function startReplayAt(time: number) {
       startPrice: bars[cursor].close,
       equity: [{ time: bars[cursor].time, equity: REPLAY_BALANCE }],
     });
+    syncPeers();
   } catch (err) {
     if (c.signal.aborted) return;
     set({ phase: "error", error: err instanceof Error ? err.message : String(err) });
@@ -203,6 +243,12 @@ export async function startReplayAt(time: number) {
 export function startReplayBarsBack(n: number) {
   if (!session) return;
   return startReplayAt(Math.floor(Date.now() / 1000) - n * INTERVAL_SECONDS[session.interval]);
+}
+
+/** Starts at a random past bar (see randomStartTime); pair with blind mode for practice without hindsight. */
+export function startReplayRandom(rand: () => number = Math.random) {
+  if (!session) return;
+  return startReplayAt(randomStartTime(session.interval, Math.floor(Date.now() / 1000), rand), { random: true });
 }
 
 async function loadMore() {
@@ -247,6 +293,7 @@ export function step(dir: 1 | -1) {
   }
   set({ cursor, account, equity, processed });
   if (s.bars.length - cursor < AHEAD) void loadMore();
+  feedPeers();
 }
 
 export function play() {
@@ -265,6 +312,13 @@ export function pause() {
 export function setSpeed(speed: Speed) {
   setPrefs({ speed });
   if (session?.playing) startTimer();
+}
+
+/** One speed step faster (dir 1) or slower (dir -1). Returns the new speed. */
+export function stepSpeed(dir: 1 | -1): Speed {
+  const next = nextSpeed(getPrefs().speed, dir);
+  if (next !== getPrefs().speed) setSpeed(next);
+  return next;
 }
 
 /**
@@ -299,6 +353,7 @@ export async function changeInterval(interval: Interval) {
       startIndex: Math.min(cursor, Math.max(0, barAtOrBefore(bars, s.startTime))),
       complete: ahead.length < PAGE,
     });
+    feedPeers();
   } catch (err) {
     if (c.signal.aborted) return;
     set({ phase: "error", error: err instanceof Error ? err.message : String(err) });
@@ -310,6 +365,7 @@ export function endReplay(): ReplayResult | null {
   const s = session;
   ctrl?.abort();
   stopTimer();
+  dropPeers();
   session = null;
   emit();
   if (!s || s.bars.length === 0 || s.equity.length <= 1) return null;
@@ -321,7 +377,10 @@ export function endReplay(): ReplayResult | null {
     from: s.startTime,
     to: last.time,
     stats: replayStats(s.account, s.equity, s.startPrice, last.close, s.equity.length - 1),
-    curve: downsample(s.equity.map((p) => p.equity), CURVE_POINTS),
+    curve: downsample(
+      s.equity.map((p) => p.equity),
+      CURVE_POINTS,
+    ),
     endedAt: Date.now(),
   };
   setPrefs({ results: [result, ...getPrefs().results].slice(0, MAX_RESULTS) });
@@ -330,6 +389,130 @@ export function endReplay(): ReplayResult | null {
 
 export function clearResults() {
   setPrefs({ results: [] });
+}
+
+// --- Lockstep: linked cells follow the replay clock ----------------------------------
+
+/** The replay clock: when the newest bar on screen closed (unix seconds), or null outside an active session. */
+export function replayClock(s: ReplaySession | null): number | null {
+  if (!s || s.phase !== "active") return null;
+  const bar = s.bars[s.cursor];
+  return bar ? barCloseTime(bar.time, s.interval) : null;
+}
+
+/** What a lockstep cell shows: its bars closed by the replay clock, or null when it is not following. */
+export function peerBars(s: ReplaySession | null, cell: number): Candle[] | null {
+  const p = s?.peers?.[cell];
+  const clock = replayClock(s);
+  if (!p || clock == null) return null;
+  return p.bars.slice(0, closedBy(p.bars, p.interval, clock));
+}
+
+function dropPeers() {
+  peerCtrl.forEach((c) => c.abort());
+  peerCtrl.clear();
+}
+
+const sameTargets = (a: readonly LockstepTarget[], b: readonly LockstepTarget[]) =>
+  a.length === b.length && a.every((t, i) => t.cell === b[i].cell && t.symbol === b[i].symbol && t.interval === b[i].interval);
+
+/** Sets which cells follow the replay (the cells linked to it with a shared visible range). */
+export function setLockstep(targets: readonly LockstepTarget[]) {
+  const next = targets.filter((t) => !session || t.cell !== session.cell);
+  if (sameTargets(next, lockTargets)) return;
+  lockTargets = next;
+  syncPeers();
+}
+
+function setPeer(cell: number, patch: Partial<PeerFeed>) {
+  const s = session;
+  const p = s?.peers?.[cell];
+  if (!s || !p) return;
+  set({ peers: { ...s.peers, [cell]: { ...p, ...patch } } });
+}
+
+/** Loads a follower's history around the clock (first load), or its next page (later). */
+async function loadPeer(cell: number, first: boolean) {
+  const s = session;
+  const p = s?.peers?.[cell];
+  const clock = replayClock(s);
+  if (!s || !p || clock == null || p.loading) return;
+  const c = new AbortController();
+  peerCtrl.get(cell)?.abort();
+  peerCtrl.set(cell, c);
+  setPeer(cell, { loading: true, error: null });
+  try {
+    const { symbol, interval } = p;
+    let bars: Candle[];
+    let complete: boolean;
+    if (first) {
+      const past = await fetchKlines(symbol, interval, { endTime: clock - 1, limit: CONTEXT_BARS, signal: c.signal });
+      const startAt = past.length ? past[past.length - 1].time + 1 : clock;
+      const ahead = await fetchKlines(symbol, interval, { startTime: startAt, limit: PAGE, signal: c.signal });
+      bars = closedBars(mergeCandles(past, ahead), interval);
+      complete = ahead.length < PAGE;
+    } else {
+      const last = p.bars[p.bars.length - 1];
+      const next = await fetchKlines(symbol, interval, { startTime: (last?.time ?? clock) + 1, limit: PAGE, signal: c.signal });
+      bars = closedBars(mergeCandles(session?.peers?.[cell]?.bars ?? p.bars, next), interval);
+      complete = next.length < PAGE;
+    }
+    if (c.signal.aborted) return;
+    const cur = session?.peers?.[cell];
+    if (!cur || cur.symbol !== symbol || cur.interval !== interval) return;
+    setPeer(cell, { bars, complete, loading: false });
+    feedPeers();
+  } catch (err) {
+    if (c.signal.aborted) return;
+    setPeer(cell, { loading: false, error: err instanceof Error ? err.message : String(err) });
+  } finally {
+    if (peerCtrl.get(cell) === c) peerCtrl.delete(cell);
+  }
+}
+
+/** Brings the session's followers in line with the targets: new ones load, changed ones reload, the rest drop. */
+function syncPeers() {
+  const s = session;
+  if (!s) return;
+  const peers: Record<number, PeerFeed> = {};
+  const fresh: number[] = [];
+  for (const t of lockTargets) {
+    if (t.cell === s.cell) continue;
+    const cur = s.peers?.[t.cell];
+    if (cur && cur.symbol === t.symbol && cur.interval === t.interval) peers[t.cell] = cur;
+    else {
+      peerCtrl.get(t.cell)?.abort();
+      peerCtrl.delete(t.cell);
+      peers[t.cell] = { symbol: t.symbol, interval: t.interval, bars: [], complete: false, loading: false, error: null };
+      fresh.push(t.cell);
+    }
+  }
+  for (const k of Object.keys(s.peers ?? {})) {
+    const cell = Number(k);
+    if (!(cell in peers)) {
+      peerCtrl.get(cell)?.abort();
+      peerCtrl.delete(cell);
+    }
+  }
+  set({ peers });
+  if (s.phase === "active") for (const cell of fresh) void loadPeer(cell, true);
+}
+
+/** Loads the next page for followers that are about to run out of bars ahead of the clock. */
+function feedPeers() {
+  const s = session;
+  const clock = replayClock(s);
+  if (!s || clock == null) return;
+  for (const [k, p] of Object.entries(s.peers ?? {})) {
+    if (p.loading || p.error) continue;
+    if (p.bars.length === 0) {
+      void loadPeer(Number(k), true);
+      continue;
+    }
+    if (p.complete) continue;
+    const shown = closedBy(p.bars, p.interval, clock);
+    if (p.bars.length - shown < AHEAD) void loadPeer(Number(k), false);
+  }
 }
 
 // --- Replay paper trading ------------------------------------------------------------
@@ -363,19 +546,37 @@ export function cancelReplayOrder(id: string) {
   if (session) set({ account: paper.cancelOrder(session.account, id) });
 }
 
+/** True when `cell` follows the session in lockstep showing `symbol`. */
+export const rewindFollows = (s: ReplaySession | null, cell: number, symbol: string): boolean =>
+  !!s && (s.phase === "active" || s.phase === "loading") && s.cell !== cell && s.peers?.[cell]?.symbol === symbol;
+
 /**
- * True while the session's candles own this chart cell (loading or playing). The cell then gets no
- * live data: no live paper-trading lines or order actions, no live alert levels, no live klines.
+ * True while the session's candles own this chart cell (loading or playing), as the Rewind cell or a
+ * lockstep follower. The cell then gets no live data: no live paper-trading lines or order actions,
+ * no live alert levels, no live klines.
  */
 export const rewindOwnsCell = (s: ReplaySession | null, cell: number, symbol: string): boolean =>
-  !!s && s.cell === cell && s.symbol === symbol && (s.phase === "active" || s.phase === "loading");
+  !!s && (s.phase === "active" || s.phase === "loading") && ((s.cell === cell && s.symbol === symbol) || rewindFollows(s, cell, symbol));
 
 /** Text of the badge on a rewound cell ("Rewind · 15 Jun 25, 00:13 UTC"), or null when the cell shows live data. */
 export function rewindBadgeText(s: ReplaySession): string | null {
   if (s.phase === "loading") return "Rewind · loading";
   if (s.phase !== "active") return null;
   const bar = s.bars[s.cursor];
-  return bar ? `Rewind · ${formatTime(bar.time)}` : null;
+  if (!bar) return null;
+  return s.blind ? `Rewind · blind · bar ${s.cursor - s.startIndex}` : `Rewind · ${formatTime(bar.time)}`;
+}
+
+/** Badge text on a lockstep follower ("Rewind · linked · 15 Jun 25, 00:00 UTC"). */
+export function followerBadgeText(s: ReplaySession, cell: number): string | null {
+  const p = s.peers?.[cell];
+  if (!p) return null;
+  if (s.phase === "loading" || p.loading) return "Rewind · linked · loading";
+  if (p.error) return "Rewind · linked · no history";
+  const shown = peerBars(s, cell);
+  const bar = shown?.at(-1);
+  if (!bar) return "Rewind · linked · no bars yet";
+  return s.blind ? "Rewind · linked · blind" : `Rewind · linked · ${formatTime(bar.time)}`;
 }
 
 /** What exiting shows: the results card whenever any bar was played (even with no trades), else a short note. */

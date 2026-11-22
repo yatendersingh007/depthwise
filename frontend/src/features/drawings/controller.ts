@@ -11,7 +11,7 @@ import { dragHandle, type Part } from "./hit";
 import { DrawingsLayer } from "./layer";
 import type { Anchor, Drawing, DrawingType } from "./model";
 import { actionFor, isDrawingAction, resolveKeymap, type DrawingKeyAction } from "./shortcuts";
-import { drawingsBefore, replayCutoff } from "./replayCut";
+import { drawingsBefore, replayCutoff, tagReplayDrawing } from "./replayCut";
 import { cloneDrawing, commitDrawings, drawingsFor, getDrawingsState, nextSnap, removeDrawing, setPrefs, setTool, subscribeDrawings, type SnapMode } from "./store";
 import { CLONE_BARS, isAlertKey, isMenuKey, isPlanner, toolDef } from "./tools";
 
@@ -147,7 +147,9 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
   /** Set while Shift+click measures from the cursor tool: back to the cursor after, even with sticky on. */
   let quickMeasure = false;
 
-  const finish = (d: Drawing) => {
+  const finish = (placed: Drawing) => {
+    // Made during a Rewind: remember the cursor time, so the drawing never shows before it.
+    const d = tagReplayDrawing(placed, cutoff());
     resetPending();
     const keep = getDrawingsState().prefs.sticky && !quickMeasure;
     quickMeasure = false;
