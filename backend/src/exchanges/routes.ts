@@ -51,12 +51,34 @@ export function marketsRouter() {
     }
   };
 
-  // Venues this server serves, each with the credit line and freshness its data must be shown with.
+  // Venues this server serves (one row per venue and market), each with the credit line and
+  // freshness its data must be shown with and the provider facts clients build their venue
+  // pickers, symbol-search tabs and clocks from (the frontend has no hard-coded venue list).
   r.get("/exchanges", (_req, res) => {
+    res.set("Cache-Control", "public, max-age=60");
     res.json(
       enabledAdapters().map(({ exchange, market, label, intervals }) => {
         const p = PROVIDERS[exchange];
-        return { exchange, market, label, intervals, attribution: p.attribution, feed: p.feed, delaySec: p.delaySec };
+        return {
+          exchange,
+          market,
+          label,
+          intervals,
+          attribution: p.attribution,
+          feed: p.feed,
+          delaySec: p.delaySec,
+          provider: {
+            label: p.label,
+            prefix: p.prefix,
+            commercialUse: p.commercialUse,
+            assetClasses: p.assetClasses,
+            capabilities: p.capabilities,
+            timezone: p.timezone,
+            calendarId: p.calendarId,
+            defaultQuote: p.defaultQuote,
+            perUser: p.perUser ?? false,
+          },
+        };
       }),
     );
   });

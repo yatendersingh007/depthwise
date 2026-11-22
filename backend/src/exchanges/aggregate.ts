@@ -1,4 +1,4 @@
-import { enabledExchanges, getAdapter } from "./index.js";
+import { enabledCryptoVenues, getAdapter } from "./index.js";
 import { UpstreamError } from "./http.js";
 import { type ExchangeId, type Level, type MarketType } from "./types.js";
 
@@ -42,7 +42,7 @@ export interface AggregateVolume {
 /** 24h quote volume of BASE/QUOTE on every enabled venue and market, largest first. */
 export async function aggregateVolume(base: string, quote: string): Promise<AggregateVolume> {
   const symbol = `${base}${quote}`;
-  const jobs = enabledExchanges().flatMap((exchange) =>
+  const jobs = enabledCryptoVenues().flatMap((exchange) =>
     (["spot", "perp"] as const).map(async (market): Promise<VenueVolume> => {
       const row = { exchange, market, symbol, price: null, changePct: null, quoteVolume: 0, share: 0 };
       try {
@@ -157,7 +157,7 @@ export interface AggregateDepth extends MergedBook {
 export async function aggregateDepth(base: string, quote: string, market: MarketType, depth: number, step?: number): Promise<AggregateDepth> {
   const symbol = `${base}${quote}`;
   const results = await Promise.all(
-    enabledExchanges().map(async (exchange) => {
+    enabledCryptoVenues().map(async (exchange) => {
       try {
         const d = await getAdapter(exchange, market).depth(symbol, 200);
         return { exchange, ok: true as const, book: { exchange, ...d } };

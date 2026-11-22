@@ -40,8 +40,8 @@ export type ErrorCode = "invalid_message" | "subscription_limit" | "subscription
 export const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
 const CHANNELS = new Set<string>(["kline", "ticker", "depth", "trades", "mark", "liquidations"]);
-/** Plain (BTCUSDT) or qualified (BYBIT:BTCUSDT, OKX:ETHUSDT.P) ids; the adapters validate further. */
-const SYMBOL_ID_RE = /^(?:[A-Za-z]{2,10}:)?[A-Z0-9]{2,20}(?:\.P)?$/;
+/** Plain (BTCUSDT) or qualified (BYBIT:BTCUSDT, OKX:ETHUSDT.P, NSE:M&M, NYSE:BRK.B) ids; parseMarketRef validates further. */
+const SYMBOL_ID_RE = /^(?:[A-Za-z][A-Za-z0-9_]{0,23}:)?[A-Z0-9][A-Z0-9._&-]{1,29}$/;
 const WORD_RE = /^[A-Za-z]{2,10}$/;
 
 const optionalWord = (v: unknown) => v === undefined || (typeof v === "string" && WORD_RE.test(v));

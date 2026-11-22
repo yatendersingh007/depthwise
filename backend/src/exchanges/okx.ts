@@ -142,13 +142,24 @@ interface Instrument extends MarketSymbol {
   ctVal: number;
 }
 
-type RawInst = { instId: string; baseCcy: string; quoteCcy: string; settleCcy: string; ctValCcy: string; ctVal: string; ctType: string; state: string };
+type RawInst = { instId: string; baseCcy: string; quoteCcy: string; settleCcy: string; ctValCcy: string; ctVal: string; ctType: string; state: string; tickSz?: string };
+
+const tick = (i: RawInst) => (Number(i.tickSz) > 0 ? Number(i.tickSz) : undefined);
 
 const instruments = {
   spot: cached(60 * 60_000, async (): Promise<Instrument[]> =>
     (await get<RawInst[]>("/api/v5/public/instruments?instType=SPOT"))
       .filter((i) => i.state === "live")
-      .map((i) => ({ symbol: `${i.baseCcy}${i.quoteCcy}`, baseAsset: i.baseCcy, quoteAsset: i.quoteCcy, exchange: "okx", market: "spot", native: i.instId, ctVal: 1 })),
+      .map((i) => ({
+        symbol: `${i.baseCcy}${i.quoteCcy}`,
+        baseAsset: i.baseCcy,
+        quoteAsset: i.quoteCcy,
+        exchange: "okx",
+        market: "spot",
+        native: i.instId,
+        ctVal: 1,
+        tickSize: tick(i),
+      })),
   ),
   perp: cached(60 * 60_000, async (): Promise<Instrument[]> =>
     (await get<RawInst[]>("/api/v5/public/instruments?instType=SWAP"))
@@ -161,6 +172,7 @@ const instruments = {
         market: "perp",
         native: i.instId,
         ctVal: +i.ctVal || 1,
+        tickSize: tick(i),
       })),
   ),
 };

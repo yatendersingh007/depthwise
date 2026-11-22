@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { INTERVALS, SYMBOL_RE } from "../config.js";
+import { isWidgetOnly, parseMarketRef } from "../exchanges/symbols.js";
 
 /**
  * Shapes the AI analyst exchanges with the model and the browser. The frontend mirrors
@@ -9,7 +10,14 @@ import { INTERVALS, SYMBOL_RE } from "../config.js";
 export const symbolSchema = z
   .string()
   .transform((s) => s.trim().toUpperCase())
-  .pipe(z.string().regex(SYMBOL_RE, "Symbol must look like BTCUSDT"));
+  .pipe(
+    z
+      .string()
+      .regex(SYMBOL_RE, "Symbol must look like BTCUSDT")
+      // Any market id a venue we serve accepts (OKX:ETHUSDT.P too); widget-only ids pass here and are refused with their own reason.
+      .refine((s) => isWidgetOnly(s) || parseMarketRef(s) !== null, "Symbol must be a market this server has data for, e.g. BTCUSDT"),
+  );
+
 
 export const intervalSchema = z.enum(INTERVALS);
 

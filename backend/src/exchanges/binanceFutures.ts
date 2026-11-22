@@ -1,5 +1,5 @@
 import { INTERVALS, type Interval } from "../config.js";
-import { toLevels, toTrade } from "../binance/rest.js";
+import { priceTick, toLevels, toTrade } from "../binance/rest.js";
 import {
   binanceProtocol,
   depthStream,
@@ -57,12 +57,20 @@ async function klines(symbol: string, interval: Interval, q: KlineQuery): Promis
 }
 
 const symbols = cached(60 * 60_000, async (): Promise<MarketSymbol[]> => {
-  const info = await get<{ symbols: { symbol: string; baseAsset: string; quoteAsset: string; status: string; contractType: string }[] }>(
-    "/fapi/v1/exchangeInfo",
-  );
+  const info = await get<{
+    symbols: { symbol: string; baseAsset: string; quoteAsset: string; status: string; contractType: string; filters?: { filterType: string; tickSize?: string }[] }[];
+  }>("/fapi/v1/exchangeInfo");
   return info.symbols
     .filter((s) => s.status === "TRADING" && s.contractType === "PERPETUAL")
-    .map((s) => ({ symbol: s.symbol, baseAsset: s.baseAsset, quoteAsset: s.quoteAsset, exchange: "binance", market: "perp", native: s.symbol }));
+    .map((s) => ({
+      symbol: s.symbol,
+      baseAsset: s.baseAsset,
+      quoteAsset: s.quoteAsset,
+      exchange: "binance",
+      market: "perp",
+      native: s.symbol,
+      tickSize: priceTick(s.filters),
+    }));
 });
 
 interface Raw24h {

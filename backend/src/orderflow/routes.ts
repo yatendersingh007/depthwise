@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
-import { INTERVALS, SYMBOL_RE } from "../config.js";
+import { CRYPTO_PAIR_RE as SYMBOL_RE, INTERVALS } from "../config.js";
 import { sendUpstreamError } from "../exchanges/errors.js";
 import { getAdapter } from "../exchanges/index.js";
 import { isKnownSymbol } from "../exchanges/known.js";

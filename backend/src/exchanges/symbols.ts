@@ -1,33 +1,51 @@
-import { isExchange, isMarket, type ExchangeId, type MarketRef, type MarketType } from "./types.js";
+import { isExchange, PROVIDERS, providerByPrefix, symbolPatternOf } from "./registry.js";
+import { isMarket, type ExchangeId, type MarketRef, type MarketType } from "./types.js";
 
-/** Plain normalized symbol, e.g. BTCUSDT. */
+/** Plain normalized crypto pair, e.g. BTCUSDT (Binance-only endpoints: derivatives, aggregates). */
 export const PLAIN_SYMBOL_RE = /^[A-Z0-9]{2,20}$/;
 
-/** "BTCUSDT", "BYBIT:BTCUSDT", "OKX:ETHUSDT.P", "BINANCE:BTCUSDT.P" (case-insensitive). */
-const QUALIFIED_RE = /^(?:([A-Za-z]+):)?([A-Za-z0-9]{2,20})(\.[Pp])?$/;
+/**
+ * Any market id, case-insensitive: an optional provider prefix, then a symbol that may hold dots,
+ * dashes, underscores and ampersands (NSE:M&M, NSE:BAJAJ-AUTO, NYSE:BRK.B, FX:EUR_USD), then an
+ * optional ".P" for a perpetual. Whether the symbol is valid for its provider is checked against
+ * that provider's own pattern afterwards.
+ */
+const QUALIFIED_RE = /^(?:([A-Za-z][A-Za-z0-9_]{0,23}):)?([A-Za-z0-9][A-Za-z0-9._&-]{0,29}?)(\.[Pp])?$/;
 
 export const DEFAULT_REF = { exchange: "binance", market: "spot" } as const;
 
+/** The registered provider a prefix or id names ("BINANCE", "okx"), or null. */
+function providerId(name: string): ExchangeId | null {
+  const lower = name.toLowerCase();
+  if (isExchange(lower)) return lower;
+  return providerByPrefix(name)?.exchange ?? null;
+}
+
 /**
- * Parses a client symbol into a market reference. A qualified symbol wins;
- * otherwise the optional `exchange` / `market` params (or query values) apply,
- * defaulting to Binance spot so existing clients keep working.
+ * Parses a client symbol into a market reference. A qualified symbol wins; otherwise the optional
+ * `exchange` / `market` params (or query values) apply, defaulting to Binance spot so existing
+ * clients keep working. A prefix that names no registered provider ("NSE:RELIANCE" while no NSE
+ * provider exists) is refused (null), never mapped to another venue, and so is a symbol that does
+ * not fit its provider's pattern.
  */
 export function parseMarketRef(raw: unknown, exchange?: unknown, market?: unknown): MarketRef | null {
   if (typeof raw !== "string") return null;
   const m = QUALIFIED_RE.exec(raw.trim());
   if (!m) return null;
-  const [, ex, sym, perp] = m;
-  const exId = (ex ?? (typeof exchange === "string" ? exchange : DEFAULT_REF.exchange)).toLowerCase();
-  const mk = perp ? "perp" : ex ? "spot" : typeof market === "string" ? market.toLowerCase() : DEFAULT_REF.market;
-  if (!isExchange(exId) || !isMarket(mk)) return null;
-  return { exchange: exId, market: mk, symbol: sym.toUpperCase() };
+  const [, prefix, sym, perp] = m;
+  const exId = providerId(prefix ?? (typeof exchange === "string" ? exchange : DEFAULT_REF.exchange));
+  const mk = perp ? "perp" : prefix ? "spot" : typeof market === "string" ? market.toLowerCase() : DEFAULT_REF.market;
+  if (!exId || !isMarket(mk)) return null;
+  const symbol = sym.toUpperCase();
+  if (!symbolPatternOf(exId).test(symbol)) return null;
+  return { exchange: exId, market: mk, symbol };
 }
 
-/** The id clients use for a market: plain for Binance spot (backward compatible), else EXCHANGE:SYMBOL[.P]. */
+/** The id clients use for a market: plain for Binance spot (backward compatible), else PREFIX:SYMBOL[.P]. */
 export function qualify(ref: MarketRef): string {
   if (ref.exchange === DEFAULT_REF.exchange && ref.market === DEFAULT_REF.market) return ref.symbol;
-  return `${ref.exchange.toUpperCase()}:${ref.symbol}${ref.market === "perp" ? ".P" : ""}`;
+  const prefix = PROVIDERS[ref.exchange]?.prefix ?? ref.exchange.toUpperCase();
+  return `${prefix}:${ref.symbol}${ref.market === "perp" ? ".P" : ""}`;
 }
 
 export const refKey = (exchange: ExchangeId, market: MarketType) => `${exchange}:${market}`;
@@ -44,14 +62,14 @@ export function splitSymbol(symbol: string): { base: string; quote: string } | n
 // ---- Widget-only symbols (data-t0-turnoff / data-lic-11) ----
 
 /**
- * True for a symbol whose data this server has no feed for: a prefix that is not one of our venues,
- * e.g. "NSE:NIFTY" or "NASDAQ:AAPL". Such symbols may appear only inside third-party widgets
- * (delayed, branded, licensed by the widget vendor), never in paper trading, alerts or the AI
- * analyst, which would otherwise present a value we may not redistribute as if it were ours.
+ * True for a symbol whose data this server has no feed for: a prefix that names no registered
+ * provider, e.g. "NSE:NIFTY" or "NASDAQ:AAPL". Such symbols may appear only inside third-party
+ * widgets (delayed, branded, licensed by the widget vendor), never in paper trading, alerts or the
+ * AI analyst, which would otherwise present a value we may not redistribute as if it were ours.
  */
 export function isWidgetOnly(raw: string): boolean {
-  const m = /^([A-Za-z_]+):/.exec(raw.trim());
-  return !!m && !isExchange(m[1].toLowerCase());
+  const m = /^([A-Za-z][A-Za-z0-9_]*):/.exec(raw.trim());
+  return !!m && providerId(m[1]) === null;
 }
 
 export class WidgetOnlyError extends Error {
