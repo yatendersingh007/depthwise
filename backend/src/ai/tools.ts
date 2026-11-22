@@ -48,6 +48,32 @@ const r = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? 
 const iso = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 16) + "Z";
 const pctChange = (from: number, to: number) => (from === 0 ? null : r(((to - from) / from) * 100));
 
+/**
+ * Where a tool's numbers came from and how fresh they are (data-lic-2b). Every market-data result
+ * carries it, and anything that is not live gets an explicit instruction, so the analyst can never
+ * present a delayed, end-of-day or closed-market value as live.
+ */
+export function dataStamp(market: MarketData, symbol: string) {
+  const s = market.feed?.(symbol) ?? { source: "binance", feed: "live" as const, delaySec: 0, asOf: Date.now() };
+  const lag =
+    s.feed === "delayed"
+      ? `delayed ${Math.max(1, Math.round(s.delaySec / 60))} min`
+      : s.feed === "eod"
+        ? "end-of-day values"
+        : s.feed === "daily_ref"
+          ? "a once-a-day reference rate"
+          : s.feed === "closed"
+            ? "from a closed market"
+            : null;
+  return {
+    source: s.source,
+    feed: s.feed,
+    delaySec: s.delaySec,
+    asOf: new Date(s.asOf).toISOString(),
+    ...(lag ? { warning: `Not live: ${lag}. Say so whenever you quote these numbers.` } : {}),
+  };
+}
+
 /** Sends candles as CSV: far fewer tokens than JSON objects. */
 export function candlesCsv(candles: readonly Candle[]) {
   const rows = candles.map((c) => [iso(c.time), r(c.open), r(c.high), r(c.low), r(c.close), r(c.volume)].join(","));
@@ -99,7 +125,7 @@ const getKlines = tool({
       return { content: JSON.stringify({ symbol, interval, bars: 0, note: "No candles for this range" }), summary: `No ${symbol} candles` };
     }
     return {
-      content: JSON.stringify({ symbol, interval, stats: candleStats(candles), csv: candlesCsv(candles) }),
+      content: JSON.stringify({ symbol, interval, data: dataStamp(market, symbol), stats: candleStats(candles), csv: candlesCsv(candles) }),
       summary: `Read ${candles.length} ${symbol} ${interval} candles`,
     };
   },
@@ -174,6 +200,7 @@ const computeIndicators = tool({
     return {
       content: JSON.stringify({
         symbol,
+        data: dataStamp(market, symbol),
         interval,
         computedOnBars: candles.length,
         times: tail.map((c) => iso(c.time)),
@@ -218,6 +245,7 @@ const getOrderbookSummary = tool({
     return {
       content: JSON.stringify({
         symbol,
+        data: dataStamp(market, symbol),
         levelsPerSide: Math.min(bids.length, asks.length),
         bestBid: r(bestBid),
         bestAsk: r(bestAsk),
@@ -247,6 +275,7 @@ const getFundingOi = tool({
       content: JSON.stringify({
         symbol,
         available: true,
+        data: dataStamp(market, symbol),
         markPrice: r(f.markPrice),
         indexPrice: r(f.indexPrice),
         basisPct: pctChange(f.indexPrice, f.markPrice),
@@ -288,6 +317,7 @@ const runBacktestTool = tool({
       content: JSON.stringify({
         symbol,
         interval,
+        data: dataStamp(market, symbol),
         strategy: spec.name,
         tested: { bars: candles.length, from: iso(candles[0].time), to: iso(candles[candles.length - 1].time), capital: 10_000 },
         stats: {

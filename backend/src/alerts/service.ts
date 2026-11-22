@@ -1,7 +1,8 @@
 import { klineStream } from "../binance/stream.js";
 import type { Interval } from "../config.js";
 import type { AppContext } from "../context.js";
-import { getAdapter } from "../exchanges/index.js";
+import { feedStamp, getAdapter } from "../exchanges/index.js";
+import { parseMarketRef } from "../exchanges/symbols.js";
 import { cachedKlines } from "../providers/candleCache.js";
 import { subscribeStream } from "../ws/hub.js";
 import { alertSettingsFromEnv, type AlertChannelSettings } from "./config.js";
@@ -64,7 +65,10 @@ export function alertMarket(ctx: AppContext) {
     loadHistory: async (symbol: string, interval: Interval, limit: number) =>
       (await cachedKlines(ctx.db, getAdapter("binance", "spot"), symbol, interval, { limit })).candles,
     streamName: klineStream,
+    // Alert copy says when a feed is not live (every venue alerts run on today is live).
+    feedOf: (symbol: string) => feedStamp(parseMarketRef(symbol)?.exchange ?? "binance"),
   };
+
 }
 
 /** Starts evaluating stored alerts against live data. Returns a stop function for shutdown. */

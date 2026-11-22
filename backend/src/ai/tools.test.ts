@@ -158,3 +158,38 @@ describe("strategySpecSchema", () => {
     expect(strategySpecSchema.safeParse({ ...base, strategy: "grid", params: {} }).success).toBe(false);
   });
 });
+
+describe("data freshness in tool outputs (data-lic-2b)", () => {
+  it("stamps market data with its source, feed and time, live by default", async () => {
+    const body = json((await executeTool("get_klines", { symbol: "BTCUSDT", interval: "1h", limit: 3 }, deps)).content);
+    expect(body.data).toMatchObject({ source: "binance", feed: "live", delaySec: 0 });
+    expect(Date.parse(body.data.asOf)).not.toBeNaN();
+    expect(body.data.warning).toBeUndefined();
+  });
+
+  it("warns the model whenever the numbers are not live", async () => {
+    const delayed = { market: fakeMarket({ feed: () => ({ source: "nsevendor", feed: "delayed", delaySec: 900, asOf: Date.UTC(2026, 10, 23, 5) }) }) };
+    const calls: [string, unknown][] = [
+      ["get_klines", { symbol: "BTCUSDT", interval: "1h", limit: 3 }],
+      ["compute_indicators", { symbol: "BTCUSDT", interval: "1h", indicators: [{ name: "rsi" }] }],
+      ["get_orderbook_summary", { symbol: "BTCUSDT" }],
+    ];
+    for (const [name, input] of calls) {
+      const body = json((await executeTool(name, input, delayed)).content);
+      expect(body.data).toEqual({
+        source: "nsevendor",
+        feed: "delayed",
+        delaySec: 900,
+        asOf: "2026-11-23T05:00:00.000Z",
+        warning: "Not live: delayed 15 min. Say so whenever you quote these numbers.",
+      });
+    }
+  });
+
+  it("accepts any served market id and refuses ids its venue would reject", async () => {
+    expect((await executeTool("get_klines", { symbol: "BINANCE:BTCUSDT.P", interval: "1h", limit: 3 }, deps)).isError).toBeUndefined();
+    const bad = await executeTool("get_klines", { symbol: "BINANCE:BTC-USDT", interval: "1h" }, deps);
+    expect(bad.isError).toBe(true);
+    expect(bad.content).toMatch(/market this server has data for/);
+  });
+});

@@ -196,4 +196,83 @@ describe("renderMessage", () => {
   it("sends the readings when there is no custom message", () => {
     expect(renderMessage(alert, ev, firedAt)).toBe("ETHUSDT 4h: Price 3,210.5 crossed above 3,200");
   });
+
+  it("says so when the feed is not live, but never touches JSON messages (data-lic-2b)", () => {
+    const delayed = { feed: "delayed" as const, delaySec: 900 };
+    expect(renderMessage(alert, ev, firedAt, { feed: "live", delaySec: 0 })).toBe("ETHUSDT 4h: Price 3,210.5 crossed above 3,200");
+    expect(renderMessage(alert, ev, firedAt, delayed)).toBe("ETHUSDT 4h: Price 3,210.5 crossed above 3,200 · Data delayed 15 min");
+    expect(renderMessage({ ...alert, message: "{symbol} hit {price}" }, ev, firedAt, { feed: "eod", delaySec: 0 })).toBe("ETHUSDT hit 3,210.5 · End-of-day data");
+    expect(renderMessage({ ...alert, message: '{"s":"{symbol}","p":{price}}' }, ev, firedAt, delayed)).toBe('{"s":"ETHUSDT","p":3210.5}');
+  });
+});
+
+describe("AlertEngine gap check with market calendars (data-step-3)", () => {
+  const loads: string[] = [];
+  const MIN = 60;
+
+  /** An engine whose history is `bars` and whose loads are recorded. */
+  function engineWith(bars: Candle[], feed?: { feed: "delayed"; delaySec: number }) {
+    engine.stop();
+    loads.length = 0;
+    engine = new AlertEngine({
+      repo,
+      notifier: { deliver } as unknown as Notifier,
+      subscribe: (stream, fn) => {
+        listeners.set(stream, fn);
+        return () => listeners.delete(stream);
+      },
+      loadHistory: async (symbol, interval) => {
+        loads.push(`${symbol} ${interval}`);
+        return bars.map((c) => ({ ...c }));
+      },
+      streamName: (s, i) => `${s.toLowerCase()}@kline_${i}`,
+      feedOf: feed ? () => feed : undefined,
+      now: () => now,
+      log: { warn: () => {}, error: () => {} },
+    });
+    return engine;
+  }
+
+  it("refetches history when a 24/7 feed skips bars", async () => {
+    create({});
+    engineWith(history).start();
+    await flush();
+    expect(loads).toEqual(["BTCUSDT 1m"]);
+    tick("btcusdt@kline_1m", 600, 99); // the next bar: fine
+    await flush();
+    expect(loads).toHaveLength(1);
+    tick("btcusdt@kline_1m", 600 + 3 * MIN, 99); // two bars missing
+    await flush();
+    expect(loads).toHaveLength(2);
+  });
+
+  it("does not take a weekend or a holiday on a session market for a gap", async () => {
+    // Stored directly: the alert schema accepts only our live crypto pairs today, but the engine must
+    // already handle session markets correctly for when an NSE feed is licensed.
+    const input = alertInputSchema.parse({ symbol: "BTCUSDT", interval: "15m", conditions: [{ kind: "price", op: "crosses_above", value: 100 }] });
+    repo.create(userId, { ...input, symbol: "NSE:INFY" });
+    const friLast = Date.UTC(2026, 10, 20, 9, 45) / 1000; // Fri 15:15 IST, the session's last 15m bar
+    const bars = Array.from({ length: 10 }, (_, i) => candle(friLast - (9 - i) * 15 * MIN, 90));
+    engineWith(bars, { feed: "delayed", delaySec: 900 }).start();
+    await flush();
+    expect(loads).toEqual(["NSE:INFY 15m"]);
+    const monOpen = Date.UTC(2026, 10, 23, 3, 45) / 1000;
+    listeners.get("nse:infy@kline_15m")!({ type: "kline", stream: "nse:infy@kline_15m", symbol: "NSE:INFY", interval: "15m", candle: candle(monOpen, 99), closed: false });
+    await flush();
+    expect(loads).toHaveLength(1);
+    // Monday's 09:45 bar arrives after 09:15 with 09:30 missing: that is a real gap.
+    listeners.get("nse:infy@kline_15m")!({ type: "kline", stream: "nse:infy@kline_15m", symbol: "NSE:INFY", interval: "15m", candle: candle(monOpen + 30 * MIN, 99), closed: false });
+    await flush();
+    expect(loads).toHaveLength(2);
+  });
+
+  it("puts the feed note in the copy it delivers", async () => {
+    create({});
+    engineWith(history, { feed: "delayed", delaySec: 900 }).start();
+    await flush();
+    tick("btcusdt@kline_1m", 600, 99);
+    tick("btcusdt@kline_1m", 600, 100.5);
+    await flush();
+    expect(deliver.mock.calls[0][0].message).toMatch(/ · Data delayed 15 min$/);
+  });
 });

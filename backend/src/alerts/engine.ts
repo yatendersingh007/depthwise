@@ -1,4 +1,5 @@
 import type { Candle } from "../binance/rest.js";
+import { calendarForSymbol, missedBars, type CalendarDef } from "../calendar/index.js";
 import type { StreamMessage } from "../binance/stream.js";
 import type { Interval } from "../config.js";
 import type { Notifier } from "./delivery/index.js";
@@ -14,14 +15,36 @@ export interface EngineDeps {
   subscribe(stream: string, listener: (msg: StreamMessage) => void): () => void;
   loadHistory(symbol: string, interval: Interval, limit: number): Promise<Candle[]>;
   streamName(symbol: string, interval: Interval): string;
+  /**
+   * How fresh the symbol's feed is (data-lic-2b). Alert copy for a feed that is not live says so,
+   * so a delayed or end-of-day value is never announced as if it had just traded. Default: live.
+   */
+  feedOf?(symbol: string): AlertFeed;
   now?: () => number;
   log?: Pick<Console, "warn" | "error">;
+}
+
+/** The freshness facts alert copy needs (a subset of FeedStamp). */
+export interface AlertFeed {
+  feed: "live" | "delayed" | "eod" | "daily_ref" | "closed";
+  delaySec: number;
+}
+
+/** " · Data delayed 15 min" for a feed that is not live; "" for a live one. */
+export function feedNote(f: AlertFeed | undefined): string {
+  if (!f || f.feed === "live") return "";
+  if (f.feed === "delayed") return ` · Data delayed ${Math.max(1, Math.round(f.delaySec / 60))} min`;
+  if (f.feed === "eod") return " · End-of-day data";
+  if (f.feed === "daily_ref") return " · Daily reference rate";
+  return " · Market closed; last available value";
 }
 
 /** One upstream kline stream shared by every alert on that symbol and interval. */
 interface StreamState {
   symbol: string;
   interval: Interval;
+  /** The trading calendar of the symbol: closures between sessions are not feed gaps. */
+  calendar: CalendarDef;
   candles: Candle[];
   /** Bars loaded at the last history fetch. */
   depth: number;
@@ -39,7 +62,12 @@ interface Armed {
   wasMet: boolean;
 }
 
-/** Nominal bar length, used only to notice gaps in the live feed (e.g. after a reconnect). */
+/**
+ * Nominal bar length, used only to notice gaps in the live feed (e.g. after a reconnect). The
+ * check counts bars the symbol's trading calendar expected between two updates, so an overnight,
+ * weekend or holiday closure on a session market is not taken for a gap (and does not trigger a
+ * history re-download at every open); crypto keeps the plain 1.5-bar rule.
+ */
 const BAR_SECONDS: Record<Interval, number> = {
   "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400,
   "6h": 21600, "12h": 43200, "1d": 86400, "3d": 259200, "1w": 604800, "1M": 2678400,
@@ -69,12 +97,13 @@ function fill(a: MessageAlert, price: string, firedAt: number) {
  * double-brace form ({{symbol}}) is still accepted for messages saved before the switch.
  * A message that is JSON once filled gets a plain price (64250.5, no grouping) so it stays valid
  * JSON for webhook receivers; any other message gets the readable price (64,250.5).
- * With no custom message, the condition readings are sent.
+ * With no custom message, the condition readings are sent. When the symbol's feed is not live,
+ * readable messages end with a note saying so (JSON messages stay untouched for receivers).
  */
-export function renderMessage(a: MessageAlert, ev: Pick<Evaluation, "price" | "readings">, firedAt: number): string {
-  if (!a.message) return `${a.symbol} ${a.interval}: ${ev.readings.join(" · ")}`;
+export function renderMessage(a: MessageAlert, ev: Pick<Evaluation, "price" | "readings">, firedAt: number, feed?: AlertFeed): string {
+  if (!a.message) return `${a.symbol} ${a.interval}: ${ev.readings.join(" · ")}${feedNote(feed)}`;
   const plain = fill(a, String(ev.price), firedAt);
-  return isJsonText(plain) ? plain : fill(a, fmt(ev.price), firedAt);
+  return isJsonText(plain) ? plain : fill(a, fmt(ev.price), firedAt) + feedNote(feed);
 }
 
 /**
@@ -143,6 +172,7 @@ export class AlertEngine {
       s = {
         symbol: a.symbol,
         interval: a.interval,
+        calendar: calendarForSymbol(a.symbol),
         candles: [],
         depth: 0,
         ready: false,
@@ -208,7 +238,7 @@ export class AlertEngine {
     if (last && bar.time < last.time) return;
     if (last && bar.time === last.time) s.candles[s.candles.length - 1] = bar;
     else {
-      if (last && bar.time - last.time > BAR_SECONDS[s.interval] * 1.5 && s.interval !== "1M") {
+      if (last && s.interval !== "1M" && missedBars(s.calendar, last.time * 1000, bar.time * 1000, BAR_SECONDS[s.interval] * 1000) > 0) {
         s.ready = false; // missed bars: refetch rather than compute on a gapped series
         s.depth = 0;
         void this.loadHistory(s);
@@ -243,7 +273,8 @@ export class AlertEngine {
   private fire(armed: Armed, ev: Evaluation, barTime: number, now: number) {
     const a = armed.alert;
     const { repo, notifier } = this.deps;
-    const message = renderMessage(a, ev, now);
+    const message = renderMessage(a, ev, now, this.deps.feedOf?.(a.symbol));
+
     let eventId: number;
     try {
       repo.markFired(a.id, now, barTime);
