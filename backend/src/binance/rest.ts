@@ -14,6 +14,14 @@ export interface SymbolInfo {
   symbol: string;
   baseAsset: string;
   quoteAsset: string;
+  /** Smallest price step (Binance PRICE_FILTER tickSize), when the listing gives one. */
+  tickSize?: number;
+}
+
+/** The PRICE_FILTER tickSize of a Binance symbol's filters, or undefined. */
+export function priceTick(filters: readonly { filterType: string; tickSize?: string }[] | undefined): number | undefined {
+  const t = Number(filters?.find((f) => f.filterType === "PRICE_FILTER")?.tickSize);
+  return Number.isFinite(t) && t > 0 ? t : undefined;
 }
 
 export interface Ticker {
@@ -131,11 +139,18 @@ const SYMBOL_TTL = 60 * 60 * 1000;
 export async function getSymbols(): Promise<SymbolInfo[]> {
   if (symbolCache && Date.now() - symbolCache.at < SYMBOL_TTL) return symbolCache.data;
   const info = await getJson<{
-    symbols: { symbol: string; baseAsset: string; quoteAsset: string; status: string; isSpotTradingAllowed: boolean }[];
+    symbols: {
+      symbol: string;
+      baseAsset: string;
+      quoteAsset: string;
+      status: string;
+      isSpotTradingAllowed: boolean;
+      filters?: { filterType: string; tickSize?: string }[];
+    }[];
   }>("/api/v3/exchangeInfo?permissions=SPOT");
   const data = info.symbols
     .filter((s) => s.status === "TRADING" && s.isSpotTradingAllowed)
-    .map(({ symbol, baseAsset, quoteAsset }) => ({ symbol, baseAsset, quoteAsset }));
+    .map(({ symbol, baseAsset, quoteAsset, filters }) => ({ symbol, baseAsset, quoteAsset, tickSize: priceTick(filters) }));
   symbolCache = { at: Date.now(), data };
   return data;
 }

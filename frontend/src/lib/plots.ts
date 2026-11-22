@@ -2,7 +2,9 @@ import { LineStyle, LineType, type LineSeriesPartialOptions } from "lightweight-
 import { indicatorDef, indicatorTitle, type IndicatorDef, type Output } from "./indicatorCatalog";
 import { instanceLabels, intervalForSeconds, onTimeframe, resolvePanes, type IndicatorInstance, type LineWidth, type OutputStyle } from "./indicatorModel";
 import type { Series } from "./indicators";
+import type { CalendarId } from "./calendar";
 import type { Candle, Interval } from "./types";
+
 
 export { COLORS } from "./indicatorPalette";
 
@@ -76,24 +78,31 @@ function resultsFor(candles: readonly Candle[]) {
   return entry.results;
 }
 
-function run(def: IndicatorDef, candles: readonly Candle[], params: IndicatorInstance["params"]): InstanceResult {
+function run(def: IndicatorDef, candles: readonly Candle[], params: IndicatorInstance["params"], calendarId: CalendarId = "24x7"): InstanceResult {
   try {
-    return { outputs: def.compute({ candles, params, barSeconds: barSecondsOf(candles) }), error: null };
+    return { outputs: def.compute({ candles, params, barSeconds: barSecondsOf(candles), calendarId }), error: null };
   } catch (err) {
     console.error(`[indicators] ${def.type} failed`, err);
     return { outputs: [], error: err instanceof Error ? err.message : "Calculation failed" };
   }
 }
 
-/** Runs one instance's computation on price (cached). Errors are caught and reported, never thrown. */
-export function computeInstance(candles: readonly Candle[], inst: Pick<IndicatorInstance, "type" | "params">): InstanceResult {
+/** Cache-key prefix for a non-24/7 calendar (session-reset indicators such as VWAP differ by it). */
+const calendarTag = (calendarId: CalendarId) => (calendarId === "24x7" ? "" : `${calendarId}|`);
+
+/**
+ * Runs one instance's computation on price (cached). Errors are caught and reported, never thrown.
+ * `calendarId` is the chart symbol's trading calendar (lib/calendar.ts), for indicators that reset
+ * per session; crypto charts use the default.
+ */
+export function computeInstance(candles: readonly Candle[], inst: Pick<IndicatorInstance, "type" | "params">, calendarId: CalendarId = "24x7"): InstanceResult {
   const def = indicatorDef(inst.type);
   if (!def) return { outputs: [], error: "Unknown indicator" };
   const results = resultsFor(candles);
-  const key = `${inst.type}:${JSON.stringify(inst.params)}`;
+  const key = `${calendarTag(calendarId)}${inst.type}:${JSON.stringify(inst.params)}`;
   let result = results.get(key);
   if (!result) {
-    result = run(def, candles, inst.params);
+    result = run(def, candles, inst.params, calendarId);
     results.set(key, result);
   }
   return result;
@@ -132,18 +141,24 @@ const inputKey = (inst: IndicatorInstance, list: readonly IndicatorInstance[], d
  * instance in `list` ("Apply to output of…"), computed on that series and padded back to the
  * candle count. Cached like computeInstance.
  */
-export function computeWithInput(candles: readonly Candle[], inst: IndicatorInstance, list: readonly IndicatorInstance[], depth = 0): InstanceResult {
+export function computeWithInput(
+  candles: readonly Candle[],
+  inst: IndicatorInstance,
+  list: readonly IndicatorInstance[],
+  depth = 0,
+  calendarId: CalendarId = "24x7",
+): InstanceResult {
   const input = inst.input;
-  if (!input) return computeInstance(candles, inst);
+  if (!input) return computeInstance(candles, inst, calendarId);
   const def = indicatorDef(inst.type);
   if (!def) return { outputs: [], error: "Unknown indicator" };
   const src = list.find((i) => i.id === input.from);
   if (!src || depth >= MAX_INPUT_DEPTH) return { outputs: [], error: "Its input is no longer on the chart" };
   const results = resultsFor(candles);
-  const key = inputKey(inst, list, depth);
+  const key = calendarTag(calendarId) + inputKey(inst, list, depth);
   const hit = results.get(key);
   if (hit) return hit;
-  const source = computeWithInput(candles, src, list, depth + 1);
+  const source = computeWithInput(candles, src, list, depth + 1, calendarId);
   const values = source.outputs.find((o) => o.key === input.output)?.values;
   let result: InstanceResult;
   if (source.error) result = { outputs: [], error: `Input failed: ${source.error}` };
@@ -151,7 +166,7 @@ export function computeWithInput(candles: readonly Candle[], inst: IndicatorInst
   else {
     const { candles: derived, offset } = seriesCandles(candles, values);
     const pad = (s: readonly (number | null)[]) => [...Array<null>(offset).fill(null), ...s];
-    const raw = run(def, derived, inst.params);
+    const raw = run(def, derived, inst.params, calendarId);
     result = raw.error
       ? raw
       : {
@@ -230,9 +245,9 @@ export const nonPriceUnits = (def: IndicatorDef) => def.placement === "pane";
 /**
  * Every series to draw for a chart's indicator instances, in list order. Instances limited to other
  * timeframes ("Show on timeframes") are left out; the timeframe is `interval`, or read from the
- * candle spacing when not given.
+ * candle spacing when not given. `calendarId` is the chart symbol's trading calendar.
  */
-export function indicatorPlots(candles: readonly Candle[], all: readonly IndicatorInstance[], interval?: Interval): Plot[] {
+export function indicatorPlots(candles: readonly Candle[], all: readonly IndicatorInstance[], interval?: Interval, calendarId: CalendarId = "24x7"): Plot[] {
   const instances = onTimeframe(all, interval ?? intervalForSeconds(barSecondsOf(candles)));
   const panes = resolvePanes(instances);
   // The same names the legend shows ("SMA 20 #2"), so duplicate axis tags can be told apart.
@@ -247,7 +262,7 @@ export function indicatorPlots(candles: readonly Candle[], all: readonly Indicat
     let first = true;
     const axisLabel = inst.display?.axisLabel !== false;
     const precision = inst.display?.precision ?? def.precision;
-    computeWithInput(candles, inst, instances).outputs.forEach((o) => {
+    computeWithInput(candles, inst, instances, 0, calendarId).outputs.forEach((o) => {
       const style: OutputStyle = inst.outputs?.[o.key] ?? {};
       if (style.visible === false) return;
       const kind = style.plot ?? (o.kind === "histogram" ? "histogram" : o.dots ? "dots" : "line");

@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import type { PaperTrading as Trading } from "@/hooks/usePaperTrading";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
-import { baseOf } from "@/lib/markets";
-import { DEFAULT_BALANCE, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
+import { baseOf, pricePrecisionFor } from "@/lib/markets";
+import { DEFAULT_BALANCE, marketClosedReason, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
 import { SegTabs, tabPanelProps } from "./shell/Tabs";
 
 interface Props {
@@ -21,7 +21,8 @@ const REASONS: Record<FillReason, string> = { market: "Market", limit: "Limit", 
 
 /** Decimal places for an order quantity: about a cent of value per step. */
 const qtyDigits = (price: number) => (price >= 10_000 ? 5 : price >= 100 ? 4 : price >= 1 ? 2 : 0);
-const priceText = (p: number) => p.toFixed(precisionFor(p));
+/** A price as typed into the ticket: the market's tick decimals when known, else what suits its size. */
+const priceText = (p: number, symbol?: string) => p.toFixed(symbol ? pricePrecisionFor(symbol, p) : precisionFor(p));
 const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
 
 export default function PaperTrading({ symbol, trading, picked, onPickedUsed, onSelectSymbol }: Props) {
@@ -29,6 +30,9 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
   const last = prices[symbol];
   const base = baseOf(symbol);
   const sum = summarize(account, prices);
+  // Session markets only: crypto never closes, so this stays null for every venue served today.
+  const closedNote = marketClosedReason(symbol, Date.now());
+
 
   const [side, setSide] = useState<Side>("buy");
   const [type, setType] = useState<OrderType>("market");
@@ -52,7 +56,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
   useEffect(() => {
     if (!picked) return;
     if (picked.symbol === symbol) {
-      setPrice(priceText(picked.price));
+      setPrice(priceText(picked.price, symbol));
       setType((t) => (t === "market" ? "limit" : t));
     }
     onPickedUsed();
@@ -66,12 +70,12 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
   const bracketDefault = (which: "sl" | "tp") => {
     if (!ref) return "";
     const move = which === "tp" ? 0.02 : -0.01;
-    return priceText(ref * (1 + (side === "buy" ? move : -move)));
+    return priceText(ref * (1 + (side === "buy" ? move : -move)), symbol);
   };
 
   const chooseType = (t: OrderType) => {
     setType(t);
-    if (t !== "market" && !price && last) setPrice(priceText(last));
+    if (t !== "market" && !price && last) setPrice(priceText(last, symbol));
     setError(null);
   };
 
@@ -144,7 +148,8 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
             </button>
           ))}
         </div>
-        <div className="ticket-note">{notional != null ? `≈ ${formatMoney(notional)} USDT` : `Available ${formatMoney(sum.available)} USDT`}</div>
+        <div className="ticket-note">{notional != null ? `≈ ${formatMoney(notional)} ${account.currency}` : `Available ${formatMoney(sum.available)} ${account.currency}`}</div>
+        {closedNote && <div className="ticket-note">{closedNote}</div>}
 
         <label className="check">
           <input
@@ -203,7 +208,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
             className="btn"
             title="Start over with a fresh paper account"
             onClick={() => {
-              if (window.confirm(`Reset the paper account to ${formatMoney(DEFAULT_BALANCE)} USDT? Positions, orders and history are cleared.`)) trading.reset(DEFAULT_BALANCE);
+              if (window.confirm(`Reset the paper account to ${formatMoney(DEFAULT_BALANCE)} ${account.currency}? Positions, orders and history are cleared.`)) trading.reset(DEFAULT_BALANCE);
             }}
           >
             Reset account

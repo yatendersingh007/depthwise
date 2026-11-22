@@ -1,16 +1,25 @@
 import type { Interval } from "../config.js";
 import type { Candle, Depth, Level, SymbolInfo, Ticker, Trade } from "../binance/rest.js";
+import type { CalendarId } from "../calendar/calendar.js";
+import type { Capability } from "../plans.js";
+import type { BudgetLimits } from "../providers/budget.js";
 
 export type { Candle, Depth, Level, SymbolInfo, Ticker, Trade };
 
-export const EXCHANGES = ["binance", "bybit", "okx"] as const;
-export type ExchangeId = (typeof EXCHANGES)[number];
+/** The crypto venues built into this server; other providers register at runtime (exchanges/registry.ts). */
+export const BUILTIN_EXCHANGES = ["binance", "bybit", "okx"] as const;
+/** A provider id from the registry (lower case, e.g. "binance"). Open, so a new vendor needs no change here. */
+export type ExchangeId = string;
+
+/** What kind of thing an instrument is; drives symbol-search tabs, calendars and which features apply. */
+export const ASSET_CLASSES = ["crypto", "stock", "etf", "index", "fx", "commodity", "rates"] as const;
+export type AssetClass = (typeof ASSET_CLASSES)[number];
+export const isAssetClass = (v: unknown): v is AssetClass => typeof v === "string" && (ASSET_CLASSES as readonly string[]).includes(v);
 
 export const MARKETS = ["spot", "perp"] as const;
 /** "perp" = USDT/USDC-margined (linear) perpetual swaps. */
 export type MarketType = (typeof MARKETS)[number];
 
-export const isExchange = (v: unknown): v is ExchangeId => typeof v === "string" && (EXCHANGES as readonly string[]).includes(v);
 export const isMarket = (v: unknown): v is MarketType => typeof v === "string" && (MARKETS as readonly string[]).includes(v);
 
 /**
@@ -37,10 +46,12 @@ export interface Attribution {
   url: string;
 }
 
-/** Licensing and freshness facts about one venue. */
+/** Licensing, freshness and market facts about one data provider (a venue or a vendor). */
 export interface ProviderInfo {
   exchange: ExchangeId;
   label: string;
+  /** What clients type before the colon in a qualified symbol ("BINANCE" in BINANCE:BTCUSDT.P). */
+  prefix: string;
   attribution: Attribution;
   feed: Feed;
   delaySec: number;
@@ -49,6 +60,50 @@ export interface ProviderInfo {
    * served only with ENABLE_NONCOMMERCIAL_VENUES set (see config.ts).
    */
   commercialUse: boolean;
+  /** Asset classes it lists; the first is the default for its instruments. */
+  assetClasses: readonly AssetClass[];
+  /** Kinds of data it can serve at all (plans narrow this per user, plans.ts). */
+  capabilities: readonly Capability[];
+  /** Exchange time zone (IANA) its bars and sessions are shown in. */
+  timezone: string;
+  /** Trading calendar of its instruments (calendar/calendar.ts). */
+  calendarId: CalendarId;
+  /** Quote asset or currency searches open on (e.g. "USDT", "INR"). */
+  defaultQuote: string;
+  /** Env var (e.g. "ACME_API_KEY") that must be set before the provider is served. */
+  requiresEnv?: string;
+  /** Rate-limit budget every caller of this provider spends from (providers/budget.ts). */
+  budget?: BudgetLimits;
+  /** Valid native symbols after upper-casing; default CRYPTO_SYMBOL_RE (registry.ts). */
+  symbolPattern?: RegExp;
+  /**
+   * The feed is personal to the signed-in user (e.g. their own broker login) and must never be
+   * relayed to anyone else: hub keys for it carry the user id (ws/hub.ts).
+   */
+  perUser?: boolean;
+}
+
+/**
+ * One instrument as clients render it: what it is, what it is priced in, its price step and the
+ * clock it trades on. `id` is the qualified id used everywhere else (BTCUSDT, OKX:ETHUSDT.P).
+ */
+export interface Instrument {
+  id: string;
+  exchange: ExchangeId;
+  market: MarketType;
+  symbol: string;
+  native: string;
+  baseAsset: string;
+  quoteAsset: string;
+  /** Currency prices and P&L are in (the quote asset for crypto pairs). */
+  currency: string;
+  assetClass: AssetClass;
+  /** Smallest price increment the venue accepts; null when the venue does not publish one. */
+  tickSize: number | null;
+  timezone: string;
+  calendarId: CalendarId;
+  feed: Feed;
+  delaySec: number;
 }
 
 /** One tradable instrument on one venue. `symbol` is normalized (BTCUSDT) whatever the venue calls it. */
@@ -64,6 +119,13 @@ export interface MarketSymbol extends SymbolInfo {
   market: MarketType;
   /** The venue's own instrument id (e.g. BTC-USDT-SWAP). */
   native: string;
+  /** Price step from the venue's listing (Binance PRICE_FILTER, Bybit priceFilter, OKX tickSz). */
+  tickSize?: number;
+  /** Overrides of the provider defaults for this one instrument. */
+  assetClass?: AssetClass;
+  currency?: string;
+  timezone?: string;
+  calendarId?: CalendarId;
 }
 
 export interface KlineQuery {
@@ -129,6 +191,16 @@ export type UpstreamStatus = { ok: true } | { ok: false; error: string; blocked:
 export interface StreamTopic {
   source: TopicSource;
   topic: string;
+  /**
+   * The stream belongs to one user (a broker feed opened with their own token): the hub keys it by
+   * user id and never shares it with another socket (data-arch-8).
+   */
+  perUser?: boolean;
+}
+
+/** Who is asking for a stream; per-user providers need `userId` to open the right upstream. */
+export interface TopicContext {
+  userId?: string;
 }
 
 /** REST + streams of one venue and market, all normalized to the shapes above. */
@@ -145,6 +217,9 @@ export interface ExchangeAdapter {
   depth(symbol: string, limit: number): Promise<Depth>;
   /** Oldest first. */
   trades(symbol: string, limit: number): Promise<Trade[]>;
-  /** The upstream topic for a channel, or null when the venue has no such stream. */
-  topic(channel: Channel, symbol: string, interval?: Interval): StreamTopic | null | Promise<StreamTopic | null>;
+  /**
+   * The upstream topic for a channel, or null when the venue has no such stream. Per-user providers
+   * read `ctx.userId` and return a topic on that user's own upstream, marked `perUser`.
+   */
+  topic(channel: Channel, symbol: string, interval?: Interval, ctx?: TopicContext): StreamTopic | null | Promise<StreamTopic | null>;
 }

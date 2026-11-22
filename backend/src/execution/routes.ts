@@ -3,7 +3,7 @@ import { z } from "zod";
 import { slidingWindow } from "../ai/rateLimit.js";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import { rateLimit } from "../auth/rateLimit.js";
-import { SYMBOL_RE } from "../config.js";
+import { CRYPTO_PAIR_RE as SYMBOL_RE } from "../config.js";
 import type { AppContext } from "../context.js";
 import { validationError } from "../http/validation.js";
 import { ENVIRONMENTS } from "./config.js";

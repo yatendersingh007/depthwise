@@ -155,7 +155,7 @@ function createBybit(market: MarketType): ExchangeAdapter {
   const maxTrades = market === "perp" ? 1000 : 60;
 
   const symbols = cached(60 * 60_000, async (): Promise<MarketSymbol[]> => {
-    type Inst = { symbol: string; baseCoin: string; quoteCoin: string; status: string; contractType?: string };
+    type Inst = { symbol: string; baseCoin: string; quoteCoin: string; status: string; contractType?: string; priceFilter?: { tickSize?: string } };
     const out: Inst[] = [];
     let cursor = "";
     for (let page = 0; page < 10; page++) {
@@ -168,7 +168,15 @@ function createBybit(market: MarketType): ExchangeAdapter {
     }
     return out
       .filter((s) => s.status === "Trading" && (market === "spot" || s.contractType === "LinearPerpetual"))
-      .map((s) => ({ symbol: s.symbol, baseAsset: s.baseCoin, quoteAsset: s.quoteCoin, exchange: "bybit", market, native: s.symbol }));
+      .map((s) => ({
+        symbol: s.symbol,
+        baseAsset: s.baseCoin,
+        quoteAsset: s.quoteCoin,
+        exchange: "bybit",
+        market,
+        native: s.symbol,
+        tickSize: Number(s.priceFilter?.tickSize) > 0 ? Number(s.priceFilter?.tickSize) : undefined,
+      }));
   });
 
   const allTickers = cached(3000, async () => (await get<{ list: BybitTickerFields[] }>(`/v5/market/tickers?category=${category}`)).list.map(bybitTicker));

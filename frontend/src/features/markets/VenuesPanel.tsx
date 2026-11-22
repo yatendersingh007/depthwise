@@ -3,7 +3,10 @@
 import { useState } from "react";
 import MarketBadges from "@/components/MarketBadges";
 import { formatPrice, formatQty } from "@/lib/format";
-import { EXCHANGES, exchangeLabel, qualify, splitPair, type ExchangeId, type MarketType } from "@/lib/markets";
+import { exchangeLabel, getVenues, qualify, splitPair, type ExchangeId, type MarketType } from "@/lib/markets";
+
+/** Venues the server serves (from /api/markets/exchanges); cross-venue aggregates compare crypto venues only. */
+const cryptoVenues = () => getVenues().filter((e) => e.assetClasses.includes("crypto"));
 import { useWorkspace } from "@/lib/workspace";
 import { fetchAggregateDepth, fetchAggregateVolume, type AggregateDepth, type AggregateLevel, type AggregateVolume } from "./api";
 import { signedPct, usd } from "./format";
@@ -26,7 +29,7 @@ export default function VenuesPanel() {
       <div className={styles.head}>
         <div className={styles.title}>
           <span>{base}</span>
-          <small>across {EXCHANGES.map((e) => e.label).join(" · ")}</small>
+          <small>across {cryptoVenues().map((e) => e.label).join(" · ")}</small>
         </div>
       </div>
 
@@ -75,7 +78,7 @@ function ErrorState({ message, onRetry }: { message: string | null; onRetry: () 
 function Legend() {
   return (
     <div className={styles.legend}>
-      {EXCHANGES.map((e) => (
+      {cryptoVenues().map((e) => (
         <span key={e.id}>
           <i className={`${styles.swatch} ${COLOR[e.id]}`} aria-hidden />
           {e.label}
@@ -150,7 +153,7 @@ function VolumeBreakdown({ data, onOpen }: { data: AggregateVolume; onOpen: (id:
 function LevelBar({ level, max }: { level: AggregateLevel; max: number }) {
   return (
     <span className={styles.levelBar} style={{ width: `${Math.max(2, (level.qty / max) * 100)}%` }} aria-hidden>
-      {EXCHANGES.map((e) => {
+      {cryptoVenues().map((e) => {
         const q = level.venues[e.id];
         return q ? <span key={e.id} className={COLOR[e.id]} style={{ flexGrow: q }} /> : null;
       })}
@@ -169,7 +172,7 @@ function Ladder({ data, base }: { data: AggregateDepth; base: string }) {
   }
   const spread = data.bestBid != null && data.bestAsk != null ? data.bestAsk - data.bestBid : null;
   const row = (l: AggregateLevel, side: "bid" | "ask") => (
-    <div key={`${side}${l.price}`} className={styles.lrow} title={EXCHANGES.map((e) => `${e.label} ${formatQty(l.venues[e.id] ?? 0)}`).join(" · ")}>
+    <div key={`${side}${l.price}`} className={styles.lrow} title={cryptoVenues().map((e) => `${e.label} ${formatQty(l.venues[e.id] ?? 0)}`).join(" · ")}>
       <span className={side === "ask" ? styles.askPrice : styles.bidPrice}>{formatPrice(l.price)}</span>
       <span>{formatQty(l.qty)}</span>
       <LevelBar level={l} max={max} />

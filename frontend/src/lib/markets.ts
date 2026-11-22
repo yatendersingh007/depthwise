@@ -1,57 +1,33 @@
+import { API_URL } from "./api";
+import { calendarFor, type CalendarId } from "./calendar";
 import { precisionFor } from "./format";
 
 /**
  * Market ids. A symbol string is the venue-qualified id the backend uses:
- * plain for Binance spot ("BTCUSDT"), otherwise "EXCHANGE:SYMBOL" with a ".P"
- * suffix for linear perpetuals ("BYBIT:BTCUSDT", "OKX:ETHUSDT.P"). Every
- * component can keep treating symbols as opaque strings.
+ * plain for Binance spot ("BTCUSDT"), otherwise "PREFIX:SYMBOL" with a ".P"
+ * suffix for linear perpetuals ("BYBIT:BTCUSDT", "OKX:ETHUSDT.P"). Symbols may
+ * hold dots, dashes, underscores and ampersands for markets that use them
+ * ("NSE:M&M", "NYSE:BRK.B"). Every component can keep treating symbols as
+ * opaque strings.
+ *
+ * The venue list comes from the server (GET /api/markets/exchanges, data-step-1): which providers
+ * it serves, their prefixes, asset classes, clocks and credit lines. The built-in list below is
+ * only the first paint and the fallback while that request is in flight or failing.
  */
 
-/**
- * Every venue the backend knows, with the credit line its data must carry. `commercialUse` is
- * false when the venue's terms allow personal or non-commercial use only (Bybit, OKX): those are
- * hidden unless NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES is set for a local development build, to
- * match the backend's ENABLE_NONCOMMERCIAL_VENUES gate.
- */
-export const ALL_EXCHANGES = [
-  {
-    id: "binance",
-    label: "Binance",
-    short: "BINANCE",
-    commercialUse: true,
-    attribution: { text: "Binance public market data", url: "https://developers.binance.com/docs/binance-spot-api-docs" },
-  },
-  {
-    id: "bybit",
-    label: "Bybit",
-    short: "BYBIT",
-    commercialUse: false,
-    attribution: { text: "Bybit public market data", url: "https://bybit-exchange.github.io/docs/" },
-  },
-  {
-    id: "okx",
-    label: "OKX",
-    short: "OKX",
-    commercialUse: false,
-    attribution: { text: "OKX public market data", url: "https://www.okx.com/docs-v5/en/" },
-  },
+/** Asset classes, in symbol-search tab order, with our own labels. Mirrors the backend's ASSET_CLASSES. */
+export const ASSET_CLASSES = [
+  { id: "crypto", label: "Crypto" },
+  { id: "stock", label: "Stocks" },
+  { id: "etf", label: "Funds" },
+  { id: "index", label: "Indices" },
+  { id: "fx", label: "Currencies" },
+  { id: "commodity", label: "Commodities" },
+  { id: "rates", label: "Rates" },
 ] as const;
 
-export type ExchangeId = (typeof ALL_EXCHANGES)[number]["id"];
-export type ExchangeInfo = (typeof ALL_EXCHANGES)[number];
-
-const truthy = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";
-
-/** Development builds only: also offer the non-commercial venues (Bybit, OKX). Off by default. */
-export const NONCOMMERCIAL_VENUES_ENABLED = truthy(process.env.NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES);
-
-/** The venues a build offers: licensed ones, plus non-commercial ones when the flag is on. */
-export const exchangesFor = (noncommercial: boolean): readonly ExchangeInfo[] => ALL_EXCHANGES.filter((e) => e.commercialUse || noncommercial);
-
-/** Venues users can pick in this build. */
-export const EXCHANGES: readonly ExchangeInfo[] = exchangesFor(NONCOMMERCIAL_VENUES_ENABLED);
-
-export const exchangeInfo = (id: ExchangeId): ExchangeInfo => ALL_EXCHANGES.find((e) => e.id === id) ?? ALL_EXCHANGES[0];
+export type AssetClass = (typeof ASSET_CLASSES)[number]["id"];
+const isAssetClass = (v: unknown): v is AssetClass => typeof v === "string" && ASSET_CLASSES.some((c) => c.id === v);
 
 export const MARKET_TYPES = [
   { id: "spot", label: "Spot" },
@@ -60,21 +36,235 @@ export const MARKET_TYPES = [
 
 export type MarketType = (typeof MARKET_TYPES)[number]["id"];
 
+/** A provider id from the server's registry (lower case, e.g. "binance"). */
+export type ExchangeId = string;
+
+/** One data provider as the client renders it. */
+export interface ExchangeInfo {
+  id: ExchangeId;
+  label: string;
+  /** Symbol prefix ("BINANCE" in BINANCE:BTCUSDT.P). */
+  short: string;
+  /** False when the venue's terms allow personal or non-commercial use only. */
+  commercialUse: boolean;
+  /** The credit line its data must carry. */
+  attribution: { text: string; url: string };
+  assetClasses: readonly AssetClass[];
+  markets: readonly MarketType[];
+  /** Exchange time zone (IANA) its charts are shown in. */
+  timezone: string;
+  calendarId: CalendarId;
+  /** Quote asset or currency its symbol search opens on. */
+  defaultQuote: string;
+  feed: Feed;
+  delaySec: number;
+  /** The feed is the signed-in user's own (e.g. their broker login). */
+  perUser: boolean;
+}
+
+const cryptoVenue = (id: string, label: string, commercialUse: boolean, attribution: ExchangeInfo["attribution"]): ExchangeInfo => ({
+  id,
+  label,
+  short: id.toUpperCase(),
+  commercialUse,
+  attribution,
+  assetClasses: ["crypto"],
+  markets: ["spot", "perp"],
+  timezone: "UTC",
+  calendarId: "24x7",
+  defaultQuote: "USDT",
+  feed: "live",
+  delaySec: 0,
+  perUser: false,
+});
+
+/**
+ * The venues built into the backend, mirroring backend/src/exchanges/registry.ts. `commercialUse`
+ * is false for Bybit and OKX (personal, non-commercial terms): they are offered only when
+ * NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES is set for a local development build, to match the
+ * backend's ENABLE_NONCOMMERCIAL_VENUES gate, and only until the server's own list arrives.
+ */
+export const ALL_EXCHANGES: readonly ExchangeInfo[] = [
+  cryptoVenue("binance", "Binance", true, { text: "Binance public market data", url: "https://developers.binance.com/docs/binance-spot-api-docs" }),
+  cryptoVenue("bybit", "Bybit", false, { text: "Bybit public market data", url: "https://bybit-exchange.github.io/docs/" }),
+  cryptoVenue("okx", "OKX", false, { text: "OKX public market data", url: "https://www.okx.com/docs-v5/en/" }),
+];
+
+const truthy = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";
+
+/** Development builds only: also offer the non-commercial venues (Bybit, OKX). Off by default. */
+export const NONCOMMERCIAL_VENUES_ENABLED = truthy(process.env.NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES);
+
+/** The built-in venues a build offers before the server answers: licensed ones, plus non-commercial ones when the flag is on. */
+export const exchangesFor = (noncommercial: boolean): readonly ExchangeInfo[] => ALL_EXCHANGES.filter((e) => e.commercialUse || noncommercial);
+
+/** The build's fallback venue list (first paint, offline). Live code reads getVenues(). */
+export const EXCHANGES: readonly ExchangeInfo[] = exchangesFor(NONCOMMERCIAL_VENUES_ENABLED);
+
+// ---- Live venue list (GET /api/markets/exchanges) ------------------------------------------------
+
+/** One row of /api/markets/exchanges (one per venue and market). */
+export interface ExchangeRow {
+  exchange: string;
+  market: string;
+  label?: string;
+  attribution?: { text: string; url: string };
+  feed?: string;
+  delaySec?: number;
+  provider?: {
+    label?: string;
+    prefix?: string;
+    commercialUse?: boolean;
+    assetClasses?: string[];
+    timezone?: string;
+    calendarId?: string;
+    defaultQuote?: string;
+    perUser?: boolean;
+  };
+}
+
+const FEED_IDS: readonly Feed[] = ["live", "delayed", "eod", "daily_ref", "closed"];
+const CALENDAR_IDS: readonly CalendarId[] = ["24x7", "FX", "XNSE", "XBOM", "XNYS", "XNAS"];
+
+/** Builds the venue list from /exchanges rows, in the server's order. Malformed rows are skipped. */
+export function venuesFromRows(rows: unknown): ExchangeInfo[] {
+  if (!Array.isArray(rows)) return [];
+  const out = new Map<string, ExchangeInfo>();
+  for (const raw of rows as ExchangeRow[]) {
+    if (!raw || typeof raw.exchange !== "string" || (raw.market !== "spot" && raw.market !== "perp")) continue;
+    const id = raw.exchange.toLowerCase();
+    const prev = out.get(id);
+    if (prev) {
+      if (!prev.markets.includes(raw.market)) out.set(id, { ...prev, markets: [...prev.markets, raw.market] });
+      continue;
+    }
+    const base = ALL_EXCHANGES.find((e) => e.id === id);
+    const p = raw.provider ?? {};
+    const classes = (p.assetClasses ?? []).filter(isAssetClass);
+    out.set(id, {
+      id,
+      label: p.label ?? base?.label ?? id.toUpperCase(),
+      short: (p.prefix ?? base?.short ?? id).toUpperCase(),
+      commercialUse: p.commercialUse ?? base?.commercialUse ?? true,
+      attribution: raw.attribution ?? base?.attribution ?? { text: `${p.label ?? id} market data`, url: "" },
+      assetClasses: classes.length ? classes : (base?.assetClasses ?? ["crypto"]),
+      markets: [raw.market],
+      timezone: p.timezone ?? base?.timezone ?? "UTC",
+      calendarId: CALENDAR_IDS.includes(p.calendarId as CalendarId) ? (p.calendarId as CalendarId) : (base?.calendarId ?? "24x7"),
+      defaultQuote: p.defaultQuote ?? base?.defaultQuote ?? "",
+      feed: FEED_IDS.includes(raw.feed as Feed) ? (raw.feed as Feed) : "live",
+      delaySec: typeof raw.delaySec === "number" ? raw.delaySec : 0,
+      perUser: p.perUser === true,
+    });
+  }
+  return [...out.values()];
+}
+
+let venues: readonly ExchangeInfo[] = EXCHANGES;
+let loaded = false;
+let loading: Promise<readonly ExchangeInfo[]> | null = null;
+const venueSubscribers = new Set<() => void>();
+
+/** Venues users can pick right now: the server's list once loaded, the build's fallback before. */
+export const getVenues = (): readonly ExchangeInfo[] => venues;
+
+/** Subscribes to venue-list changes (for useSyncExternalStore); returns an unsubscribe. */
+export function subscribeVenues(fn: () => void): () => void {
+  venueSubscribers.add(fn);
+  return () => venueSubscribers.delete(fn);
+}
+
+/** Replaces the venue list (the loader, and tests). An empty list keeps the fallback. */
+export function setVenues(list: readonly ExchangeInfo[]) {
+  venues = list.length ? list : EXCHANGES;
+  for (const fn of venueSubscribers) fn();
+}
+
+/**
+ * Loads the server's venue list once per page (GET /api/markets/exchanges). A failed load keeps the
+ * fallback list and may be retried by the next caller.
+ */
+export function loadVenues(fetchImpl: typeof fetch = fetch): Promise<readonly ExchangeInfo[]> {
+  if (loaded) return Promise.resolve(venues);
+  loading ??= fetchImpl(`${API_URL}/api/markets/exchanges`, { credentials: "include" })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((rows: unknown) => {
+      const list = venuesFromRows(rows);
+      loaded = list.length > 0;
+      if (loaded) setVenues(list);
+      return venues;
+    })
+    .catch(() => venues)
+    .finally(() => {
+      loading = null;
+    });
+  return loading;
+}
+
+/** Every venue the client can name: the server's list plus the built-ins (so old ids still parse). */
+function knownVenues(): readonly ExchangeInfo[] {
+  return venues === EXCHANGES ? ALL_EXCHANGES : [...venues, ...ALL_EXCHANGES.filter((b) => !venues.some((v) => v.id === b.id))];
+}
+
+/** The known venue a prefix ("BINANCE", "nse") names, by prefix or id. */
+function venueByPrefix(prefix: string): ExchangeInfo | undefined {
+  const up = prefix.toUpperCase();
+  const lower = prefix.toLowerCase();
+  return knownVenues().find((e) => e.short === up || e.id === lower);
+}
+
+/** Facts about a venue; a venue the client does not know gets a neutral placeholder named after its id. */
+export function exchangeInfo(id: ExchangeId): ExchangeInfo {
+  const known = knownVenues().find((e) => e.id === id);
+  if (known) return known;
+  return {
+    id,
+    label: id.toUpperCase(),
+    short: id.toUpperCase(),
+    commercialUse: false,
+    attribution: { text: `${id.toUpperCase()} market data`, url: "" },
+    assetClasses: [],
+    markets: ["spot"],
+    timezone: "UTC",
+    calendarId: "24x7",
+    defaultQuote: "",
+    feed: "live",
+    delaySec: 0,
+    perUser: false,
+  };
+}
+
+// ---- Symbols ------------------------------------------------------------------------------
+
 export interface MarketRef {
   exchange: ExchangeId;
   market: MarketType;
-  /** Normalized pair, e.g. BTCUSDT. */
+  /** Normalized symbol, e.g. BTCUSDT or M&M. */
   symbol: string;
 }
 
-const QUALIFIED = /^(?:([A-Z]+):)?([A-Z0-9]{2,20})(\.P)?$/;
-const isExchange = (v: string): v is ExchangeId => ALL_EXCHANGES.some((e) => e.id === v);
+/** Applied to the upper-cased id: optional prefix, the symbol (lazy, so ".P" stays a suffix), optional ".P". */
+const QUALIFIED = /^(?:([A-Z][A-Z0-9_]{0,23}):)?([A-Z0-9][A-Z0-9._&-]{0,29}?)(\.P)?$/;
 
+/**
+ * Splits a market id into venue, market type and symbol. A prefix names its venue even when the
+ * client does not know it ("NSE:RELIANCE" gives exchange "nse"): it is never mapped to Binance,
+ * so an unknown market can only ever fail to load, not show another venue's data. Use
+ * tryParseSymbol to refuse unknown venues.
+ */
 export function parseSymbol(id: string): MarketRef {
-  const m = QUALIFIED.exec(id.toUpperCase());
+  const m = QUALIFIED.exec(id.trim().toUpperCase());
   if (!m) return { exchange: "binance", market: "spot", symbol: id };
-  const ex = (m[1] ?? "binance").toLowerCase();
-  return { exchange: isExchange(ex) ? ex : "binance", market: m[3] ? "perp" : "spot", symbol: m[2] };
+  const ex = m[1] ? (venueByPrefix(m[1])?.id ?? m[1].toLowerCase()) : "binance";
+  return { exchange: ex, market: m[3] ? "perp" : "spot", symbol: m[2] };
+}
+
+/** Like parseSymbol, but null for a malformed id or one whose prefix names no known venue. */
+export function tryParseSymbol(id: string): MarketRef | null {
+  const m = QUALIFIED.exec(id.trim().toUpperCase());
+  if (!m) return null;
+  if (m[1] && !venueByPrefix(m[1])) return null;
+  return parseSymbol(id);
 }
 
 /**
@@ -84,8 +274,8 @@ export function parseSymbol(id: string): MarketRef {
  * isWidgetOnly (backend/src/exchanges/symbols.ts).
  */
 export function isWidgetOnly(id: string): boolean {
-  const m = /^([A-Za-z_]+):/.exec(id.trim());
-  return !!m && !isExchange(m[1].toLowerCase());
+  const m = /^([A-Za-z][A-Za-z0-9_]*):/.exec(id.trim());
+  return !!m && !venueByPrefix(m[1]);
 }
 
 /** Why a widget-only symbol is refused. */
@@ -93,23 +283,38 @@ export const WIDGET_ONLY_NOTE = "This symbol is shown through a third-party widg
 
 export function qualify(ref: MarketRef): string {
   if (ref.exchange === "binance" && ref.market === "spot") return ref.symbol;
-  return `${ref.exchange.toUpperCase()}:${ref.symbol}${ref.market === "perp" ? ".P" : ""}`;
+  const prefix = knownVenues().find((e) => e.id === ref.exchange)?.short ?? ref.exchange.toUpperCase();
+  return `${prefix}:${ref.symbol}${ref.market === "perp" ? ".P" : ""}`;
 }
 
 /** Quote assets, longest first so "FDUSD" wins over "USD". */
 const QUOTES = ["FDUSD", "USDT", "USDC", "TUSD", "EUR", "TRY", "BRL", "USD", "BTC", "ETH", "BNB", "DAI"];
 
-/** Base and quote of a pair (best effort from known quote suffixes). */
+/** Base and quote of a market: from its instrument when loaded, else from known quote suffixes. */
 export function splitPair(symbol: string): { base: string; quote: string } {
-  const pair = parseSymbol(symbol).symbol;
+  const inst = instruments.get(symbol);
+  if (inst) return { base: inst.baseAsset, quote: inst.quoteAsset };
+  const ref = parseSymbol(symbol);
+  const pair = ref.symbol;
+  // Only crypto pairs end in a quote asset; a stock symbol is its own base.
+  if (!exchangeInfo(ref.exchange).assetClasses.includes("crypto") && ref.exchange !== "binance") return { base: pair, quote: "" };
   const q = QUOTES.find((x) => pair.length > x.length && pair.endsWith(x));
   return q ? { base: pair.slice(0, -q.length), quote: q } : { base: pair, quote: "" };
 }
 
 export const baseOf = (id: string) => splitPair(id).base;
-export const quoteOf = (id: string) => splitPair(id).quote || "USDT";
 
-export const exchangeLabel = (id: ExchangeId) => ALL_EXCHANGES.find((e) => e.id === id)?.label ?? id;
+/** The currency a market is priced in: its instrument's, else its quote asset, else its venue's default quote. */
+export function currencyOf(id: string): string {
+  const inst = instruments.get(id);
+  if (inst) return inst.currency;
+  return splitPair(id).quote || exchangeInfo(parseSymbol(id).exchange).defaultQuote;
+}
+
+/** The quote shown after a base ("/USDT"); kept as the name components already use. */
+export const quoteOf = currencyOf;
+
+export const exchangeLabel = (id: ExchangeId) => exchangeInfo(id).label;
 
 /** "Bybit Perp", "Binance Spot". */
 export function venueLabel(id: string) {
@@ -120,26 +325,43 @@ export function venueLabel(id: string) {
 /** The Binance USD-M perpetual that derivatives data for this market comes from. */
 export const perpSymbolOf = (id: string) => parseSymbol(id).symbol;
 
+/** The asset class of a market: its instrument's, else its venue's first. */
+export function assetClassOf(id: string): AssetClass | null {
+  const inst = instruments.get(id);
+  if (inst) return inst.assetClass;
+  return exchangeInfo(parseSymbol(id).exchange).assetClasses[0] ?? null;
+}
+
+/** The time zone a market's chart is shown in: its exchange's (UTC for crypto). */
+export function timezoneOf(id: string): string {
+  const inst = instruments.get(id);
+  if (inst) return inst.timezone;
+  const venue = knownVenues().find((e) => e.id === parseSymbol(id).exchange);
+  return venue?.timezone ?? calendarFor(id).timezone;
+}
+
 /**
  * Distinct venues behind a set of market ids, in catalogue order (for the attribution footer).
  * Only venues this build offers count: a symbol saved before a venue was switched off gets no data,
  * so it is not credited.
  */
-export function venuesOf(ids: Iterable<string>, offered: readonly ExchangeInfo[] = EXCHANGES): ExchangeInfo[] {
+export function venuesOf(ids: Iterable<string>, offered: readonly ExchangeInfo[] = getVenues()): ExchangeInfo[] {
   const seen = new Set<ExchangeId>();
   for (const id of ids) if (id) seen.add(parseSymbol(id).exchange);
   return offered.filter((e) => seen.has(e.id));
 }
 
 /**
- * A saved market id moved onto a venue this build offers: a symbol on a switched-off venue
+ * A saved market id moved onto a venue this build offers: a symbol on a switched-off crypto venue
  * (e.g. "BYBIT:BTCUSDT.P" from before the venue gate) becomes the Binance market of the same
- * pair and type. Ids on offered venues, and unparseable ones, are returned unchanged.
+ * pair and type. Ids on offered venues, ids on venues the client does not know, and unparseable
+ * ones are returned unchanged.
  */
-export function toOfferedVenue(id: string, offered: readonly ExchangeInfo[] = EXCHANGES): string {
+export function toOfferedVenue(id: string, offered: readonly ExchangeInfo[] = getVenues()): string {
   if (isWidgetOnly(id)) return id;
   const ref = parseSymbol(id);
-  if (offered.some((e) => e.id === ref.exchange) || !QUALIFIED.test(id.toUpperCase())) return id;
+  if (offered.some((e) => e.id === ref.exchange) || !QUALIFIED.test(id.trim().toUpperCase())) return id;
+  if (!ALL_EXCHANGES.some((e) => e.id === ref.exchange)) return id;
   return qualify({ ...ref, exchange: "binance" });
 }
 
@@ -150,9 +372,92 @@ export function toOfferedVenue(id: string, offered: readonly ExchangeInfo[] = EX
  */
 export function sourcesOnScreen(
   screen: { charts?: readonly string[]; focused?: string; watchlist?: readonly string[] },
-  offered: readonly ExchangeInfo[] = EXCHANGES,
+  offered: readonly ExchangeInfo[] = getVenues(),
 ): ExchangeInfo[] {
   return venuesOf(["BTCUSDT", ...(screen.charts ?? []), screen.focused ?? "", ...(screen.watchlist ?? [])], offered);
+}
+
+// ---- Instruments (GET /api/instrument) ---------------------------------------------------------
+
+/** One instrument: what it is, what it is priced in, its price step and its clock. Mirrors the backend's Instrument. */
+export interface Instrument {
+  id: string;
+  exchange: ExchangeId;
+  market: MarketType;
+  symbol: string;
+  native: string;
+  baseAsset: string;
+  quoteAsset: string;
+  currency: string;
+  assetClass: AssetClass;
+  /** Smallest price step the venue accepts; null when it publishes none. */
+  tickSize: number | null;
+  timezone: string;
+  calendarId: CalendarId;
+  feed: Feed;
+  delaySec: number;
+}
+
+const instruments = new Map<string, Instrument>();
+const instrumentLoads = new Map<string, Promise<Instrument | null>>();
+const instrumentSubscribers = new Set<() => void>();
+
+/** A loaded instrument, or null before loadInstrument() has answered. */
+export const instrumentFor = (id: string): Instrument | null => instruments.get(id) ?? null;
+
+/** Subscribes to newly loaded instruments; returns an unsubscribe. */
+export function subscribeInstruments(fn: () => void): () => void {
+  instrumentSubscribers.add(fn);
+  return () => instrumentSubscribers.delete(fn);
+}
+
+/** Stores instruments (from /api/instrument, or the richer /api/symbols rows). */
+export function rememberInstruments(list: readonly Partial<Instrument>[]) {
+  let changed = false;
+  for (const i of list) {
+    if (typeof i.id !== "string" || typeof i.baseAsset !== "string" || typeof i.quoteAsset !== "string") continue;
+    const ref = parseSymbol(i.id);
+    instruments.set(i.id, {
+      id: i.id,
+      exchange: i.exchange ?? ref.exchange,
+      market: i.market ?? ref.market,
+      symbol: i.symbol ?? ref.symbol,
+      native: i.native ?? ref.symbol,
+      baseAsset: i.baseAsset,
+      quoteAsset: i.quoteAsset,
+      currency: i.currency ?? i.quoteAsset,
+      assetClass: isAssetClass(i.assetClass) ? i.assetClass : "crypto",
+      tickSize: typeof i.tickSize === "number" && i.tickSize > 0 ? i.tickSize : null,
+      timezone: i.timezone ?? "UTC",
+      calendarId: CALENDAR_IDS.includes(i.calendarId as CalendarId) ? (i.calendarId as CalendarId) : "24x7",
+      feed: FEED_IDS.includes(i.feed as Feed) ? (i.feed as Feed) : "live",
+      delaySec: typeof i.delaySec === "number" ? i.delaySec : 0,
+    });
+    changed = true;
+  }
+  if (changed) for (const fn of instrumentSubscribers) fn();
+}
+
+/** Loads (once per page) the instrument behind a market id; null when the server does not list it. */
+export function loadInstrument(id: string, fetchImpl: typeof fetch = fetch): Promise<Instrument | null> {
+  const have = instruments.get(id);
+  if (have) return Promise.resolve(have);
+  let p = instrumentLoads.get(id);
+  if (!p) {
+    p = fetchImpl(`${API_URL}/api/instrument?symbol=${encodeURIComponent(id)}`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: Partial<Instrument> | null) => {
+        if (!body) return null;
+        rememberInstruments([{ ...body, id }]);
+        return instruments.get(id) ?? null;
+      })
+      .catch(() => {
+        instrumentLoads.delete(id); // a network failure may be retried later
+        return null;
+      });
+    instrumentLoads.set(id, p);
+  }
+  return p;
 }
 
 // ---- Freshness ----------------------------------------------------------------------------
@@ -235,7 +540,10 @@ const INDEX_LIKE = new Set(["SPX", "SPX500", "NDX", "NAS100", "DJI", "DJIA", "US
 
 /** Whether a pair's base asset shares its name with a stock index or fund (so it needs a token label). */
 export function isIndexLikeTicker(id: string): boolean {
+  // Only a crypto venue reuses index names for tokens; NSE:NIFTY on a stock venue is the index itself.
+  if (assetClassOf(id) !== "crypto") return false;
   const base = baseOf(id).toUpperCase();
+
   if (INDEX_LIKE.has(base)) return true;
   // Tokenised wrappers: a leading X (XSPY) or a trailing B (SPYB, QQQB) around an index or fund name.
   const core = base.replace(/^X(?=[A-Z]{3})/, "").replace(/(?<=[A-Z]{3})B$/, "");
@@ -247,12 +555,26 @@ export const INDEX_LIKE_NOTE = "Crypto token. Not the stock index or fund with a
 
 // ---- Price step ----------------------------------------------------------------------
 
-/**
- * Smallest price step shown for a market at `price`: the chart's own `minMove`
- * (10^-precision from lib/format), so tick counts match the price axis. Venues
- * publish finer or coarser steps per symbol; until those rules reach the
- * client this is the step every chart in the app uses.
- */
-export function tickSizeFor(_symbol: string, price: number): number {
-  return 10 ** -precisionFor(price);
+/** Decimal places of a price step: 0.01 -> 2, 0.5 -> 1, 5 -> 0, 1e-8 -> 8. */
+export function decimalsOf(step: number): number {
+  if (!(step > 0) || !Number.isFinite(step)) return 0;
+  return Math.min(12, Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
 }
+
+/**
+ * Smallest price step for a market at `price` (data-step-6): the venue's own tick size once its
+ * instrument is loaded (Binance PRICE_FILTER, Bybit priceFilter, OKX tickSz), so the chart's
+ * `minMove`, alert levels and drawings snap to prices the venue can actually trade at. Before that,
+ * or for a venue that publishes none, 10^-precision from lib/format.
+ */
+export function tickSizeFor(symbol: string, price: number): number {
+  const tick = instruments.get(symbol)?.tickSize;
+  return tick ?? 10 ** -precisionFor(price);
+}
+
+/** Decimal places prices of `symbol` are shown with: its tick size's, else what suits `price`. */
+export function pricePrecisionFor(symbol: string, price: number): number {
+  const tick = instruments.get(symbol)?.tickSize;
+  return tick ? decimalsOf(tick) : precisionFor(price);
+}
+

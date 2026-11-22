@@ -17,7 +17,15 @@ export type Interval = (typeof INTERVALS)[number];
 export const isInterval = (v: unknown): v is Interval =>
   typeof v === "string" && (INTERVALS as readonly string[]).includes(v);
 
-export const SYMBOL_RE = /^[A-Z0-9]{2,20}$/;
+/**
+ * Any market id (upper case): an optional provider prefix, then a symbol that may hold . _ & -
+ * (BTCUSDT, OKX:ETHUSDT.P, NSE:M&M, NYSE:BRK.B). Whether the provider exists and accepts the symbol
+ * is checked by parseMarketRef (exchanges/symbols.ts).
+ */
+export const SYMBOL_RE = /^(?:[A-Z][A-Z0-9_]{0,23}:)?[A-Z0-9][A-Z0-9._&-]{1,29}$/;
+
+/** A plain crypto pair (BTCUSDT): endpoints that only ever talk to Binance (execution, order flow, alerts). */
+export const CRYPTO_PAIR_RE = /^[A-Z0-9]{2,20}$/;
 
 /** Binance request weight per minute the screener's background refresher may spend (IP limit is 6000). */
 export const SCREENER_WEIGHT_PER_MIN = Math.max(200, Number(env.SCREENER_WEIGHT_PER_MIN) || 900);

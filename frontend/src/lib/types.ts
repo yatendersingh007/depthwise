@@ -35,7 +35,14 @@ export interface SymbolInfo {
   symbol: string;
   baseAsset: string;
   quoteAsset: string;
+  /** Instrument facts the server adds to listings (see lib/markets.ts Instrument). */
+  currency?: string;
+  assetClass?: string;
+  tickSize?: number | null;
+  timezone?: string;
+  calendarId?: string;
 }
+
 
 export interface Ticker {
   symbol: string;

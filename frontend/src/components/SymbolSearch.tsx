@@ -2,9 +2,23 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchSymbols } from "@/lib/api";
-import { EXCHANGES, MARKET_TYPES, parseSymbol, qualify, splitPair, type ExchangeId, type MarketType } from "@/lib/markets";
+import {
+  ASSET_CLASSES,
+  exchangeInfo,
+  MARKET_TYPES,
+  parseSymbol,
+  qualify,
+  rememberInstruments,
+  splitPair,
+  type AssetClass,
+  type ExchangeId,
+  type ExchangeInfo,
+  type Instrument,
+  type MarketType,
+} from "@/lib/markets";
 import { useSearchExtras } from "@/lib/registry";
 import type { SymbolInfo } from "@/lib/types";
+import { useVenues } from "@/lib/useVenues";
 import MarketBadges from "./MarketBadges";
 import styles from "./SymbolSearch.module.css";
 
@@ -15,28 +29,44 @@ interface Props {
   onToggleWatch: (symbol: string) => void;
 }
 
-const POPULAR = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT"];
+/** Most-watched crypto bases (data plan section 2); paired with the venue's default quote. */
+const POPULAR_BASES = ["BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX"];
 
 interface Venue {
   exchange: ExchangeId;
   market: MarketType;
+  assetClass: AssetClass;
 }
 
-/** The venue search opens on: the chart's own, or Binance when that venue is not offered in this build. */
-function venueOf(id: string): Venue {
+/** The venue search opens on: the chart's own, or the first offered one when that venue is not served. */
+function venueOf(id: string, venues: readonly ExchangeInfo[]): Venue {
   const { exchange, market } = parseSymbol(id);
-  return { exchange: EXCHANGES.some((e) => e.id === exchange) ? exchange : "binance", market };
+  const v = venues.find((e) => e.id === exchange) ?? venues[0];
+  if (!v) return { exchange: "binance", market: "spot", assetClass: "crypto" };
+  return { exchange: v.id, market: v.markets.includes(market) ? market : (v.markets[0] ?? "spot"), assetClass: v.assetClasses[0] ?? "crypto" };
 }
+
+/** Asset classes the offered venues list, in tab order. */
+const classesOf = (venues: readonly ExchangeInfo[]) => ASSET_CLASSES.filter((c) => venues.some((v) => v.assetClasses.includes(c.id)));
 
 type Listing = { status: "loading" } | { status: "ready"; list: SymbolInfo[] } | { status: "error"; error: string };
 
-/** One symbol list per venue for the page's lifetime; failed loads retry next time. */
+/**
+ * One symbol list per venue for the page's lifetime; failed loads retry next time. Crypto venues
+ * list their default quote only (USDT pairs on Binance); other venues list everything.
+ */
 const symbolCache = new Map<string, Promise<SymbolInfo[]>>();
 function loadSymbols({ exchange, market }: Venue) {
   const key = `${exchange}:${market}`;
   let p = symbolCache.get(key);
   if (!p) {
-    p = fetchSymbols("USDT", exchange, market);
+    const info = exchangeInfo(exchange);
+    const quote = info.assetClasses.includes("crypto") && info.defaultQuote ? info.defaultQuote : undefined;
+    p = fetchSymbols(quote, exchange, market).then((list) => {
+      // Listings carry each instrument's tick size, currency and clock: keep them for the chart.
+      rememberInstruments(list.map((s) => ({ ...s, id: s.symbol, tickSize: s.tickSize ?? null }) as Partial<Instrument>));
+      return list;
+    });
     p.catch(() => symbolCache.delete(key));
     symbolCache.set(key, p);
   }
@@ -44,9 +74,10 @@ function loadSymbols({ exchange, market }: Venue) {
 }
 
 export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatch }: Props) {
+  const venues = useVenues();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [venue, setVenue] = useState<Venue>(() => venueOf(symbol));
+  const [venue, setVenue] = useState<Venue>(() => venueOf(symbol, venues));
   const [listing, setListing] = useState<Listing>({ status: "loading" });
   const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -57,14 +88,27 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
   // Search opens on the venue of the chart's market.
   const symbolRef = useRef(symbol);
   symbolRef.current = symbol;
+  const venuesRef = useRef(venues);
+  venuesRef.current = venues;
   const openSearch = () => {
-    setVenue(venueOf(symbolRef.current));
+    setVenue(venueOf(symbolRef.current, venuesRef.current));
     setOpen(true);
   };
 
   const pickVenue = (next: Venue) => {
     setVenue(next);
     inputRef.current?.focus();
+  };
+
+  const classes = classesOf(venues);
+  /** Venues listing the selected asset class, and the market types the selected venue serves. */
+  const classVenues = venues.filter((v) => v.assetClasses.includes(venue.assetClass));
+  const selected = venues.find((v) => v.id === venue.exchange);
+  const marketTypes = MARKET_TYPES.filter((m) => selected?.markets.includes(m.id) ?? true);
+
+  const pickClass = (assetClass: AssetClass) => {
+    const v = venues.find((e) => e.id === venue.exchange && e.assetClasses.includes(assetClass)) ?? venues.find((e) => e.assetClasses.includes(assetClass));
+    if (v) pickVenue({ exchange: v.id, market: v.markets.includes(venue.market) ? venue.market : (v.markets[0] ?? "spot"), assetClass });
   };
 
   useEffect(() => {
@@ -106,10 +150,13 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
   const results = useMemo(() => {
     const q = query.trim().toUpperCase().replace("/", "");
     if (!q) {
+      const info = exchangeInfo(venue.exchange);
+      // Non-crypto venues have no popular pairs of ours: show the start of their own listing.
+      if (!info.assetClasses.includes("crypto") || !info.defaultQuote) return symbols.slice(0, 8);
       const byId = new Map(symbols.map((s) => [s.symbol, s]));
-      return POPULAR.map((pair) => qualify({ ...venue, symbol: pair }))
+      return POPULAR_BASES.map((base) => qualify({ exchange: venue.exchange, market: venue.market, symbol: `${base}${info.defaultQuote}` }))
         .filter((id) => byId.size === 0 || byId.has(id))
-        .map((id) => byId.get(id) ?? { symbol: id, baseAsset: splitPair(id).base, quoteAsset: "USDT" });
+        .map((id) => byId.get(id) ?? { symbol: id, baseAsset: splitPair(id).base, quoteAsset: info.defaultQuote });
     }
     const pair = (s: SymbolInfo) => parseSymbol(s.symbol).symbol;
     const starts = symbols.filter((s) => s.baseAsset.startsWith(q) || pair(s).startsWith(q));
@@ -134,15 +181,15 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
     setQuery("");
   };
 
-  const current = splitPair(symbol);
+  const shown = splitPair(symbol);
 
   return (
     <div className="symbol-search" ref={rootRef}>
       <button className="symbol-btn" onClick={() => (open ? setOpen(false) : openSearch())} title="Search symbol (Ctrl+K)" aria-haspopup="dialog" aria-expanded={open}>
         <SearchIcon />
         <span>
-          {current.base}
-          {current.quote}
+          {shown.base}
+          {shown.quote}
         </span>
         <MarketBadges symbol={symbol} />
       </button>
@@ -151,7 +198,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
           <input
             ref={inputRef}
             className="search-input"
-            placeholder="Search e.g. BTC, ETHUSDT…"
+            placeholder={venue.assetClass === "crypto" ? "Search e.g. BTC, ETH…" : "Search symbols…"}
             aria-label="Search symbols"
             role="combobox"
             aria-autocomplete="list"
@@ -176,25 +223,48 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
               }
             }}
           />
+          {/* Asset-class tabs come from what the server serves; a single class needs no tabs. */}
+          {classes.length > 1 && (
+            <div className={styles.classes} role="group" aria-label="Asset class">
+              {classes.map((c) => (
+                <button
+                  key={c.id}
+                  aria-pressed={venue.assetClass === c.id}
+                  className={`${styles.classTab} ${venue.assetClass === c.id ? styles.classOn : ""}`}
+                  onClick={() => pickClass(c.id)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className={styles.venues}>
             {/* One licensed venue in production builds: an exchange picker with one choice is noise. */}
-            {EXCHANGES.length > 1 && (
+            {classVenues.length > 1 && (
               <div className="seg" role="group" aria-label="Exchange">
-                {EXCHANGES.map((ex) => (
-                  <button key={ex.id} className={venue.exchange === ex.id ? "on" : ""} aria-pressed={venue.exchange === ex.id} onClick={() => pickVenue({ ...venue, exchange: ex.id })}>
+                {classVenues.map((ex) => (
+                  <button
+                    key={ex.id}
+                    className={venue.exchange === ex.id ? "on" : ""}
+                    aria-pressed={venue.exchange === ex.id}
+                    onClick={() => pickVenue({ ...venue, exchange: ex.id, market: ex.markets.includes(venue.market) ? venue.market : (ex.markets[0] ?? "spot") })}
+                  >
                     {ex.label}
                   </button>
                 ))}
               </div>
             )}
-            <div className="seg" role="group" aria-label="Market">
-              {MARKET_TYPES.map((m) => (
-                <button key={m.id} className={venue.market === m.id ? "on" : ""} aria-pressed={venue.market === m.id} onClick={() => pickVenue({ ...venue, market: m.id })}>
-                  {m.label}
-                </button>
-              ))}
-            </div>
+            {marketTypes.length > 1 && (
+              <div className="seg" role="group" aria-label="Market">
+                {marketTypes.map((m) => (
+                  <button key={m.id} className={venue.market === m.id ? "on" : ""} aria-pressed={venue.market === m.id} onClick={() => pickVenue({ ...venue, market: m.id })}>
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+
           <span className="sr-only" aria-live="polite">
             {announcement}
           </span>

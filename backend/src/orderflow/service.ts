@@ -1,4 +1,4 @@
-import { SYMBOL_RE } from "../config.js";
+import { CRYPTO_PAIR_RE as SYMBOL_RE } from "../config.js";
 import { getAdapter } from "../exchanges/index.js";
 import { isKnownSymbol } from "../exchanges/known.js";
 import { publish, registerChannel, subscribeStream } from "../ws/hub.js";

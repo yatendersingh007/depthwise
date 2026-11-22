@@ -25,6 +25,7 @@ import {
   updateInstance,
   type IndicatorInstance,
 } from "@/lib/indicatorModel";
+import { calendarIdFor } from "@/lib/calendar";
 import { computeWithInput, instanceOutputs } from "@/lib/plots";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -251,7 +252,7 @@ export default function IndicatorLegend() {
 
   const alertOn = (inst: IndicatorInstance) => {
     const label = labels.get(inst.id) ?? inst.type;
-    const result = computeWithInput(candles, inst, list);
+    const result = computeWithInput(candles, inst, list, 0, calendarIdFor(cell.symbol));
     const outputs = result.outputs.map((o) => ({ key: o.key, label: o.label }));
     const values = Object.fromEntries(result.outputs.map((o) => [o.key, o.values[candles.length - 1] ?? null]));
     const taken = requestIndicatorAlert({ instance: inst, label, symbol: cell.symbol, interval: cell.interval, outputs, values });
@@ -322,7 +323,7 @@ export default function IndicatorLegend() {
             const title = labels.get(inst.id) ?? def.short;
             const onTf = shownOnTimeframe(inst, cell.interval);
             const shown = inst.visible && !hiddenAll && onTf;
-            const result = shown && inst.display?.legendValues !== false ? computeWithInput(candles, inst, list) : null;
+            const result = shown && inst.display?.legendValues !== false ? computeWithInput(candles, inst, list, 0, calendarIdFor(cell.symbol)) : null;
             const precision = inst.display?.precision ?? def.precision;
             const needsAnchor = def.params.some((p) => p.kind === "anchor") && !(Number(inst.params.anchor) > 0);
             const onPrice = panes.get(inst.id) === "main" || (!panes.has(inst.id) && (inst.pane ?? (def.placement === "overlay" ? "main" : "own")) === "main");

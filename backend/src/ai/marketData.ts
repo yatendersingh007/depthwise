@@ -3,8 +3,9 @@ import type { Candle, Depth, KlineQuery } from "../binance/rest.js";
 import type { Interval } from "../config.js";
 import { openInterest, premiumIndex } from "../exchanges/binanceFutures.js";
 import { UpstreamError } from "../exchanges/http.js";
-import { getAdapter } from "../exchanges/index.js";
-import { assertOwnData } from "../exchanges/symbols.js";
+import { feedStamp, getAdapter } from "../exchanges/index.js";
+import { assertOwnData, parseMarketRef } from "../exchanges/symbols.js";
+import type { FeedStamp, MarketRef } from "../exchanges/types.js";
 import { cachedKlines } from "../providers/candleCache.js";
 
 export interface FundingOi {
@@ -24,33 +25,55 @@ export interface MarketData {
   depth(symbol: string, limit: number): Promise<Depth>;
   /** null when the symbol has no USDT-margined perpetual. */
   fundingOi(symbol: string): Promise<FundingOi | null>;
+  /**
+   * Where `symbol`'s data comes from and how fresh it is (data-lic-2b). Tool outputs carry it, so
+   * the analyst never presents a delayed or end-of-day number as live. Defaults to live Binance.
+   */
+  feed?(symbol: string): FeedStamp;
+}
+
+/** Thrown for a symbol the analyst cannot read (bad format or a venue this server does not know). */
+export class UnknownMarketError extends Error {
+  readonly code = "unknown_market";
+  constructor(readonly symbol: string) {
+    super(`${symbol} is not a market this server has data for`);
+    this.name = "UnknownMarketError";
+  }
+}
+
+function refOf(symbol: string): MarketRef {
+  assertOwnData(symbol);
+  const ref = parseMarketRef(symbol);
+  if (!ref) throw new UnknownMarketError(symbol);
+  return ref;
 }
 
 /**
  * The AI tools' market data, read the same way the charts read it: candles through the venue
- * adapter (and the SQLite candle cache when a database is given), the book through the adapter,
- * funding and open interest through the Binance USD-M adapter. Every call goes through
- * exchanges/http.ts, so the AI shares each venue's breaker and weight guard with the charts and
- * never hammers a venue that is throttling the server. Symbols shown only through a third-party
- * widget are refused (they have no feed of ours to analyse).
+ * adapter of the symbol's provider (plain ids are Binance spot; BINANCE:BTCUSDT.P is the perp) and
+ * the SQLite candle cache when a database is given, the book through the adapter, funding and open
+ * interest through the Binance USD-M adapter. Every call goes through exchanges/http.ts, so the AI
+ * shares each venue's breaker and weight guard with the charts and never hammers a venue that is
+ * throttling the server. Symbols shown only through a third-party widget are refused (they have no
+ * feed of ours to analyse).
  */
 export function marketDataFor(db?: DatabaseSync): MarketData {
-  const spot = () => getAdapter("binance", "spot");
   return {
     async klines(symbol, interval, q) {
-      assertOwnData(symbol);
-      if (!db) return spot().klines(symbol, interval, q);
-      return (await cachedKlines(db, spot(), symbol, interval, q)).candles;
+      const ref = refOf(symbol);
+      const adapter = getAdapter(ref.exchange, ref.market);
+      if (!db) return adapter.klines(ref.symbol, interval, q);
+      return (await cachedKlines(db, adapter, ref.symbol, interval, q)).candles;
     },
     depth(symbol, limit) {
-      assertOwnData(symbol);
-      return spot().depth(symbol, limit);
+      const ref = refOf(symbol);
+      return getAdapter(ref.exchange, ref.market).depth(ref.symbol, limit);
     },
     async fundingOi(symbol) {
-      assertOwnData(symbol);
+      const { symbol: pair } = refOf(symbol);
       getAdapter("binance", "perp"); // throws VenueDisabledError while Binance is switched off
       try {
-        const [premium, oi] = await Promise.all([premiumIndex(symbol), openInterest(symbol)]);
+        const [premium, oi] = await Promise.all([premiumIndex(pair), openInterest(pair)]);
         return {
           markPrice: premium.markPrice,
           indexPrice: premium.indexPrice,
@@ -63,6 +86,10 @@ export function marketDataFor(db?: DatabaseSync): MarketData {
         if (err instanceof UpstreamError && err.status === 400) return null;
         throw err;
       }
+    },
+    feed(symbol) {
+      const ref = parseMarketRef(symbol);
+      return feedStamp(ref?.exchange ?? "binance");
     },
   };
 }

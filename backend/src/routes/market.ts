@@ -2,10 +2,12 @@ import { Router, type Request, type Response } from "express";
 import { readSession } from "../auth/session.js";
 import { isInterval } from "../config.js";
 import type { AppContext } from "../context.js";
-import { feedStamp, getAdapter, isVenueEnabled, PROVIDERS } from "../exchanges/index.js";
+import { getCalendar } from "../calendar/calendar.js";
+import { openCacheSeconds } from "../calendar/index.js";
+import { feedStamp, getAdapter, hasAdapter, instrumentOf, isExchange, isVenueEnabled, PROVIDERS } from "../exchanges/index.js";
 import { sendUpstreamError } from "../exchanges/errors.js";
 import { parseMarketRef, qualify, refKey } from "../exchanges/symbols.js";
-import { isExchange, isMarket, type ExchangeId, type MarketRef } from "../exchanges/types.js";
+import { isMarket, type ExchangeId, type MarketRef } from "../exchanges/types.js";
 import { entitled, type Capability } from "../plans.js";
 import { cachedKlines } from "../providers/candleCache.js";
 
@@ -21,7 +23,8 @@ import { cachedKlines } from "../providers/candleCache.js";
  *
  * Candles go through the SQLite candle cache (providers/candleCache.ts): closed ranges are served
  * from it with `Cache-Control: public, max-age=86400, immutable`; open bars and tickers get a 2 s
- * max-age. Each endpoint also checks the caller's plan covers that data from that source.
+ * max-age while their market trades, and up to an hour (never past the next open) while it is shut
+ * (calendar/index.ts). Each endpoint also checks the caller's plan covers that data from that source.
  */
 export function marketRouter(ctx: AppContext) {
   const market = Router();
@@ -62,6 +65,14 @@ export function marketRouter(ctx: AppContext) {
     return ref;
   }
 
+  /** max-age (s) for an answer that may still change: short while the market trades (calendar-aware). */
+  const liveAge = (exchange: ExchangeId) => openCacheSeconds(getCalendar(PROVIDERS[exchange].calendarId));
+
+  /** Answers 400 when the provider has no adapter for that market (e.g. a stock vendor asked for a perp). */
+  function noMarket(res: Response, ref: Pick<MarketRef, "exchange" | "market">) {
+    res.status(400).json({ error: `${PROVIDERS[ref.exchange].label} has no ${ref.market} market` });
+  }
+
   /** Freshness headers for array payloads (an array has no room for the stamp). */
   function stampHeaders(res: Response, exchange: ExchangeId) {
     const s = feedStamp(exchange);
@@ -77,15 +88,32 @@ export function marketRouter(ctx: AppContext) {
       return;
     }
     if (!isVenueEnabled(exchange)) return venueDisabled(res, exchange);
+    if (!hasAdapter(exchange, mk)) return noMarket(res, { exchange, market: mk });
     try {
       const quote = typeof req.query.quote === "string" ? req.query.quote.toUpperCase() : undefined;
       const all = await getAdapter(exchange, mk).symbols();
       res.json(
-        (quote ? all.filter((s) => s.quoteAsset === quote) : all).map((s) => ({
-          ...s,
-          symbol: qualify({ exchange, market: mk, symbol: s.symbol }),
-        })),
+        (quote ? all.filter((s) => s.quoteAsset === quote) : all).map((s) => {
+          const id = qualify({ exchange, market: mk, symbol: s.symbol });
+          const i = instrumentOf(s, id);
+          return { ...s, symbol: id, currency: i.currency, assetClass: i.assetClass, tickSize: i.tickSize, timezone: i.timezone, calendarId: i.calendarId };
+        }),
       );
+    } catch (err) {
+      sendUpstreamError(res, err);
+    }
+  });
+
+  // GET /api/instrument?symbol=OKX:ETHUSDT.P  (one Instrument: currency, tick size, asset class, clock)
+  market.get("/instrument", async (req: Request, res: Response) => {
+    const ref = requireRef(req, res);
+    if (!ref) return;
+    if (!hasAdapter(ref.exchange, ref.market)) return noMarket(res, ref);
+    try {
+      const listed = (await getAdapter(ref.exchange, ref.market).symbols()).find((s) => s.symbol === ref.symbol);
+      if (!listed) return void res.status(404).json({ error: `${qualify(ref)} is not listed`, code: "unknown_symbol" });
+      res.set("Cache-Control", "public, max-age=3600");
+      res.json(instrumentOf(listed, qualify(ref)));
     } catch (err) {
       sendUpstreamError(res, err);
     }
@@ -101,6 +129,7 @@ export function marketRouter(ctx: AppContext) {
       return;
     }
     if (!isVenueEnabled(ref.exchange)) return venueDisabled(res, ref.exchange);
+    if (!hasAdapter(ref.exchange, ref.market)) return noMarket(res, ref);
     const adapter = getAdapter(ref.exchange, ref.market);
     if (!adapter.intervals.includes(interval)) {
       res.status(400).json({ error: `${adapter.label} has no ${interval} candles` });
@@ -115,7 +144,7 @@ export function marketRouter(ctx: AppContext) {
       });
       stampHeaders(res, ref.exchange);
       res.set("X-Cache", out.cache);
-      res.set("Cache-Control", out.immutable ? "public, max-age=86400, immutable" : "public, max-age=2");
+      res.set("Cache-Control", out.immutable ? "public, max-age=86400, immutable" : `public, max-age=${liveAge(ref.exchange)}`);
       res.json(out.candles);
     } catch (err) {
       sendUpstreamError(res, err);
@@ -127,7 +156,7 @@ export function marketRouter(ctx: AppContext) {
     const refs = String(req.query.symbols ?? "")
       .split(",")
       .map((s) => refFrom(req, s.trim()))
-      .filter((r): r is MarketRef => r != null && isVenueEnabled(r.exchange))
+      .filter((r): r is MarketRef => r != null && isVenueEnabled(r.exchange) && hasAdapter(r.exchange, r.market))
       .slice(0, 100);
     const plan = readSession(ctx, req)?.user.plan;
     const allowed = refs.filter((r) => entitled(plan, r.exchange, "tickers"));
@@ -145,7 +174,9 @@ export function marketRouter(ctx: AppContext) {
           return tickers.map((t) => ({ ...t, symbol: qualify({ exchange, market: mk, symbol: t.symbol }), ...stamp }));
         }),
       );
-      res.set("Cache-Control", "public, max-age=2");
+      // The shortest-lived market in the batch decides (2 s whenever any of them trades).
+      const ages = [...groups.values()].map((g) => liveAge(g[0].exchange));
+      res.set("Cache-Control", `public, max-age=${ages.length ? Math.min(...ages) : 2}`);
       res.json(lists.flat());
     } catch (err) {
       sendUpstreamError(res, err);

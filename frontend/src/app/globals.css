@@ -1797,10 +1797,13 @@ input[type="checkbox"] {
   flex: none;
 }
 
+/* Shrinks and wraps beside the dock tabs instead of overflowing the bar, so every credit stays readable. */
 .attribution {
   display: flex;
-  flex: 1 0 auto;
+  flex: 1 1 18rem;
+  min-width: 0;
   flex-wrap: wrap;
+
   justify-content: flex-end;
   gap: 2px 6px;
   max-width: 100%;

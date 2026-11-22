@@ -1,34 +1,28 @@
 import { BINANCE_REST } from "../config.js";
+import { parseRetryAfter } from "../exchanges/breaker.js";
+import { getJson, UpstreamError } from "../exchanges/http.js";
 import type { WeightBudget } from "./budget.js";
 
-export class UpstreamError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "UpstreamError";
-  }
-}
+/** The screener's upstream failures are the shared venue errors (status 400 = unknown symbol). */
+export { UpstreamError };
 
 export type FetchJson = <T>(path: string) => Promise<T>;
 
-const TIMEOUT_MS = 10_000;
-
 /**
- * GET against Binance REST that reports the IP's used weight to `budget` and pauses it on
- * 429 (rate limited) or 418 (IP banned), honouring Retry-After.
+ * GET against Binance REST through exchanges/http.ts getJson (data-arch-1), so the screener's
+ * background refresh shares the Binance breaker with the charts, the alert engine and the AI
+ * tools: once any caller hits a 429/418, the screener stops too, and vice versa. On top of that it
+ * reports the IP's used weight to the screener's own background `budget` and pauses it on 429/418,
+ * honouring Retry-After.
  */
 export function binanceFetcher(budget: WeightBudget, base = BINANCE_REST, now: () => number = Date.now): FetchJson {
-  return async <T>(path: string): Promise<T> => {
-    const res = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    const used = Number(res.headers.get("x-mbx-used-weight-1m"));
-    if (Number.isFinite(used)) budget.observeServerWeight(used);
-    if (res.status === 429 || res.status === 418) {
-      const retryAfter = Number(res.headers.get("retry-after"));
-      budget.pause(now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 60_000));
+  const onResponse = (status: number, headers: Headers) => {
+    const used = Number(headers.get("x-mbx-used-weight-1m"));
+    if (headers.has("x-mbx-used-weight-1m") && Number.isFinite(used)) budget.observeServerWeight(used);
+    if (status === 429 || status === 418) {
+      const wait = parseRetryAfter(headers.get("retry-after"), now()) ?? 60_000;
+      budget.pause(now() + Math.max(wait, 1000));
     }
-    if (!res.ok) throw new UpstreamError(res.status, `Binance ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    return (await res.json()) as T;
   };
+  return <T>(path: string) => getJson<T>("Binance", `${base}${path}`, { priority: "background", onResponse });
 }

@@ -3,16 +3,21 @@ import { combine, nulls, rollingSum, type Series } from "./core";
 
 const DAY = 86400;
 
-/** Session VWAP on typical price, resetting at 00:00 UTC each day. */
-export function vwap(candles: readonly Candle[]): Series {
+/**
+ * Session VWAP on typical price. It resets whenever `sessionOf(bar time)` changes: by default each
+ * UTC day (crypto trades 24/7, so its session is the UTC day); for a market with sessions pass the
+ * open of the session each bar belongs to (lib/calendar.ts sessionStart), so it resets at each open.
+ */
+export function vwap(candles: readonly Candle[], sessionOf: (timeSec: number) => number = (t) => Math.floor(t / DAY)): Series {
   const out = nulls(candles.length);
-  let day = -1;
+  let day = Number.NaN;
   let pv = 0;
   let vol = 0;
   candles.forEach((c, i) => {
-    const d = Math.floor(c.time / DAY);
+    const d = sessionOf(c.time);
     if (d !== day) {
       day = d;
+
       pv = 0;
       vol = 0;
     }

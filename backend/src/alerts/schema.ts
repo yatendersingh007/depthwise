@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { INTERVALS, SYMBOL_RE } from "../config.js";
+import { CRYPTO_PAIR_RE as SYMBOL_RE, INTERVALS } from "../config.js";
 import { isWidgetOnly } from "../exchanges/symbols.js";
 
 /**

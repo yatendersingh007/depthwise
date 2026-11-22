@@ -45,6 +45,11 @@ export interface GetJsonOptions {
   weight?: number;
   /** Extra request headers (e.g. a provider API key). */
   headers?: Record<string, string>;
+  /**
+   * Sees every venue response's status and headers (after the shared breaker has), e.g. so a
+   * caller with its own budget can read the venue's used-weight header.
+   */
+  onResponse?: (status: number, headers: Headers) => void;
 }
 
 export { BudgetExhaustedError };
@@ -67,6 +72,7 @@ export async function getJson<T>(venue: string, url: string, opts: GetJsonOption
     throw new UpstreamError(venue, 504, `${venue} ${reason}`);
   }
   breaker.record(res.status, res.headers);
+  opts.onResponse?.(res.status, res.headers);
   if (res.ok) return res.json() as Promise<T>;
   const body = await res.text().catch(() => "");
   if (res.status === 429 || res.status === 418) {
