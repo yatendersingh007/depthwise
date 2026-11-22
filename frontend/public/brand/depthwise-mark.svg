@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 116 116" role="img" aria-label="Depthwise">
+  <!-- Depthwise "Strata" master mark: six bands of liquidity, a price line cutting through.
+       Use at 96 px and up (site hero, social images, print). Smaller sizes: depthwise-icon.svg. -->
+  <defs>
+    <clipPath id="dw-tile"><rect width="100" height="100" rx="26"/></clipPath>
+  </defs>
+  <g clip-path="url(#dw-tile)">
+    <rect width="100" height="100" fill="#FCE3B4"/>
+    <path d="M0 0 H100 V87 C78 87 66 77 44 79 S12 82 0 82 Z" fill="#F9AE72"/>
+    <path d="M0 0 H100 V75 C78 75 66 65 44 67 S12 70 0 70 Z" fill="#F67E57"/>
+    <path d="M0 0 H100 V63 C78 63 66 53 44 55 S12 58 0 58 Z" fill="#E5486F"/>
+    <path d="M0 0 H100 V51 C78 51 66 41 44 43 S12 46 0 46 Z" fill="#A3349A"/>
+    <path d="M0 0 H100 V39 C78 39 66 29 44 31 S12 34 0 34 Z" fill="#5B2A86"/>
+    <path d="M0 0 H100 V27 C78 27 66 17 44 19 S12 22 0 22 Z" fill="#2E1A4F"/>
+  </g>
+  <rect x="0.75" y="0.75" width="98.5" height="98.5" rx="25.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="1.5"/>
+  <path d="M-4 96 C4 88 12 54 22 58 C30 62 30 76 38 66 C46 56 46 8 56 12 C64 16 62 36 72 36 C82 36 92 26 104 18" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+</svg>
