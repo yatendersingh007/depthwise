@@ -36,6 +36,8 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
 | `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused |
+| `<VENDOR>_API_KEY` | backend | A data provider that needs a key (its `requiresEnv` in the provider registry, `backend/src/exchanges/registry.ts`) is served only once its variable is set. The frontend lists venues from `/api/markets/exchanges`, so nothing else changes |
+
 | `NEXT_PUBLIC_API_URL` | frontend (build time) | `https://api.example.com` |
 | `NEXT_PUBLIC_WS_URL` | frontend (build time) | Only if the socket lives elsewhere; defaults to `wss://<api>/ws` |
 
@@ -101,7 +103,7 @@ repository root because of npm workspaces). It runs as the unprivileged `node` u
 ```toml
 # fly.toml
 app = "tradeview-api"
-primary_region = "fra"
+primary_region = "bom"   # Mumbai; "sin" (Singapore) is the alternative, see "Choosing a region" below
 
 [build]
   dockerfile = "backend/Dockerfile"
@@ -130,13 +132,28 @@ primary_region = "fra"
 ```
 
 ```bash
-fly volumes create tradeview_data --size 1 --region fra
+fly volumes create tradeview_data --size 1 --region bom
 fly secrets set JWT_SECRET="$(openssl rand -base64 48)"
 fly deploy
 ```
 
-Pick a region close to Binance's servers (Tokyo / Frankfurt) or to your users; Binance blocks some
-US regions, in which case set `BINANCE_REST` / `BINANCE_WS` to the `binance.vision` mirrors.
+#### Choosing a region
+
+Run the backend in **Mumbai** (AWS `ap-south-1`, Fly `bom`, GCP `asia-south1`) or **Singapore**
+(AWS `ap-southeast-1`, Fly `sin`, GCP `asia-southeast1`):
+
+- **Most users are in India** (NIFTY, BANKNIFTY and SENSEX lead what they watch; see the data
+  plan), so Mumbai keeps chart, WebSocket and alert latency lowest for them; Singapore is about
+  30-50 ms further and is the better pick for a South-East Asian audience.
+- **Binance answers HTTP 451 to US IP addresses**, so never host in a US region, and avoid any
+  provider that egresses through US addresses. Binance's own matching engines sit in AWS Tokyo; from
+  Mumbai or Singapore the round trip is well under the 250 ms stream-batching window.
+- **Indian data rules point the same way.** If a licensed NSE/BSE feed is added later, vendors
+  usually expect the server that receives it to be in India.
+- Keep the database volume, the backend and its backups in the same region.
+
+If a region does block Binance, set `BINANCE_REST` / `BINANCE_WS` to the `binance.vision` mirrors
+(market data only).
 
 ### Render
 
@@ -190,8 +207,11 @@ Set `TRUST_PROXY=loopback` (or `1`) when the proxy runs on the same host.
   upload within 30 s.
 - **Closed klines are cached in SQLite.** `/api/klines` and the alert/AI candle reads go through a
   candle cache (migration `007_candles.sql`): a closed range is fetched from the venue once, then
-  served from the database with `Cache-Control: immutable`; the open bar and tickers are always
-  fetched live (`max-age=2`). Cold, deep backtests still fan out to Binance's REST API (1000 candles
+  served from the database with `Cache-Control: public, max-age=86400, immutable`; the open bar and
+  tickers are always fetched live (`max-age=2` while their market trades; for a market with sessions,
+  such as NSE, up to an hour while it is shut, never past the next open). Put a CDN in front of
+  `/api/klines` to serve the immutable ranges from its edge. Cold, deep backtests still fan out to Binance's REST API (1000 candles
+
   per call, weight 2 each), and Binance's per-IP limit (6000 weight/min) is shared by all users of one
   instance. The cache tables grow with use; they are safe to empty while the server is stopped.
 
