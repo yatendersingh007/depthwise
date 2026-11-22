@@ -198,7 +198,7 @@ export function StatsGrid({ m, compact = false }: { m: Metrics; compact?: boolea
               ["Sortino", ratio(m.sortino), tone(m.sortino)],
               ["Calmar", ratio(m.calmar), tone(m.calmar)],
               ["Exposure", formatPct(m.exposurePct, false)],
-              ...(liquidations > 0 ? ([["Liquidations", liquidations.toLocaleString(), "down"]] as Tile[]) : []),
+              ...(liquidations > 0 ? ([["Liquidations", liquidations.toLocaleString()]] as Tile[]) : []),
             ],
           },
           { title: "Trade quality", items: tradeTiles(s) },

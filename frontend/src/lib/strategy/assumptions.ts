@@ -109,7 +109,7 @@ export function buildAssumptions(i: AssumptionInput): Assumption[] {
     leverageAssumption(i),
     {
       key: "pyramiding",
-      label: "Pyramiding",
+      label: "Adding to positions",
       value:
         (i.pyramiding ?? 0) > 0
           ? `Up to ${i.pyramiding} extra ${i.pyramiding === 1 ? "entry" : "entries"} in the same direction. Each entry is its own trade; adds keep the first entry's stop and target and close with it`

@@ -42,7 +42,7 @@ describe("test ranges (strategy-31)", () => {
 
   it("describes the range for the Assumptions card", () => {
     const r = resolveRange({ range: "90d", from: null, to: null }, now)!;
-    expect(describeRange({ range: "90d", from: null, to: null }, r, 0, 200_000)).toMatch(/^Last 90 days: \d{4}-\d\d-\d\d to .*warm up/);
+    expect(describeRange({ range: "90d", from: null, to: null }, r, 0, 200_000)).toMatch(/^Past 90 days: \d{4}-\d\d-\d\d to .*warm up/);
     expect(describeRange({ range: "bars", from: null, to: null }, null, 5000, 200_000)).toBe("Last 5,000 bars per symbol");
     expect(describeRange({ range: "all", from: null, to: null }, null, 5000, 200_000)).toMatch(/All available history/);
     expect(barsInRange({ start: 0, end: 86400 * 30 - 1 }, "1h")).toBe(720);
@@ -108,7 +108,7 @@ describe("assumptions for the new settings", () => {
       pyramiding: 2,
       funding: { ratePct: 0.01, source: "history" },
       intrabarInterval: "5m",
-      rangeText: "Last 30 days: x",
+      rangeText: "Past 30 days: x",
     });
     const by = (k: string) => a.find((x) => x.key === k)!;
     expect(by("leverage").value).toMatch(/^5x/);
@@ -117,7 +117,7 @@ describe("assumptions for the new settings", () => {
     expect(by("commission").value).toMatch(/Taker 0.05%.*maker 0.02%/);
     expect(by("funding").value).toMatch(/settled funding rates/);
     expect(by("intrabar").value).toMatch(/5m candles/);
-    expect(by("requested").value).toBe("Last 30 days: x");
+    expect(by("requested").value).toBe("Past 30 days: x");
     expect(assumptionsWarning(a)).toBe("Leveraged");
   });
 

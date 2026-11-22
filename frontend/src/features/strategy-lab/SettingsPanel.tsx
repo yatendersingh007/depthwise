@@ -124,7 +124,7 @@ export default function SettingsPanel({
         {settings.leverage > 1 && (
           <NumField label="Maintenance margin" suffix="%" value={settings.maintenancePct} min={0} max={10} step={0.05} onChange={(maintenancePct) => updateSettings({ maintenancePct })} />
         )}
-        <NumField label="Pyramiding" suffix="extra entries" value={settings.pyramiding} min={0} max={MAX_PYRAMIDING} onChange={(pyramiding) => updateSettings({ pyramiding })} />
+        <NumField label="Extra entries" suffix="same direction" value={settings.pyramiding} min={0} max={MAX_PYRAMIDING} onChange={(pyramiding) => updateSettings({ pyramiding })} />
         {liqDist != null && (
           <p className="lab-hint warn" role="status">
             At {settings.leverage}x a full-size position is liquidated about {liqDist.toFixed(1)}% against it.

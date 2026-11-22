@@ -10,10 +10,10 @@ import { INTERVAL_SECONDS, TIMEFRAMES, type Interval } from "../types";
 export type RangePreset = "bars" | "7d" | "30d" | "90d" | "365d" | "all" | "custom";
 
 export const RANGE_PRESETS: readonly { value: RangePreset; label: string }[] = [
-  { value: "7d", label: "Last 7 days" },
-  { value: "30d", label: "Last 30 days" },
-  { value: "90d", label: "Last 90 days" },
-  { value: "365d", label: "Last 365 days" },
+  { value: "7d", label: "Past 7 days" },
+  { value: "30d", label: "Past 30 days" },
+  { value: "90d", label: "Past 90 days" },
+  { value: "365d", label: "Past 365 days" },
   { value: "all", label: "All history" },
   { value: "bars", label: "Bar count" },
   { value: "custom", label: "Custom dates" },

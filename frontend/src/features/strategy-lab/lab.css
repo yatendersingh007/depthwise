@@ -1069,12 +1069,14 @@
 .lab-tip-btn:focus-visible {
   color: var(--text);
 }
+/* display: none while hidden, so a tip never widens the scroll area of the view. */
 .lab-tip-pop {
   position: absolute;
   z-index: 5;
   top: calc(100% - 4px);
   left: 0;
-  width: max(100%, 210px);
+  display: none;
+  width: max(100%, 180px);
   padding: 8px 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
@@ -1085,14 +1087,7 @@
   letter-spacing: 0;
   text-transform: none;
   white-space: normal;
-  opacity: 0;
-  visibility: hidden;
   pointer-events: none;
-  transform: translateY(-2px);
-  transition:
-    opacity var(--dur-1) var(--ease-out),
-    transform var(--dur-1) var(--ease-out),
-    visibility var(--dur-1);
 }
 .lab-stats .stat:last-child .lab-tip-pop {
   left: auto;
@@ -1100,9 +1095,8 @@
 }
 .lab-tip-btn:hover + .lab-tip-pop,
 .lab-tip-btn:focus-visible + .lab-tip-pop {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
+  display: block;
+  animation: lab-in var(--dur-1) var(--ease-out);
 }
 
 /* Run actions above the scorecard */
@@ -1304,6 +1298,13 @@
 @media (prefers-reduced-motion: reduce) {
   .lab-tip-pop,
   .lab-tip-btn {
+    animation: none;
     transition: none;
+  }
+}
+@media (hover: none) {
+  /* Touch: a tap focuses the button, which shows the tip. */
+  .lab-tip-btn:focus + .lab-tip-pop {
+    display: block;
   }
 }
