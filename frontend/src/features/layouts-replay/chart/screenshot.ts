@@ -13,6 +13,35 @@ export interface Shot {
   rect?: { x: number; y: number; width: number; height: number };
 }
 
+/**
+ * Canvas primitives that are only there while the user works (the Rewind start picker's line and
+ * veil) listen here and hide while a capture is taken. takeScreenshot redraws a chart that has a
+ * pending update, so a primitive that hides and requests an update is left out of the image.
+ */
+const captureListeners = new Set<(capturing: boolean) => void>();
+let capturing = false;
+
+export const isCapturing = () => capturing;
+
+export function onCapture(fn: (capturing: boolean) => void): () => void {
+  captureListeners.add(fn);
+  return () => {
+    captureListeners.delete(fn);
+  };
+}
+
+/** Runs `take` with every transient primitive hidden, then shows them again. */
+export function withoutTransients<T>(take: () => T): T {
+  capturing = true;
+  captureListeners.forEach((fn) => fn(true));
+  try {
+    return take();
+  } finally {
+    capturing = false;
+    captureListeners.forEach((fn) => fn(false));
+  }
+}
+
 /** Footer band under each chart, in CSS pixels: two text rows. */
 const FOOTER = 42;
 const GAP = 12;
@@ -34,12 +63,12 @@ function fit(ctx: CanvasRenderingContext2D, text: string, max: number): string {
  * Renders charts (one, or a whole layout at their on-screen positions) into a single PNG. Each
  * chart gets a footer: our wordmark, symbol and timeframe, the newest bar's OHLC, the capture time
  * in UTC (the time axis' zone) and the Lightweight Charts credit. Transient UI (crosshair, menus,
- * toasts) is not part of the canvas capture.
+ * toasts, the go-to marker, the Rewind start picker) is not part of the capture.
  */
 export function composeShots(shots: readonly Shot[], nowMs = Date.now()): HTMLCanvasElement {
   const C = chartPalette();
   const dpr = window.devicePixelRatio || 1;
-  const images = shots.map((s) => ({ s, img: s.chart.takeScreenshot(true, false) }));
+  const images = withoutTransients(() => shots.map((s) => ({ s, img: s.chart.takeScreenshot(true, false) })));
   const rects = images.map(({ s, img }) => s.rect ?? { x: 0, y: 0, width: img.width / dpr, height: img.height / dpr });
   // Each grid row moves down by the footer bands of the rows above it.
   const rows = [...new Set(rects.map((r) => Math.round(r.y)))].sort((a, b) => a - b);

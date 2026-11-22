@@ -11,8 +11,8 @@ import { ALERT_KEY, TOOLS, shortcutLabel, type Binding } from "./tools";
 /** A key the drawing controller runs: arm a tool or run a canvas action. */
 export type DrawingKeyAction = DrawingType | "snap" | "sticky" | "hideAll";
 
-/** Chart keys run by other features (the indicator picker, Rewind) that share this keymap. */
-export type ChartKeyAction = "indicators" | "rewindBack" | "rewindStep" | "rewindPlay";
+/** Chart keys run by other features (the indicator picker, Rewind, the date bar) that share this keymap. */
+export type ChartKeyAction = "indicators" | "rewindBack" | "rewindStep" | "rewindPlay" | "rewindSlower" | "rewindFaster" | "goTo" | "viewBack";
 
 /** Something a key can do. */
 export type KeyAction = DrawingKeyAction | ChartKeyAction;
@@ -34,7 +34,14 @@ export const CHART_ACTIONS: readonly { id: ChartKeyAction; label: string; key: B
   { id: "rewindBack", label: "Rewind: one bar back", key: { code: "Comma" } },
   { id: "rewindStep", label: "Rewind: one bar forward", key: { code: "Period" } },
   { id: "rewindPlay", label: "Rewind: play or pause", key: { code: "KeyK" } },
+  { id: "rewindSlower", label: "Rewind: slower", key: { code: "Comma", shift: true } },
+  { id: "rewindFaster", label: "Rewind: faster", key: { code: "Period", shift: true } },
+  { id: "goTo", label: "Go to a date, an offset such as -3d, or a from–to range", key: { code: "KeyJ" } },
+  { id: "viewBack", label: "Back to the view before the last range, jump or timeframe change", key: { code: "KeyU" } },
 ];
+
+/** Fixed chords listed in the sheet's Chart section (not rebindable). */
+const CHART_CHORDS: readonly ShortcutRow[] = [{ keys: "Ctrl+S", label: "Save the layout now" }];
 
 const CHART_ACTION_IDS: readonly string[] = CHART_ACTIONS.map((a) => a.id);
 
@@ -168,7 +175,7 @@ export function shortcutSections(keymap: ResolvedKeymap = DEFAULT_KEYMAP): Short
     },
     {
       title: "Chart",
-      rows: CHART_ACTIONS.map((a) => ({ keys: shortcutLabel(keymap[a.id]), label: a.label, action: a.id })),
+      rows: [...CHART_ACTIONS.map((a) => ({ keys: shortcutLabel(keymap[a.id]), label: a.label, action: a.id })), ...CHART_CHORDS],
     },
     {
       title: "Alerts",

@@ -34,8 +34,12 @@ export function captionFor(symbol: string, interval: Interval, candles: readonly
   return { title: `${symbol} · ${intervalLabel(interval)}`, legend: legendText(candles.at(-1)), when: captureTime(nowMs), credit: LWC_CREDIT };
 }
 
-/** "BTCUSDT_1h_2026-11-22_14-05-09" (UTC), the PNG's file name without the extension. */
+/** "BTCUSDT_1h_2026-11-22_14-05-09" (UTC, to the second), a capture's file name without the extension. */
 export function captureFileName(prefix: string, nowMs: number): string {
   const t = captureTime(nowMs).replace(" UTC", "").replace(" ", "_").replace(/:/g, "-");
-  return `${prefix.replace(/[^\w.-]+/g, "_")}_${t}`;
+  const safe = prefix.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+  return `${safe || "TradeView"}_${t}`;
 }
+
+/** Prefix of a whole-layout capture: the layout's own name ("Swing 4h" → "Swing_4h_layout"). */
+export const layoutCapturePrefix = (name: string | null | undefined) => `${name?.trim() || "TradeView"}_layout`;

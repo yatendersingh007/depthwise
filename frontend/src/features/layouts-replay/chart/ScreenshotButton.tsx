@@ -6,7 +6,10 @@ import { useWorkspace } from "@/lib/workspace";
 import { FIcon } from "../icons";
 import { chartCells } from "../layouts/cells";
 import { gridCount } from "../layouts/model";
+import { currentLayout } from "../layouts/store";
 import { useDismiss } from "../ui";
+import { captureFileName, layoutCapturePrefix } from "./caption";
+import { barsToCsv, downloadText, visibleBars } from "./csv";
 import { composeShots, copyPng, downloadPng, type Shot } from "./screenshot";
 
 /** Top-bar camera: the focused chart (or the whole grid) as a PNG, downloaded or copied. */
@@ -54,7 +57,7 @@ export default function ScreenshotButton() {
         await copyPng(canvas);
         ws.notify({ kind: "fill", title: "Chart image copied", body: "Paste it anywhere that accepts images." });
       } else {
-        await downloadPng(canvas, scope === "chart" ? `${shots[0].symbol}_${shots[0].interval}` : "TradeView_layout");
+        await downloadPng(canvas, scope === "chart" ? `${shots[0].symbol}_${shots[0].interval}` : layoutCapturePrefix(currentLayout()?.name));
       }
     } catch (err) {
       ws.notify({ kind: "error", title: "Screenshot failed", body: err instanceof Error ? err.message : String(err) });
@@ -64,6 +67,26 @@ export default function ScreenshotButton() {
     }
   };
 
+  /** The bars on screen (replayed ones during Rewind) as a CSV file. */
+  const exportCsv = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+    if (!handle) return;
+    let range: { from: number; to: number } | null = null;
+    try {
+      range = handle.chart.timeScale().getVisibleLogicalRange();
+    } catch {
+      range = null;
+    }
+    const bars = visibleBars(handle.candles(), range);
+    if (bars.length === 0) {
+      ws.notify({ kind: "error", title: "Nothing to export", body: "No bars are on screen yet. Try again once the chart has loaded." });
+      return;
+    }
+    downloadText(barsToCsv(bars), `${captureFileName(`${handle.symbol}_${handle.interval}_bars`, Date.now())}.csv`);
+    ws.notify({ kind: "fill", title: "Bars exported", body: `${bars.length} ${handle.interval} bar${bars.length === 1 ? "" : "s"} of ${handle.symbol}, times in UTC.` });
+  };
+
   return (
     <div className="lr-menu" ref={ref}>
       <button
@@ -71,8 +94,8 @@ export default function ScreenshotButton() {
         className="icon-btn"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Take a chart screenshot"
-        title="Screenshot"
+        aria-label="Chart image or bar export"
+        title="Screenshot or export bars"
         disabled={busy || !handle}
         onClick={() => setOpen((o) => !o)}
       >
@@ -91,6 +114,9 @@ export default function ScreenshotButton() {
               <FIcon name="grid" size={16} /> Download whole layout
             </button>
           )}
+          <button role="menuitem" className="menu-row" onClick={exportCsv} title="Open, high, low, close and volume of the bars on screen">
+            <FIcon name="table" size={16} /> Export visible bars (CSV)
+          </button>
         </div>
       )}
     </div>
