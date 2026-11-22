@@ -246,7 +246,7 @@ npm run dev
   errors it shows the time of the last good data while retrying with backoff (30 s up to 5 min). Click a row (or Enter) to load the pair on the focused chart; ☆ or W adds it to
   the watchlist. The backend computes everything in the background within a Binance request-weight budget
   and serves the cached result instantly.
-- **Analyst** (sidebar "AI" tab, needs an account and `ANTHROPIC_API_KEY` on the backend): ask about
+- **Analyst** (sidebar "AI" tab, needs an account and the server's `AI_API_KEY` (Novita GLM-5.3 by default) on the backend): ask about
   the chart in plain language. Pick a range with "Explain selection" on the rail (Alt+Q, ignored while
   typing; drag across bars) or "Visible range" and ask "Explain this move", or "Describe this setup",
   which sends the visible range and the indicators on the chart. Answers stream as Markdown and
@@ -486,8 +486,9 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
 | `BILLING_ENABLED` / `BILLING_SANDBOX` | off / on: no real checkout until Binance's written OK; `RAZORPAY_*` and `PADDLE_*` keys, plan ids and webhook secrets in `.env.example` and DEPLOY.md "Payments" |
-| `ANTHROPIC_API_KEY` | unset (Analyst off, with a clear message in the panel, except for users who saved their own key) |
-| `AI_MODEL` | `claude-opus-5-5` |
+| `AI_PROVIDER` | `anthropic` in code; `.env.example` sets `novita` (Depthwise runs plan credits on Novita GLM-5.3). Any preset or `custom` + `AI_BASE_URL` |
+| `AI_API_KEY` (or `ANTHROPIC_API_KEY` for anthropic) | unset (Analyst off, with a clear message in the panel, except for users who saved their own key) |
+| `AI_MODEL` | `zai-org/glm-5.3` on novita, `claude-opus-5-5` on anthropic, required otherwise |
 | `AI_EFFORT` | `medium` (`low` … `max`) |
 | `AI_RATE_PER_MINUTE` | `6` chat requests per user per minute |
 | `BYOK_ALLOW_CUSTOM_BASE_URL` | `true`; `false` hides the "Custom (OpenAI-compatible)" provider (users can't enter their own base URL) |
@@ -543,7 +544,7 @@ backtests and the screener work out of the box). Set these to turn on the rest:
 | Feature | Variables |
 | --- | --- |
 | Production sessions | `JWT_SECRET` (32+ chars), `NODE_ENV=production`, `FRONTEND_ORIGIN`, `PUBLIC_API_URL`, `TRUST_PROXY` behind a proxy |
-| Analyst | `ANTHROPIC_API_KEY`; `KEY_ENCRYPTION_SECRET` too for users' own keys |
+| Analyst | `AI_PROVIDER` + `AI_API_KEY` (Novita GLM-5.3); `KEY_ENCRYPTION_SECRET` too for users' own keys |
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | Email alerts / confirmation links | `SMTP_URL`, `SMTP_FROM` |
 | Telegram alerts | `TELEGRAM_BOT_TOKEN` |

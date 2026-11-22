@@ -18,7 +18,7 @@ import { fakeTransport, textCompletion } from "../test/providerFakes.js";
 import type { HttpTransport } from "./providers/netGuard.js";
 import type { ChatClient } from "./chat.js";
 import { aiRouter, type AiRouterDeps } from "./routes.js";
-import type { AiSettings } from "./settings.js";
+import { aiSettingsFromEnv, type AiSettings } from "./settings.js";
 
 const SECRET = "byok-test-secret-byok-test-secret-0123456789";
 const USER_KEY = "sk-ant-api03-userOwnKeyAbcdefghijklmnopqrstuvwxyz0123456789-WXyz";
@@ -58,6 +58,8 @@ interface Options {
   resolveHost?: AiRouterDeps["resolveHost"];
   production?: boolean;
   allowCustomBaseUrl?: boolean;
+  /** Server key on an OpenAI-compatible provider (e.g. Novita) instead of the scripted Anthropic client. */
+  serverSettings?: Partial<AiSettings>;
 }
 
 async function startApp(opts: Options = {}) {
@@ -88,8 +90,8 @@ async function startApp(opts: Options = {}) {
   app.use(
     "/api/ai",
     aiRouter(ctx, {
-      settings: { ...SETTINGS, apiKey: withServerKey ? "server-key" : undefined },
-      client: withServerKey ? server.client : undefined,
+      settings: { ...SETTINGS, apiKey: withServerKey ? "server-key" : undefined, ...(opts.serverSettings ?? {}) },
+      client: withServerKey && !opts.serverSettings ? server.client : undefined,
       market: fakeMarket(),
       encryptionSecret: "secret" in opts ? opts.secret : SECRET,
       ownClient: (key) => {
@@ -666,3 +668,58 @@ describe("migration 044", () => {
     db.close();
   });
 });
+
+describe("server key on an OpenAI-compatible provider (Novita GLM-5.3)", () => {
+  let app: App;
+  afterEach(() => app?.close());
+  const NOVITA = { provider: "novita", model: "zai-org/glm-5.3" } as const;
+
+  it("reads AI_PROVIDER, AI_API_KEY and the per-provider default model from the environment", () => {
+    expect(aiSettingsFromEnv({ AI_PROVIDER: "novita", AI_API_KEY: "nv-key" })).toMatchObject({ provider: "novita", apiKey: "nv-key", model: "zai-org/glm-5.3" });
+    expect(aiSettingsFromEnv({ ANTHROPIC_API_KEY: "sk-ant-x" })).toMatchObject({ provider: "anthropic", apiKey: "sk-ant-x", model: "claude-opus-5-5" });
+    // ANTHROPIC_API_KEY is never sent to another provider.
+    expect(aiSettingsFromEnv({ AI_PROVIDER: "novita", ANTHROPIC_API_KEY: "sk-ant-x" }).apiKey).toBeUndefined();
+    expect(aiSettingsFromEnv({ AI_PROVIDER: "openrouter", AI_API_KEY: "k" }).model).toBe("");
+    expect(aiSettingsFromEnv({ AI_PROVIDER: "novita", AI_API_KEY: "k", AI_MODEL: "zai-org/glm-5.3-flash" }).model).toBe("zai-org/glm-5.3-flash");
+  });
+
+  it("answers plan credits on Novita with the server key, spends a credit, and never names the model", async () => {
+    const fake = fakeTransport(() => ({ body: textCompletion("GLM answer.", { usage: { prompt_tokens: 50, completion_tokens: 10 } }) }));
+    app = await startApp({ http: fake.transport, serverSettings: NOVITA });
+    const { c, user } = await signedIn(app);
+    expect((await c.get("/api/ai/status")).body.enabled).toBe(true);
+    const res = await chat(app, c);
+    expect(res.events[0].data).toEqual({ credits: expect.any(Object), using: "plan" });
+    expect(res.events.at(-1)!.event).toBe("done");
+    expect(res.events.filter((e) => e.event === "text").map((e) => e.data.delta).join("")).toBe("GLM answer.");
+    expect(res.text).not.toContain("glm-5.3");
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0].url).toBe("https://api.novita.ai/openai/chat/completions");
+    expect(fake.requests[0].headers.authorization).toBe("Bearer server-key");
+    expect(fake.requests[0].json?.model).toBe("zai-org/glm-5.3");
+    expect(creditsUsed(app, user.id)).toBe(1);
+  });
+
+  it("refunds the credit and reports a misconfigured server key on a 401", async () => {
+    const fake = fakeTransport(() => ({ status: 401, body: JSON.stringify({ error: { message: "bad key server-key" } }) }));
+    app = await startApp({ http: fake.transport, serverSettings: NOVITA });
+    const { c, user } = await signedIn(app);
+    const res = await chat(app, c);
+    const last = res.events.at(-1)!;
+    expect(last.event).toBe("error");
+    expect(last.data.code).toBe("ai_misconfigured");
+    expect(res.text).not.toContain("server-key");
+    expect(creditsUsed(app, user.id)).toBe(0);
+  });
+
+  it("stays off, with a clear status, when the provider needs a model that isn't set", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    app = await startApp({ serverSettings: { provider: "openrouter", model: "" } });
+    const { c } = await signedIn(app);
+    expect((await c.get("/api/ai/status")).body.enabled).toBe(false);
+    expect((await chat(app, c)).body.code).toBe("ai_disabled");
+    expect(warn.mock.calls.flat().join(" ")).toContain("set AI_MODEL");
+    warn.mockRestore();
+  });
+});
+

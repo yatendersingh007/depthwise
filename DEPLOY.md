@@ -36,7 +36,7 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
 | `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused. Also takes the data-panel ids (see "Data provider keys") |
-| `ANTHROPIC_API_KEY` | backend | The server's key for the AI Analyst (plan credits are spent on it). Unset: the Analyst works only for users who saved their own key (see "AI Analyst: plan credits and users' own keys") |
+| `AI_PROVIDER` / `AI_API_KEY` / `AI_MODEL` | backend | The server's AI provider, key and model (plan credits are spent on it). Depthwise uses `novita` with `zai-org/glm-5.3` (Novita's OpenAI-compatible API at `https://api.novita.ai/openai`; keys at novita.ai → Key Management). `ANTHROPIC_API_KEY` still works with `AI_PROVIDER=anthropic`. Unset: the Analyst works only for users who saved their own key (see "AI Analyst: plan credits and users' own keys") |
 | `BYOK_ALLOW_CUSTOM_BASE_URL` | backend | Default `true`. `false` hides the "Custom (OpenAI-compatible)" AI provider, so users can only pick the built-in presets (see "AI Analyst: plan credits and users' own keys") |
 | `KEY_ENCRYPTION_SECRET` | backend | 32+ random characters (`openssl rand -base64 48`), stored as a secret. **Required** to save exchange API keys and users' own AI provider keys (AES-256-GCM). Changing or losing it makes every stored key unreadable: users must add them again |
 | `CMC_API_KEY` / `COINALYZE_API_KEY` / `FRED_API_KEY` / `EIA_API_KEY` / `SEC_USER_AGENT` | backend | Optional data-panel sources; each panel stays hidden until its key is set (see "Data provider keys"). Keep them in your secret store |
@@ -230,7 +230,7 @@ client token, and log lines carry the provider's status and error code, never a 
 
 ### AI Analyst: plan credits and users' own keys
 
-Every plan includes monthly AI credits, spent on the server's `ANTHROPIC_API_KEY`. A signed-in user may
+Every plan includes monthly AI credits, spent on the server's key (`AI_PROVIDER` + `AI_API_KEY`; Novita GLM-5.3 in Depthwise's setup). A signed-in user may
 also save their own key for an AI provider in Settings → AI → "AI provider" ("bring your own key"):
 
 - **Providers.** Anthropic (the same Messages API path as the server key), and any OpenAI-compatible
@@ -251,7 +251,7 @@ also save their own key for an AI provider in Settings → AI → "AI provider" 
 - **When it is used.** While plan credits remain, questions spend a credit on the server's key. Once they
   are used up, questions go to the user's active key and spend no credits. A user can switch on "Always
   use my key" to use it from the start. Guests can't save a key. If the server has no
-  `ANTHROPIC_API_KEY`, users with a saved key can still use the Analyst.
+  server key (`AI_API_KEY`), users with a saved key can still use the Analyst.
 - **Billing and data.** Requests made with a user's key are billed by that provider to the user's own
   account; token usage is shown under the answer when the provider reports it. The question and the
   chart context (symbol, timeframe, selected/visible bars, indicator names) go to the chosen provider

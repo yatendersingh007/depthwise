@@ -125,6 +125,16 @@ export async function runChat(opts: {
 
 /** A user-facing message and HTTP-ish code for an SDK failure. */
 export function describeError(err: unknown): { code: string; message: string } {
+  // OpenAI-compatible server providers (Novita, OpenRouter, ...): HTTP status or a network failure.
+  const status = (err as { name?: string; status?: unknown })?.name === "ProviderHttpError" ? Number((err as { status: unknown }).status) : null;
+  if (status !== null) {
+    if (status === 401 || status === 403) return { code: "ai_misconfigured", message: "The AI service rejected the server's API key." };
+    if (status === 429) return { code: "ai_busy", message: "The AI service is busy. Try again in a minute." };
+    if (status === 400 || status === 404 || status === 422) return { code: "ai_bad_request", message: "The AI service could not process this request." };
+    return { code: "ai_error", message: "The AI service had an error. Try again." };
+  }
+  const name = (err as { name?: string })?.name;
+  if (name === "TransportError" || name === "BlockedHostError") return { code: "ai_unreachable", message: "Could not reach the AI service." };
   if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
     return { code: "ai_misconfigured", message: "The AI service rejected the server's API key." };
   }

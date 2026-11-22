@@ -34,7 +34,7 @@ import { aiUsageRepo } from "./usage.js";
 
 export interface AiRouterDeps {
   settings?: AiSettings;
-  /** Defaults to the Anthropic SDK when ANTHROPIC_API_KEY is set. */
+  /** The server key's Anthropic client. Defaults to the SDK when AI_PROVIDER is anthropic and a key is set. */
   client?: ChatClient;
   market?: MarketData;
   /** KEY_ENCRYPTION_SECRET (default: from the environment); without it users can't save their own key. */
@@ -171,7 +171,6 @@ type RunMessages = { anthropic: BetaMessageParam[]; neutral: Conversation };
  */
 export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   const settings = deps.settings ?? aiSettingsFromEnv();
-  const client: ChatClient | null = deps.client ?? (settings.apiKey ? new Anthropic({ apiKey: settings.apiKey }) : null);
   const ownClient = deps.ownClient ?? ((apiKey: string): ChatClient => new Anthropic({ apiKey }));
   const production = deps.production ?? process.env.NODE_ENV === "production";
   const resolveHost = deps.resolveHost ?? systemResolver;
@@ -179,6 +178,38 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   const checkKey = deps.checkKey ?? createKeyChecker(http);
   const customAllowed = deps.allowCustomBaseUrl ?? customBaseUrlAllowed();
   const market = deps.market ?? marketDataFor(ctx.db);
+
+  // ---- The server's own key (plan credits): Anthropic via the SDK, or any OpenAI-compatible preset ----
+  const serverPreset = providerPreset(settings.provider ?? "anthropic");
+  const client: ChatClient | null =
+    deps.client ?? (settings.apiKey && serverPreset?.kind === "anthropic" ? new Anthropic({ apiKey: settings.apiKey }) : null);
+  const serverBaseUrl = serverPreset?.baseUrl ?? (serverPreset?.id === CUSTOM_PROVIDER_ID ? settings.baseUrl : undefined);
+  const serverTarget =
+    !deps.client && settings.apiKey && serverPreset?.kind === "openai-compatible" && serverBaseUrl && settings.model
+      ? {
+          label: serverPreset.label,
+          baseUrl: serverBaseUrl.replace(/\/+$/, ""),
+          apiKey: settings.apiKey,
+          model: settings.model,
+          headers: serverPreset.headers,
+          streamUsage: serverPreset.streamUsage,
+          maxTokensParam: serverPreset.maxTokensParam,
+        }
+      : null;
+  /** Whether plan credits can be answered on the server's key. */
+  const serverReady = client !== null || serverTarget !== null;
+  if (settings.apiKey && !serverReady) {
+    console.warn(
+      `[ai] AI_PROVIDER "${settings.provider}" can't be used for the server key` +
+        (!serverPreset ? " (unknown provider)" : !settings.model ? " (set AI_MODEL)" : !serverBaseUrl ? " (set AI_BASE_URL)" : "") +
+        "; plan credits are off.",
+    );
+  }
+  /** Answers one request on the server's key. */
+  const runServer = (m: RunMessages, emit: (e: ChatEvent) => void, signal: AbortSignal): Promise<ChatResult> =>
+    client
+      ? runChat({ client, settings, messages: m.anthropic, deps: { market }, emit, signal })
+      : runOpenAiChat({ transport: http, target: serverTarget!, conversation: m.neutral, maxTurns: settings.maxTurns, deps: { market }, emit, signal });
   const usage = aiUsageRepo(ctx.db);
   const feedback = aiFeedbackRepo(ctx.db);
   const byok = byokRepo(ctx.db, createSecretBox("encryptionSecret" in deps ? deps.encryptionSecret : process.env.KEY_ENCRYPTION_SECRET));
@@ -201,7 +232,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     const user = req.user;
     const own = user ? byok.summary(user.id) : null;
     res.json({
-      enabled: client !== null || (user ? hasOwnKey(user.id) : false),
+      enabled: serverReady || (user ? hasOwnKey(user.id) : false),
       signedIn: Boolean(user),
       credits: user ? usage.credits(user.id, limitsFor(user.plan).aiCreditsPerMonth) : null,
       byok: user && own ? { available: byok.available, present: own.present, alwaysUse: own.alwaysUse, provider: own.providerLabel } : null,
@@ -378,8 +409,8 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
 
   router.post("/chat", express.json({ limit: "96kb" }), requireAuth, async (req, res) => {
     const user = currentUser(req);
-    if (!client && !hasOwnKey(user.id)) {
-      res.status(503).json({ error: "The AI analyst is not configured on this server (ANTHROPIC_API_KEY is not set).", code: "ai_disabled" });
+    if (!serverReady && !hasOwnKey(user.id)) {
+      res.status(503).json({ error: "The AI analyst is not configured on this server (AI_API_KEY is not set).", code: "ai_disabled" });
       return;
     }
     const parsed = chatBodySchema.safeParse(req.body);
@@ -397,7 +428,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     // Which key answers: the user's own when they always want it (or the server has none), else a
     // plan credit on the server's key, else the user's own key once the credits are used up.
     let month: string | null = null;
-    if (client && !own?.alwaysUse) month = usage.tryConsume(user.id, limit);
+    if (serverReady && !own?.alwaysUse) month = usage.tryConsume(user.id, limit);
     const runOwn = !month && own ? ownRunner(own) : null;
     if (!month && !runOwn) {
       if (own) {
@@ -405,7 +436,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
         res.status(503).json({ error: `Your ${own.label} key can't be used on this server any more. Choose another provider in Settings → AI.`, code: "byok_unusable" });
         return;
       }
-      if (!client) {
+      if (!serverReady) {
         // The saved key exists but could not be read (recorded on the key for the settings page).
         res.status(503).json({ error: "Your saved API key can't be used. Add it again in Settings → AI.", code: "byok_unreadable" });
         return;
@@ -452,7 +483,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     try {
       let result: ChatResult;
       if (month) {
-        result = await runChat({ client: client!, settings, messages: toApiMessages(body, context), deps: { market }, emit, signal: abort.signal });
+        result = await runServer({ anthropic: toApiMessages(body, context), neutral: toConversation(body, context) }, emit, abort.signal);
         usage.recordTokens(user.id, month, result.inputTokens, result.outputTokens);
       } else {
         result = await runOwn!({ anthropic: toApiMessages(body, context), neutral: toConversation(body, context) }, emit, abort.signal);
