@@ -8,10 +8,17 @@ import "./globals.css";
 const sans = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
+const DESCRIPTION = "Crypto charts that show what sits beneath the price: liquidity heatmap, footprint and CVD, Strategy Lab and an AI analyst.";
+
 export const metadata: Metadata = {
+  // Absolute URLs for the share image (app/opengraph-image.png). Set NEXT_PUBLIC_SITE_URL in production.
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
   title: "Depthwise — Crypto Charts",
   // No exchange names here: venues are credited beside their data, never used for marketing.
-  description: "Live crypto charts with indicators, multi-chart layouts, alerts and paper trading.",
+  description: DESCRIPTION,
+  applicationName: "Depthwise",
+  openGraph: { type: "website", siteName: "Depthwise", title: "Depthwise", description: DESCRIPTION },
+  twitter: { card: "summary_large_image", title: "Depthwise", description: DESCRIPTION },
 };
 
 // Initial fallback only: the boot script and setTheme() repoint these at the in-app theme.

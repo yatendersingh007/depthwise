@@ -1,4 +1,5 @@
 import type { IChartApi } from "lightweight-charts";
+import { drawBrandMark } from "@/components/shell/brandGeometry";
 import { chartPalette } from "@/lib/theme";
 import type { Candle, Interval } from "@/lib/types";
 import { WORDMARK, captionFor, captureFileName } from "./caption";
@@ -45,6 +46,8 @@ export function withoutTransients<T>(take: () => T): T {
 /** Footer band under each chart, in CSS pixels: two text rows. */
 const FOOTER = 42;
 const GAP = 12;
+/** The logo tile at the left of each footer, spanning both text rows. */
+const MARK = 26;
 
 let monoFont: string | null = null;
 const mono = () =>
@@ -61,7 +64,7 @@ function fit(ctx: CanvasRenderingContext2D, text: string, max: number): string {
 
 /**
  * Renders charts (one, or a whole layout at their on-screen positions) into a single PNG. Each
- * chart gets a footer: our wordmark, symbol and timeframe, the newest bar's OHLC, the capture time
+ * chart gets a footer: our logo and wordmark, symbol and timeframe, the newest bar's OHLC, the capture time
  * in UTC (the time axis' zone). Transient UI (crosshair, menus,
  * toasts, the go-to marker, the Rewind start picker) is not part of the capture.
  */
@@ -97,7 +100,11 @@ export function composeShots(shots: readonly Shot[], nowMs = Date.now()): HTMLCa
     ctx.fillRect(b.x, top, b.width, 1);
     const row1 = top + 14;
     const row2 = top + 30;
-    const left = b.x + GAP;
+    // Logo tile, then the text columns start after it (charts narrower than ~200 px skip the tile).
+    const withMark = b.width >= 200;
+    if (withMark) drawBrandMark(ctx, b.x + GAP, top + (FOOTER - MARK) / 2, MARK);
+    const inset = withMark ? MARK + 10 : 0;
+    const left = b.x + GAP + inset;
     const right = b.x + b.width - GAP;
     ctx.textBaseline = "middle";
 
@@ -116,14 +123,14 @@ export function composeShots(shots: readonly Shot[], nowMs = Date.now()): HTMLCa
     ctx.textAlign = "left";
     ctx.font = `700 12px ${C.fontFamily}`;
     ctx.fillStyle = C.text;
-    const mark = fit(ctx, WORDMARK, b.width - whenW - GAP * 3);
+    const mark = fit(ctx, WORDMARK, b.width - inset - whenW - GAP * 3);
     ctx.fillText(mark, left, row1);
     const markW = ctx.measureText(mark).width;
     ctx.font = `600 12px ${C.fontFamily}`;
-    ctx.fillText(fit(ctx, cap.title, b.width - whenW - markW - GAP * 4), left + markW + 8, row1);
+    ctx.fillText(fit(ctx, cap.title, b.width - inset - whenW - markW - GAP * 4), left + markW + 8, row1);
     ctx.font = `500 10px ${mono()}`;
     ctx.fillStyle = C.muted;
-    ctx.fillText(fit(ctx, cap.legend, b.width - creditW - GAP * 3), left, row2);
+    ctx.fillText(fit(ctx, cap.legend, b.width - inset - creditW - GAP * 3), left, row2);
   });
   return out;
 }

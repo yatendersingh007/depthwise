@@ -16,3 +16,8 @@ Colours, top to bottom: `#2E1A4F` `#5B2A86` `#A3349A` `#E5486F` `#F67E57` `#F9AE
 Wordmark: "Depthwise" in Plus Jakarta Sans ExtraBold (800), letter-spacing -0.02em, white on dark or `#0B0F19` on light. Keep the mark and wordmark apart by about 0.3x the mark's height.
 
 Don't recolour the bands, add effects, stretch the tile or put the mark on a busy photo. In the app the mark is `components/shell/BrandMark.tsx` (inline SVG, clipped by `.brand-mark`).
+
+## Also
+
+- **Share image** (link previews on X, WhatsApp, Slack, LinkedIn): `src/app/opengraph-image.png` and `twitter-image.png`, 1200×630, with alt text beside them. Source: `share-image-source.html` here (open it at 1200×630 and screenshot to regenerate). Set `NEXT_PUBLIC_SITE_URL` in production so previews use absolute links.
+- **Chart image exports** draw the small cut at 26 px in each footer, next to the wordmark (`features/layouts-replay/chart/screenshot.ts`, shapes from `components/shell/brandGeometry.ts`).
