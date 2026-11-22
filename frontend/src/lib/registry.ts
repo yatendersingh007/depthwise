@@ -113,6 +113,14 @@ export interface ChartOverlay extends Entry {
   component: ComponentType;
 }
 
+/**
+ * Extra rows at the bottom of the symbol search (e.g. markets shown through widgets). Gets the
+ * current query and `close()` to dismiss the search after acting.
+ */
+export interface SearchExtra extends Entry {
+  component: ComponentType<{ query: string; close: () => void }>;
+}
+
 // --- Slots ---------------------------------------------------------------------------
 interface Slot<T extends Entry> {
   register(entry: T): () => void;
@@ -157,6 +165,7 @@ const railGroups = createSlot<RailGroup>("rail group");
 const overlays = createSlot<Overlay>("overlay");
 const chartPlugins = createSlot<ChartPlugin>("chart plugin");
 const chartOverlays = createSlot<ChartOverlay>("chart overlay");
+const searchExtras = createSlot<SearchExtra>("search extra");
 
 export const registerSidebarTab = sidebarTabs.register;
 export const registerDockTab = dockTabs.register;
@@ -165,6 +174,7 @@ export const registerRailGroup = railGroups.register;
 export const registerOverlay = overlays.register;
 export const registerChartPlugin = chartPlugins.register;
 export const registerChartOverlay = chartOverlays.register;
+export const registerSearchExtra = searchExtras.register;
 
 export const useSidebarTabs = sidebarTabs.use;
 export const useDockTabs = dockTabs.use;
@@ -173,3 +183,4 @@ export const useRailGroups = railGroups.use;
 export const useOverlays = overlays.use;
 export const useChartPlugins = chartPlugins.use;
 export const useChartOverlays = chartOverlays.use;
+export const useSearchExtras = searchExtras.use;

@@ -12,6 +12,7 @@ import "./execution";
 import "./indicators";
 import "./layouts-replay";
 import "./markets";
+import "./markets-data";
 import "./orderflow";
 import "./screener";
 import "./server-alerts";

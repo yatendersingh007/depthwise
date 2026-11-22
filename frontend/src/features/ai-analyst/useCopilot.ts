@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
+import { isWidgetOnly } from "@/lib/markets";
 import { loadJson, saveJson } from "@/lib/storage";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import type { Interval } from "@/lib/types";
@@ -15,6 +16,9 @@ const KEEP_MESSAGES = 40;
 /** Prior turns sent with each request (the API accepts up to 40 messages). */
 const HISTORY_TURNS = 20;
 const MAX_CONTENT = 8000;
+
+/** Why a question about a widget-only symbol (Indian or US markets shown through widgets) is not sent. */
+export const AI_WIDGET_ONLY_NOTE = "This symbol is shown through a third-party widget only, so the AI analyst has no data of ours to read for it.";
 
 export interface ToolActivity {
   id: string;
@@ -233,6 +237,11 @@ export function useCopilot(symbol: string, interval: Interval) {
     async (prompt: string, range: RangeSelection | null, extras: SendExtras = {}): Promise<boolean> => {
       const text = prompt.trim();
       if (!text || abortRef.current) return false;
+      // data-lic-11: a widget-only symbol has no feed of ours; never send it for analysis.
+      if (isWidgetOnly(symbol)) {
+        setMessages((list) => [...list, { id: uid(), role: "user", content: text.slice(0, MAX_CONTENT) }, { id: uid(), role: "assistant", content: "", error: AI_WIDGET_ONLY_NOTE }]);
+        return true;
+      }
       const { context, used } = buildContext(symbol, interval, range, extras);
       const user: ChatMessage = {
         id: uid(),

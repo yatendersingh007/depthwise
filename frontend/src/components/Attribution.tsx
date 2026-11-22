@@ -1,5 +1,6 @@
 "use client";
 
+import { useDataCredits, useRegisterCredit } from "@/lib/dataCredits";
 import { sourcesOnScreen } from "@/lib/markets";
 import { LAYOUTS } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -36,6 +37,7 @@ function useSources() {
 }
 
 function MarketData({ sources }: { sources: ReturnType<typeof sourcesOnScreen> }) {
+  const panels = useDataCredits();
   return (
     <span>
       Market data:{" "}
@@ -47,7 +49,32 @@ function MarketData({ sources }: { sources: ReturnType<typeof sourcesOnScreen> }
           </a>
         </span>
       ))}
+      {panels.map((c) => (
+        <span key={c.id}>
+          {", "}
+          <a href={c.url} target="_blank" rel="noopener noreferrer">
+            {c.text}
+          </a>
+        </span>
+      ))}
     </span>
+  );
+}
+
+/**
+ * The credit line a data source requires right beside its values (data-lic-1b): "Source text" as a
+ * link, plus any fixed notice the source demands (FRED). Also registers the credit with the footer
+ * while mounted. `id` is the source id, so several panels of one source credit it once.
+ */
+export function SourceCredit({ id, credit, className }: { id: string; credit: { text: string; url: string; notice?: string }; className?: string }) {
+  useRegisterCredit({ id, ...credit });
+  return (
+    <p className={`source-credit${className ? ` ${className}` : ""}`}>
+      <a href={credit.url} target="_blank" rel="noopener noreferrer">
+        {credit.text}
+      </a>
+      {credit.notice && <span className="source-credit-notice"> {credit.notice}</span>}
+    </p>
   );
 }
 
