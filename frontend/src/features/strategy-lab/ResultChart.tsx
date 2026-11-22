@@ -105,7 +105,7 @@ export default function ResultChart({
   useEffect(() => {
     const chart = createChart(ref.current!, {
       autoSize: true,
-      layout: { fontSize: 11, attributionLogo: true },
+      layout: { fontSize: 11, attributionLogo: false },
       grid: { vertLines: { visible: false } },
       timeScale: { timeVisible: true, secondsVisible: false, minBarSpacing: 0.05 },
       handleScroll: false,

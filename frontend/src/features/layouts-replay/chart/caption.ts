@@ -2,8 +2,6 @@
 import { compact, formatPct, formatPrice } from "../../../lib/format";
 import { intervalLabel, type Candle, type Interval } from "../../../lib/types";
 
-/** The Lightweight Charts attribution every capture carries. */
-export const LWC_CREDIT = "Charts by TradingView Lightweight Charts";
 export const WORDMARK = "Depthwise";
 
 export interface Caption {
@@ -31,7 +29,7 @@ export function legendText(bar: Candle | undefined): string {
 }
 
 export function captionFor(symbol: string, interval: Interval, candles: readonly Candle[], nowMs: number): Caption {
-  return { title: `${symbol} · ${intervalLabel(interval)}`, legend: legendText(candles.at(-1)), when: captureTime(nowMs), credit: LWC_CREDIT };
+  return { title: `${symbol} · ${intervalLabel(interval)}`, legend: legendText(candles.at(-1)), when: captureTime(nowMs), credit: "" };
 }
 
 /** "BTCUSDT_1h_2026-11-22_14-05-09" (UTC, to the second), a capture's file name without the extension. */

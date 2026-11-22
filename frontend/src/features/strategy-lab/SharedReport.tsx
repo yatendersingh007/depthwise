@@ -2,10 +2,9 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
-import { AFFILIATION_NOTE, LibraryNotice } from "@/components/Attribution";
 import { ApiError } from "@/lib/api";
 import { formatTime } from "@/lib/format";
-import { pairsToPoints, parseSnapshot, reportSources, type ReportSnapshot } from "@/lib/strategy/share";
+import { pairsToPoints, parseSnapshot, type ReportSnapshot } from "@/lib/strategy/share";
 import { AssumptionsCard, MonthlyTable, StatsGrid, TradesTable } from "./Report";
 import { fetchReport } from "./Share";
 import "./lab.css";
@@ -64,47 +63,7 @@ export default function SharedReport({ id }: { id: string }) {
         </section>
       )}
       {state.status === "done" && <ReportBody r={state.report} />}
-      {state.status === "done" && <ReportCredits r={state.report} />}
     </main>
-  );
-}
-
-/**
- * Attribution where the data appears (data plan): the market-data credit of every venue the
- * backtest read (frozen in the snapshot), the chart library's notice and the not-affiliated line.
- */
-function ReportCredits({ r }: { r: ReportSnapshot }) {
-  const sources = reportSources(r);
-  return (
-    <footer className="attribution lab-shared-credits">
-      {sources.length > 0 && (
-        <>
-          <span>
-            Market data:{" "}
-            {sources.map((s, i) => (
-              <span key={s.id}>
-                {i > 0 && ", "}
-                {s.url ? (
-                  <a href={s.url} target="_blank" rel="noopener noreferrer">
-                    {s.text}
-                  </a>
-                ) : (
-                  s.text
-                )}
-              </span>
-            ))}
-          </span>
-          <span className="sep" aria-hidden>
-            ·
-          </span>
-        </>
-      )}
-      <LibraryNotice />
-      <span className="sep" aria-hidden>
-        ·
-      </span>
-      <span>{AFFILIATION_NOTE}</span>
-    </footer>
   );
 }
 

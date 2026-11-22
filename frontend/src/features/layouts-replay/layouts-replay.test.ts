@@ -5,7 +5,7 @@ import { newAccount, placeOrder } from "../../lib/paper";
 import { DEFAULT_INDICATORS } from "../../lib/indicatorModel";
 import { indicatorPlots } from "../../lib/plots";
 import type { Candle, ChartConfig, PriceAlert } from "../../lib/types";
-import { LWC_CREDIT, captionFor, captureFileName, captureTime } from "./chart/caption";
+import { captionFor, captureFileName, captureTime } from "./chart/caption";
 import { barAtOrBefore, barCloseTime, barProgress, formatCountdown, intervalToReach, rangeStart } from "./chart/time";
 import { barPath, downsample, mergeCandles, replayStats, runBar } from "./replay/engine";
 import * as rewind from "./replay/store";
@@ -456,8 +456,7 @@ describe("capture footer", () => {
     expect(cap.legend).toContain("C 105.000");
     expect(cap.legend).toContain("+5.00%");
     expect(cap.when).toBe("2026-11-22 14:05:09 UTC");
-    expect(cap.credit).toBe(LWC_CREDIT);
-    expect(LWC_CREDIT).toBe("Charts by TradingView Lightweight Charts");
+    expect(cap.credit).toBe("");
     expect(captionFor("X", "1h", [], 0).legend).toBe("");
   });
 

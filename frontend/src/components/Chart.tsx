@@ -431,7 +431,7 @@ export default function Chart(props: Props) {
       autoSize: true,
       layout: {
         fontSize: 11,
-        attributionLogo: true, // TradingView attribution logo (links to tradingview.com)
+        attributionLogo: false,
         panes: { enableResize: true },
       },
       crosshair: { mode: CrosshairMode.Normal },

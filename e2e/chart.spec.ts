@@ -6,17 +6,15 @@ test.describe("chart", () => {
     await openApp(page);
   });
 
-  test("loads with a LIVE badge and the footer attribution", async ({ page }) => {
+  test("loads with a LIVE badge and no footer credits or chart logo", async ({ page }) => {
     await expect(legend(page)).toContainText("BTCUSDT");
     await expect(legendFeedBadge(page)).toContainText("LIVE");
     // Header quote carries its own freshness badge too.
     await expect(page.locator(".topbar .quote [data-feed-badge]")).toContainText("LIVE");
 
-    const footer = page.locator(".dock-bar .attribution");
-    await expect(footer).toContainText("Lightweight Charts");
-    await expect(footer).toContainText("Market data:");
-    await expect(footer.getByRole("link", { name: /Binance public market data/ })).toHaveAttribute("href", /binance/);
-    await expect(footer).toContainText("not affiliated");
+    await expect(page.locator(".attribution")).toHaveCount(0);
+    await expect(page.locator(".pane-credit")).toHaveCount(0);
+    await expect(page.locator('a[href*="tradingview.com"]')).toHaveCount(0);
   });
 
   test("switches timeframe", async ({ page }) => {

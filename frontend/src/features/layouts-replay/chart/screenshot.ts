@@ -62,7 +62,7 @@ function fit(ctx: CanvasRenderingContext2D, text: string, max: number): string {
 /**
  * Renders charts (one, or a whole layout at their on-screen positions) into a single PNG. Each
  * chart gets a footer: our wordmark, symbol and timeframe, the newest bar's OHLC, the capture time
- * in UTC (the time axis' zone) and the Lightweight Charts credit. Transient UI (crosshair, menus,
+ * in UTC (the time axis' zone). Transient UI (crosshair, menus,
  * toasts, the go-to marker, the Rewind start picker) is not part of the capture.
  */
 export function composeShots(shots: readonly Shot[], nowMs = Date.now()): HTMLCanvasElement {
