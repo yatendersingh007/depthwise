@@ -19,6 +19,8 @@ Update this file at the end of every version or major workflow.
 | Data sourcing and licensing plan | `../tradeview-research/data/PLAN.md` (+ `area-*.md`, `codebase-fit.md`) |
 | Gap check of V4 against the notes (355 items, fix batches) | `../tradeview-research/gap-check/GAPS.md` |
 | Re-score after V5 fixes | `../tradeview-research/gap-check/STATUS-v5.md` (written at the end of V5) |
+| Re-score after V6 (P2 backlog, account gaps, Batch 6b) | `../tradeview-research/gap-check/STATUS-v6.md` |
+| End-to-end tests (Playwright) | `e2e/`, `playwright.config.ts`, README "Quality and deployment" |
 | QA screenshots | `../qa-shots/`, `C:\Users\yaten\ego\tv-analysis\` |
 | Commit history (every agent commit is attributed) | `git log` |
 
@@ -31,7 +33,8 @@ Update this file at the end of every version or major workflow.
 | V3 | 2026-11-20 | `bb95489` | Chart types incl. Heikin Ashi, log/% scale, 14 timeframes, scroll-back history, more drawing tools, undo/redo, order book + trades, paper trading, deep backtesting (200k bars). |
 | Analysis | 2026-11-21 | — | Live comparison with TradingView, market research, gap analysis doc (link above). |
 | V4 | 2026-11-21 | `515ac7d`, fix `eafcf61`, merged to `main` | Glass UI + every build point from the gap analysis (see "V4 workflow"). |
-| V5 | 2026-11-22 | `v5-ux-polish` (not merged to `main` yet) | Fixes from the UX notes and gap check: all 31 P0 and 95 of 108 P1 items met (see "V5 workflow" and "V5 results"). |
+| V5 | 2026-11-22 | `v5-ux-polish`, merged to `main` | Fixes from the UX notes and gap check: all 31 P0 and 95 of 108 P1 items met (see "V5 workflow" and "V5 results"). |
+| V6 | 2026-11-22 | `v6` at `76a0ba3` + docs commit (not merged to `main` yet) | The P2 backlog (131 of 134 met), password reset and email confirmation, the Tier 0 data sources, World markets widgets, market calendars and the provider registry, Playwright e2e (see "V6 workflow" and "V6 results"). |
 
 ## Tools and skills used
 
@@ -48,7 +51,8 @@ Update this file at the end of every version or major workflow.
 | `find-skills` / skills.sh | Discovering the UI/UX skills. |
 | Claude Docs connector | The gap-analysis document. |
 | Web research agent | TradingView pricing, reviews, competitors, licensing. |
-| Vitest | Unit tests (559 at V4, 896 in 92 files at V5). |
+| Vitest | Unit tests (559 at V4, 896 in 92 files at V5, 1488 in 146 files at V6). |
+| Playwright (`@playwright/test`, installed Chrome) | End-to-end suite from V6: 22 tests, own servers on 4100/3100, also a CI job. |
 
 User design references (data only, never executed): `C:\Users\yaten\Downloads\design-refs\xanalyst-lease-ui-source` (consolidates dashboard v2, login form v7, upload button, svg animations): capsule sidebar, glass login card, Plus Jakarta Sans, micro-animations.
 
@@ -68,6 +72,17 @@ Lesson: the shared rule "never start dev servers" (for memory) also stopped the 
 ## V5 workflow (`tradeview-v5-gap-fixes`, run `wf_c9d2ab59-1c9`)
 
 Input: `GAPS.md` from a parallel session (see coordination below). Phases: wave-1 batches in worktrees (`fix/*`: replay core, data licensing + plans, drawings + shortcuts, alerts + screener, indicators + AI, Strategy Lab), sequential merges, wave-2 phase-2 items + Batch 6 part A, runtime QA (desktop + phone) and correctness / compliance reviews with fix rounds, then `STATUS-v5.md`.
+
+## V6 workflow (`tradeview-v6`, run `wf_6f914e97-38b`)
+
+Input: section 4 of `GAPS.md` (the P2 backlog, 134 items), the account gaps (password reset and email confirmation), and the Batch 6b data items that V5 deferred for an owner decision. The owner approved them before the run (see "Decisions made in V6" under V6 results).
+
+1. **Batches.** Nine batches, each owning a fixed set of files: replay-layouts, strategy, screener, drawings, alerts, indicators-ai and account (wave 1), then data-platform and providers-widgets (wave 2, which need the wave-1 shared files). Each batch built in its own git worktree under `.claude/worktrees/wf_6f914e97-38b-*` on a `v6-<batch>` branch. Git cannot create `v6/<batch>` while a branch called `v6` exists, so every batch used the hyphenated name.
+2. **Waves and concurrency.** At most 3 agents ran at once (about 7.8 GB RAM). No agent started servers on 3000/4000, ran `next build` or installed packages, except the hardening agent, which added `@playwright/test` and used ports 4100/3100.
+3. **Merges.** One merge agent per branch, one at a time, into `v6` in the main tree, each running both typechecks and the full Vitest suite before it finished. Order: screener `39e3541`, replay-layouts `f4207cf`, strategy `11c52bf`, drawings `1091fb7`, alerts `44c896f` (+ test fix `a6a1fad`), indicators-ai `114e36a` (+ hand-off wiring `ca35284`), account `497c92c`, providers-widgets `e0c6966`, data-platform `c4edbce`. Only drawings had a content conflict (`controller.ts` imports and `finish()`); the Stamp tool's key moved from U to Z because U had become "view back". Migrations kept unique numbers (008, 020, 030, 041); the runner allows gaps.
+4. **Hardening.** One agent added the Playwright suite (22 tests: chart, panels, account, phone, sidebar and the V5 manual checks), a CI e2e job on Binance's market-data mirrors, a test-only mail outbox (`NODE_ENV=test`), the sidebar overflow menu and small fixes it found (`83c8970`, `f446cae`, `00703d6`, `7ebbbe2`, `793fd6e`). It ran the suite against `next dev` and a production `next start` build: 22/22, and `npm run build` passed.
+5. **Review and fix rounds.** Two rounds of runtime (browser), correctness and compliance review, each followed by one fix commit: round 1 `d9eeec8`, round 2 `76a0ba3`.
+6. **Finalize.** Re-score into `STATUS-v6.md`, a completeness check, this log, README and `.env.example`, then `npm run ci`.
 
 ## Key decisions
 
@@ -102,8 +117,9 @@ Several Claude sessions work on this project. Rules used so far:
 
 - Product name (shortlist: Fathom, Tideline, Flowdeck, Lucent, Depthwise).
 - AI billing: server key + credits only, or also bring-your-own-key.
-- Data plan: India-first or global; are TradingView widgets acceptable for non-crypto markets; bring-your-own-broker.
-- Payment provider (e.g. Stripe) and password reset / email verification.
+- Payment provider (e.g. Stripe), and the written Binance OK (data-lic-14) before any real billing.
+- Bring-your-own-broker (the per-user hub keys and upstream token hook are ready for it).
+- Settled in V6: data sources (all Tier 0 sources approved), market scope (global + India), TradingView widgets for non-crypto markets, password reset and email confirmation (built).
 
 ## V5 results (run `wf_c9d2ab59-1c9`)
 
@@ -168,3 +184,52 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 - Found and fixed (`6dd3826`): a React hydration mismatch (three sidebar tabs share `order: 120`, and module load order differs between server and client; the registry now breaks ties by id), and a Next.js warning about the raw theme `<script>` (now `next/script` with `beforeInteractive`).
 - ai-17 finished: the AI strategy card has "Open in Strategy Lab".
 - 92 test files, 896 tests pass. `v5-ux-polish` merged into `main`.
+
+## V6 results (run `wf_6f914e97-38b`)
+
+**What each batch delivered** (merged into `v6`):
+
+| Batch | Branch / merge | Delivered |
+|---|---|---|
+| Replay and layouts | `v6-replay-layouts` (merge `f4207cf`) | Rewind speed keys (Shift+, / Shift+.), time-snapped start, Random and Blind starts, draggable pill transport, lockstep replay of linked cells, drawings stamped with the replay time. Layouts: shared crosshair and range by default, "Center on clicked bar", search / sort / stars / subtitles, unsaved dot, auto-save and Ctrl+S, drag-to-resize grid. Date bar: typed go-to (dates, -3d, "yesterday") on J, From–to range, fading target marker, lit range buttons, view undo on U. CSV of visible bars, captures named after the layout. |
+| Strategy Lab | `v6-strategy` (merge `11c52bf`) | Pyramiding, leverage up to 125x with liquidation, maker fee and perp funding, intrabar precision, range presets with warm-up, virtual trade log, equity hover and click, metric tips, Compare A/B, alert hand-off, share links (`/api/strategy`, migration 020, `/lab/report/[id]`), three zones, Scorecard / Trade log naming, own chevron and diamond markers, run toasts. |
+| Screener | `v6-screener` (merge `39e3541`) | Column sets (Standard / Momentum / Volatility) and a chooser, 15m and 1D fields on demand, searchable field picker, quick picks, Clear all, per-scan stash, scan state in the URL, three new presets, CSV, header dropdown, undo toast on delete, coverage / budget / p95 tests. |
+| Drawings | `v6-drawings` (merge `1091fb7`) | Quick bar and stars, flyout search and Recent, settings dialog (Look / Position / Show on / Trade) with per-timeframe visibility, planner fees, object tree rename and reorder, shared `useDismiss`, help lines, pointer styles and Eraser, saved looks, Stamp tool (Z), a default key for every tool. |
+| Alerts | `v6-alerts` (merge `44c896f`, fix `a6a1fad`) | Range operators and a price-vs-MA rule, sentence builder with our own verbs, per-alert pop-up and chime, webhook "message only" format and HTTP codes, bulk actions, expiry extend and Restart, quota line, full guest editor, price-scale bell, `useIndicatorAlert`. Migration 008. |
+| Indicators and Analyst | `v6-indicators-ai` (merge `114e36a`, wiring `ca35284`) | Parameters / Appearance / Display tabs with hex and opacity, Delete key and undo, overflow menu (Duplicate, Alert on this indicator, Apply to output, Layer order), picker chips, Recent and a detail panel, "Save as my default", display toggles, timeframe visibility, starter sets. Analyst: Alt+Y, layered Escape, context-aware suggestions, saved chats, copy and Helpful / Wrong feedback (migration 041), own icon, readable disclaimer. |
+| Account | `v6-account` (merge `497c92c`) | Mail module (console / resend / http / smtp / off), hashed single-use tokens (migration 030), forgot / reset / confirm routes and pages, "Unconfirmed" badge and banner, Google-vouched confirmation, alert email only to a confirmed address. |
+| Providers and widgets | `v6-providers-widgets` (merge `e0c6966`) | Tier 0 sources behind `/api/data`: CoinMarketCap, Coinalyze (recorded every 15 min), Fear & Greed, GDELT, Frankfurter, metals, Treasury, FRED, EIA, SEC EDGAR. Pulse and Macro tabs, cross-venue derivatives card, World markets widget view with a narrow CSP, per-source credit lines, widget-only symbols refused by paper trading, alerts and the Analyst. |
+| Data platform | `v6-data-platform` (merge `c4edbce`) | Market calendars (crypto, FX, NSE/BSE, NYSE) wired into alerts, paging, history, VWAP and paper fills; calendar-aware cache headers; provider registry and Instrument model; wider symbol grammar; tick-size minMove and exchange time zone; paper account currency; asset-class tabs; per-user hub keys; upstream token hook; feed freshness in AI tools and alert copy; Mumbai / Singapore region; dev badge off. |
+
+**Hardening.** Playwright suite (22 tests) and CI job, test mail outbox, sidebar overflow menu, and fixes for the phone page width, sign-in submit during the mode switch and Escape on Layouts checkboxes.
+
+**Review and fix rounds.**
+- Round 1 (`d9eeec8`): long sheets scroll with their footer on screen, legend and chooser menus stay in the viewport, last-price tag font, shared undo toasts, scan links open the Screener, the guest alert editor explains sign-in rules, widget loader timing, funding per settled row and from the real fill time, reset/verify checks as POST, `MAIL_PROVIDER=console` off in production, snapshot hygiene and retention, SEC limited to offered tickers, SOFR dropped, widgets fail closed, narrower CSP, CMC cap, Vision mirrors documented as development-only.
+- Round 2 (`76a0ba3`): India widgets on BSE ids, Rewind badge under the legends and pill re-clamp, phone style bar and pane header placement, Analyst header on narrow panels, TOKEN label for tokenised stocks and leveraged ETFs, credits frozen into shared reports, sign-out on a revoked session, `get_funding_oi` Binance-only and annualized from the real interval, Coinalyze history behind the kill switch, Rewind paper accounts in the pair's quote, indicator alerts refuse non-close sources, per-IP cap on "already exists" answers.
+
+**Tests.** 896 at V5. Through the merges: 949 → 995 → 1057 → 1112 → 1179 → 1238 → 1285 → 1371 → 1423, then 1436 after hardening. **1488 tests in 146 files at the end**, plus 22/22 Playwright tests. `npm run ci` (typecheck of backend, frontend and e2e, then Vitest) passes.
+
+**Re-score.** `../tradeview-research/gap-check/STATUS-v6.md`: P2 131 met, 1 partial, 0 missing, 2 deferred (of 134). Account gaps: 8 met, 1 partial, 1 deferred. Batch 6b and the other V5 leftovers: 9 met, 1 partial, 2 deferred, so P1 is now 105 met, 1 partial and 2 deferred of 108. P0 31/31, no regressions.
+
+**Still open.**
+- Partial: data-t0-macro (the World Bank source was not built; it was not in any V6 batch list); the replay-layouts runtime re-run (named layouts, link sync, typed go-to and range tooltips not driven in a browser); the `User` type has no `emailVerified` field.
+- Deferred: replay speed re-measure (manual), drawings-g11 (n/a), the OKX feed drop (OKX off by default), the leftover local BTCUSDT 105,480 alert (manual), payments.
+- Found while scoring: `--up` / `--down` still colour some non-price states (account form messages and password strength, error overlays and toasts, `.status-open`). A small token follow-up.
+- Found while scoring: "Create alert" (Analyst proposal card, Strategy Lab hand-off) and "Add condition" (screener) still use the wording alerts-g10 removed from the alert editor.
+- Not run on GitHub yet: the CI e2e job (Chrome install, Binance mirrors). The e2e suite depends on live Binance data (no recorded-data mode).
+- Unverified against live services: Coinalyze funding units, and every US / global widget symbol.
+
+**Decisions made in V6.**
+- All proposed data sources are approved (CoinMarketCap, Coinalyze, Fear & Greed, GDELT, Frankfurter, metals, Treasury, FRED, EIA, SEC EDGAR, TradingView widgets).
+- Market scope is global plus India.
+- Widgets keep TradingView's branding untouched (no CSS overrides; our caption sits outside the frame).
+- No paper trading, alerts or Analyst on widget-only symbols; they never load on our chart.
+- Our own names and keys continue: "Indicator sets", "Scorecard", "Trade log", "And also…", "Set alert", J (go to), U (view back), Z (stamp), Alt+Y (Analyst).
+- Unconfirmed accounts keep every feature; only alert email waits for a confirmed address.
+
+**Decisions pending for the owner.**
+- Payments: pick a provider, and get Binance's written OK (data-lic-14) before real billing.
+- Product name.
+- AI billing: server credits only, or BYOK as well.
+- Merge `v6` to `main` after a browser pass of the manual checks in STATUS-v6.md.
+- The screener preset name "Top losers" (a common term, also used by TradingView).

@@ -21,7 +21,11 @@ npm run dev
 - **Charts:** candles, hollow candles, bars, line, area or Heikin Ashi, plus volume. 14 timeframes from 1m
   to 1M (favorites as buttons, the rest in the ▾ menu). Linear, log or % price scale (% is the change from
   the first visible bar). Older candles load automatically as you scroll back. Symbol search (Ctrl+K),
-  live watchlist. Tickers that reuse a stock index or fund name (SPX, NDX, SPY, QQQ…) carry a TOKEN badge.
+  live watchlist. Tickers that reuse a stock index or fund name (SPX, NDX, SPY, QQQ…), tokenised stocks and
+  leveraged-ETF tokens carry a TOKEN badge. The price scale steps by the venue's tick size, and the time axis
+  and crosshair use the exchange's time zone. Each market follows its trading calendar (24/7 crypto, FX
+  24x5, NSE/BSE and NYSE/Nasdaq sessions and holidays), which also drives VWAP resets, alert gap checks and
+  paper fills. Symbol search shows asset-class tabs when the server serves more than one class.
 - **Data freshness:** every streamed or fetched number says how fresh it is. A feed badge (LIVE, DELAYED,
   EOD, DAILY REF or CLOSED) sits next to the header quote, in the chart legend, on watchlist rows and on the
   derivatives snapshot ("snapshot hh:mm"). A feed that stops updating loses its LIVE badge after a few
@@ -36,26 +40,41 @@ npm run dev
   its source's credit line right under it and a freshness badge; a source that is down keeps showing its
   last value with a "showing data from hh:mm, retrying" line. Keyless sources are on by default; keyed ones
   appear once their key is set on the server.
-- **World markets (widget view):** Indian indices and stocks (Nifty 50, Nifty Bank, Sensex, the large
-  banks, Reliance, Infosys…), US funds and large caps, world indices and an economic calendar, shown inside
+- **World markets (widget view):** Indian stocks and the Sensex on their BSE listings (the large banks,
+  Reliance, Infosys, TCS…; the free widgets refuse NSE ids, so NSE links open the BSE listing), US funds and
+  large caps, world indices and an economic calendar, shown inside
   TradingView's free widgets (delayed, their branding untouched), plus SEC EDGAR fundamentals and latest
   filings for US companies. Open it from the **World** top-bar button or from symbol search ("Other
   markets"). These symbols never load on our chart, and paper trading, alerts and the Analyst refuse them.
 - **Keyboard:** press `?` for the shortcuts sheet. It lists every chart key (drawing tools, Rewind, the
-  indicator picker, the alert key) and lets you rebind them. Chart keys act on the focused chart only, and
+  indicator picker, the alert key, J go to, U view back, Ctrl+S save layout, Alt+Y / Alt+Q for the
+  Analyst) and lets you rebind them. Chart keys act on the focused chart only, and
   they pause while you type or work in a panel, dialog or menu. They are our own map, not another
   product's.
 - **Layouts:** 1, 2 (side by side or stacked), 3, 4, 6 or 8 charts, each with its own symbol, timeframe, chart
   type, scale and indicators. Click a chart to focus it; the toolbar edits the focused chart. The Layouts menu
-  (top bar) saves named layouts (create, rename, duplicate, delete, switch; they auto-save and sync to your
-  account). Every grid, up to 8 charts, is open to everyone. The chain chip on each chart puts it in a colored
-  link group; linked charts share symbol, interval, crosshair and/or time range (choose in the chip's menu).
+  (top bar) saves named layouts (create, rename, duplicate, delete, switch; they sync to your account). The
+  list has search (name or symbol), Recent / A–Z sort, stars that keep a layout on top and a subtitle such
+  as "BTCUSDT 4h +3 · edited 5 h ago". An unsaved dot marks edits; auto-save can be switched off, and
+  "Save now" or Ctrl+S saves. Every grid, up to 8 charts, is open to everyone; drag the handles between
+  charts (or use the arrow keys) to resize them, double-click to even a row or column out, and the sizes are
+  saved per layout. The chain chip on each chart puts it in a colored link group; linked charts share
+  symbol, interval, crosshair, time range and/or "Center on clicked bar" (choose in the chip's menu). New
+  layouts share crosshair and range by default, and a single chart that grows into a grid starts linked.
 - **Chart tools:** our own last-price tag with a bar-close countdown (a filling progress bar with the time
-  left, ▲/▼ for direction), date-range buttons (1D 5D 1M 3M 6M YTD 1Y 5Y All, each on a fitting timeframe) and
-  go-to-date on the focused chart, and a camera button to download or copy the chart (or the whole layout) as a
-  PNG with a footer: wordmark, OHLC, capture time in UTC and the Lightweight Charts credit.
+  left, ▲/▼ for direction), date-range buttons (1D 5D 1M 3M 6M YTD 1Y 5Y All; the active one is lit and
+  shows its timeframe, and a range keeps the chart's own timeframe when it fits, as each tooltip says), and
+  go-to on the focused chart (J): a typed UTC date, an offset such as -3d or -6mo, "yesterday", or a From–to
+  range, with a target marker that fades out. U (or the back button) undoes range, go-to and timeframe
+  changes. A camera button downloads or copies the chart (or the whole layout, named after it) as a PNG with
+  a footer: wordmark, OHLC, capture time in UTC and the Lightweight Charts credit; it also exports the bars
+  on screen as CSV.
 - **Rewind** (top bar): click a bar (or pick a date / N bars back) to start, then play, pause
-  or step (`.` forward, `,` back, `K` play or pause; rebindable in the shortcuts sheet) at 1x-10x. Works on any timeframe (switching keeps the replay clock);
+  or step (`.` forward, `,` back, `K` play or pause, Shift+, / Shift+. slower or faster; rebindable in the
+  shortcuts sheet) at 1x-10x. The start picker also takes a time (snapped to the bar open), a Random start
+  and a Blind mode that hides dates, the time axis and the clock. The transport is a pill you can drag by its
+  grip. Linked charts that share the visible range replay along on their own symbol and timeframe (view
+  only). Drawings made during a rewind never show before the bar they were drawn on. Works on any timeframe (switching keeps the replay clock);
   history is fetched as the rewind advances, and indicators recompute on the replayed bars. A rewound chart is
   cut off from the live market: it shows a "Rewind · <time> UTC" badge, and gets no live candles, live
   paper-trading lines or live alert levels. The Rewind dock tab trades a separate 10,000 USDT paper account on
@@ -69,9 +88,16 @@ npm run dev
   visible-range volume profile with POC and value area, oscillators (RSI, Stochastic, Stoch RSI, MACD, CCI,
   Williams %R, ROC, Momentum, MFI, TRIX, Ultimate, Awesome, Elder Ray, %B), volume (Volume + MA, OBV, A/D,
   Chaikin Money Flow, CVD estimated from candles) and volatility (ATR, historical volatility, Z-score, band
-  width). The picker (Indicators button or Shift+I on the focused chart, rebindable) has search, categories and favorites; legend rows on the
-  chart show values at the crosshair with show/hide, settings and remove; templates save and apply
-  indicator sets. Settings saved before version 2 are migrated.
+  width). The picker (Indicators button or Shift+I on the focused chart, rebindable) has search, categories,
+  Favorites and Recent, a placement chip and default inputs on each row, and a detail panel beside the
+  focused row. Legend rows on the chart show values at the crosshair with show/hide, settings and a menu:
+  Duplicate, Alert on this indicator…, Apply to output of… (an indicator on another's output) and Layer
+  order. Select an indicator and press Delete to remove it; Ctrl+Z / Ctrl+Y undo and redo indicator
+  changes. Settings have Parameters, Appearance (hex color, opacity and plot type per output) and Display
+  (axis label, legend values and inputs, precision, the timeframes it draws on) tabs, and "Save as my
+  default" sets the starting point for new ones of that type. Indicator panes have a slim header with a
+  drag grip. "Indicator sets" offers starter sets and saves your own. Settings saved before version 2 are
+  migrated.
 - **Drawing tools** (left rail, 30 tools in five groups with fixed category icons; the small arrow,
   right-click or → opens a group's menu, a bottom sheet on phones): Lines (trend L, ray R, extended X,
   measure line I, arrow A, horizontal line H, horizontal ray Shift+H, vertical line V, cross line Shift+V),
@@ -85,11 +111,18 @@ npm run dev
   Shift+click with the cursor measures; every range label carries its unit (Δ price, %, ticks, bars,
   duration, volume). Click-click or press-drag to draw (3-point tools take a third click; a path ends with
   Enter or a double-click). A selected drawing gets a style bar (theme-following colors, width, dash, fill
-  opacity, label or text, lock, hide, clone, delete, close). Canvas controls (one rail button) hold Snap
+  opacity, label or text, lock, hide, clone, delete, close, saved looks per tool). Settings (style bar or
+  double-click a drawing) has Look, Position (exact UTC times and prices), Show on (which timeframes it
+  appears on) and, for planners, Trade (account, risk, fee per fill, quantity decimals; risk sizing includes
+  fees). Every tool has a single default key and a one-line help text; each menu has a search box and a
+  Recent list, and ☆ stars a tool onto the draggable Quick bar on the focused chart. A Stamp tool (Z) drops
+  emoji or word stickers. The cursor button chooses the pointer (crosshair, dot or plain arrow) and holds an
+  Eraser (Shift+E; locked drawings stay). Canvas controls (one rail button) hold Snap
   (Off / Soft / Hard, G cycles, hold Ctrl to flip), Sticky tool (S), hide and lock by scope (Shift+O hides
   everything) and Clear with a live count that keeps locked drawings unless you include them. Arrow keys
   nudge the selection (Shift: ×10), Ctrl+D clones, Delete removes, Esc cancels, Ctrl+Z / Ctrl+Y undo and
-  redo. The Drawings sidebar tab lists them with show/hide, lock and delete. Drawings are saved per symbol,
+  redo. The Drawings sidebar tab lists the series, indicators and drawings with show/hide, lock and delete;
+  drawings can be renamed (F2) and reordered (drag or Alt+Up/Down). Drawings are saved per symbol,
   stay in place across timeframes and sync to your account when signed in.
 - **Exchanges & markets:** symbol search (Ctrl+K) picks the market (spot or USDT perpetual) on Binance.
   In a development build with the non-commercial venue flag on, it also offers Bybit and OKX; badges then
@@ -108,16 +141,26 @@ npm run dev
   each opens a short prefilled sheet with the chart's symbol and interval and a tick-rounded level. Press ?
   for every shortcut. New firings show as a count on the Alerts tab and its History view until History is
   opened, and clicking an alert notification opens the chart on that symbol. Signed out, alerts live in the
-  browser and are checked while the page is open (toast, chime, browser notification). Signed in, alerts run
-  on the server around the clock: price crosses / above / below, % move over N bars, RSI levels and crosses,
-  SMA/EMA crosses, MACD signal crosses and Bollinger band touches, combined with AND (up to 5 conditions),
-  with one trigger choice: Once, Each candle, On candle close or Every tick (with a cooldown and optional
-  expiry). Messages can use `{symbol}`, `{price}`, `{interval}` and `{time}`. The manager is one searchable
-  list with status chips (Active, Paused, Triggered, Expired), and History and Channels open from its
-  header. Alerts set from a chart take their direction from the live price, never from a rewound bar, and
+  browser and are checked while the page is open (toast, chime, browser notification), with the same editor
+  for price rules (several rules, ranges, repeat with cooldown, expiry, name, message, sound). Hovering or
+  focusing the price scale shows a bell that opens a price alert at that level. Signed in, alerts run
+  on the server around the clock: price rises / falls / moves through a level, enters, leaves, is inside or
+  outside a range, price against an SMA or EMA, % move over N bars (two closes), RSI levels, crosses and
+  ranges, SMA/EMA crosses, MACD signal crosses and Bollinger band touches, written as sentences and
+  combined with AND (up to 5 conditions, "And also…"), with one trigger choice: Once, Each candle, On candle
+  close or Every tick (with a cooldown and optional expiry). Indicator legends offer "Alert on this
+  indicator…". Messages can use `{symbol}`, `{price}`, `{interval}`, `{time}` and `{name}`, picked from a
+  token list with a live preview. Each alert can turn its pop-up and chime off. The editor shows how many
+  of the plan's server alerts are active and offers "Save paused" when full. The manager is one searchable
+  list with status chips (Active, Paused, Triggered, Expired), sort, an "Only <symbol>" filter, a result
+  count and bulk pause / resume / delete inactive; cards flag alerts that expire within 72 h ("Extend 7
+  days"), offer Restart on a fired Once alert and warn when a rule's indicator settings differ from the
+  chart's. History and Channels open from its header, and History shows each channel's HTTP code.
+  Alerts set from a chart take their direction from the live price, never from a rewound bar, and
   the bell tool is off on a rewound chart. The browser asks for notification permission only when you turn
   notifications on. Deliveries go to browser push (service worker, works with the tab closed), Telegram, a signed
-  webhook (Pro) or email, and every firing is kept in the History view with its delivery results.
+  webhook (Pro; a JSON envelope, or the alert message alone as JSON or plain text) or email (to the account
+  address once it is confirmed), and every firing is kept in the History view with its delivery results.
 - **Order book & trades** (sidebar): top bid/ask levels with depth bars and the spread, plus a live
   recent-trades feed. Click a price to load it into the paper-trading ticket.
 - **Order flow** ("Order flow" in the top bar): a depth **heatmap** of resting liquidity behind the candles
@@ -127,7 +170,9 @@ npm run dev
   and **large-trade bubbles** (top 0.5% of trades by notional). The **DOM** sidebar tab is a price ladder with
   bid/ask size and traded volume per price; click a price to load it into the order ticket. Heatmap and
   footprint history start when a symbol is first viewed (footprints also backfill ~30,000 recent trades).
-- **Paper trading** (bottom bar): a simulated 10,000 USDT account on live prices. Market, limit and stop
+- **Paper trading** (bottom bar): a simulated 10,000 USDT account on live prices (the account carries its
+  currency and trades markets priced in it; while a session market is shut, market orders and closes are
+  refused and limit orders wait for the open). Market, limit and stop
   orders, long or short (1x: exposure can't exceed equity), 0.1% commission, optional take profit / stop
   loss. Positions, stops, targets and working orders appear as lines on the chart; drag a line to move it,
   click its × to cancel or close. Positions, orders and history tables with live P&L. Orders are checked
@@ -135,8 +180,12 @@ npm run dev
 - **Strategy Lab** (bottom bar, expandable to full screen). It replaced the old strategy tester, whose four
   presets (MA crossover, RSI reversal, MACD signal cross, Bollinger reversal) are now built-in templates.
   A parity test shows they produce the same trades as the old engine. History runs from 1,000 bars up to
-  "All history" (the pair's full history, capped at 200,000 bars, loaded in parallel with a progress bar).
-  If the pair has fewer bars than you asked for, a warning says "Only N of M bars exist".
+  "All history" (the pair's full history, capped at 200,000 bars, loaded in parallel with a progress bar),
+  or a date range: the last 7 / 30 / 90 / 365 days or custom UTC dates, with 500 warm-up bars before the
+  start. If the pair has fewer bars than you asked for, a warning says "Only N of M bars exist". The Lab has
+  three zones, Build | Assumptions | Results (Build and Assumptions share a column below 1360 px); the idle
+  screen offers "Pick a template" and "Build a rule", and a badge warns when the chart shows Heikin Ashi or
+  another synthetic chart type while the Lab tests real OHLC.
   - *Rules*: a no-code builder. Entry/exit conditions compare prices, constants and indicators (SMA, EMA,
     RSI, MACD, Bollinger, ATR, Stoch RSI, VWAP, highest/lowest, ROC, each with an optional "bars ago") with
     crosses above/below, >, <, ≥, ≤ or rising/falling for N bars, in nested AND/OR groups; long, short or
@@ -147,9 +196,12 @@ npm run dev
   - *Script*: write `onBar(ctx, ta)` in JavaScript with `ta.sma/ema/rsi/macd/bb/atr/…`,
     `ctx.buy/sell/close` and `ctx.position`. Scripts run in a locked-down Web Worker (no network,
     storage or messaging) and are stopped after 20 s.
-  - *Engine* (`lib/strategy/engine.ts`): commission plus slippage in bps and ticks on by default, fills
-    at the next bar's open or the signal bar's close, no lookahead, stop assumed before target when one
-    bar touches both, gaps fill at the open, 1x exposure cap.
+  - *Engine* (`lib/strategy/engine.ts`): commission plus slippage in bps and ticks on by default, a
+    separate maker rate on take-profit fills, perpetual funding from settled history (or a flat estimate),
+    fills at the next bar's open or the signal bar's close, no lookahead, stop assumed before target when
+    one bar touches both, gaps fill at the open. Pyramiding (N extra same-side entries) and leverage up to
+    125x, with a liquidation exit at the maintenance margin (1x by default). Intrabar precision checks stops,
+    targets and trailing stops on the finest lower timeframe that fits.
   - *Optimizer*: grid search over up to 3 parameters on parallel workers, ranked by a chosen metric,
     with a heatmap for 2 parameters; *walk-forward* analysis with rolling in/out-of-sample windows.
   - *Portfolio*: up to 8 symbols sharing one cash account and equity curve.
@@ -157,24 +209,37 @@ npm run dev
     and as wins/trades), profit factor, expectancy, fees paid, average bars in trade and max consecutive
     wins/losses. Each metric is split All / Long / Short. A position still open on the last bar is reported
     as open, with open P&L and an open-trade count, and stays out of win rate, profit factor and streaks.
-    A run with no trades shows an empty state instead of zero tiles. The report also has an equity and
-    drawdown chart in currency or percent, and a monthly returns table.
+    A run with no trades shows an empty state instead of zero tiles. The Scorecard groups tiles into Return
+    / Risk / Trade quality / Costs, each with an info tip. The report also has an equity and drawdown chart
+    in currency or percent (hover shows the trade at that time, click jumps the price chart to it) and a
+    monthly returns table. Pin a run and "Compare A/B" shows the metric differences and both equity curves.
+    Runs announce themselves to screen readers and with a toast. Trade markers are our own chevrons with a
+    size badge (entries) and diamonds (exits).
+  - *Hand-offs*: one click opens the alert editor with a draft built from the entry rule (rules alerts
+    can't express are listed); a signed-in user can share a read-only report link (`/lab/report/<id>`).
   - *Assumptions card*: every report lists what the result depends on: market, starting capital, position
     size, exits, commission, slippage, fill timing, the intrabar rule, how a position open at the end is
     treated, and the requested and tested ranges and bars used (times in UTC).
     The CSV export starts with the same assumptions block.
-  - *Trade log*: sortable columns, a column chooser, entry and exit reasons (the rule that fired), duration,
-    MFE/MAE, fees and cumulative P&L. Rows are keyboard-reachable. Selecting a row scrolls the chart to that
+  - *Trade log*: a virtual list with sortable columns, a column chooser, entry and exit reasons (the rule
+    that fired), duration, MFE/MAE, fees, funding and cumulative P&L. Rows are keyboard-reachable
+    (Up/Down/Home/End). Selecting a row scrolls the chart to that
     trade, and clicking a marker on the chart selects its row. During a Rewind, markers after the replay
     cursor are hidden.
   - Strategies can be saved to a personal library (synced when signed in).
 
 - **Screener** (bottom bar, or full view): every Binance USDT spot pair with price, 24h change and volume,
-  24h volatility, RSI(14) and EMA(20/50) trend on 1h and 4h, distance from the 24h high/low, a volume-spike
-  ratio and a 24h sparkline. Sort any column, filter by name, use the presets (top gainers, oversold RSI,
-  volume spikes, near 24h high) or build your own conditions (≥, ≤, between, outside; fields grouped
-  Momentum / Volatility / Liquidity), shown as removable chips above the table, with undo and redo while
-  you edit. Save them as scans, which you can rename and which sync to your account when signed in. Rows
+  24h volatility, RSI(14) and EMA(20/50) trend on 1h and 4h (15m and 1D on demand), distance from the 24h
+  high/low, a volume-spike ratio and a 24h sparkline. Column sets (Standard / Momentum / Volatility) and a
+  column chooser (show, hide, reorder) are saved with the scan. Sort any column, filter by name (the search
+  is shared by the dock and the full view), use the presets (top gainers, top losers, oversold RSI, volume
+  spikes, near 24h high, near 24h low, volatility expansion) or build your own conditions (≥, ≤, between,
+  outside; a searchable field picker grouped Momentum / Volatility / Liquidity / Price, a timeframe slot for
+  RSI and EMA trend, quick values, Clear all), shown as removable chips above the table, with undo and redo
+  while you edit. Save them as scans, picked from a header dropdown, which you can rename and which sync to
+  your account when signed in. Unsaved edits are kept per scan when you switch, the scan (conditions, sort,
+  columns) lives in the URL so a link reopens it, deleting a scan can be undone from a toast, and the
+  visible columns export as CSV. The chart symbol's row scrolls into view. Rows
   are virtualized. A background refresh keeps your scroll position and briefly flashes the cells that
   changed. A badge shows how old the data is: it turns to "Stale" after two missed refreshes, and on
   errors it shows the time of the last good data while retrying with backoff (30 s up to 5 min). Click a row (or Enter) to load the pair on the focused chart; ☆ or W adds it to
@@ -188,13 +253,22 @@ npm run dev
   perp funding and open interest, Strategy Lab backtests), never invented numbers. Each answer ends with a
   "Data used" line (symbol, timeframe, range, tools). "Alert me when…", "build a strategy that…" and
   requests for levels or lines come back as cards you confirm: alerts go to the Alerts panel; strategies can be
-  backtested on the current chart, saved or copied as StrategySpec JSON; drawing proposals show a ghost
-  preview with Apply / Discard and can be undone. "New chat" clears the thread. Signed out, the composer
+  backtested on the current chart, opened in the Strategy Lab, saved or copied as StrategySpec JSON;
+  drawing proposals show a ghost preview with Apply / Discard and can be undone. Alt+Y moves between the
+  chart and the message box, and Escape steps back one layer at a time (history, streaming answer, range
+  tool, selection, chart). Suggestions take the chart's indicators and any open paper position into
+  account. "New chat" starts a new thread; earlier chats are kept (20, searchable, synced). Each answer has
+  Copy, Helpful / Wrong feedback (only the rating, symbol, timeframe and tool names are stored) and its own
+  disclaimer. Every market-data tool result says its source, feed and age. Signed out, the composer
   stays visible but disabled with a Sign in button, and an unsent draft survives a reload. The panel is
   called "Analyst" everywhere; the model id stays on the server. One credit per question from the plan's
   monthly allowance. Analysis, not financial advice.
 
-- **Accounts and plans:** email + password or Google sign-in. Signed in, layouts, drawings, indicator
+- **Accounts and plans:** email + password or Google sign-in. "Forgot password?" mails a 30-minute reset
+  link (the same answer for any address; a reset signs out every session), and a new account gets a 24-hour
+  link to confirm its email (an "Unconfirmed" badge and banner offer a resend; Google-vouched addresses are
+  confirmed). Unconfirmed accounts keep every feature; only alert email waits for a confirmed address. A
+  session revoked elsewhere signs the tab out with a notice. Signed in, layouts, drawings, indicator
   templates, watchlists, alerts, the paper account, Strategy Lab settings and screener scans sync to the
   server (see *Accounts and cloud sync*); signed out, everything stays in the browser's localStorage. The
   free plan is generous: unlimited indicators (a notice at 25 per chart suggests hiding some, nothing is
