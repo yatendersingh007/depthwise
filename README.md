@@ -266,7 +266,9 @@ npm run dev
   monthly allowance. Signed-in users can also add their own key for an AI provider in Settings → AI:
   Anthropic, OpenAI, OpenRouter, Novita AI, AI/ML API (aimlapi.com), Groq, Together AI, DeepSeek, Mistral,
   Google Gemini, xAI, or any OpenAI-compatible endpoint (Custom), with a model picked from the key's own
-  model list. It takes over when the credits run out (or always, with "Always use my key"), spends no
+  model list (searchable, with context and price where the provider lists them) and a reasoning effort
+  from the levels that provider documents (or its default); both can be changed later without entering
+  the key again. It takes over when the credits run out (or always, with "Always use my key"), spends no
   credits and is billed by that provider to their own account; the answer footer names the provider and
   model and shows token usage when reported. The key is checked with the provider before it is saved,
   stored encrypted, and only its last four characters are ever shown; a failing key is reported in the
@@ -407,11 +409,11 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `PUT /api/state/:key` | `{ value, version }`; optimistic concurrency (409 with `current` on mismatch), 256 KB per key |
 | `DELETE /api/state/:key[?version=n]` | Removes a key |
 | `GET /api/ai/status` | `{ enabled, signedIn, credits, byok }` for the Analyst (the server's model id stays on the server); `byok` is `{ available, present, alwaysUse, provider }` for signed-in users |
-| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range?, visible?, indicators? } }` → `text/event-stream` (`meta` with `using: "plan" \| "own_key"` and, for own-key answers, `provider` and the user's own `model`; `text`, `tool`, `proposal`, `notice`, `done` (with `usage` tokens for own-key answers when reported) / `error`); signed in, 1 credit (none on the user's own key), per-user rate limit (402 when credits run out and no own key is saved, 503 when not configured) |
-| `GET /api/ai/byok` | The user's own AI provider keys: `{ available, customAllowed, providers, saved: [{ provider, label, baseUrl, model, last4, addedAt, lastUsedAt, lastError, lastErrorAt, active }], present, provider, model, alwaysUse, … }`, never a key |
-| `POST /api/ai/byok/test` | `{ provider, apiKey?, baseUrl?, model? }` → `{ ok, models }`: checks the typed (or saved) key with the provider and lists its models; saves nothing; counts toward the key-check limit |
-| `PUT /api/ai/byok` | `{ provider, apiKey?, baseUrl?, model? }` (`provider` defaults to `anthropic`); checked live with the provider, stored encrypted and made active (422 `byok_rejected` / `byok_model_unknown` / `byok_base_url`, 502 `byok_unverified`, 503 `byok_unavailable` without `KEY_ENCRYPTION_SECRET`); without `apiKey` it only changes the saved key's model; 5 key checks per user per 10 min |
-| `PATCH /api/ai/byok` / `DELETE /api/ai/byok[/:provider]` | `{ alwaysUse?, active? }` (use the key even while credits remain / switch the active provider) / remove one provider's key or all |
+| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range?, visible?, indicators? } }` → `text/event-stream` (`meta` with `using: "plan" \| "own_key"` and, for own-key answers, `provider`, the user's own `model` and their `effort` when set; `text`, `tool`, `proposal`, `notice`, `done` (with `usage` tokens for own-key answers when reported) / `error`); signed in, 1 credit (none on the user's own key), per-user rate limit (402 when credits run out and no own key is saved, 503 when not configured) |
+| `GET /api/ai/byok` | The user's own AI provider keys: `{ available, customAllowed, providers, saved: [{ provider, label, baseUrl, model, effort, last4, addedAt, lastUsedAt, lastError, lastErrorAt, active }], present, provider, model, effort, alwaysUse, … }`, never a key; each provider lists its `efforts` (null = no effort control) |
+| `POST /api/ai/byok/test` | `{ provider, apiKey?, baseUrl?, model? }` → `{ ok, models, modelInfo? }` (context length, price per 1M tokens and reasoning support per model when the provider lists them): checks the typed (or saved) key with the provider and lists its models; saves nothing; counts toward the key-check limit |
+| `PUT /api/ai/byok` | `{ provider, apiKey?, baseUrl?, model?, effort? }` (`provider` defaults to `anthropic`); checked live with the provider, stored encrypted and made active (422 `byok_rejected` / `byok_model_unknown` / `byok_base_url`, 502 `byok_unverified`, 503 `byok_unavailable` without `KEY_ENCRYPTION_SECRET`); without `apiKey` it only changes the saved key's model and effort; 400 `byok_effort` for a level the provider doesn't take; 5 key checks per user per 10 min |
+| `PATCH /api/ai/byok` / `DELETE /api/ai/byok[/:provider]` | `{ alwaysUse?, active?, provider?, model?, effort? }` (use the key even while credits remain / switch the active provider / change a saved key's model or effort without the key, the active one unless `provider` is given) / remove one provider's key or all |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
 | `GET /api/billing/config?tz=` | `{ enabled, sandbox, suggestedCurrency, graceDays, providers }` with public identifiers only (Razorpay key id, Paddle client token) |
 | `POST /api/billing/checkout` | `{ plan, currency?: "INR" \| "USD", timeZone? }`; signed in with a confirmed email (403 `email_unverified`); 503 `billing_disabled` while `BILLING_ENABLED` is off → Razorpay subscription id or Paddle price id + custom data |
@@ -445,7 +447,7 @@ thinking, server-side refusal fallback, and prompt caching on the frozen system 
 (`prompt.ts`, `tools.ts`). Tools read Binance through `marketData.ts` and compute with `quant/`, ports of the
 frontend indicator and backtest math so quoted numbers match the chart. Alert and strategy proposals are
 validated with zod (`schemas.ts`) and sent to the browser as cards. Credits per user and month live in
-`ai_usage` (migration 005). Users' own provider keys (`byok.ts`, table `ai_byok_keys`, migration 044) are
+`ai_usage` (migration 005). Users' own provider keys (`byok.ts`, table `ai_byok_keys`, migrations 044 and 045) are
 sealed with the shared AES-256-GCM box in `backend/src/security/secretBox.ts` (also used for exchange
 keys); `routes.ts` decides per request whether a plan credit and the server key or the user's key answers.
 `providers/` holds the provider presets, the OpenAI-compatible Chat Completions adapter

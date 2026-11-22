@@ -2,14 +2,18 @@ import { describe, expect, it } from "vitest";
 import { fakeMarket } from "../../test/aiFakes.js";
 import { fakeTransport, sseData, textCompletion, toolCompletion } from "../../test/providerFakes.js";
 import { createKeyChecker } from "../byok.js";
-import type { ChatEvent } from "../chat.js";
+import { EFFORT_UNSUPPORTED_NOTE, type ChatEvent } from "../chat.js";
 import { SYSTEM_PROMPT } from "../prompt.js";
 import { TOOL_DEFINITIONS } from "../tools.js";
 import {
   assembleTurn,
   errorDetail,
   listModels,
+  modelInfoOf,
   OPENAI_MAX_TOKENS,
+  OPENAI_REASONING_MAX_TOKENS,
+  rejectsBudget,
+  rejectsEffort,
   rejectsTools,
   runOpenAiChat,
   sseChunks,
@@ -20,6 +24,7 @@ import {
   type Conversation,
   type OpenAiTarget,
 } from "./openaiCompat.js";
+import { effortBody, nearestEffort } from "./presets.js";
 
 const KEY = "sk-or-v1-0123456789abcdefghijklmnopqrstuvwxyz";
 const TARGET: OpenAiTarget = { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: KEY, model: "acme/model-1", headers: { "X-Title": "Depthwise" }, streamUsage: true };
@@ -298,6 +303,121 @@ describe("reasoning models", () => {
     expect(events.filter((e) => e.type === "text").map((e) => (e as { delta: string }).delta).join("")).toBe("Answer.");
     expect(JSON.stringify(events)).not.toContain("secret thoughts");
     expect(requests[0].json).toMatchObject({ max_tokens: 64_000, separate_reasoning: true, reasoning_effort: "max" });
+  });
+});
+
+describe("reasoning effort", () => {
+  const effortRun = async (handler: Parameters<typeof fakeTransport>[0], target: Partial<OpenAiTarget>) => {
+    const { transport, requests } = fakeTransport(handler);
+    const events: ChatEvent[] = [];
+    const result = await runOpenAiChat({ transport, target: { ...TARGET, ...target }, conversation: CONVO, maxTurns: 3, deps: { market: fakeMarket() }, emit: (e) => events.push(e) });
+    return { requests, events, result, text: events.filter((e) => e.type === "text").map((e) => (e as { delta: string }).delta).join("") };
+  };
+
+  it("maps each effort parameter style onto request fields", () => {
+    expect(effortBody("reasoning_effort", "high")).toEqual({ reasoning_effort: "high" });
+    expect(effortBody("openrouter_reasoning", "xhigh")).toEqual({ reasoning: { effort: "xhigh", exclude: true } });
+    // Anthropic's effort travels in ChatSettings (output_config), not in a Chat Completions body.
+    expect(effortBody("anthropic", "max")).toEqual({});
+    expect(effortBody("reasoning_effort", null)).toEqual({});
+    expect(effortBody(undefined, "high")).toEqual({});
+  });
+
+  it("maps the server's AI_EFFORT onto a provider's own levels", () => {
+    expect(nearestEffort("medium", ["low", "high", "max"])).toBe("high");
+    expect(nearestEffort("xhigh", ["none", "low", "high", "max"])).toBe("max");
+    expect(nearestEffort("low", ["none", "low", "high", "max"])).toBe("low");
+    expect(nearestEffort("max", ["low", "medium", "high"])).toBe("high");
+    expect(nearestEffort("high", [])).toBeNull();
+  });
+
+  it("recognises a refused effort field, and not unrelated refusals", () => {
+    expect(rejectsEffort(400, "Unsupported parameter: 'reasoning_effort' is not supported with this model.")).toBe(true);
+    expect(rejectsEffort(400, "Unrecognized request argument supplied: reasoning")).toBe(true);
+    expect(rejectsEffort(422, "Invalid value for effort: 'xhigh'")).toBe(true);
+    expect(rejectsEffort(404, "No endpoints found that support the requested parameters: reasoning")).toBe(true);
+    expect(rejectsEffort(400, "Extra inputs are not permitted: field 'foo'")).toBe(true);
+    expect(rejectsEffort(400, "Unsupported parameter: 'tools'")).toBe(false);
+    expect(rejectsEffort(400, "Invalid model id")).toBe(false);
+    expect(rejectsEffort(401, "reasoning_effort")).toBe(false);
+    expect(rejectsEffort(500, "reasoning failed")).toBe(false);
+    expect(rejectsBudget(400, "max_tokens is too large: 32000. This model supports at most 16384 completion tokens")).toBe(true);
+    expect(rejectsBudget(400, "Invalid model id")).toBe(false);
+  });
+
+  it("sends the effort with the larger budget for its turns", async () => {
+    const { requests, events, text } = await effortRun(() => ({ body: textCompletion("Thorough answer.") }), {
+      maxTokensParam: "max_completion_tokens",
+      effort: { body: { reasoning_effort: "high" }, maxTokens: OPENAI_REASONING_MAX_TOKENS },
+    });
+    expect(text).toBe("Thorough answer.");
+    expect(events.some((e) => e.type === "notice")).toBe(false);
+    expect(requests[0].json).toMatchObject({ reasoning_effort: "high", max_completion_tokens: OPENAI_REASONING_MAX_TOKENS });
+  });
+
+  it("asks again without the effort (and at the default budget), with a note, when the model refuses it", async () => {
+    const { requests, events, text, result } = await effortRun(
+      (req) =>
+        req.json?.reasoning_effort
+          ? { status: 400, body: JSON.stringify({ error: { message: "Unsupported parameter: 'reasoning_effort' is not supported with this model.", type: "invalid_request_error" } }) }
+          : { body: textCompletion("Default answer.") },
+      { effort: { body: { reasoning_effort: "high" }, maxTokens: OPENAI_REASONING_MAX_TOKENS } },
+    );
+    expect(text).toBe("Default answer.");
+    expect(result.stopReason).toBe("end_turn");
+    expect(events.filter((e) => e.type === "notice")).toEqual([{ type: "notice", message: EFFORT_UNSUPPORTED_NOTE }]);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].json).not.toHaveProperty("reasoning_effort");
+    expect(requests[1].json).toMatchObject({ max_tokens: OPENAI_MAX_TOKENS });
+    // Tools stay on: only the effort was dropped.
+    expect(requests[1].json?.tools).toBeDefined();
+  });
+
+  it("drops OpenRouter's reasoning object the same way, only once, and still reports other failures", async () => {
+    const dropped = await effortRun(
+      (req) => (req.json?.reasoning ? { status: 404, body: JSON.stringify({ error: { message: "No endpoints found that support the requested parameters: reasoning" } }) } : { body: textCompletion("OK.") }),
+      { effort: { body: { reasoning: { effort: "high", exclude: true } }, maxTokens: OPENAI_REASONING_MAX_TOKENS } },
+    );
+    expect(dropped.text).toBe("OK.");
+    expect(dropped.requests).toHaveLength(2);
+
+    const always = fakeTransport(() => ({ status: 400, body: JSON.stringify({ error: { message: "reasoning_effort: bad value" } }) }));
+    await expect(
+      runOpenAiChat({ transport: always.transport, target: { ...TARGET, effort: { body: { reasoning_effort: "max" } } }, conversation: CONVO, maxTurns: 3, deps: { market: fakeMarket() }, emit: () => undefined }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(always.requests).toHaveLength(2); // once with, once without: never a loop
+  });
+
+  it("keeps the effort but shrinks the budget when the model's output limit is smaller", async () => {
+    const { requests, text, events } = await effortRun(
+      (req) => ((req.json?.max_tokens as number) > OPENAI_MAX_TOKENS ? { status: 400, body: JSON.stringify({ error: { message: "max_tokens is too large: 32000" } }) } : { body: textCompletion("Fits.") }),
+      { effort: { body: { reasoning_effort: "low" }, maxTokens: OPENAI_REASONING_MAX_TOKENS } },
+    );
+    expect(text).toBe("Fits.");
+    expect(events.some((e) => e.type === "notice")).toBe(false);
+    expect(requests[1].json).toMatchObject({ reasoning_effort: "low", max_tokens: OPENAI_MAX_TOKENS });
+  });
+
+  it("reads context length, prices and reasoning support from OpenRouter's models list", async () => {
+    const body = {
+      data: [
+        { id: "anthropic/claude-sonnet-4.5", context_length: 1_000_000, pricing: { prompt: "0.000003", completion: "0.000015" }, supported_parameters: ["tools", "reasoning"] },
+        { id: "meta-llama/llama-3.3-70b", context_length: 131072, pricing: { prompt: "0.0000001", completion: "bogus" }, supported_parameters: ["tools"] },
+        { id: "plain-model" },
+      ],
+    };
+    const list = await listModels(fakeTransport(() => ({ body: JSON.stringify(body) })).transport, TARGET);
+    expect(list).toEqual({
+      kind: "ok",
+      models: ["anthropic/claude-sonnet-4.5", "meta-llama/llama-3.3-70b", "plain-model"],
+      info: {
+        "anthropic/claude-sonnet-4.5": { contextLength: 1_000_000, inputPerM: 3, outputPerM: 15, reasoning: true },
+        "meta-llama/llama-3.3-70b": { contextLength: 131072, inputPerM: 0.1, reasoning: false },
+      },
+    });
+    expect(modelInfoOf({ id: "x" })).toBeNull();
+    const check = await createKeyChecker(fakeTransport(() => ({ body: JSON.stringify(body) })).transport)({ kind: "openai-compatible", label: "OpenRouter", key: KEY, baseUrl: TARGET.baseUrl });
+    expect(check).toMatchObject({ ok: true, info: { "anthropic/claude-sonnet-4.5": { reasoning: true } } });
   });
 });
 

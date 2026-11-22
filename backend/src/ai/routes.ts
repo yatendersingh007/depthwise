@@ -16,16 +16,17 @@ import {
   MODEL_ID_RE,
   ownKeyFailure,
   redactKeys,
+  type KeyCheck,
   type KeyChecker,
   type KeyTarget,
   type LoadedKey,
 } from "./byok.js";
-import { describeError, runChat, type ChatClient, type ChatEvent, type ChatResult } from "./chat.js";
+import { describeError, runChat, type ChatClient, type ChatEvent, type ChatResult, type Effort } from "./chat.js";
 import { marketDataFor, type MarketData } from "./marketData.js";
 import { contextBlock, SYSTEM_PROMPT } from "./prompt.js";
 import { baseUrlProblem, guardedHttp, hostProblem, MAX_BASE_URL_LENGTH, systemResolver, type HttpTransport, type Resolver } from "./providers/netGuard.js";
-import { runOpenAiChat, type Conversation } from "./providers/openaiCompat.js";
-import { CUSTOM_PROVIDER_ID, customBaseUrlAllowed, providerPreset, publicPresets, type ProviderPreset } from "./providers/presets.js";
+import { OPENAI_REASONING_MAX_TOKENS, runOpenAiChat, type Conversation } from "./providers/openaiCompat.js";
+import { CUSTOM_PROVIDER_ID, customBaseUrlAllowed, effortBody, nearestEffort, providerPreset, publicPresets, type ProviderPreset } from "./providers/presets.js";
 import { slidingWindow } from "./rateLimit.js";
 import { aiFeedbackRepo } from "./feedback.js";
 import { chatBodySchema, feedbackBodySchema, type ChatBody } from "./schemas.js";
@@ -55,6 +56,8 @@ export interface AiRouterDeps {
   byokSaveLimit?: { windowMs: number; max: number };
 }
 
+const effortField = z.string().trim().min(1).max(20).nullable().optional();
+
 const byokBody = z
   .object({
     // Older clients send only { apiKey } (an Anthropic key).
@@ -63,6 +66,8 @@ const byokBody = z
     apiKey: z.string().trim().max(600).optional(),
     baseUrl: z.string().trim().max(MAX_BASE_URL_LENGTH + 20).optional(),
     model: z.string().trim().max(200).nullable().optional(),
+    // null = the provider's default; the allowed values depend on the provider (checked in the route).
+    effort: effortField,
   })
   .superRefine((b, ctx) => {
     if (b.apiKey !== undefined) {
@@ -78,8 +83,16 @@ const byokBody = z
   });
 type ByokBody = z.infer<typeof byokBody>;
 const byokPatchBody = z
-  .object({ alwaysUse: z.boolean().optional(), active: z.string().trim().min(1).max(40).optional() })
-  .refine((b) => b.alwaysUse !== undefined || b.active !== undefined, "Send alwaysUse or active");
+  .object({
+    alwaysUse: z.boolean().optional(),
+    active: z.string().trim().min(1).max(40).optional(),
+    // Model / effort of a saved key (default: the active one); never needs the key again.
+    provider: z.string().trim().min(1).max(40).optional(),
+    model: z.string().trim().max(200).nullable().optional(),
+    effort: effortField,
+  })
+  .refine((b) => b.alwaysUse !== undefined || b.active !== undefined || b.model !== undefined || b.effort !== undefined, "Send alwaysUse, active, model or effort")
+  .refine((b) => !b.model || MODEL_ID_RE.test(b.model), { path: ["model"], message: "Enter a model id as the provider writes it (letters, digits and . : / @ + - _)" });
 
 const MINUTE = 60;
 const HOUR = 3600;
@@ -139,6 +152,7 @@ interface Resolved {
   /** True when the key came from the request (not the saved one). */
   newKey: boolean;
   model: string | null;
+  effort: string | null;
 }
 
 type RunMessages = { anthropic: BetaMessageParam[]; neutral: Conversation };
@@ -157,21 +171,38 @@ type RunMessages = { anthropic: BetaMessageParam[]; neutral: Conversation };
  *
  * Bring your own key (signed in; keys are write-only and never returned or logged):
  * GET    /api/ai/byok        { available, customAllowed, providers, saved[], present, provider, model, alwaysUse, … }
- * POST   /api/ai/byok/test   { provider, apiKey?, baseUrl?, model? } → { ok, models } (the saved key when
- *                            apiKey is left out; rate-limited together with saves)
- * PUT    /api/ai/byok        { provider, apiKey?, baseUrl?, model? } → checked live with the provider,
+ * POST   /api/ai/byok/test   { provider, apiKey?, baseUrl?, model? } → { ok, models, modelInfo? } (the saved
+ *                            key when apiKey is left out; rate-limited together with saves). modelInfo has
+ *                            context length, price and reasoning support per model when the provider says.
+ * PUT    /api/ai/byok        { provider, apiKey?, baseUrl?, model?, effort? } → checked live with the provider,
  *                            stored encrypted and made active (rate-limited). Without apiKey: changes the
- *                            saved key's model (no request to the provider).
- * PATCH  /api/ai/byok        { alwaysUse?, active? } → use the key even while plan credits remain / switch provider
+ *                            saved key's model and effort (no request to the provider).
+ * PATCH  /api/ai/byok        { alwaysUse?, active?, provider?, model?, effort? } → use the key even while plan
+ *                            credits remain / switch provider / change a saved key's model or effort (the
+ *                            active key unless provider says otherwise; no key, no request to the provider).
+ *                            effort is one of the provider's `efforts` or null for its default.
  * DELETE /api/ai/byok[/:provider] → 204
  *
  * Routing: "always use my key" → the user's active key. Otherwise a plan credit and the server's key
  * while credits remain, then the user's key. A failing user key is reported in the stream and
  * recorded; the request is never retried on the server's key.
  */
-/** AI_EFFORT on the scale OpenAI-compatible reasoning models take (low | high | max). */
-export function reasoningEffortFor(effort: AiSettings["effort"]): "low" | "high" | "max" {
-  return effort === "low" ? "low" : effort === "xhigh" || effort === "max" ? "max" : "high";
+/** A problem with an effort for a provider: it must be one the provider takes (or null for its default). */
+export function effortProblem(preset: ProviderPreset, label: string, effort: string | null | undefined): string | null {
+  if (effort === undefined || effort === null) return null;
+  if (!preset.efforts || !preset.effortParam) return `${label} has no effort setting: the model decides how much to reason. Choose Default.`;
+  if (!preset.efforts.includes(effort)) return `${label} doesn't take the effort "${effort}". Choose one of: ${preset.efforts.join(", ")}, or Default.`;
+  return null;
+}
+
+/** The saved effort, if the provider still takes it (else the provider's default). */
+const usableEffort = (preset: ProviderPreset, effort: string | null) => (effort && preset.effortParam && preset.efforts?.includes(effort) ? effort : null);
+
+/** AI_EFFORT mapped onto the server preset's own levels (Isoquant: medium → high), when it takes one. */
+function serverEffortBody(preset: ProviderPreset, effort: Effort) {
+  if (!preset.serverEffort || !preset.efforts) return undefined;
+  const level = nearestEffort(effort, preset.efforts);
+  return level ? { body: effortBody(preset.effortParam, level) } : undefined;
 }
 
 export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
@@ -201,7 +232,8 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
           maxTokensParam: serverPreset.maxTokensParam,
           // Reasoning models spend thinking tokens from the same limit, so the server key gets the full budget.
           maxTokens: settings.maxTokens,
-          extraBody: { ...serverPreset.extraBody, ...(serverPreset.reasoningEffort ? { reasoning_effort: reasoningEffortFor(settings.effort) } : {}) },
+          extraBody: serverPreset.extraBody,
+          effort: serverEffortBody(serverPreset, settings.effort),
         }
       : null;
   /** Whether plan credits can be answered on the server's key. */
@@ -277,7 +309,10 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       key = loaded.key;
     }
     const model = b.model === undefined ? (b.apiKey ? null : (saved?.model ?? null)) : b.model || null;
-    return { preset, label, baseUrl, key, newKey: Boolean(b.apiKey), model };
+    const problem = effortProblem(preset, label, b.effort);
+    if (problem) return { status: 400, error: problem, code: "byok_effort" };
+    const effort = b.effort === undefined ? (b.apiKey ? null : (saved?.effort ?? null)) : b.effort;
+    return { preset, label, baseUrl, key, newKey: Boolean(b.apiKey), model, effort };
   };
 
   const targetOf = (r: Resolved): KeyTarget =>
@@ -294,7 +329,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
         };
 
   /** Rate limit, DNS check of a custom host, then the live key check. False once an error was sent. */
-  const liveCheck = async (userId: string, r: Resolved, res: Response): Promise<string[] | null | false> => {
+  const liveCheck = async (userId: string, r: Resolved, res: Response): Promise<Extract<KeyCheck, { ok: true }> | false> => {
     // Counted once the input is well-formed: each check makes one request to the provider.
     const wait = saveLimiter.take(userId);
     if (wait > 0) {
@@ -316,7 +351,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       fail(res, { status, error: redactKeys(check.message, r.key), code });
       return false;
     }
-    return check.models;
+    return check;
   };
 
   /** A chosen model must be one the key lists, when the provider lists models. */
@@ -342,10 +377,10 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     if (!parsed.success) return validationError(res, parsed.error);
     const r = resolve(user.id, parsed.data);
     if ("status" in r) return void fail(res, r);
-    const models = await liveCheck(user.id, r, res);
-    if (models === false) return;
-    const problem = modelProblem(r, models);
-    res.json({ ok: true, provider: r.preset.id, models, ...(problem ? { warning: problem.error } : {}) });
+    const check = await liveCheck(user.id, r, res);
+    if (check === false) return;
+    const problem = modelProblem(r, check.models);
+    res.json({ ok: true, provider: r.preset.id, models: check.models, ...(check.info ? { modelInfo: check.info } : {}), ...(problem ? { warning: problem.error } : {}) });
   });
 
   router.put("/byok", express.json({ limit: "4kb" }), requireAuth, async (req, res) => {
@@ -360,16 +395,17 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       return void fail(res, { status: 400, error: `Choose the ${r.label} model to use.`, code: "byok_model_required" });
     }
     if (!r.newKey) {
-      // Same key, same address: only the model (and the active choice) changes; no request is made.
+      // Same key, same address: only the model, effort (and the active choice) change; no request is made.
       byok.setModel(user.id, r.preset.id, r.model);
+      byok.setChoice(user.id, r.preset.id, { effort: r.effort });
       return void res.json(byokView(user.id));
     }
-    const models = await liveCheck(user.id, r, res);
-    if (models === false) return;
-    const problem = modelProblem(r, models);
+    const check = await liveCheck(user.id, r, res);
+    if (check === false) return;
+    const problem = modelProblem(r, check.models);
     if (problem) return void fail(res, problem);
-    byok.save(user.id, { provider: r.preset.id, label: r.label, baseUrl: r.baseUrl, model: r.model, key: r.key });
-    res.json({ ...byokView(user.id), models });
+    byok.save(user.id, { provider: r.preset.id, label: r.label, baseUrl: r.baseUrl, model: r.model, effort: r.effort, key: r.key });
+    res.json({ ...byokView(user.id), models: check.models, ...(check.info ? { modelInfo: check.info } : {}) });
   });
 
   router.patch("/byok", express.json({ limit: "1kb" }), requireAuth, (req, res) => {
@@ -377,7 +413,20 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     const parsed = byokPatchBody.safeParse(req.body);
     if (!parsed.success) return validationError(res, parsed.error);
     const user = currentUser(req);
-    const { active, alwaysUse } = parsed.data;
+    const { active, alwaysUse, model, effort } = parsed.data;
+    if (model !== undefined || effort !== undefined) {
+      // Model / effort of a saved key: no key, no request to the provider.
+      const provider = parsed.data.provider ?? byok.summary(user.id).provider;
+      const saved = provider ? byok.saved(user.id, provider) : null;
+      const preset = provider ? usablePreset(provider) : undefined;
+      if (!provider || !saved || !preset) return void fail(res, { status: 404, error: "Save a key for that provider first.", code: "byok_missing" });
+      const problem = effortProblem(preset, saved.label, effort);
+      if (problem) return void fail(res, { status: 400, error: problem, code: "byok_effort" });
+      if (model !== undefined && !model && preset.kind !== "anthropic") {
+        return void fail(res, { status: 400, error: `Choose the ${saved.label} model to use.`, code: "byok_model_required" });
+      }
+      byok.setChoice(user.id, provider, { model: model === undefined ? undefined : model || null, effort });
+    }
     if (active !== undefined && (!usablePreset(active) || !byok.activate(user.id, active))) {
       return void fail(res, { status: 404, error: "Save a key for that provider first.", code: "byok_missing" });
     }
@@ -403,14 +452,27 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   const ownRunner = (own: LoadedKey) => {
     const preset = usablePreset(own.provider);
     if (!preset) return null;
+    const effort = usableEffort(preset, own.effort);
     if (preset.kind === "anthropic") {
-      const s = own.model ? { ...settings, model: own.model } : settings;
+      // The user's model and effort; "Default" keeps the analyst's effort (AI_EFFORT).
+      const s = { ...settings, ...(own.model ? { model: own.model } : {}), ...(effort ? { effort: effort as Effort } : {}) };
       const c = ownClient(own.key);
       return (m: RunMessages, emit: (e: ChatEvent) => void, signal: AbortSignal) => runChat({ client: c, settings: s, messages: m.anthropic, deps: { market }, emit, signal });
     }
     const baseUrl = own.baseUrl ?? preset.baseUrl;
     if (!baseUrl || !own.model) return null;
-    const target = { label: own.label, baseUrl, apiKey: own.key, model: own.model, headers: preset.headers, streamUsage: preset.streamUsage, maxTokensParam: preset.maxTokensParam, extraBody: preset.extraBody };
+    const target = {
+      label: own.label,
+      baseUrl,
+      apiKey: own.key,
+      model: own.model,
+      headers: preset.headers,
+      streamUsage: preset.streamUsage,
+      maxTokensParam: preset.maxTokensParam,
+      extraBody: preset.extraBody,
+      // Reasoning tokens count against the output limit, so a chosen effort gets a larger budget.
+      ...(effort ? { effort: { body: effortBody(preset.effortParam, effort), maxTokens: OPENAI_REASONING_MAX_TOKENS } } : {}),
+    };
     return (m: RunMessages, emit: (e: ChatEvent) => void, signal: AbortSignal) =>
       runOpenAiChat({ transport: http, target, conversation: m.neutral, maxTurns: settings.maxTurns, deps: { market }, emit, signal });
   };
@@ -485,7 +547,9 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     };
 
     // Own-key answers name the user's provider and their own chosen model; the server's model never appears.
-    const ownMeta = !month && own ? { provider: own.label, ...(own.model ? { model: own.model } : {}) } : {};
+    const ownPreset = !month && own ? usablePreset(own.provider) : undefined;
+    const ownEffort = ownPreset && own ? usableEffort(ownPreset, own.effort) : null;
+    const ownMeta = !month && own ? { provider: own.label, ...(own.model ? { model: own.model } : {}), ...(ownEffort ? { effort: ownEffort } : {}) } : {};
     sse(res, "meta", { credits: usage.credits(user.id, limit), using, ...ownMeta });
     const context = contextBlock(body.context, range, visible);
     try {

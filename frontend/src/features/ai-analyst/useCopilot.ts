@@ -118,7 +118,9 @@ export function messageAfter(m: ChatMessage, e: ChatStreamEvent, newId: () => st
       return { ...m, error: e.message };
     case "meta":
       // Only own-key answers name a provider; plan answers never say which model answered.
-      return e.using === "own_key" && e.provider ? { ...m, answeredBy: { provider: e.provider, ...(e.model ? { model: e.model } : {}) } } : m;
+      return e.using === "own_key" && e.provider
+        ? { ...m, answeredBy: { provider: e.provider, ...(e.model ? { model: e.model } : {}), ...(e.effort ? { effort: e.effort } : {}) } }
+        : m;
     case "done":
       return e.usage && m.answeredBy ? { ...m, answeredBy: { ...m.answeredBy, usage: e.usage } } : m;
     default:

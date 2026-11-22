@@ -46,6 +46,13 @@ export interface ChatResult {
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
+export const EFFORT_UNSUPPORTED_NOTE = "This model doesn't take an effort setting; answered at its default.";
+
+/** A 400 from Anthropic about the effort setting (a model that doesn't take that level, or effort at all). */
+export function rejectsAnthropicEffort(err: unknown): boolean {
+  return err instanceof Anthropic.BadRequestError && /effort/i.test(err.message);
+}
+
 /**
  * Runs one analyst request: streams the model's answer and executes its tool calls until it ends
  * the turn. The conversation is append-only (assistant content is passed back unchanged), which
@@ -63,31 +70,47 @@ export async function runChat(opts: {
   const messages = [...opts.messages];
   const result: ChatResult = { stopReason: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, answered: false };
 
-  for (let turn = 0; turn < settings.maxTurns; turn++) {
-    const stream = client.beta.messages.stream(
-      {
-        model: settings.model,
-        max_tokens: settings.maxTokens,
-        betas: [FALLBACK_BETA],
-        fallbacks: "default",
-        thinking: { type: "adaptive" },
-        output_config: { effort: settings.effort },
-        system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-        tools: TOOL_DEFINITIONS,
-        // Caches the growing conversation, so each tool round re-reads the earlier ones from cache.
-        cache_control: { type: "ephemeral" },
-        messages,
-      },
-      { signal },
-    );
+  let effort: Effort | undefined = settings.effort;
 
-    for await (const event of stream) {
-      if (event.type === "content_block_delta" && event.delta.type === "text_delta" && event.delta.text) {
-        result.answered = true;
-        emit({ type: "text", delta: event.delta.text });
+  for (let turn = 0; turn < settings.maxTurns; turn++) {
+    let message: BetaMessage;
+    let wrote = false;
+    try {
+      const stream = client.beta.messages.stream(
+        {
+          model: settings.model,
+          max_tokens: settings.maxTokens,
+          betas: [FALLBACK_BETA],
+          fallbacks: "default",
+          thinking: { type: "adaptive" },
+          ...(effort ? { output_config: { effort } } : {}),
+          system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
+          tools: TOOL_DEFINITIONS,
+          // Caches the growing conversation, so each tool round re-reads the earlier ones from cache.
+          cache_control: { type: "ephemeral" },
+          messages,
+        },
+        { signal },
+      );
+
+      for await (const event of stream) {
+        if (event.type === "content_block_delta" && event.delta.type === "text_delta" && event.delta.text) {
+          result.answered = true;
+          wrote = true;
+          emit({ type: "text", delta: event.delta.text });
+        }
       }
+      message = await stream.finalMessage();
+    } catch (err) {
+      // A model that doesn't take this effort level: the same turn again at the model's default.
+      if (effort && !wrote && rejectsAnthropicEffort(err)) {
+        effort = undefined;
+        emit({ type: "notice", message: EFFORT_UNSUPPORTED_NOTE });
+        turn--;
+        continue;
+      }
+      throw err;
     }
-    const message = await stream.finalMessage();
     const u = message.usage;
     result.inputTokens += u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
     result.cacheReadTokens += u.cache_read_input_tokens ?? 0;
