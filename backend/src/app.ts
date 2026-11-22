@@ -4,6 +4,7 @@ import { accountRouter } from "./account/routes.js";
 import { aiRouter } from "./ai/routes.js";
 import { alertsRouter } from "./alerts/routes.js";
 import { authRouter } from "./auth/routes.js";
+import { billingRouter } from "./billing/routes.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
 import { executionRouter } from "./execution/index.js";
@@ -55,6 +56,8 @@ export function createApp(ctx: AppContext) {
   app.use("/api/execution", executionRouter(ctx));
   app.use("/api/strategy", strategyRouter(ctx));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
+  // Razorpay / Paddle checkout, webhooks (raw body, parsed per route) and subscription management.
+  app.use("/api/billing", billingRouter(ctx));
   if (ctx.testOutbox) app.use("/api/test", testOutboxRouter(ctx.testOutbox));
   // One shared per-IP budget: these proxies need no login and each call can spend upstream weight.
   const marketBudget = marketLimit(http.marketLimit);

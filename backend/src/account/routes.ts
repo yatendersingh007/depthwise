@@ -7,6 +7,7 @@ import { rateLimit } from "../auth/rateLimit.js";
 import { sessionsRevoked } from "../auth/sessionEvents.js";
 import { endSession, readSession } from "../auth/session.js";
 import { authTokensRepo } from "../auth/tokens.js";
+import { billingFor } from "../billing/index.js";
 import type { AppContext } from "../context.js";
 import { validationError } from "../http/validation.js";
 import { accountRepo } from "./repo.js";
@@ -29,6 +30,7 @@ const deleteBody = z.object({
  * - POST   /password  { currentPassword?, newPassword }  → 204, signs out every other session and
  *                                                         voids unused reset links
  * - DELETE /          { password?, confirm: "DELETE" }   → 204, deletes all data and signs out
+ *                                                         (409 subscription_active while a subscription renews)
  * `currentPassword` / `password` are required unless the account has no password (Google only).
  */
 export function accountRouter(ctx: AppContext): Router {
@@ -74,6 +76,14 @@ export function accountRouter(ctx: AppContext): Router {
     if (!body.success) return validationError(res, body.error);
     const user = currentUser(req);
     if (!(await checkPassword(user.id, body.data.password, res))) return;
+    // A renewing subscription would keep charging an account that no longer exists.
+    const renewing = billingFor(ctx)
+      .repo.listForUser(user.id)
+      .some((s) => (s.status === "active" || s.status === "past_due") && !s.cancelAtPeriodEnd);
+    if (renewing) {
+      res.status(409).json({ error: "Cancel your subscription in Plans before deleting the account.", code: "subscription_active" });
+      return;
+    }
     endSession(ctx, req, res);
     repo.deleteUser(user.id);
     sessionsRevoked(user.id);

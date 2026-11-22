@@ -40,6 +40,8 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `KEY_ENCRYPTION_SECRET` | backend | 32+ random characters (`openssl rand -base64 48`), stored as a secret. **Required** to save exchange API keys and users' own Anthropic keys (AES-256-GCM). Changing or losing it makes every stored key unreadable: users must add them again |
 | `CMC_API_KEY` / `COINALYZE_API_KEY` / `FRED_API_KEY` / `EIA_API_KEY` / `SEC_USER_AGENT` | backend | Optional data-panel sources; each panel stays hidden until its key is set (see "Data provider keys"). Keep them in your secret store |
 | `<VENDOR>_API_KEY` | backend | Any provider registered with `requiresEnv` in the provider registry (`backend/src/exchanges/registry.ts`) is served only once its variable is set. The frontend lists venues from `/api/markets/exchanges`, so nothing else changes |
+| `BILLING_ENABLED` / `BILLING_SANDBOX` | backend | Leave unset (checkout off, sandbox on) until Binance's written OK (data-lic-14); see "Payments" |
+| `RAZORPAY_*` / `PADDLE_*` | backend | Payment provider keys, plan ids and webhook secrets (see "Payments"); the secrets go in your secret store |
 | `NEXT_PUBLIC_API_URL` | frontend (build time) | `https://api.example.com` |
 | `NEXT_PUBLIC_WS_URL` | frontend (build time) | Only if the socket lives elsewhere; defaults to `wss://<api>/ws` |
 
@@ -119,8 +121,111 @@ by the server only, once per cache period whatever the number of users, inside i
   CMC Basic terms in view before monetising (data plan section 3: "partly verified" commercial rights).
 - **Content-Security-Policy.** The frontend's policy (`frontend/src/lib/csp.ts`) allows TradingView's widget
   loader script from `https://s3.tradingview.com` and its frames from `https://s.tradingview.com` and
-  `https://www.tradingview-widget.com`, and nothing else outside the site and the API. A reverse proxy that
-  sets its own CSP must keep those origins, or the World markets view shows its "could not load" state.
+  `https://www.tradingview-widget.com`, the payment checkouts (see "Payments" below), and nothing else
+  outside the site and the API. A reverse proxy that sets its own CSP must keep those origins, or the World
+  markets view shows its "could not load" state and checkout cannot open.
+
+### Payments (Razorpay and Paddle Billing)
+
+Paid plans are sold through two providers, picked by currency:
+
+| Who | Currency and methods | Provider | How the browser pays |
+| --- | --- | --- | --- |
+| Indian users | INR: UPI, cards | Razorpay Subscriptions | Razorpay Checkout (`checkout.razorpay.com/v1/checkout.js`) opened with a subscription the backend created |
+| Everyone else | USD: cards, PayPal | Paddle Billing (the current API, not Paddle Classic) | Paddle.js overlay (`cdn.paddle.com/paddle/v2/paddle.js`) with the plan's price id and `customData: { userId, plan }` |
+
+The Plans view has a "Pay in INR (UPI, cards)" / "Pay in USD (cards, PayPal)" switch. It starts on INR
+when the browser's time zone is `Asia/Kolkata` (or, without a time zone, its preferred language is an
+Indian locale) and on USD otherwise; the user's choice always wins. No IP geolocation is used. Provider
+scripts load only when the user presses Upgrade. Checkout needs a signed-in account with a confirmed email.
+
+**The switch stays off.** `BILLING_ENABLED` is unset (off) by default and must stay off until Binance has
+confirmed in writing that its market data may be used in a commercial product (open item data-lic-14).
+While it is off, `POST /api/billing/checkout` answers `503 {"code":"billing_disabled"}`, the Plans view
+shows paid plans as "Coming soon", and prices stay hidden in production (`SHOW_PLAN_PRICES`). Webhooks are
+still processed, so a cancellation or refund on an existing subscription always applies.
+`BILLING_SANDBOX` is on by default: test keys and Paddle's sandbox only, and live credentials are refused
+(the provider stays off and the startup log says why). Going live means `BILLING_ENABLED=true`,
+`BILLING_SANDBOX=false`, live keys, and the Binance OK on file.
+
+| Variable | Secret? | What |
+| --- | --- | --- |
+| `BILLING_ENABLED` | no | `true` lets users start checkouts. Default off |
+| `BILLING_SANDBOX` | no | Default `true`. `false` only with live keys |
+| `BILLING_GRACE_DAYS` | no | Days a failed renewal keeps the paid plan (default 3) |
+| `RAZORPAY_KEY_ID` | no (sent to the browser) | `rzp_test_…` / `rzp_live_…` |
+| `RAZORPAY_KEY_SECRET` | **yes** | API secret; basic auth for the Subscriptions API and the Checkout signature check |
+| `RAZORPAY_WEBHOOK_SECRET` | **yes** | The secret typed when creating the webhook |
+| `RAZORPAY_PLAN_PRO` | no | Razorpay plan id (`plan_…`) for Pro |
+| `PADDLE_CLIENT_TOKEN` | no (sent to the browser) | Client-side token for Paddle.js (`test_…` / `live_…`) |
+| `PADDLE_API_KEY` | **yes** | Server API key (cancel, customer portal) |
+| `PADDLE_WEBHOOK_SECRET` | **yes** | The notification destination's secret key |
+| `PADDLE_PRICE_PRO` | no | Paddle price id (`pri_…`) for Pro |
+
+Secrets never leave the server: `GET /api/billing/config` returns only the Razorpay key id and the Paddle
+client token, and log lines carry the provider's status and error code, never a key or a request body.
+
+#### Razorpay setup (INR)
+
+1. In the Razorpay Dashboard switch to **Test Mode**, then **Account & Settings > API Keys** → generate a
+   key. Put the key id in `RAZORPAY_KEY_ID` and the secret in `RAZORPAY_KEY_SECRET`.
+2. **Subscriptions > Plans > Create plan** for each paid plan: period monthly, interval 1, amount in INR.
+   Copy the `plan_…` id into `RAZORPAY_PLAN_PRO`. (Subscriptions must be enabled on the account.)
+3. **Account & Settings > Webhooks > Add new webhook**: URL `$PUBLIC_API_URL/api/billing/webhooks/razorpay`,
+   a secret (put it in `RAZORPAY_WEBHOOK_SECRET`), and these events: `subscription.activated`,
+   `subscription.charged`, `subscription.pending`, `subscription.halted`, `subscription.cancelled`,
+   `subscription.completed`, `subscription.paused`, `subscription.resumed`, `payment.failed`,
+   `refund.created`, `refund.processed`.
+4. Test: start a checkout in INR and pay with UPI id `success@razorpay` (or `failure@razorpay` to see a
+   failure), or a card from Razorpay's "Test Card Details" page that supports recurring payments (e.g.
+   `4111 1111 1111 1111`, any future expiry, any CVV). The handler signature is checked at
+   `POST /api/billing/razorpay/verify`, which grants the plan for 48 hours until the
+   `subscription.activated` / `subscription.charged` webhook sets the real period.
+5. Live: complete KYC and website verification, generate live keys, recreate the plans and webhook in Live
+   Mode (they are separate), then switch the variables.
+
+#### Paddle Billing setup (USD)
+
+1. Use the sandbox at `sandbox-vendors.paddle.com` (a separate account from live).
+2. **Catalog > Products**: create a product per paid plan (e.g. "Pro"), and add a **price**: USD, recurring
+   monthly. Copy the `pri_…` id into `PADDLE_PRICE_PRO`.
+3. **Developer tools > Authentication**: create a client-side token (`PADDLE_CLIENT_TOKEN`) and an API key
+   with permission to read/write subscriptions and create customer portal sessions (`PADDLE_API_KEY`).
+4. **Developer tools > Notifications > New destination**: URL `$PUBLIC_API_URL/api/billing/webhooks/paddle`,
+   events `subscription.created`, `subscription.activated`, `subscription.updated`, `subscription.canceled`,
+   `subscription.past_due`, `subscription.paused`, `subscription.resumed`, `transaction.completed`,
+   `adjustment.created`, `adjustment.updated`. Copy the destination's secret key into `PADDLE_WEBHOOK_SECRET`.
+   The backend checks `Paddle-Signature` (HMAC-SHA256 of `ts:body`) and refuses signatures older than 5 minutes,
+   so keep the server clock in sync (NTP).
+5. **Checkout > Checkout settings**: set the default payment link to your app's URL (Paddle.js needs it), and
+   for live, get your domain approved.
+6. Test: pay in USD with card `4242 4242 4242 4242`, any future expiry, CVC `100`; Paddle's test-card page
+   lists declining and 3-D Secure cards. Paddle's notification simulator can replay events. After the overlay
+   completes the Plans view says the payment is being confirmed and switches on when the webhook lands.
+7. Live: the same steps in the live dashboard; `BILLING_SANDBOX=false` switches the API base to
+   `https://api.paddle.com` and Paddle.js out of sandbox mode.
+
+#### How subscription state works
+
+- `subscriptions` holds one row per provider subscription; `billing_events` records every verified webhook
+  once (unique `(provider, event_id)`), so redelivery is a no-op. An event older than the newest one already
+  applied to a subscription changes nothing, so out-of-order delivery can't downgrade or resurrect a plan.
+- The user's plan is the best plan any subscription grants: active (to the period end, plus the grace period
+  for a late renewal), past due (for `BILLING_GRACE_DAYS` from the first failed renewal), cancelled (to the
+  end of the paid period). Pending and refunded grant nothing. Only approved full refunds and chargebacks
+  revoke access; partial refunds don't.
+- "Cancel renewal" in the Plans view cancels at period end (Razorpay `cancel_at_cycle_end`, Paddle
+  `effective_from: next_billing_period`). Paddle subscribers also get a link to Paddle's customer portal for
+  payment details and invoices.
+- A job re-derives every billed user's plan every 10 minutes, so grace periods and paid-up cancellations
+  lapse on time. Account deletion is refused (409 `subscription_active`) while a subscription still renews.
+- Users who never finished a checkout keep whatever plan they have, so `POST /api/billing/dev-upgrade`
+  still works in development. It is never mounted in production.
+- Webhooks need a public HTTPS URL. To test against a laptop, expose port 4000 with a tunnel and set the
+  provider's webhook URL to the tunnel's address.
+- **CSP:** the frontend policy allows exactly `https://checkout.razorpay.com` and `https://cdn.paddle.com`
+  (scripts), `https://api.razorpay.com`, `https://buy.paddle.com` and `https://sandbox-buy.paddle.com`
+  (frames), and `https://api.razorpay.com` (connect). A proxy with its own CSP must keep them.
 
 ### AI Analyst: plan credits and users' own keys
 
@@ -319,6 +424,9 @@ node -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('/data/tra
 - [ ] `KEY_ENCRYPTION_SECRET` is set (32+ random characters) and kept in the secret store and in your
       backup of secrets: losing it makes stored exchange keys and users' own AI keys unreadable.
 - [ ] `/api/billing/dev-upgrade` is absent (it is only mounted when `NODE_ENV` is not production).
+- [ ] `BILLING_ENABLED` is off unless Binance's written OK (data-lic-14) is on file; with it on,
+      `BILLING_SANDBOX=false` only with live keys. `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`,
+      `PADDLE_API_KEY` and `PADDLE_WEBHOOK_SECRET` live in the secret store, and both webhook URLs are HTTPS.
 - [ ] Containers run as non-root (the images do) with `no-new-privileges`; the backend filesystem
       can be read-only apart from `/data` and `/tmp` (see `docker-compose.yml`).
 - [ ] Logs: set `LOG_REQUESTS=1` if you need access logs. They contain paths, status, timing and IP,

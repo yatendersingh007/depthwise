@@ -136,6 +136,7 @@ Use these class names; they are already themed.
 | Icons | `components/shell/Icon.tsx` (24px grid, 1.7 stroke, round caps). No emoji as icons |
 | Source credit | `<SourceCredit id="cmc" credit={{ text, url, notice? }} />` from `components/Attribution.tsx`, directly under the values it credits; it also adds the credit to the footer while mounted |
 | Third-party widget | `features/markets-data/TradingViewWidget.tsx` only. Never style, cover or hide anything inside the vendor's container; new widget origins go in `lib/csp.ts` (and its test) |
+| Payment checkout | `features/account-ui/checkout.ts` loads Razorpay Checkout or Paddle.js on demand (never at page load). Status lines use `--ok` / `--danger` / `--info`, never `--up` / `--down`; checkout origins live in `lib/csp.ts` `PAYMENT_ORIGINS` (and its test) |
 
 Interaction rules (from the web interface guidelines): every interactive element is a
 `<button>`/`<a>` or has `role` + `tabIndex` + Enter/Space handling (`lib/a11y.ts`

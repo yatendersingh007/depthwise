@@ -1,8 +1,8 @@
 /**
  * The page Content-Security-Policy (used by next.config.ts), kept here as plain functions so a unit
- * test can check it. Third-party code is limited to TradingView's free widgets (data-step-W): their
- * loader script comes from one origin and their branded frames from two, and nothing else outside
- * our own origin and API may load.
+ * test can check it. Third-party code is limited to TradingView's free widgets (data-step-W) and the
+ * two payment checkouts (Razorpay, Paddle Billing); nothing else outside our own origin and API
+ * may load.
  */
 
 /**
@@ -12,6 +12,21 @@
 export const WIDGET_ORIGINS = {
   script: ["https://s3.tradingview.com/external-embedding/"],
   frame: ["https://s.tradingview.com", "https://www.tradingview-widget.com"],
+} as const;
+
+/**
+ * Exactly what the payment checkouts need (features/account-ui/checkout.ts). Their scripts load
+ * only when the user starts a checkout, and card details are typed inside the providers' frames.
+ * - Razorpay Checkout: checkout.js from checkout.razorpay.com; it opens its frame on
+ *   api.razorpay.com and calls that API from the page.
+ * - Paddle Billing: Paddle.js from cdn.paddle.com; the overlay checkout is a frame on
+ *   buy.paddle.com (live) or sandbox-buy.paddle.com (sandbox).
+ * Listed host by host: no wildcard origins.
+ */
+export const PAYMENT_ORIGINS = {
+  script: ["https://checkout.razorpay.com", "https://cdn.paddle.com"],
+  frame: ["https://api.razorpay.com", "https://buy.paddle.com", "https://sandbox-buy.paddle.com"],
+  connect: ["https://api.razorpay.com"],
 } as const;
 
 export const originOf = (url: string) => new URL(url).origin;
@@ -33,13 +48,13 @@ export function pageDirectives({ isDev, apiUrl, wsUrl }: PageCspOptions): Direct
   return {
     "default-src": ["'self'"],
     // Next's App Router streams inline bootstrap scripts; React's dev tooling needs eval.
-    "script-src": ["'self'", "'unsafe-inline'", ...(isDev ? ["'unsafe-eval'"] : []), ...WIDGET_ORIGINS.script],
+    "script-src": ["'self'", "'unsafe-inline'", ...(isDev ? ["'unsafe-eval'"] : []), ...WIDGET_ORIGINS.script, ...PAYMENT_ORIGINS.script],
     "style-src": ["'self'", "'unsafe-inline'"],
     "img-src": ["'self'", "blob:", "data:"],
     "font-src": ["'self'", "data:"],
-    "connect-src": ["'self'", originOf(apiUrl), originOf(wsUrl), ...(isDev ? ["ws:"] : [])],
-    // Only the widgets' own frames; their data and branding stay inside them.
-    "frame-src": [...WIDGET_ORIGINS.frame],
+    "connect-src": ["'self'", originOf(apiUrl), originOf(wsUrl), ...PAYMENT_ORIGINS.connect, ...(isDev ? ["ws:"] : [])],
+    // Only the widgets' own frames (their data and branding stay inside them) and the checkout frames.
+    "frame-src": [...WIDGET_ORIGINS.frame, ...PAYMENT_ORIGINS.frame],
     "worker-src": ["'self'", "blob:"],
     "object-src": ["'none'"],
     "base-uri": ["'self'"],
