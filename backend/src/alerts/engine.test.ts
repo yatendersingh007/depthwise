@@ -181,6 +181,18 @@ describe("renderMessage", () => {
     expect(renderMessage({ ...alert, message: "{volume} {{foo}}" }, ev, firedAt)).toBe("{volume} {{foo}}");
   });
 
+  it("fills {name}", () => {
+    expect(renderMessage({ ...alert, name: "ETH breakout", message: "{name}: {symbol}" }, ev, firedAt)).toBe("ETH breakout: ETHUSDT");
+  });
+
+  it("keeps a JSON message valid: plain price, no grouping", () => {
+    const json = '{"symbol":"{symbol}","price":{price},"at":"{time}"}';
+    const out = renderMessage({ ...alert, message: json }, ev, firedAt);
+    expect(JSON.parse(out)).toEqual({ symbol: "ETHUSDT", price: 3210.5, at: "2026-11-22 09:05 UTC" });
+    // Text that only starts with a token is not JSON, so it keeps the readable price.
+    expect(renderMessage({ ...alert, message: "{price} reached" }, { ...ev, price: 64250.5 }, firedAt)).toBe("64,250.5 reached");
+  });
+
   it("sends the readings when there is no custom message", () => {
     expect(renderMessage(alert, ev, firedAt)).toBe("ETHUSDT 4h: Price 3,210.5 crossed above 3,200");
   });

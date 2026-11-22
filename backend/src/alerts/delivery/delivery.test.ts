@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { isBlockedAddress, webhookUrlProblem } from "./ssrf.js";
-import { sendWebhook, SIGNATURE_HEADER, signPayload, TIMESTAMP_HEADER } from "./webhook.js";
+import { isJsonText, messageBody, sendWebhook, sendWebhookBody, SIGNATURE_HEADER, signPayload, TIMESTAMP_HEADER } from "./webhook.js";
 
 describe("SSRF guard", () => {
   it.each([
@@ -73,8 +73,9 @@ describe("webhook delivery", () => {
   it("signs the JSON body with HMAC-SHA256", async () => {
     const { url, received } = await serve([200]);
     const r = await sendWebhook(url, "topsecret", { hello: "world" }, { allowPrivate: true, backoffMs: [] });
-    expect(r).toEqual({ ok: true, attempts: 1 });
+    expect(r).toEqual({ ok: true, attempts: 1, status: 200 });
     const [req] = received;
+    expect(req.headers["content-type"]).toBe("application/json");
     expect(JSON.parse(req.body)).toEqual({ hello: "world" });
     const ts = Number(req.headers[TIMESTAMP_HEADER.toLowerCase()]);
     expect(req.headers[SIGNATURE_HEADER.toLowerCase()]).toBe(signPayload("topsecret", ts, req.body));
@@ -83,8 +84,40 @@ describe("webhook delivery", () => {
   it("retries 5xx and 429 with backoff, then succeeds", async () => {
     const { url, received } = await serve([500, 429, 200]);
     const r = await sendWebhook(url, "s", {}, { allowPrivate: true, backoffMs: [5, 5, 5] });
-    expect(r).toEqual({ ok: true, attempts: 3 });
+    expect(r).toEqual({ ok: true, attempts: 3, status: 200 });
     expect(received).toHaveLength(3);
+  });
+
+  it("keeps the HTTP status of a failure", async () => {
+    const { url } = await serve([404]);
+    const r = await sendWebhook(url, "s", {}, { allowPrivate: true, backoffMs: [] });
+    expect(r).toEqual({ ok: false, attempts: 1, status: 404, error: "HTTP 404" });
+  });
+
+  it("sends a JSON message as application/json and any other message as text/plain, both signed", async () => {
+    const { url, received } = await serve([204, 200]);
+    const json = messageBody(' {"symbol":"BTCUSDT","price":64250.5} ');
+    expect(json.contentType).toBe("application/json");
+    expect(await sendWebhookBody(url, "k", json, { allowPrivate: true, backoffMs: [] })).toEqual({ ok: true, attempts: 1, status: 204 });
+    const text = messageBody("BTCUSDT broke out at 64,250.5");
+    expect(text.contentType).toBe("text/plain; charset=utf-8");
+    await sendWebhookBody(url, "k", text, { allowPrivate: true, backoffMs: [] });
+
+    expect(received[0].headers["content-type"]).toBe("application/json");
+    expect(JSON.parse(received[0].body)).toEqual({ symbol: "BTCUSDT", price: 64250.5 });
+    expect(received[1].headers["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(received[1].body).toBe("BTCUSDT broke out at 64,250.5");
+    for (const r of received) {
+      const ts = Number(r.headers[TIMESTAMP_HEADER.toLowerCase()]);
+      expect(r.headers[SIGNATURE_HEADER.toLowerCase()]).toBe(signPayload("k", ts, r.body));
+    }
+  });
+
+  it("treats only JSON objects and arrays as JSON", () => {
+    expect(isJsonText("[1,2]")).toBe(true);
+    expect(isJsonText("{bad json}")).toBe(false);
+    expect(isJsonText("42")).toBe(false);
+    expect(isJsonText('"text"')).toBe(false);
   });
 
   it("does not retry other 4xx or follow redirects", async () => {
