@@ -1031,3 +1031,171 @@
     flex-wrap: wrap;
   }
 }
+
+/* ---------- Password reset & email confirmation ---------- */
+.forgotRow {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -6px;
+  font-size: var(--fs-sm);
+}
+.sentView {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sentView > .formError:empty {
+  margin-top: -14px;
+}
+/* Tinted message box. Tones use the accent / warn / info tokens; up/down stay reserved for prices. */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--fill-sunken);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.notice > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.notice strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text);
+  font-weight: 700;
+}
+.notice b {
+  color: var(--text);
+  font-weight: 700;
+}
+.notice[data-tone="ok"] {
+  border-color: transparent;
+  background: var(--accent-soft);
+}
+.notice[data-tone="ok"] > svg {
+  color: var(--accent);
+}
+.notice[data-tone="warn"] {
+  border-color: transparent;
+  background: var(--warn-soft);
+}
+.notice[data-tone="warn"] > svg {
+  color: var(--warn);
+}
+.notice[data-tone="info"] {
+  border-color: transparent;
+  background: var(--info-soft);
+}
+.notice[data-tone="info"] > svg {
+  color: var(--info);
+}
+
+/* Account menu: unconfirmed email */
+.attnDot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--glass-2);
+  background: var(--warn);
+}
+.unverifiedBadge {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.verifyBanner {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0 4px 6px;
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+}
+.verifyIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--fill-sunken);
+  color: var(--warn);
+}
+.verifyText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.verifyText strong {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.verifyText small {
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.verifyBanner :global(.btn) {
+  flex: none;
+}
+
+/* Standalone link pages (/reset-password, /verify-email) */
+.linkPage {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: var(--s-4);
+  box-sizing: border-box;
+}
+.linkPage .brandRow {
+  color: inherit;
+  text-decoration: none;
+  margin-bottom: 18px;
+}
+.linkPage .head {
+  margin-bottom: 18px;
+}
+.linkPage .notice + .linkActions {
+  margin-top: 18px;
+}
+.linkActions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+.linkActions .submit {
+  text-decoration: none;
+}
+.linkActions .sub:empty,
+.linkActions .linkError:empty {
+  display: none;
+}
+.linkError {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--warn);
+  text-align: center;
+}
+.linkLoading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0 4px;
+  color: var(--text-2);
+  font-size: var(--fs-md);
+}

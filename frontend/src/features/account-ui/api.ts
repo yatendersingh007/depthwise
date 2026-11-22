@@ -11,6 +11,36 @@ export const changePassword = (newPassword: string, currentPassword?: string) =>
 export const deleteAccount = (password: string | undefined) =>
   apiRequest<void>("/api/account", { method: "DELETE", json: { password, confirm: "DELETE" } });
 
+// ---- Password reset and email confirmation (backend/src/auth/recovery.ts) ----
+
+/** Always resolves the same way whether or not the address has an account. */
+export const requestPasswordReset = (email: string) =>
+  apiRequest<{ ok: true; message: string }>("/api/auth/forgot", { method: "POST", json: { email } });
+
+export type LinkStatus = "valid" | "used" | "expired" | "unknown";
+
+/** Checks a reset link without using it up. */
+export const checkResetLink = (token: string) =>
+  apiRequest<{ status: LinkStatus; email?: string }>(`/api/auth/reset?token=${encodeURIComponent(token)}`);
+
+/** Sets a new password; every session (this one too) is signed out. */
+export const resetPassword = (token: string, password: string) =>
+  apiRequest<{ ok: true; email: string }>("/api/auth/reset", { method: "POST", json: { token, password } });
+
+/** Mails a fresh confirmation link to the signed-in user. */
+export const sendVerificationEmail = () =>
+  apiRequest<{ ok: true; verified: boolean; sent: boolean; email?: string }>("/api/auth/verify/send", { method: "POST" });
+
+/** Uses a confirmation link; `already` when it had been used before and the address is confirmed. */
+export const confirmEmail = (token: string) =>
+  apiRequest<{ ok: true; verified: true; already: boolean; email: string }>("/api/auth/verify", { method: "POST", json: { token } });
+
+/** The server's machine-readable reason (`expired`, `used`, `invalid`, `mail_off`…), if any. */
+export const errorCode = (err: unknown): string | undefined => {
+  const code = err instanceof ApiError ? (err.body as { code?: unknown } | undefined)?.code : undefined;
+  return typeof code === "string" ? code : undefined;
+};
+
 export interface FormError {
   message: string;
   /** Per-field messages from a 400 validation response, keyed by field name. */
