@@ -1,0 +1,72 @@
+/**
+ * The page Content-Security-Policy (used by next.config.ts), kept here as plain functions so a unit
+ * test can check it. Third-party code is limited to TradingView's free widgets (data-step-W): their
+ * loader script comes from one origin and their branded frames from two, and nothing else outside
+ * our own origin and API may load.
+ */
+
+/** Exactly the origins TradingView's embed scripts need: the loader script and the frames it opens. */
+export const WIDGET_ORIGINS = {
+  script: ["https://s3.tradingview.com"],
+  frame: ["https://s.tradingview.com", "https://www.tradingview-widget.com"],
+} as const;
+
+export const originOf = (url: string) => new URL(url).origin;
+
+export type Directives = Record<string, readonly string[]>;
+
+export const policy = (directives: Directives) =>
+  Object.entries(directives)
+    .map(([name, sources]) => [name, ...sources].join(" "))
+    .join("; ");
+
+export interface PageCspOptions {
+  isDev: boolean;
+  apiUrl: string;
+  wsUrl: string;
+}
+
+export function pageDirectives({ isDev, apiUrl, wsUrl }: PageCspOptions): Directives {
+  return {
+    "default-src": ["'self'"],
+    // Next's App Router streams inline bootstrap scripts; React's dev tooling needs eval.
+    "script-src": ["'self'", "'unsafe-inline'", ...(isDev ? ["'unsafe-eval'"] : []), ...WIDGET_ORIGINS.script],
+    "style-src": ["'self'", "'unsafe-inline'"],
+    "img-src": ["'self'", "blob:", "data:"],
+    "font-src": ["'self'", "data:"],
+    "connect-src": ["'self'", originOf(apiUrl), originOf(wsUrl), ...(isDev ? ["ws:"] : [])],
+    // Only the widgets' own frames; their data and branding stay inside them.
+    "frame-src": [...WIDGET_ORIGINS.frame],
+    "worker-src": ["'self'", "blob:"],
+    "object-src": ["'none'"],
+    "base-uri": ["'self'"],
+    "form-action": ["'self'", originOf(apiUrl)],
+    "frame-ancestors": ["'none'"],
+  };
+}
+
+export const pagePolicy = (opts: PageCspOptions) => policy(pageDirectives(opts));
+
+/**
+ * A dedicated worker is governed by the CSP of its own script response, not the page's. The only
+ * worker built from /_next/static is the strategy sandbox (lib/strategy/strategy.worker.ts): it may
+ * load its own chunks and compile user scripts, but never reach the network, which also stops
+ * `import("https://…")`, the one request API it cannot delete. Browsers ignore CSP on responses
+ * loaded as ordinary <script> tags, so the rest of the bundle is unaffected.
+ */
+export const workerPolicy = () =>
+  policy({
+    "default-src": ["'none'"],
+    "script-src": ["'self'", "'unsafe-eval'"],
+    "connect-src": ["'none'"],
+  });
+
+/** Parses a policy string back into directives (for tests and diagnostics). */
+export function parsePolicy(value: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const part of value.split(";")) {
+    const [name, ...sources] = part.trim().split(/\s+/);
+    if (name) out[name] = sources;
+  }
+  return out;
+}

@@ -29,6 +29,7 @@ import { createRepos } from "./db/repos/index.js";
 import { executionChannel } from "./execution/index.js";
 import { mailerFromEnv } from "./mail/index.js";
 import { clientIpResolver } from "./http/clientIp.js";
+import { startDataJobs } from "./providers/data/services.js";
 import { attachHub, registerHubChannel } from "./ws/hub.js";
 
 const db = openDatabase(DB_PATH);
@@ -84,6 +85,7 @@ const hub = attachHub(server, {
   requireAuth: WS_REQUIRE_AUTH,
 });
 const stopAlerts = startAlertEngine(ctx);
+const stopDataJobs = startDataJobs(db);
 
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
@@ -98,6 +100,7 @@ function shutdown(signal: string) {
   console.log(`[api] ${signal}: shutting down`);
   setTimeout(() => process.exit(1), 5000).unref();
   stopAlerts();
+  stopDataJobs();
   hub.close();
   server.close(() => {
     db.close();

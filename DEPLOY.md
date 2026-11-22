@@ -35,7 +35,8 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `MAIL_API_KEY` / `MAIL_API_URL` / `MAIL_SMTP_URL` | backend | Credentials for the chosen provider; keep them in your secret store |
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
-| `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused |
+| `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused. Also takes the data-panel ids (see "Data provider keys") |
+| `CMC_API_KEY` / `COINALYZE_API_KEY` / `FRED_API_KEY` / `EIA_API_KEY` / `SEC_USER_AGENT` | backend | Optional data-panel sources; each panel stays hidden until its key is set (see "Data provider keys"). Keep them in your secret store |
 | `NEXT_PUBLIC_API_URL` | frontend (build time) | `https://api.example.com` |
 | `NEXT_PUBLIC_WS_URL` | frontend (build time) | Only if the socket lives elsewhere; defaults to `wss://<api>/ws` |
 
@@ -79,6 +80,43 @@ email only once it is confirmed (or to a separate alert address after that addre
 confirmation link). Webhooks stay a plan feature and are not gated on confirmation. Google sign-ins
 count as confirmed when Google vouches for the address, and using a password reset link also
 confirms the address it was sent to.
+
+### Data provider keys
+
+The Pulse, Macro and Derivatives tabs and the World markets view read the Tier 0 data sources through
+`/api/data`. Keyless sources run out of the box; a keyed source stays off (its panel is hidden, and
+`GET /api/data/sources` says which variable it `needs`) until its variable is set. Every source is called
+by the server only, once per cache period whatever the number of users, inside its own request budget.
+
+| Source (`DISABLED_SOURCES` id) | Variable | Free tier and our budget | Cache | Credit shown beside the data |
+| --- | --- | --- | --- | --- |
+| CoinMarketCap Basic (`cmc`) | `CMC_API_KEY` (free signup at pro.coinmarketcap.com) | 15k credits/month, 50/min; we spend 2 credits per 10 min (about 290/day, capped at 500/day) | 10 min | "Crypto market data: CoinMarketCap" |
+| Coinalyze (`coinalyze`) | `COINALYZE_API_KEY` (free signup at coinalyze.net) | 40 calls/min, each symbol counts; one refresh is at most 20 | 5 min | "Cross-venue derivatives data: Coinalyze" with a link back (their terms) |
+| alternative.me Fear & Greed (`feargreed`) | none | 60/min | 10 min | "Fear & Greed Index: alternative.me", right next to the value (their terms) |
+| GDELT DOC 2.0 (`gdelt`) | none | 1 call per 5 s, through one server queue | 20 min per coin | "News index: GDELT Project"; headline and link only, never article text |
+| Frankfurter (`frankfurter`) | none | no published quota; we allow 20/min | 1 h | "FX reference rates: Frankfurter" |
+| fawazahmed0 currency API (`metals`) | none (CC0, two mirrors) | we allow 20/min | 3 h | "Metal reference prices: fawazahmed0 currency API (CC0)" |
+| U.S. Treasury XML feed (`treasury`) | none | we allow 10/min | 2 h | "Yields: U.S. Department of the Treasury" |
+| FRED (`fred`) | `FRED_API_KEY` (free at fred.stlouisfed.org) | 120/min | 1 h | FRED credit plus the required notice "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis." Public-domain series only |
+| U.S. EIA Open Data v2 (`eia`) | `EIA_API_KEY` (free at eia.gov/opendata) | unpublished throttle; we allow 30/min and 500/day | 3 h | "Source: U.S. Energy Information Administration" with the data date |
+| SEC EDGAR (`sec`) | `SEC_USER_AGENT`, e.g. `TradeView ops@example.com` (the SEC requires app name + contact) | 10 req/s | 12 h per company, 24 h ticker list | "Source: SEC EDGAR filings" (never the SEC seal) |
+| TradingView widgets (`tradingview`) | none | loaded by the browser from TradingView | n/a | "Delayed · Data by TradingView"; widget scripts and branding unmodified |
+
+- `COINALYZE_RECORD` (default `BTC,ETH`, `off` to disable) lists the coins whose cross-venue aggregate the
+  server snapshots every 15 minutes into `market_snapshots`, to build history beyond what Coinalyze and
+  Binance keep. It only runs while `COINALYZE_API_KEY` is set and spends background budget only.
+- When a source fails, the API keeps serving its last good value (from memory, or the newest stored
+  snapshot after a restart) marked `stale`, and waits before calling the source again. The panels say
+  "Source unavailable. Showing data from hh:mm, retrying".
+- `DISABLED_SOURCES` takes the ids above, e.g. `DISABLED_SOURCES=cmc,tradingview` if a licence is withdrawn.
+- **Licensing guardrails (data plan section 5).** Indian and US stock data appears only inside TradingView's
+  widgets; we never scrape NSE, Yahoo Finance or Forex Factory, never relay a personal broker feed, and
+  paper trading, alerts and the Analyst refuse widget-only symbols (`NSE:`, `BSE:`, `NASDAQ:` …). Keep the
+  CMC Basic terms in view before monetising (data plan section 3: "partly verified" commercial rights).
+- **Content-Security-Policy.** The frontend's policy (`frontend/src/lib/csp.ts`) allows TradingView's widget
+  loader script from `https://s3.tradingview.com` and its frames from `https://s.tradingview.com` and
+  `https://www.tradingview-widget.com`, and nothing else outside the site and the API. A reverse proxy that
+  sets its own CSP must keep those origins, or the World markets view shows its "could not load" state.
 
 ## 2. Frontend on Vercel
 

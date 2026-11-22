@@ -8,6 +8,7 @@ import type { MarkInfo } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { fetchDerivSummary, fetchFunding, fetchOpenInterest, type DerivSummary, type FundingPoint, type RatioPoint } from "./api";
 import { annualized, countdown, derivsFreshness, fundingPct, signedPct, usd } from "./format";
+import CrossVenueCard from "@/features/markets-data/CrossVenueCard";
 import LiquidationFeed from "./LiquidationFeed";
 import { SignedBars, Sparkline } from "./MiniCharts";
 import { setMarketsSettings, useMarketsSettings } from "./settings";
@@ -75,6 +76,7 @@ export default function DerivativesPanel() {
         <>
           <FundingCard summary={live} history={funding.data} />
           <OpenInterestCard summary={live} base={base} history={oi.data?.map((p) => p.value) ?? []} />
+          <CrossVenueCard base={base} />
           <RatioCard accounts={live.longShort} top={live.topTraders} />
           <ChartToggles />
         </>
