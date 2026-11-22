@@ -1,14 +1,21 @@
 /**
- * Paper trading: a simulated USDT account with one net position per symbol
- * (long or short, 1x — exposure can't exceed equity), market / limit / stop
- * orders and an optional stop-loss / take-profit bracket per position.
+ * Paper trading: a simulated cash account in one settlement currency (`currency`, USDT for new
+ * accounts) with one net position per symbol (long or short, 1x — exposure can't exceed equity),
+ * market / limit / stop orders and an optional stop-loss / take-profit bracket per position.
+ * Only markets priced in the account's currency can be traded, so P&L never mixes currencies.
+ *
+ * Fills follow each market's trading calendar (lib/calendar.ts): while a session market is shut,
+ * market orders and closes are refused and working orders wait for the next session. Crypto
+ * trades around the clock.
  *
  * Everything here is pure: each action returns a new account plus the events
  * to announce, so the hook can keep state in React and the logic stays testable.
  */
+import { calendarFor, isOpen, nextSession } from "./calendar";
+import { exchangeClock } from "./calendarFormat";
 import type { OrderLine } from "./drawings";
 import { formatPrice, formatQty, formatSignedMoney } from "./format";
-import { baseOf, isWidgetOnly, WIDGET_ONLY_NOTE } from "./markets";
+import { baseOf, currencyOf, isWidgetOnly, WIDGET_ONLY_NOTE } from "./markets";
 
 export type Side = "buy" | "sell";
 export type OrderType = "market" | "limit" | "stop";
@@ -52,6 +59,8 @@ export interface PaperFill {
 }
 
 export interface PaperAccount {
+  /** Settlement currency: balance, fees and P&L are in it, and only markets priced in it can be traded. */
+  currency: string;
   startBalance: number;
   /** Cash: the starting balance plus realized P&L, minus fees. */
   balance: number;
@@ -87,10 +96,13 @@ export interface Result {
 }
 
 export const DEFAULT_BALANCE = 10_000;
+/** Settlement currency of new accounts (and of accounts saved before the field existed). */
+export const DEFAULT_CURRENCY = "USDT";
 const MAX_FILLS = 500;
 const EPS = 1e-12;
 
-export const newAccount = (balance = DEFAULT_BALANCE, feePct = 0.1): PaperAccount => ({
+export const newAccount = (balance = DEFAULT_BALANCE, feePct = 0.1, currency = DEFAULT_CURRENCY): PaperAccount => ({
+  currency,
   startBalance: balance,
   balance,
   feePct,
@@ -191,9 +203,21 @@ const REASON_LABEL: Record<FillReason, string> = {
   close: "Position closed",
 };
 
-function fillEvent(f: PaperFill): PaperEvent {
+/**
+ * Why `symbol` cannot be traded at `now`, or null when it can: a market that is shut by its
+ * trading calendar (night, weekend, holiday) cannot fill.
+ */
+export function marketClosedReason(symbol: string, now: number): string | null {
+  const cal = calendarFor(symbol);
+  if (isOpen(cal, now)) return null;
+  const next = nextSession(cal, now);
+  const when = next ? ` It opens ${next.date} at ${exchangeClock(next.open, cal.timezone)} (${cal.timezone}).` : "";
+  return `${cal.name} is closed.${when}`;
+}
+
+function fillEvent(f: PaperFill, currency: string): PaperEvent {
   const base = baseOf(f.symbol);
-  const pnl = f.pnl !== 0 ? ` · P&L ${formatSignedMoney(f.pnl - f.fee)} USDT` : "";
+  const pnl = f.pnl !== 0 ? ` · P&L ${formatSignedMoney(f.pnl - f.fee)} ${currency}` : "";
   return {
     kind: "fill",
     title: `${REASON_LABEL[f.reason]}: ${f.side === "buy" ? "Bought" : "Sold"} ${formatQty(f.qty)} ${base}`,
@@ -209,6 +233,8 @@ function fillEvent(f: PaperFill): PaperEvent {
 export function placeOrder(acc: PaperAccount, req: OrderRequest, last: number | undefined, now: number): Result {
   const reject = (error: string): Result => ({ account: acc, events: [], error });
   if (isWidgetOnly(req.symbol)) return reject(WIDGET_ONLY_NOTE);
+  const priced = currencyOf(req.symbol);
+  if (priced && priced !== acc.currency) return reject(`This paper account settles in ${acc.currency}; ${req.symbol} is priced in ${priced}`);
   if (!(req.qty > 0) || !Number.isFinite(req.qty)) return reject("Enter a quantity above 0");
   if (last == null || !(last > 0)) return reject("Waiting for a live price");
   const buy = req.side === "buy";
@@ -219,6 +245,9 @@ export function placeOrder(acc: PaperAccount, req: OrderRequest, last: number | 
   }
 
   const marketable = req.type === "market" || (req.type === "limit" && (buy ? req.price! >= last : req.price! <= last));
+  // A shut market cannot fill: market orders (and limits that would fill now) wait for the open.
+  const closed = marketable ? marketClosedReason(req.symbol, now) : null;
+  if (closed) return reject(req.type === "market" ? `${closed} Place a limit or stop order to work at the open.` : closed);
   const execPrice = req.type === "market" ? last : marketable ? (buy ? Math.min(req.price!, last) : Math.max(req.price!, last)) : req.price!;
   const ref = marketable ? execPrice : req.price!;
   const bErr = bracketError(req.side, ref, req.sl, req.tp);
@@ -226,7 +255,7 @@ export function placeOrder(acc: PaperAccount, req: OrderRequest, last: number | 
 
   const need = addedExposure(acc, req.symbol, req.side, req.qty, ref);
   const { available } = summarize(acc, { [req.symbol]: last });
-  if (need > available + 1e-9) return reject(`Not enough margin: needs ${formatPrice(need)} USDT, ${formatPrice(available)} available`);
+  if (need > available + 1e-9) return reject(`Not enough margin: needs ${formatPrice(need)} ${acc.currency}, ${formatPrice(available)} available`);
 
   if (marketable) {
     const { account, fill } = applyFill(acc, {
@@ -239,7 +268,7 @@ export function placeOrder(acc: PaperAccount, req: OrderRequest, last: number | 
       sl: req.sl,
       tp: req.tp,
     });
-    return { account, events: [fillEvent(fill)] };
+    return { account, events: [fillEvent(fill, acc.currency)] };
   }
 
   const order: PaperOrder = { id: nextId(now), symbol: req.symbol, side: req.side, type: req.type as "limit" | "stop", qty: req.qty, price: req.price!, sl: req.sl, tp: req.tp, createdAt: now };
@@ -249,11 +278,14 @@ export function placeOrder(acc: PaperAccount, req: OrderRequest, last: number | 
 /**
  * Runs a new last price for `symbol` through its working orders and its
  * position's stop-loss / take-profit. Limits fill at their price (or better),
- * stops and stop-losses at the market, take-profits at their level.
+ * stops and stop-losses at the market, take-profits at their level. Nothing
+ * fills while the market is shut by its trading calendar (a stray print after
+ * the close, or a delayed feed catching up, never fills an order).
  */
 export function onPrice(acc: PaperAccount, symbol: string, last: number, now: number): Result {
   let account = acc;
   const events: PaperEvent[] = [];
+  if (!isOpen(calendarFor(symbol), now)) return { account, events };
 
   for (const o of acc.orders) {
     if (o.symbol !== symbol) continue;
@@ -268,7 +300,7 @@ export function onPrice(acc: PaperAccount, symbol: string, last: number, now: nu
     }
     const r = applyFill(account, { symbol, side: o.side, qty: o.qty, price, reason: o.type, time: now, sl: o.sl, tp: o.tp });
     account = r.account;
-    events.push(fillEvent(r.fill));
+    events.push(fillEvent(r.fill, acc.currency));
   }
 
   const pos = account.positions[symbol];
@@ -282,7 +314,7 @@ export function onPrice(acc: PaperAccount, symbol: string, last: number, now: nu
       const price = slHit ? last : long ? Math.max(pos.tp!, last) : Math.min(pos.tp!, last);
       const r = applyFill(account, { symbol, side, qty: Math.abs(pos.qty), price, reason: slHit ? "sl" : "tp", time: now });
       account = r.account;
-      events.push(fillEvent(r.fill));
+      events.push(fillEvent(r.fill, acc.currency));
     }
   }
   return { account, events };
@@ -292,8 +324,10 @@ export function closePosition(acc: PaperAccount, symbol: string, last: number | 
   const pos = acc.positions[symbol];
   if (!pos) return { account: acc, events: [] };
   if (last == null) return { account: acc, events: [], error: "Waiting for a live price" };
+  const closed = marketClosedReason(symbol, now);
+  if (closed) return { account: acc, events: [], error: `${closed} The position can be closed once it opens.` };
   const { account, fill } = applyFill(acc, { symbol, side: pos.qty > 0 ? "sell" : "buy", qty: Math.abs(pos.qty), price: last, reason: "close", time: now });
-  return { account, events: [fillEvent(fill)] };
+  return { account, events: [fillEvent(fill, acc.currency)] };
 }
 
 export const cancelOrder = (acc: PaperAccount, id: string): PaperAccount => ({ ...acc, orders: acc.orders.filter((o) => o.id !== id) });
@@ -318,7 +352,10 @@ export function restoreAccount(raw: unknown): PaperAccount {
   const a = raw as Partial<PaperAccount> | null;
   if (!a || typeof a.balance !== "number" || typeof a.startBalance !== "number") return newAccount();
   return {
+    // Accounts saved before the field existed were USDT accounts.
+    currency: typeof a.currency === "string" && a.currency ? a.currency : DEFAULT_CURRENCY,
     startBalance: a.startBalance,
+
     balance: a.balance,
     feePct: typeof a.feePct === "number" ? a.feePct : 0.1,
     positions: a.positions && typeof a.positions === "object" ? a.positions : {},

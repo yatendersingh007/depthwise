@@ -129,7 +129,7 @@ export function usePaperTrading(focusSymbol: string, notify: Notify) {
     [cancelOrder, setBracket, closePosition, notify],
   );
 
-  const reset = useCallback((balance: number) => setAccount(paper.newAccount(balance, accRef.current.feePct)), [setAccount]);
+  const reset = useCallback((balance: number) => setAccount(paper.newAccount(balance, accRef.current.feePct, accRef.current.currency)), [setAccount]);
 
   return { account, prices, placeOrder, closePosition, cancelOrder, setBracket, moveLine, cancelLine, reset };
 }

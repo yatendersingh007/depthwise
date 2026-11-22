@@ -1,3 +1,4 @@
+import { CALENDARS, nextSession, sessionStart, type CalendarId } from "./calendar";
 import * as ta from "./indicators";
 import { COLORS } from "./indicatorPalette";
 import type { Candle } from "./types";
@@ -70,6 +71,25 @@ export interface ComputeInput {
   params: Params;
   /** Seconds per bar (for annualizing and choosing pivot periods). */
   barSeconds: number;
+  /** Trading calendar of the chart's symbol, for indicators that reset per session (default 24/7). */
+  calendarId?: CalendarId;
+}
+
+/** The session-of-bar function a session indicator resets on; undefined (UTC days) for 24/7 markets. */
+function sessionOf(calendarId: CalendarId | undefined): ((timeSec: number) => number) | undefined {
+  if (!calendarId || calendarId === "24x7") return undefined;
+  const cal = CALENDARS[calendarId];
+  // Bars arrive in time order: reuse the current session until the next one opens.
+  let open = Number.NaN;
+  let until = Number.NaN;
+  return (t) => {
+    const ms = t * 1000;
+    if (ms >= open && ms < until) return open;
+    open = sessionStart(cal, ms);
+    until = nextSession(cal, open)?.open ?? open;
+    return open;
+  };
+
 }
 
 export interface IndicatorDef {
@@ -353,11 +373,12 @@ export const INDICATORS: readonly IndicatorDef[] = [
     name: "VWAP (session)",
     short: "VWAP",
     category: "levels",
-    description: "Volume-weighted average price, resetting daily at 00:00 UTC.",
+    description: "Volume-weighted average price, resetting at each session open (00:00 UTC for crypto).",
     placement: "overlay",
     params: [],
     color: COLORS.vwap,
-    compute: ({ candles }) => [{ key: "vwap", label: "VWAP", values: ta.vwap(candles) }],
+    compute: ({ candles, calendarId }) => [{ key: "vwap", label: "VWAP", values: ta.vwap(candles, sessionOf(calendarId)) }],
+
   },
   {
     type: "avwap",

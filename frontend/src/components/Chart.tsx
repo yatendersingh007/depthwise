@@ -45,7 +45,10 @@ import {
 } from "@/lib/types";
 import { useKlineStream } from "@/hooks/useMarketSocket";
 import { FeedBadge } from "@/components/MarketBadges";
-import type { FeedMeta } from "@/lib/markets";
+import { decimalsOf, pricePrecisionFor, timezoneOf, type FeedMeta } from "@/lib/markets";
+import { calendarIdFor, type CalendarId } from "@/lib/calendar";
+import { exchangeTickLabel, exchangeTimeLabel } from "@/lib/calendarFormat";
+import { useInstrument } from "@/lib/useVenues";
 import { ChartOverlays, useChartPluginHost, type ChartCellState, type PaneSlot } from "@/lib/chartPluginHost";
 import { chartPalette, useTheme } from "@/lib/theme";
 import { useChartHost } from "@/lib/workspace";
@@ -213,6 +216,7 @@ export default function Chart(props: Props) {
   const orderDragRef = useRef<{ id: string; price: number; moved: boolean } | null>(null);
 
   const [loading, setLoading] = useState(true);
+
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [legend, setLegend] = useState<Legend | null>(null);
@@ -314,11 +318,15 @@ export default function Chart(props: Props) {
     return `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
   }).current;
 
+  /** The venue's tick size when the axis shows its decimals (minMove = tickSize, data-step-6). */
+  const tickRef = useRef<number | null>(null);
+  const minMoveFor = (precision: number) => (tickRef.current && decimalsOf(tickRef.current) === precision ? tickRef.current : 1 / 10 ** precision);
+
   /** Price-axis format for the main series and its overlays. */
   const priceFormat = (precision: number) =>
     live.current.scale === "percent"
-      ? { type: "custom" as const, formatter: pctFormatter, minMove: 1 / 10 ** precision }
-      : { type: "price" as const, precision, minMove: 1 / 10 ** precision };
+      ? { type: "custom" as const, formatter: pctFormatter, minMove: minMoveFor(precision) }
+      : { type: "price" as const, precision, minMove: minMoveFor(precision) };
 
   const applyFormats = () => {
     const pf = priceFormat(precisionRef.current);
@@ -367,7 +375,7 @@ export default function Chart(props: Props) {
   const applyPrecision = () => {
     const last = shown().at(-1);
     if (!last) return;
-    precisionRef.current = precisionFor(last.close);
+    precisionRef.current = pricePrecisionFor(live.current.symbol, last.close);
     mainRef.current?.applyOptions({ priceFormat: priceFormat(precisionRef.current) });
   };
 
@@ -655,12 +663,28 @@ export default function Chart(props: Props) {
       });
   };
 
+  // --- Venue instrument: minMove = tickSize, time axis in the exchange's zone (data-step-6) ---
+  // Declared after the chart is created so the first run already has a chart to format.
+  const instrument = useInstrument(symbol);
+  useEffect(() => {
+    tickRef.current = instrument?.tickSize ?? null;
+    applyPrecision();
+    applyFormats();
+    const zone = instrument?.timezone ?? timezoneOf(symbol);
+    chartRef.current?.applyOptions({
+      localization: { timeFormatter: (time: Time) => exchangeTimeLabel(Number(time), zone) },
+      timeScale: { tickMarkFormatter: (time: Time, type: number) => exchangeTickLabel(Number(time), type, zone) },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the format helpers read refs
+  }, [instrument, symbol]);
+
   // --- (Re)build indicator series when settings or data change -------------
+
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
     const candles = shown();
-    const plots = indicatorPlots(candles, drawnIndicators(indicators, indicatorsHidden));
+    const plots = indicatorPlots(candles, drawnIndicators(indicators, indicatorsHidden), undefined, calendarIdFor(symbol));
     const signature = plots.map(signatureOf).join(";") + `@${precisionRef.current}`;
     plotsRef.current = plots;
 
@@ -806,7 +830,7 @@ export default function Chart(props: Props) {
     }
     mainRef.current?.update(mainPoint(bar, type));
     volumeRef.current?.update(volumeBar(candle));
-    plotsRef.current = updatePlotsTail(list, drawnIndicators(live.current.indicators, getCanvasModes().hidden.indicators), plotSeries.current);
+    plotsRef.current = updatePlotsTail(list, drawnIndicators(live.current.indicators, getCanvasModes().hidden.indicators), plotSeries.current, calendarIdFor(live.current.symbol));
     if (!hoveringRef.current) setLegend(legendOf(candle));
     plugins.emitBar(candle);
   });
@@ -886,10 +910,10 @@ export default function Chart(props: Props) {
 }
 
 /** Recompute indicators and push only the newest point to each series. */
-function updatePlotsTail(candles: Candle[], indicators: readonly IndicatorInstance[], series: Record<string, ISeriesApi<SeriesType>>): Plot[] {
+function updatePlotsTail(candles: Candle[], indicators: readonly IndicatorInstance[], series: Record<string, ISeriesApi<SeriesType>>, calendarId: CalendarId): Plot[] {
   const i = candles.length - 1;
   const time = t(candles[i].time);
-  const plots = indicatorPlots(candles, indicators);
+  const plots = indicatorPlots(candles, indicators, undefined, calendarId);
   for (const p of plots) {
     const s = series[p.id];
     if (!s) continue;
