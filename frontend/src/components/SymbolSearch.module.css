@@ -13,3 +13,36 @@
 .venues > :last-child {
   flex: 2 1 110px;
 }
+
+/* Asset-class tabs (shown when the server serves more than one class). */
+.classes {
+  display: flex;
+  gap: var(--s-2);
+  overflow-x: auto;
+  padding: var(--s-2) var(--s-3) 0;
+  scrollbar-width: none;
+}
+
+.classTab {
+  flex: none;
+  min-height: 28px;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  transition:
+    background-color var(--dur-2) var(--ease-out),
+    color var(--dur-2) var(--ease-out);
+}
+
+.classTab:hover {
+  color: var(--text);
+  background: var(--fill-hover);
+}
+
+.classOn,
+.classOn:hover {
+  color: var(--text);
+  background: var(--accent-soft);
+}

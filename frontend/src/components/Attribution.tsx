@@ -2,6 +2,7 @@
 
 import { sourcesOnScreen } from "@/lib/markets";
 import { LAYOUTS } from "@/lib/types";
+import { useVenues } from "@/lib/useVenues";
 import { useWorkspace } from "@/lib/workspace";
 
 /** Shown once in the footer, whatever venues are on screen. */
@@ -27,12 +28,15 @@ export function PaneCredit() {
 
 function useSources() {
   const ws = useWorkspace();
+  // The venues the server serves (GET /api/markets/exchanges), so credits follow its registry.
+  const venues = useVenues();
   const count = LAYOUTS.find((l) => l.value === ws.grid?.layout)?.count ?? 1;
   return sourcesOnScreen({
     charts: ws.grid?.charts.slice(0, count).map((c) => c.symbol),
     focused: ws.symbol,
     watchlist: ws.watchlist,
-  });
+  }, venues);
+
 }
 
 function MarketData({ sources }: { sources: ReturnType<typeof sourcesOnScreen> }) {

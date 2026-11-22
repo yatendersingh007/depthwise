@@ -1,3 +1,4 @@
+import { barsBetween, calendarFor, rewindBars } from "./calendar";
 import { INTERVAL_SECONDS, type BookLevel, type Candle, type Interval, type MarketTrade, type SymbolInfo, type Ticker } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -83,6 +84,10 @@ const PARALLEL = 4;
  * 5000 come first; older history is split into time windows of 5000 bars
  * that load a few at a time, so long histories don't wait on one long chain
  * of requests. `onProgress` gets (bars loaded, bars expected).
+ *
+ * Windows and the expected count follow the symbol's trading calendar (lib/calendar.ts): on a
+ * market with sessions a 5000-bar window spans nights, weekends and holidays, so it covers more
+ * clock time than 5000 bar lengths. Crypto (24/7) windows are plain clock arithmetic.
  */
 export async function fetchHistory(
   symbol: string,
@@ -101,15 +106,19 @@ export async function fetchHistory(
   if (latest.length >= maxBars) return { candles: latest, complete: false };
 
   const step = INTERVAL_SECONDS[interval];
+  const cal = calendarFor(symbol);
+  const stepMs = step * 1000;
   const oldest = latest[0].time;
   const wanted = maxBars - latest.length;
-  const available = Math.floor((oldest - firstTime) / step);
-  const startBound = Math.max(firstTime, oldest - wanted * step);
+  const available = barsBetween(cal, firstTime * 1000, oldest * 1000, stepMs);
+  const startBound = Math.max(firstTime, Math.floor(rewindBars(cal, oldest * 1000, wanted, stepMs) / 1000));
   const total = latest.length + Math.min(wanted, available);
 
   const windows: { start: number; end: number }[] = [];
-  for (let end = oldest - 1; end >= startBound; end -= CHUNK * step) {
-    windows.push({ start: Math.max(startBound, end - CHUNK * step + 1), end });
+  for (let end = oldest - 1; end >= startBound; ) {
+    const start = Math.max(startBound, Math.floor(rewindBars(cal, (end + 1) * 1000, CHUNK, stepMs) / 1000));
+    windows.push({ start, end });
+    end = start - 1;
   }
 
   const chunks: Candle[][] = [latest];
@@ -133,8 +142,10 @@ export async function fetchHistory(
   return { candles: candles.slice(-maxBars), complete: startBound <= firstTime };
 }
 
-export const fetchSymbols = (quote = "USDT", exchange = "binance", market = "spot") =>
-  get<SymbolInfo[]>(`/api/symbols?quote=${quote}&exchange=${exchange}&market=${market}`);
+/** A venue's listing, optionally only one quote asset (crypto venues open on their default quote). */
+export const fetchSymbols = (quote: string | undefined, exchange = "binance", market = "spot") =>
+  get<SymbolInfo[]>(`/api/symbols?${quote ? `quote=${encodeURIComponent(quote)}&` : ""}exchange=${encodeURIComponent(exchange)}&market=${market}`);
+
 
 export const fetchTickers = (symbols: string[]) => get<Ticker[]>(`/api/tickers?symbols=${symbols.join(",")}`);
 
