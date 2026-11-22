@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { binanceStream } from "../binance/stream.js";
-import { feedStamp, getAdapter, isSourceEnabled, isVenueEnabled } from "../exchanges/index.js";
+import { feedStamp, getAdapter, isSourceEnabled, isVenueEnabled, PROVIDERS } from "../exchanges/index.js";
 import { isKnownSymbol } from "../exchanges/known.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.js";
 import type { Channel, ExchangeId, MarketType, StreamMessage, TopicSource, UpstreamStatus } from "../exchanges/types.js";
@@ -65,6 +65,8 @@ interface Entry {
   clientSymbol: string;
   exchange: ExchangeId;
   market: MarketType;
+  /** Set for a per-user feed: the only user whose sockets may hold this entry. */
+  userId?: string;
   clients: Set<WebSocket>;
 }
 
@@ -91,7 +93,39 @@ export type StreamListener = (msg: StreamMessage) => void;
 const listeners = new Map<string, Set<StreamListener>>();
 
 const keyOf = (source: TopicSource, topic: string) => `${source.name}|${topic}`;
+/**
+ * Hub key of a per-user feed (data-arch-8): the user id is part of the key, so two users asking for
+ * the same symbol on a per-user provider never share an entry, a ref-count or a message.
+ */
+export const userKeyOf = (source: TopicSource, topic: string, userId: string) => `${source.name}|u:${userId}|${topic}`;
 const refCount = (key: string) => (entries.get(key)?.clients.size ?? 0) + (listeners.get(key)?.size ?? 0);
+
+/** Entry keys per upstream route (source + topic): a per-user entry's key differs from its route. */
+const routes = new Map<string, Set<string>>();
+const linkRoute = (route: string, key: string) => {
+  let set = routes.get(route);
+  if (!set) routes.set(route, (set = new Set()));
+  set.add(key);
+};
+const unlinkRoute = (route: string, key: string) => {
+  const set = routes.get(route);
+  if (set?.delete(key) && set.size === 0) routes.delete(route);
+};
+
+/**
+ * Which user a source carries a per-user feed for. A per-user source is that user's own upstream
+ * (opened with their token); once claimed it serves no one else, and a source already serving
+ * shared topics can never be claimed, so a personal feed cannot leak into a shared entry.
+ */
+const owners = new WeakMap<TopicSource, string>();
+function mayUse(source: TopicSource, userId: string | undefined): boolean {
+  const owner = owners.get(source);
+  if (userId === undefined) return owner === undefined;
+  if (owner !== undefined) return owner === userId;
+  if ((openTopics.get(source) ?? 0) > 0) return false;
+  owners.set(source, userId);
+  return true;
+}
 
 /** Distinct open topics per source, browsers and server-side listeners together. */
 const openTopics = new Map<TopicSource, number>();
@@ -123,17 +157,19 @@ function attach(source: TopicSource) {
         console.error("[hub] stream listener failed:", err);
       }
     }
-    const entry = entries.get(key);
-    if (!entry) return;
     const { stream: _stream, ...rest } = msg;
-    // Every relayed message says where it came from and how fresh it is (source, feed, delaySec, asOf).
-    const stamp = feedStamp(entry.exchange);
-    const payload =
-      rest.type === "ticker"
-        ? { ...rest, ticker: { ...rest.ticker, symbol: entry.clientSymbol }, exchange: entry.exchange, market: entry.market, ...stamp }
-        : { ...rest, symbol: entry.clientSymbol, exchange: entry.exchange, market: entry.market, ...stamp };
-    const data = JSON.stringify(payload);
-    for (const ws of entry.clients) send(ws, data);
+    for (const entryKey of routes.get(key) ?? []) {
+      const entry = entries.get(entryKey);
+      if (!entry) continue;
+      // Every relayed message says where it came from and how fresh it is (source, feed, delaySec, asOf).
+      const stamp = feedStamp(entry.exchange);
+      const payload =
+        rest.type === "ticker"
+          ? { ...rest, ticker: { ...rest.ticker, symbol: entry.clientSymbol }, exchange: entry.exchange, market: entry.market, ...stamp }
+          : { ...rest, symbol: entry.clientSymbol, exchange: entry.exchange, market: entry.market, ...stamp };
+      const data = JSON.stringify(payload);
+      for (const ws of entry.clients) send(ws, data);
+    }
   });
   source.on("status", (status: UpstreamStatus) => {
     const notified = new Set<WebSocket>();
@@ -257,7 +293,7 @@ export function registerHubChannel(name: string, channel: HubChannel): () => voi
   return () => socketChannels.delete(name);
 }
 
-interface Resolved {
+export interface Resolved {
   key: string;
   entry: Omit<Entry, "clients">;
 }
@@ -302,8 +338,12 @@ export function enforceKillSwitch() {
   }
 }
 
-/** Maps a client message to its upstream topic (null for an unknown market); throws a user-facing message when it can't. */
-async function resolve(msg: ClientMsg): Promise<Resolved | null> {
+/**
+ * Maps a client message to its upstream topic (null for an unknown market); throws a user-facing
+ * message when it can't. A per-user provider (ProviderInfo.perUser, or a topic marked perUser)
+ * needs a signed-in socket and gets a hub key that includes the user id.
+ */
+export async function resolve(msg: ClientMsg, identity: HubIdentity | null = null): Promise<Resolved | null> {
   const { channel } = msg;
   let exchange: ExchangeId, market: MarketType, symbol: string, clientSymbol: string;
   if (DERIV_CHANNELS.has(channel)) {
@@ -317,33 +357,50 @@ async function resolve(msg: ClientMsg): Promise<Resolved | null> {
     ({ exchange, market, symbol } = ref);
     clientSymbol = qualify(ref);
   }
+  const personal = PROVIDERS[exchange]?.perUser === true;
+  if (personal && !identity) throw new Error(`Sign in to use your own ${PROVIDERS[exchange].label} feed`);
   const adapter = getAdapter(exchange, market);
   if (symbol !== "ALL" && !(await isKnownSymbol(adapter, symbol))) return null;
-  const t = await adapter.topic(channel, symbol, msg.interval);
+  const t = await adapter.topic(channel, symbol, msg.interval, { userId: identity?.userId });
   if (!t) throw new Error(`${adapter.label} has no ${channel}${msg.interval ? ` ${msg.interval}` : ""} stream`);
-  return { key: keyOf(t.source, t.topic), entry: { source: t.source, topic: t.topic, clientSymbol, exchange, market } };
+  const perUser = personal || t.perUser === true;
+  if (perUser && !identity) throw new Error(`Sign in to use your own ${PROVIDERS[exchange]?.label ?? exchange} feed`);
+  const userId = perUser ? identity!.userId : undefined;
+  const key = userId ? userKeyOf(t.source, t.topic, userId) : keyOf(t.source, t.topic);
+  return { key, entry: { source: t.source, topic: t.topic, clientSymbol, exchange, market, userId } };
 }
 
-/** Subscribes the socket; false when that would open a topic on a source that is already full. */
-function add(ws: WebSocket, client: Client, { key, entry: info }: Resolved): boolean {
-  if (refCount(key) === 0 && sourceFull(info.source)) return false;
+/** Why add() refused a subscription. */
+type AddRefusal = "full" | "foreign";
+
+/** Subscribes the socket; refuses opening a topic on a full source, or crossing users on a per-user source. */
+function add(ws: WebSocket, client: Client, { key, entry: info }: Resolved): AddRefusal | null {
+  if (info.userId !== undefined && client.identity?.userId !== info.userId) return "foreign";
+  if (!entries.has(key) && !mayUse(info.source, info.userId)) return "foreign";
+  if (refCount(key) === 0 && sourceFull(info.source)) return "full";
   let entry = entries.get(key);
-  if (!entry) entries.set(key, (entry = { ...info, clients: new Set() }));
-  if (entry.clients.has(ws)) return true;
+  if (!entry) {
+    entries.set(key, (entry = { ...info, clients: new Set() }));
+    linkRoute(keyOf(info.source, info.topic), key);
+  }
+  if (entry.clients.has(ws)) return null;
   entry.clients.add(ws);
   client.keys.add(key);
   attach(entry.source);
   if (refCount(key) === 1) openTopic(entry.source, entry.topic);
   const status = entry.source.status;
   if (!status.ok) send(ws, { type: "upstream", exchange: entry.exchange, market: entry.market, ...status });
-  return true;
+  return null;
 }
 
 function remove(ws: WebSocket, client: Client, key: string) {
   const entry = entries.get(key);
   if (!entry?.clients.delete(ws)) return;
   client.keys.delete(key);
-  if (entry.clients.size === 0) entries.delete(key);
+  if (entry.clients.size === 0) {
+    entries.delete(key);
+    unlinkRoute(keyOf(entry.source, entry.topic), key);
+  }
   if (refCount(key) === 0) closeTopic(entry.source, entry.topic);
 }
 
@@ -457,7 +514,7 @@ export function attachHub(server: Server, opts: HubOptions) {
           return;
         }
         try {
-          const r = await resolve(msg);
+          const r = await resolve(msg, client.identity);
           if (ws.readyState !== WebSocket.OPEN) return;
           if (!r) return send(ws, errorFrame("invalid_message", "Unknown market", where));
           const refused = notEntitled(client, r.entry.exchange, CHANNEL_CAPABILITY[msg.channel], where);
@@ -465,8 +522,12 @@ export function attachHub(server: Server, opts: HubOptions) {
           if (!client.keys.has(r.key) && subscriptionCount() >= opts.maxSubscriptions) {
             return send(ws, errorFrame("subscription_limit", `At most ${opts.maxSubscriptions} streams per connection`, where));
           }
-          if (!add(ws, client, r)) {
+          const refusal = add(ws, client, r);
+          if (refusal === "full") {
             return send(ws, errorFrame("subscription_limit", "The server is at its live-stream capacity; try again later", where));
+          }
+          if (refusal === "foreign") {
+            return send(ws, errorFrame("subscription_failed", "This feed belongs to another account", where));
           }
           resolved.set(id, r.key);
         } catch (err) {
