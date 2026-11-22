@@ -234,7 +234,7 @@ Every plan includes monthly AI credits, spent on the server's key (`AI_PROVIDER`
 also save their own key for an AI provider in Settings → AI → "AI provider" ("bring your own key"):
 
 - **Providers.** Anthropic (the same Messages API path as the server key), and any OpenAI-compatible
-  Chat Completions service: presets for OpenAI, OpenRouter, Novita AI, AI/ML API (aimlapi.com), Groq,
+  Chat Completions service: presets for OpenAI, OpenRouter, Novita AI, Isoquant, AI/ML API (aimlapi.com), Groq,
   Together AI, DeepSeek, Mistral, Google Gemini (OpenAI-compatible endpoint) and xAI, plus **Custom**:
   any provider with an OpenAI-compatible `/chat/completions` endpoint at a user-entered https base URL
   (turn Custom off with `BYOK_ALLOW_CUSTOM_BASE_URL=false`). Presets are data in
@@ -244,7 +244,25 @@ also save their own key for an AI provider in Settings → AI → "AI provider" 
   `GET {base}/models` with their key and offers the list (searchable); a provider without a models
   endpoint (404) takes a typed model id, checked with a 1-token completion. For an Anthropic key the
   analyst's default model is used unless the user picks one of their key's models. The user's own model
-  id is shown to them; the server's model id is still never sent to the browser.
+  id is shown to them; the server's model id is still never sent to the browser. The picker is a
+  keyboard-accessible searchable list with a match count; long "maker/model" lists (OpenRouter) get a
+  maker filter, and rows show context length and price per million tokens when the models endpoint
+  returns them (OpenRouter's `context_length` / `pricing`). A model id that isn't in the key's list is
+  refused; typing an id is only for providers without a models endpoint.
+- **Effort.** Each saved key also has a reasoning effort (`ai_byok_keys.effort`, migration 045; NULL =
+  the provider's default). The settings page shows only the levels that provider documents (preset
+  `efforts` in `presets.ts`), plus "Default"; providers without an effort control (Novita AI) say the
+  model decides. It is sent as the Anthropic effort setting for Anthropic keys ("Default" keeps the
+  analyst's `AI_EFFORT`), as OpenRouter's `reasoning: { effort, exclude: true }`, or as
+  `reasoning_effort` for the other presets and Custom (offered there as an advanced option). With an
+  effort set, own-key Chat Completions turns get a 32k output budget (reasoning tokens count against
+  it) instead of 8,192. If the model refuses the effort (400/404/422 naming reasoning/effort or an
+  unsupported parameter), the same turn is asked again without it and a note says it answered at its
+  default; a model whose output limit is below 32k is asked again at 8,192. "Edit" on a saved key
+  reloads its model list with the saved key and changes model and effort with `PATCH /api/ai/byok`
+  (no key re-entry, no live check). Own-key answer footers end with "· <effort> effort" when one is set.
+  The server key sends `AI_EFFORT` (mapped onto the provider's own levels) only to presets marked
+  `serverEffort` (Isoquant).
 - **Tools.** The analyst's tools (market data, drawings, alerts, strategies) are sent as OpenAI function
   tools. If the model refuses tools (400/404/422 mentioning tools or function calling), the answer is
   retried without them and a note says chart actions are unavailable with that model.

@@ -35,6 +35,10 @@ export interface ProviderOption {
   keyPlaceholder: string;
   modelExample: string | null;
   help: string | null;
+  /** Reasoning-effort levels the provider takes, lowest first; null when it has no effort control. */
+  efforts?: string[] | null;
+  /** A line under the effort control (which models take it). */
+  effortHelp?: string | null;
 }
 
 /** One saved key, as the server describes it (never the key itself). */
@@ -44,6 +48,8 @@ export interface SavedKey {
   baseUrl: string | null;
   /** The user's chosen model; null = the analyst's default (Anthropic only). */
   model: string | null;
+  /** The user's reasoning effort for this key; null = the provider's default. */
+  effort?: string | null;
   last4: string;
   addedAt: number;
   lastUsedAt: number | null;
@@ -70,6 +76,7 @@ export interface ByokState {
   provider?: string | null;
   providerLabel?: string | null;
   model?: string | null;
+  effort?: string | null;
 }
 
 /** What test and save send: the key only when typed (the saved one is reused otherwise). */
@@ -78,6 +85,18 @@ export interface ByokInput {
   apiKey?: string;
   baseUrl?: string;
   model?: string | null;
+  /** One of the provider's efforts, or null for its default. */
+  effort?: string | null;
+}
+
+/** What a provider's models list says about one model (OpenRouter: context, price, reasoning). */
+export interface ModelInfo {
+  contextLength?: number;
+  /** USD per million input / output tokens. */
+  inputPerM?: number;
+  outputPerM?: number;
+  /** The model takes a reasoning / effort setting. */
+  reasoning?: boolean;
 }
 
 export interface ByokTestResult {
@@ -85,6 +104,8 @@ export interface ByokTestResult {
   provider: string;
   /** The key's models when the provider lists them, else null (type a model id). */
   models: string[] | null;
+  /** Per-model details, when the provider's models list has them. */
+  modelInfo?: Record<string, ModelInfo>;
   warning?: string;
 }
 
@@ -111,7 +132,11 @@ export const fetchByok = (signal?: AbortSignal) => apiRequest<ByokState>("/api/a
 /** Checks the key (typed, or the saved one) with the provider and returns its models; saves nothing. */
 export const testByok = (input: ByokInput) => apiRequest<ByokTestResult>("/api/ai/byok/test", { method: "POST", json: input });
 /** Checked live with the provider by the server before it is stored, then made active; 422 when rejected. */
-export const saveByok = (input: ByokInput) => changed(apiRequest<ByokState & { models?: string[] | null }>("/api/ai/byok", { method: "PUT", json: input }));
+export const saveByok = (input: ByokInput) =>
+  changed(apiRequest<ByokState & { models?: string[] | null; modelInfo?: Record<string, ModelInfo> }>("/api/ai/byok", { method: "PUT", json: input }));
+/** Changes a saved key's model and/or effort (the active key unless `provider` is given); no key, no live check. */
+export const updateByokChoice = (input: { provider?: string; model?: string | null; effort?: string | null }) =>
+  changed(apiRequest<ByokState>("/api/ai/byok", { method: "PATCH", json: input }));
 export const setByokAlwaysUse = (alwaysUse: boolean) => changed(apiRequest<ByokState>("/api/ai/byok", { method: "PATCH", json: { alwaysUse } }));
 export const activateByok = (provider: string) => changed(apiRequest<ByokState>("/api/ai/byok", { method: "PATCH", json: { active: provider } }));
 /** Removes one provider's key, or every saved key. */
@@ -148,7 +173,7 @@ export const contextIndicators = (labels: readonly string[]) => labels.map((l) =
 /** Events of POST /api/ai/chat (backend/src/ai/routes.ts). */
 export type ChatStreamEvent =
   /** Own-key answers name the user's provider and (when they chose one) their model. */
-  | { type: "meta"; credits: Credits; using?: "plan" | "own_key"; provider?: string; model?: string }
+  | { type: "meta"; credits: Credits; using?: "plan" | "own_key"; provider?: string; model?: string; effort?: string }
   | { type: "text"; delta: string }
   | { type: "tool"; id: string; name: string; status: "running" | "done" | "error"; summary?: string }
   | { type: "proposal"; proposal: Proposal }

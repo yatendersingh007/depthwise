@@ -1211,6 +1211,104 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+.savedChoice {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.stackField > .fieldLabel {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+/* Model picker: a combobox over the key's model list. */
+.modelPicker {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.modelSearchRow {
+  display: flex;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.modelSearchRow > input {
+  flex: 1;
+  min-width: 0;
+}
+.vendorSelect {
+  flex: none;
+  max-width: 45%;
+  min-height: 36px;
+}
+.modelList {
+  max-height: 280px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-2);
+  box-shadow: var(--shadow-2);
+}
+.modelOption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px var(--s-3);
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: var(--r-xs);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.modelOption[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+.modelOptionActive,
+.modelOption:hover {
+  background: var(--fill-hover);
+}
+.modelOptionActive[aria-selected="true"] {
+  background: var(--fill-active);
+}
+.modelOptionActive {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+.modelId {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modelMeta {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.modelEmpty {
+  padding: 10px;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+.stackField .modelCount {
+  color: var(--text-3);
+}
+
+/* Effort: the provider's levels as a segmented control (wraps on narrow screens). */
+.effortSeg {
+  flex-wrap: wrap;
+  border-radius: var(--r-md);
+}
+.effortSeg button {
+  flex: 1 0 auto;
+  min-height: 32px;
+  padding: 0 10px;
+}
 
 /* ---------- Synced-workspace notice ---------- */
 .syncNotice {
