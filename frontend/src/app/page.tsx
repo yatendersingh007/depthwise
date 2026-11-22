@@ -457,7 +457,7 @@ export default function Home() {
         </section>
 
         <aside className="sidebar glass" aria-label="Markets">
-          <TabStrip scope="side" label="Sidebar" items={sideItems} selected={sideSel} onSelect={(id) => id && setSideTab(id)} />
+          <TabStrip scope="side" label="Sidebar" items={sideItems} selected={sideSel} onSelect={(id) => id && setSideTab(id)} overflowMenu />
           <TabPanels scope="side" items={sideItems} selected={sideSel} className="side-panel" />
         </aside>
 

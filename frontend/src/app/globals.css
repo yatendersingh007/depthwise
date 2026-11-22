@@ -656,6 +656,89 @@ input[type="checkbox"] {
   color: var(--accent);
   opacity: 1;
 }
+/* A strip with an overflow menu (TabStrip overflowMenu): the "more tabs" button appears after it
+   only while some tabs are scrolled out of view. */
+.pill-tabs-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.pill-tabs-wrap > .pill-tabs {
+  flex: 1 1 auto;
+}
+.pill-tabs-more {
+  position: relative;
+  flex: none;
+}
+.pill-tabs-more-btn {
+  position: relative;
+}
+.pill-tabs-more-btn[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--fill-active);
+}
+.pill-tabs-more-count {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: var(--r-pill);
+  background: var(--fill-active);
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+}
+.dropdown.pill-tabs-menu {
+  top: calc(100% + 6px);
+  right: 0;
+  left: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 210px;
+  max-height: min(60dvh, 420px);
+  overflow-y: auto;
+  padding: 4px;
+  transform-origin: top right;
+}
+.pill-tabs-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  text-align: left;
+  white-space: nowrap;
+}
+.pill-tabs-menu-item:hover,
+.pill-tabs-menu-item:focus-visible {
+  color: var(--text);
+  background: var(--fill-hover);
+}
+.pill-tabs-menu-item.active {
+  color: var(--text);
+  background: var(--fill-active);
+}
+.pill-tabs-menu-item .icon {
+  width: 15px;
+  height: 15px;
+}
+.pill-tabs-menu-item.active .icon {
+  color: var(--accent);
+}
+.pill-tabs-menu-item .pill-tab-title {
+  flex: 1;
+}
 
 /* ---------- App shell ---------- */
 .app {
@@ -2690,7 +2773,8 @@ input[type="checkbox"] {
 /* ---------- Touch targets ---------- */
 @media (pointer: coarse) {
   .tf,
-  .pill-tab {
+  .pill-tab,
+  .pill-tabs-menu-item {
     min-height: 40px;
   }
   .icon-btn.small {

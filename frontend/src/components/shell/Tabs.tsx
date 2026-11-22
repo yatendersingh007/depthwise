@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useDismiss } from "@/hooks/useDismiss";
 import { rovingIndex } from "@/lib/a11y";
 import type { PanelTab } from "@/lib/registry";
+import { clippedTabs, scrollToReveal } from "@/lib/tabOverflow";
+import { Icon } from "./Icon";
 
 /** One tab of a sidebar/dock, built-in or registered. */
 export interface TabItem {
@@ -31,11 +34,17 @@ export const panelId = (scope: string, id: string) => `${scope}-panel-${id}`;
 /** ARIA wiring for the panel of a `<SegTabs>` tab. */
 export const tabPanelProps = (scope: string, id: string) => ({ id: panelId(scope, id), role: "tabpanel", "aria-labelledby": tabId(scope, id) });
 
+/** Width of the edge fade on an overflowing strip (matches the 28px mask in globals.css). */
+const FADE_PX = 28;
+
 /**
  * Marks which edges of a horizontally scrolling strip hide content (`data-fade`), and
- * lets a vertical wheel scroll it sideways.
+ * lets a vertical wheel scroll it sideways. `onClipped` hears which tabs are out of view
+ * (a tab under an edge fade counts as out of view).
  */
-function useOverflowFade(ref: RefObject<HTMLElement | null>, itemCount: number) {
+function useOverflowFade(ref: RefObject<HTMLElement | null>, itemCount: number, onClipped?: (ids: string[]) => void) {
+  const report = useRef(onClipped);
+  report.current = onClipped;
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -45,6 +54,15 @@ function useOverflowFade(ref: RefObject<HTMLElement | null>, itemCount: number) 
       const fade = start && end ? "both" : start ? "start" : end ? "end" : null;
       if (fade) el.dataset.fade = fade;
       else delete el.dataset.fade;
+      if (report.current) {
+        const box = el.getBoundingClientRect();
+        const inset = FADE_PX / 2;
+        const tabs = [...el.querySelectorAll<HTMLElement>("[data-tab]")].map((t) => {
+          const r = t.getBoundingClientRect();
+          return { id: t.dataset.tab!, left: r.left, right: r.right };
+        });
+        report.current(clippedTabs({ left: box.left + (start ? inset : 0), right: box.right - (end ? inset : 0) }, tabs));
+      }
     };
     const onWheel = (e: WheelEvent) => {
       if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
@@ -65,9 +83,20 @@ function useOverflowFade(ref: RefObject<HTMLElement | null>, itemCount: number) 
   }, [ref, itemCount]);
 }
 
+/** Scrolls `id`'s tab fully into view inside the strip (without scrolling the page). */
+function revealTab(strip: HTMLElement | null, id: string | null, pad = 0) {
+  const tab = id ? strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"]`) : null;
+  if (!strip || !tab) return;
+  // .pill-tabs is the offset parent.
+  const to = scrollToReveal(strip.scrollLeft, strip.clientWidth, tab.offsetLeft, tab.offsetWidth, pad);
+  if (to != null) strip.scrollLeft = to;
+}
+
 /**
  * Pill tab strip (WAI-ARIA tabs: arrow keys move, Home/End jump).
  * `toggle` lets a click on the selected tab deselect it (the dock collapses).
+ * `overflowMenu` adds a button after the strip, shown only while some tabs are scrolled out of
+ * view, whose menu lists every tab: nothing is out of reach on a narrow strip.
  */
 export function TabStrip({
   scope,
@@ -76,6 +105,7 @@ export function TabStrip({
   onSelect,
   label,
   toggle = false,
+  overflowMenu = false,
 }: {
   scope: string;
   items: TabItem[];
@@ -83,18 +113,14 @@ export function TabStrip({
   onSelect: (id: string | null) => void;
   label: string;
   toggle?: boolean;
+  overflowMenu?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useOverflowFade(ref, items.length);
-  // Keep the selected tab visible inside the strip (without scrolling the page).
-  useEffect(() => {
-    const strip = ref.current;
-    const tab = selected ? strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(selected)}"]`) : null;
-    if (!strip || !tab) return;
-    const left = tab.offsetLeft; // .pill-tabs is the offset parent
-    if (left < strip.scrollLeft) strip.scrollLeft = left;
-    else if (left + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = left + tab.offsetWidth - strip.clientWidth;
-  }, [selected]);
+  const [clipped, setClipped] = useState<string[]>([]);
+  const onClipped = useCallback((ids: string[]) => setClipped((cur) => (cur.join() === ids.join() ? cur : ids)), []);
+  useOverflowFade(ref, items.length, overflowMenu ? onClipped : undefined);
+  // Keep the selected tab visible inside the strip (clear of the edge fades when there is a menu).
+  useEffect(() => revealTab(ref.current, selected, overflowMenu ? FADE_PX : 0), [selected, overflowMenu]);
   const onKey = (e: KeyboardEvent) => {
     const i = items.findIndex((t) => t.id === (document.activeElement as HTMLElement)?.dataset.tab);
     if (i < 0) return;
@@ -106,7 +132,7 @@ export function TabStrip({
     ref.current?.querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus();
   };
   const focusable = selected ?? items[0]?.id;
-  return (
+  const strip = (
     <div className="pill-tabs" role="tablist" aria-label={label} ref={ref} onKeyDown={onKey}>
       {items.map((t) => {
         const on = t.id === selected;
@@ -128,6 +154,108 @@ export function TabStrip({
           </button>
         );
       })}
+    </div>
+  );
+  if (!overflowMenu) return strip;
+  return (
+    <div className="pill-tabs-wrap">
+      {strip}
+      {clipped.length > 0 && (
+        <TabOverflowMenu
+          label={label}
+          items={items}
+          selected={selected}
+          hidden={clipped}
+          onPick={(id) => {
+            onSelect(id);
+            revealTab(ref.current, id, FADE_PX);
+            ref.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The "more tabs" button and menu of an overflowing strip: every tab, the out-of-view ones marked. */
+function TabOverflowMenu({
+  label,
+  items,
+  selected,
+  hidden,
+  onPick,
+}: {
+  label: string;
+  items: TabItem[];
+  selected: string | null;
+  hidden: string[];
+  onPick: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    if (refocus) buttonRef.current?.focus();
+  };
+  const menuRef = useDismiss<HTMLDivElement>(open, (reason) => close(reason === "escape"), { inside: [buttonRef] });
+  // Focus the selected (or first) entry when the menu opens.
+  useEffect(() => {
+    if (!open) return;
+    const menu = menuRef.current;
+    (menu?.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu?.querySelector<HTMLElement>("[role=menuitemradio]"))?.focus();
+  }, [open, menuRef]);
+  const onMenuKey = (e: KeyboardEvent) => {
+    if (e.key === "Tab") return close(false);
+    const entries = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]") ?? [])];
+    const to = rovingIndex(e.key, entries.indexOf(document.activeElement as HTMLElement), entries.length, "vertical");
+    if (to == null) return;
+    e.preventDefault();
+    entries[to]?.focus();
+  };
+  const out = new Set(hidden);
+  const name = `More ${label.toLowerCase()} tabs`;
+  return (
+    <div className="pill-tabs-more">
+      <button
+        ref={buttonRef}
+        type="button"
+        className="icon-btn ghost small pill-tabs-more-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={`${name}, ${hidden.length} out of view`}
+        title={name}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Icon name="more" size={16} />
+        <span className="pill-tabs-more-count" aria-hidden>
+          {hidden.length}
+        </span>
+      </button>
+      {open && (
+        <div ref={menuRef} id={menuId} className="dropdown pill-tabs-menu" role="menu" aria-label={name} data-esc-layer="" onKeyDown={onMenuKey}>
+          {items.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={t.id === selected}
+              tabIndex={-1}
+              className={`pill-tabs-menu-item ${t.id === selected ? "active" : ""}`}
+              data-out-of-view={out.has(t.id) || undefined}
+              onClick={() => {
+                close(false);
+                onPick(t.id);
+              }}
+            >
+              {t.icon}
+              <span className="pill-tab-title">{t.title}</span>
+              {t.badge}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
