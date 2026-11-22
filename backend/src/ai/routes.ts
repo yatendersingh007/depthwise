@@ -10,7 +10,8 @@ import { describeError, runChat, type ChatClient, type ChatEvent } from "./chat.
 import { marketDataFor, type MarketData } from "./marketData.js";
 import { contextBlock } from "./prompt.js";
 import { slidingWindow } from "./rateLimit.js";
-import { chatBodySchema, type ChatBody } from "./schemas.js";
+import { aiFeedbackRepo } from "./feedback.js";
+import { chatBodySchema, feedbackBodySchema, type ChatBody } from "./schemas.js";
 import { aiSettingsFromEnv, type AiSettings } from "./settings.js";
 import { aiUsageRepo } from "./usage.js";
 
@@ -62,12 +63,15 @@ const sse = (res: Response, event: string, data: unknown) => res.write(`event: $
  * POST /api/ai/chat    { messages, context } → text/event-stream of meta, text, tool, proposal,
  *                      notice, then done or error. One credit per request (refunded if the
  *                      request fails before any answer text).
+ * POST /api/ai/feedback { answerId, rating: "helpful" | "wrong" | null, symbol?, interval?, tools? }
+ *                      → 204. One rating per user and answer; no question or answer text is stored.
  */
 export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   const settings = deps.settings ?? aiSettingsFromEnv();
   const client: ChatClient | null = deps.client ?? (settings.apiKey ? new Anthropic({ apiKey: settings.apiKey }) : null);
   const market = deps.market ?? marketDataFor(ctx.db);
   const usage = aiUsageRepo(ctx.db);
+  const feedback = aiFeedbackRepo(ctx.db);
   const limiter = slidingWindow(60_000, settings.perMinute);
   const { optionalAuth, requireAuth } = createAuthMiddleware(ctx);
   const router = Router();
@@ -156,6 +160,13 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       clearInterval(heartbeat);
       res.end();
     }
+  });
+
+  router.post("/feedback", express.json({ limit: "4kb" }), requireAuth, (req, res) => {
+    const parsed = feedbackBodySchema.safeParse(req.body);
+    if (!parsed.success) return validationError(res, parsed.error);
+    feedback.rate(currentUser(req).id, parsed.data);
+    res.status(204).end();
   });
 
   return router;

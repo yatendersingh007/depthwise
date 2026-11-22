@@ -105,6 +105,104 @@ const PATHS = {
   ),
   download: <path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" />,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  /** Indicators: a smoothed line over three bars (toolbar button, picker, legend). */
+  indicator: (
+    <>
+      <path d="M5 20v-4M10 20v-7M15 20v-5M20 20v-9" />
+      <path d="M3.5 11.5c3-4.5 5.5-6 8.5-4s5.5 0 8.5-4" />
+    </>
+  ),
+  /** Show / hide a layer. */
+  eye: (
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.4 3.2M6.4 7.4C3.9 9.1 2.5 12 2.5 12S6 18.5 12 18.5c1.7 0 3.2-.5 4.4-1.2" />
+      <path d="M4 4l16 16M10 10a2.8 2.8 0 0 0 4 4" />
+    </>
+  ),
+  /** Settings: three sliders. */
+  sliders: <path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5" />,
+  /** Overflow menu trigger (three stacked bars, our own take on "more"). */
+  menu: <path d="M6 7.5h12M6 12h12M6 16.5h12" />,
+  /** Stacked layers: the indicator legend toggle, layer order. */
+  layers: <path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8zM3.5 12l8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5" />,
+  /** Anchored VWAP: pick a bar. */
+  anchor: (
+    <>
+      <circle cx="12" cy="5.5" r="2" />
+      <path d="M12 7.5v13M8 11h8M4.5 13.5a7.5 7.5 0 0 0 15 0" />
+    </>
+  ),
+  /** Back to defaults (counter-clockwise arrow). */
+  reset: <path d="M5 9.5A7.5 7.5 0 1 1 4.6 14M5 4.5v5h5" />,
+  /** Pane headers: move the pane up / down. */
+  paneUp: <path d="M12 18.5v-12M7 11l5-5 5 5" />,
+  paneDown: <path d="M12 5.5v12M7 13l5 5 5-5" />,
+  /** Collapse a pane to its header strip; expand it again. */
+  paneCollapse: <path d="M5 8.5h14M8 13.5l4 3.5 4-3.5" />,
+  paneExpand: <path d="M5 16.5h14M8 11.5l4-3.5 4 3.5" />,
+  /** Maximize a pane over the others; restore the split. */
+  paneMax: <path d="M5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4" />,
+  paneRestore: <path d="M9 5v4H5M19 9h-4V5M15 19v-4h4M5 15h4v4" />,
+  /** Drag handle (six dots). */
+  grip: (
+    <>
+      <circle cx="9" cy="7" r="0.9" />
+      <circle cx="15" cy="7" r="0.9" />
+      <circle cx="9" cy="12" r="0.9" />
+      <circle cx="15" cy="12" r="0.9" />
+      <circle cx="9" cy="17" r="0.9" />
+      <circle cx="15" cy="17" r="0.9" />
+    </>
+  ),
+  /** Copy to the clipboard. */
+  copy: (
+    <>
+      <rect x="8" y="8" width="11" height="11" rx="2.5" />
+      <path d="M16 8V6.5A1.5 1.5 0 0 0 14.5 5h-8A1.5 1.5 0 0 0 5 6.5v8A1.5 1.5 0 0 0 6.5 16H8" />
+    </>
+  ),
+  /** Answer feedback: helpful (a tick in a ring) / wrong (a cross in a ring). */
+  helpful: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M8.5 12.5l2.5 2.5 4.5-5" />
+    </>
+  ),
+  wrong: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M9.5 9.5l5 5M14.5 9.5l-5 5" />
+    </>
+  ),
+  /** AI analyst: pick a time range ("Explain selection"). */
+  range: (
+    <>
+      <path d="M5 4v16M19 4v16" />
+      <path d="M8.5 12h7M8.5 12l2-2M8.5 12l2 2M15.5 12l-2-2M15.5 12l-2 2" />
+    </>
+  ),
+  send: <path d="M4.5 12 19.5 5l-4.2 14-3.6-5.6zM11.7 13.4 19.5 5" />,
+  stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
+  /** Conversation history: a clock face. */
+  history: (
+    <>
+      <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9" />
+      <path d="M4.5 4.5V9H9M12 8v4.5l3 1.8" />
+    </>
+  ),
+  /** An alert on an indicator: a bell with a wave. */
+  bellWave: (
+    <>
+      <path d="M6 16v-5a6 6 0 0 1 9-5.2M18 11v5l2 2H4" />
+      <path d="M10 21a2 2 0 0 0 4 0M15.5 9.5c1-1.2 2-1.2 3 0s2 1.2 3 0" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

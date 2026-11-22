@@ -151,3 +151,17 @@ export const chatBodySchema = z.object({
 });
 
 export type ChatBody = z.infer<typeof chatBodySchema>;
+
+/**
+ * POST /api/ai/feedback body: a helpful / wrong rating on one answer (null withdraws it). Only the
+ * rating, the chart and the tool names are kept; never the question or the answer text.
+ */
+export const feedbackBodySchema = z.object({
+  answerId: z.string().regex(/^[a-z0-9]{4,40}$/i, "Unknown answer id"),
+  rating: z.enum(["helpful", "wrong"]).nullable(),
+  symbol: symbolSchema.optional(),
+  interval: intervalSchema.optional(),
+  tools: z.array(z.string().regex(/^[a-z_]{1,40}$/)).max(12).optional(),
+});
+
+export type FeedbackBody = z.infer<typeof feedbackBodySchema>;

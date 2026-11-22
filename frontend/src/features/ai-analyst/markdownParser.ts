@@ -144,3 +144,20 @@ export function parseMarkdown(src: string): Block[] {
   }
   return blocks;
 }
+
+/** Numbers in prose: prices, percentages and signed values ("64,250.5", "-2.4%", "+0.8"), not digits inside words ("RSI14"). */
+const NUMBER = /(?<![\w.])[+\-−]?\$?\d(?:[\d,]*\d)?(?:\.\d+)?%?(?![\w])/g;
+
+/** Splits text into plain runs and numbers, so numbers can be set in the tabular mono face. */
+export function splitNumbers(text: string): { v: string; num: boolean }[] {
+  const out: { v: string; num: boolean }[] = [];
+  let at = 0;
+  for (const m of text.matchAll(NUMBER)) {
+    const i = m.index ?? 0;
+    if (i > at) out.push({ v: text.slice(at, i), num: false });
+    out.push({ v: m[0], num: true });
+    at = i + m[0].length;
+  }
+  if (at < text.length) out.push({ v: text.slice(at), num: false });
+  return out;
+}

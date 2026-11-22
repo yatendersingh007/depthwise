@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Icon } from "@/components/shell/Icon";
 import { useAuth } from "@/hooks/useAuth";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { formatPct, formatTime } from "@/lib/format";
@@ -10,31 +11,46 @@ import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { contextIndicators } from "./api";
 import { dataUsedLine } from "./dataUsed";
-import { Icon } from "@/components/shell/Icon";
-import { AiIcon } from "./icons";
+import { AI_PANEL_KEY, AI_RANGE_KEY, escapeStep } from "./keys";
 import { Markdown } from "./Markdown";
 import { AlertCard, DrawingsCard, StrategyCard } from "./ProposalCards";
-import { DESCRIBE_PROMPT, EXPLAIN_PROMPT } from "./RangeSelect";
-import { clearRequest, selectRange, setSelecting, setSelection, useCopilotStore } from "./store";
+import { clearRequest, leavePanel, selectRange, setSelecting, setSelection, useComposerFocusRequest, useCopilotStore } from "./store";
+import { recentChange, suggestionsFor, type Suggestion } from "./suggestions";
+import { searchThreads, type ChatThread } from "./threads";
 import { useCopilot, type ChatMessage } from "./useCopilot";
 import styles from "./ai.module.css";
 
 const DISCLAIMER = "AI analysis of market data, not financial advice. It can be wrong; verify before you trade.";
+/** The short reminder under every answer. */
+const ANSWER_NOTE = "Analysis, not advice. Check the numbers before you trade.";
 /** The unsent question survives a sign-in gate, an error and a reload. */
 const DRAFT_KEY = "tradeview:ai-draft";
 const MAX_DRAFT = 4000;
 
-/** The AI analyst sidebar panel: conversation, suggested prompts, chart context and composer. */
+/** A signed % change with a neutral direction mark (AI UI never uses the price up/down colors). */
+function Change({ pct }: { pct: number }) {
+  return (
+    <span className={styles.change}>
+      <Icon name={pct > 0 ? "arrowUp" : pct < 0 ? "arrowDown" : "flat"} size={10} />
+      <span className="num">{formatPct(pct)}</span>
+    </span>
+  );
+}
+
+/** The AI analyst sidebar panel: conversation, suggestions, earlier chats, chart context and composer. */
 export default function AnalystPanel() {
   const ws = useWorkspace();
   const auth = useAuth();
   const { symbol, interval } = ws;
   const { selecting, selection, request } = useCopilotStore();
+  const focusRequest = useComposerFocusRequest();
   const copilot = useCopilot(symbol, interval);
   const { messages, status, streaming, send, reloadStatus } = copilot;
   const [draft, setDraftState] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const historyBtn = useRef<HTMLButtonElement>(null);
   const stick = useRef(true);
 
   // Restore the unsent draft after mount; keep it saved as it changes.
@@ -46,6 +62,18 @@ export default function AnalystPanel() {
     setDraftState(text);
     saveJson(DRAFT_KEY, text);
   };
+
+  // The panel chord (Alt+Y) asks for the message box once the tab is showing.
+  useEffect(() => {
+    if (focusRequest === 0) return;
+    setHistoryOpen(false);
+    const frame = requestAnimationFrame(() => {
+      const box = inputRef.current;
+      if (box && !box.disabled) box.focus();
+      else logRef.current?.closest<HTMLElement>("[data-ai-panel]")?.querySelector<HTMLElement>("button:not([disabled])")?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
 
   // Signing in or out elsewhere (the account menu, another tab's session) rechecks the analyst's status.
   const userId = auth.user?.id ?? null;
@@ -83,6 +111,7 @@ export default function AnalystPanel() {
   useEffect(() => {
     if (!request || !canSend) return;
     clearRequest(request.id);
+    setHistoryOpen(false);
     void send(request.prompt, range, { indicators });
     // indicators are read at send time; re-running for a new label list would resend.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -107,6 +136,30 @@ export default function AnalystPanel() {
     }
   };
 
+  /** Layered Escape for the whole panel (see escapeStep). It never reaches the chart's own Escape. */
+  const onPanelKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || e.nativeEvent.isComposing || e.defaultPrevented) return;
+    e.preventDefault();
+    e.stopPropagation();
+    switch (escapeStep({ historyOpen, streaming, selecting, hasRange: !!range })) {
+      case "closeHistory":
+        setHistoryOpen(false);
+        requestAnimationFrame(() => historyBtn.current?.focus());
+        return;
+      case "stop":
+        copilot.stop();
+        return;
+      case "cancelSelect":
+        setSelecting(false);
+        return;
+      case "clearRange":
+        setSelection(null);
+        return;
+      case "leave":
+        leavePanel();
+    }
+  };
+
   const prefill = (text: string) => {
     setDraft(text);
     requestAnimationFrame(() => {
@@ -115,6 +168,12 @@ export default function AnalystPanel() {
       el.focus();
       el.setSelectionRange(text.length, text.length);
     });
+  };
+
+  const run = (s: Suggestion) => {
+    if (s.action.kind === "arm") setSelecting(true);
+    else if (s.action.kind === "prefill") prefill(s.action.text);
+    else submit(s.action.prompt, s.action.withVisible);
   };
 
   const pickVisibleRange = () => {
@@ -126,23 +185,34 @@ export default function AnalystPanel() {
   };
 
   const newChat = () => {
-    copilot.clear();
+    copilot.newChat();
     setSelection(null);
+    setHistoryOpen(false);
     inputRef.current?.focus();
   };
 
-  const base = symbol.replace(/(USDT|USDC|FDUSD|BUSD|BTC|ETH)$/, "") || symbol;
   const tf = intervalLabel(interval);
+  const position = ws.trading.account.positions[symbol];
+  const suggestions = suggestionsFor({
+    symbol,
+    tf,
+    range: range ? { bars: range.bars } : null,
+    indicators,
+    position: position ? { qty: position.qty, avgPrice: position.avgPrice } : null,
+  });
+  const change = ws.chart && ws.chart.symbol === symbol && ws.chart.interval === interval ? recentChange(ws.chart.candles()) : null;
 
   return (
-    <div className={styles.panel}>
+    <div className={styles.panel} data-ai-panel="" onKeyDown={onPanelKey}>
       <header className={styles.header}>
         <span className={styles.brand} aria-hidden>
           <Icon name="analyst" size={16} />
         </span>
         <div className={styles.titles}>
           <span className={styles.title}>AI Analyst</span>
-          <span className={styles.subtitle}>Reads this chart&apos;s market data</span>
+          <span className={styles.subtitle}>
+            Reads this chart&apos;s market data · <kbd>{AI_PANEL_KEY.label}</kbd>
+          </span>
         </div>
         {credits && (
           <span
@@ -153,91 +223,126 @@ export default function AnalystPanel() {
           </span>
         )}
         <button
+          ref={historyBtn}
+          type="button"
+          className="icon-btn ghost small"
+          aria-pressed={historyOpen}
+          aria-controls="ai-history"
+          aria-label={`Earlier chats (${copilot.threads.length})`}
+          title="Earlier chats"
+          onClick={() => setHistoryOpen((o) => !o)}
+        >
+          <Icon name="history" size={16} />
+        </button>
+        <button
           type="button"
           className="btn small"
           onClick={newChat}
           disabled={messages.length === 0 && !range}
-          title="Start a new conversation (clears the thread and the selected range)"
+          title="Start a new conversation (this one moves to Earlier chats; the selected range is cleared)"
         >
-          <AiIcon name="trash" size={14} /> New chat
+          <Icon name="plus" size={14} /> New chat
         </button>
       </header>
 
       <p className={styles.disclaimer}>{DISCLAIMER}</p>
 
-      <div className={styles.context} aria-label="Chart context">
-        <span className={styles.ctxChip}>
-          {symbol} · {tf}
-        </span>
-        {range ? (
-          <span className={styles.rangeChip}>
-            <span>
-              <span className="num">{range.bars}</span> bars · <span className="num">{formatTime(range.from)}</span> →{" "}
-              <span className="num">{formatTime(range.to)}</span>{" "}
-              <span className={`num ${range.changePct >= 0 ? "up" : "down"}`}>{formatPct(range.changePct)}</span>
-            </span>
-            <button type="button" onClick={() => setSelection(null)} aria-label="Clear selected range" title="Clear selected range">
-              <AiIcon name="trash" size={13} />
-            </button>
-          </span>
-        ) : (
-          <>
-            <button type="button" className={styles.ctxAction} aria-pressed={selecting} onClick={() => setSelecting(!selecting)} title="Explain selection: drag across the chart (Alt+Q)">
-              <AiIcon name="range" size={14} /> {selecting ? "Selecting…" : "Select range"}
-            </button>
-            <button type="button" className={styles.ctxAction} onClick={pickVisibleRange} disabled={!ws.chart} title="Use the bars currently on screen">
-              Visible range
-            </button>
-          </>
-        )}
-      </div>
-
-      <Body
-        status={status}
-        onRetryStatus={() => void reloadStatus()}
-        empty={messages.length === 0}
-        welcome={
-          <Welcome
-            disabled={!canSend}
-            hasRange={Boolean(range)}
-            rangeLabel={range ? `${range.bars} bars from ${formatTime(range.from)}` : null}
-            onExplain={() => (range ? submit(EXPLAIN_PROMPT) : setSelecting(true))}
-            onDescribe={() => submit(range ? DESCRIBE_PROMPT : `Describe the current setup on ${symbol} ${tf}: trend, momentum, volatility and key levels.`, true)}
-            onAlert={() => prefill(`Alert me when ${base} `)}
-            onStrategy={() => prefill(`Build and backtest a strategy for ${symbol} ${tf} that `)}
-            onFlow={() => submit(`What do funding, open interest and the order book say about ${symbol} right now?`)}
-          />
-        }
-      >
-        <div
-          ref={logRef}
-          className={styles.log}
-          aria-label="Conversation"
-          tabIndex={0}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      {historyOpen ? (
+        <History
+          threads={copilot.threads}
+          onOpen={(id) => {
+            copilot.openThread(id);
+            setHistoryOpen(false);
+            requestAnimationFrame(() => inputRef.current?.focus());
           }}
-        >
-          {messages.map((m) => (
-            <Message
-              key={m.id}
-              m={m}
-              onRetry={() => copilot.retry(m.id, range, visibleBars())}
-              onEdit={() => {
-                const q = copilot.questionFor(m.id);
-                if (q) prefill(q.content);
-              }}
-              onProposal={(pid, state) => copilot.setProposalState(m.id, pid, state)}
-              canRetry={canSend}
-            />
-          ))}
-        </div>
-      </Body>
+          onDelete={copilot.deleteThread}
+          onClose={() => {
+            setHistoryOpen(false);
+            historyBtn.current?.focus();
+          }}
+        />
+      ) : (
+        <>
+          <div className={styles.context} aria-label="Chart context">
+            <span className={styles.ctxChip}>
+              {symbol} · {tf}
+            </span>
+            {range ? (
+              <span className={styles.rangeChip}>
+                <span>
+                  <span className="num">{range.bars}</span> bars · <span className="num">{formatTime(range.from)}</span> → <span className="num">{formatTime(range.to)}</span>{" "}
+                  <Change pct={range.changePct} />
+                </span>
+                <button type="button" onClick={() => setSelection(null)} aria-label="Clear selected range" title="Clear selected range (Esc)">
+                  <Icon name="close" size={13} />
+                </button>
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={styles.ctxAction}
+                  aria-pressed={selecting}
+                  onClick={() => setSelecting(!selecting)}
+                  title={`Explain selection: drag across the chart (${AI_RANGE_KEY.label})`}
+                >
+                  <Icon name="range" size={14} /> {selecting ? "Selecting…" : "Select range"}
+                </button>
+                <button type="button" className={styles.ctxAction} onClick={pickVisibleRange} disabled={!ws.chart} title="Use the bars currently on screen">
+                  Visible range
+                </button>
+              </>
+            )}
+          </div>
 
-      <p className="sr-only" aria-live="polite">
-        {streaming ? "The analyst is answering." : messages.length ? "Answer ready." : ""}
-      </p>
+          <Body
+            status={status}
+            onRetryStatus={() => void reloadStatus()}
+            empty={messages.length === 0}
+            welcome={
+              <Welcome
+                disabled={!canSend}
+                symbol={symbol}
+                tf={tf}
+                change={change}
+                indicatorCount={indicators.length}
+                suggestions={suggestions}
+                onRun={run}
+              />
+            }
+          >
+            <div
+              ref={logRef}
+              className={styles.log}
+              role="log"
+              aria-label="Conversation"
+              aria-live="polite"
+              aria-relevant="additions text"
+              aria-busy={streaming || undefined}
+              tabIndex={0}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+              }}
+            >
+              {messages.map((m) => (
+                <Message
+                  key={m.id}
+                  m={m}
+                  onRetry={() => copilot.retry(m.id, range, visibleBars())}
+                  onEdit={() => {
+                    const q = copilot.questionFor(m.id);
+                    if (q) prefill(q.content);
+                  }}
+                  onProposal={(pid, state) => copilot.setProposalState(m.id, pid, state)}
+                  onRate={(rating) => copilot.rate(m.id, rating)}
+                  canRetry={canSend}
+                />
+              ))}
+            </div>
+          </Body>
+        </>
+      )}
 
       {enabled && (
         <>
@@ -245,7 +350,7 @@ export default function AnalystPanel() {
             <div className={styles.notice} role="status">
               <span>Sign in to ask the analyst. Questions use monthly credits from your plan. Anything you&apos;ve typed is kept.</span>
               <span className={styles.gateActions}>
-                <button type="button" className="btn small primary" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.signIn, { mode: "signin" })}>
+                <button type="button" className="btn small" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.signIn, { mode: "signin" })}>
                   Sign in
                 </button>
                 <button type="button" className="btn small" onClick={() => void reloadStatus()}>
@@ -268,23 +373,24 @@ export default function AnalystPanel() {
               maxLength={MAX_DRAFT}
               placeholder={range ? `Ask about the selected ${range.bars} bars on ${symbol} · ${tf}…` : `Ask about ${symbol} · ${tf}…`}
               aria-label="Message the AI analyst"
+              aria-keyshortcuts={AI_PANEL_KEY.label}
               aria-describedby={!signedIn || outOfCredits ? undefined : "ai-composer-hint"}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKey}
               disabled={!signedIn || outOfCredits}
             />
             {streaming ? (
-              <button type="button" className={`${styles.send} ${styles.stop}`} onClick={copilot.stop} aria-label="Stop answering" title="Stop">
-                <AiIcon name="stop" size={16} />
+              <button type="button" className={`${styles.send} ${styles.stop}`} onClick={copilot.stop} aria-label="Stop answering" title="Stop (Esc)">
+                <Icon name="stop" size={16} />
               </button>
             ) : (
               <button type="button" className={styles.send} onClick={() => submit()} disabled={!canSend || !draft.trim()} aria-label="Send" title="Send (Enter)">
-                <AiIcon name="send" size={16} />
+                <Icon name="send" size={16} />
               </button>
             )}
           </div>
           <span id="ai-composer-hint" className={styles.hint}>
-            Enter to send · Shift+Enter for a new line · each question uses 1 credit
+            Enter to send · Shift+Enter for a new line · Esc steps back · each question uses 1 credit
           </span>
         </>
       )}
@@ -309,7 +415,6 @@ function Body({
     return (
       <div className={styles.skeletonStack} aria-busy="true" aria-label="Loading the AI analyst">
         <span className="skeleton skeleton-text" style={{ width: "60%" }} />
-        <span className={`skeleton ${styles.skeletonBlock}`} />
         <span className={`skeleton ${styles.skeletonBlock}`} />
         <span className={`skeleton ${styles.skeletonBlock}`} />
       </div>
@@ -338,40 +443,112 @@ function Body({
   return empty ? <div className={styles.log}>{welcome}</div> : <>{children}</>;
 }
 
+/** Empty state: a compact card for the chart on screen and up to four suggestions built from it. */
 function Welcome(p: {
   disabled: boolean;
-  hasRange: boolean;
-  rangeLabel: string | null;
-  onExplain: () => void;
-  onDescribe: () => void;
-  onAlert: () => void;
-  onStrategy: () => void;
-  onFlow: () => void;
+  symbol: string;
+  tf: string;
+  change: { pct: number; label: string } | null;
+  indicatorCount: number;
+  suggestions: Suggestion[];
+  onRun: (s: Suggestion) => void;
 }) {
-  const items = [
-    { title: "Explain selection", hint: p.rangeLabel ?? "Select a range on the chart first", run: p.onExplain, armsTool: !p.hasRange },
-    { title: "Describe this setup", hint: "Uses the bars on screen and your indicators", run: p.onDescribe },
-    { title: "Create an alert", hint: "“Alert me when BTC breaks the weekly high”", run: p.onAlert },
-    { title: "Build a strategy", hint: "Turn an idea into rules and backtest it", run: p.onStrategy },
-    { title: "Funding & order book", hint: "Perp funding, open interest and book depth", run: p.onFlow },
-  ];
   return (
-    <div className={styles.welcome}>
-      <p className={styles.welcomeText}>
-        Ask about the chart in plain language. Answers use live Binance data and the chart&apos;s own indicator math; alerts and strategies come back as cards for you to confirm.
-      </p>
-      <div className={styles.suggestions}>
-        {items.map((s) => (
-          <button type="button" key={s.title} className={styles.suggestion} onClick={s.run} disabled={p.disabled && !s.armsTool}>
-            <Icon name="analyst" size={16} />
-            <span>
-              <b>{s.title}</b>
-              <small>{s.hint}</small>
-            </span>
+    <div className={`empty-state ${styles.welcome}`}>
+      <div className={styles.ctxCard} aria-label="This chart">
+        <span className="badge">
+          {p.symbol} · {p.tf}
+        </span>
+        {p.change && (
+          <span className="badge" title={`Change over the ${p.change.label}`}>
+            {p.change.label} <Change pct={p.change.pct} />
+          </span>
+        )}
+        <span className="badge">
+          <span className="num">{p.indicatorCount}</span> {p.indicatorCount === 1 ? "indicator" : "indicators"}
+        </span>
+      </div>
+      <p className={styles.welcomeText}>Ask about this chart in plain words. Answers use live market data and the chart&apos;s own indicator math; alerts, strategies and levels come back as cards you confirm.</p>
+      <div className={styles.suggestions} role="group" aria-label="Suggestions for this chart">
+        {p.suggestions.map((s) => (
+          <button
+            type="button"
+            key={s.id}
+            className={styles.suggestion}
+            onClick={() => p.onRun(s)}
+            disabled={p.disabled && s.action.kind !== "arm" && s.action.kind !== "prefill"}
+          >
+            <b>{s.title}</b>
+            <small>{s.hint}</small>
           </button>
         ))}
       </div>
     </div>
+  );
+}
+
+/** Earlier conversations, inside the panel: search, open, delete. */
+function History({ threads, onOpen, onDelete, onClose }: { threads: readonly ChatThread[]; onOpen: (id: string) => void; onDelete: (id: string) => void; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const shown = searchThreads(threads, query);
+  return (
+    <section id="ai-history" className={styles.history} aria-label="Earlier chats">
+      {threads.length > 0 && (
+        <input
+          ref={searchRef}
+          autoFocus
+          className="input"
+          type="search"
+          value={query}
+          placeholder={`Search ${threads.length} earlier ${threads.length === 1 ? "chat" : "chats"}`}
+          aria-label="Search earlier chats"
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      {threads.length === 0 ? (
+        <div className="empty-state">
+          No earlier chats yet. Starting a new chat keeps the current one here.
+          <br />
+          <button type="button" className="btn small" autoFocus onClick={onClose} style={{ marginTop: "var(--s-3)" }}>
+            Back to the chat
+          </button>
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="empty-state">
+          No earlier chat mentions “{query.trim()}”.
+          <br />
+          <button
+            type="button"
+            className="btn small"
+            style={{ marginTop: "var(--s-3)" }}
+            onClick={() => {
+              setQuery("");
+              searchRef.current?.focus();
+            }}
+          >
+            Clear search
+          </button>
+        </div>
+      ) : (
+        <ul className={styles.threadList}>
+          {shown.map((t) => (
+            <li key={t.id} className={styles.threadRow}>
+              <button type="button" className={`menu-row ${styles.threadOpen}`} onClick={() => onOpen(t.id)}>
+                <span className={styles.threadTitle}>{t.title}</span>
+                <span className={styles.threadMeta}>
+                  {t.symbol} · {intervalLabel(t.interval)} · {new Date(t.updatedAt).toLocaleDateString()} · <span className="num">{t.messages.filter((m) => m.role === "user").length}</span>{" "}
+                  {t.messages.filter((m) => m.role === "user").length === 1 ? "question" : "questions"}
+                </span>
+              </button>
+              <button type="button" className="icon-btn ghost small" aria-label={`Delete “${t.title}”`} title="Delete" onClick={() => onDelete(t.id)}>
+                <Icon name="trash" size={14} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -380,14 +557,23 @@ function Message({
   onRetry,
   onEdit,
   onProposal,
+  onRate,
   canRetry,
 }: {
   m: ChatMessage;
   onRetry: () => void;
   onEdit: () => void;
   onProposal: (id: string, state: "accepted" | "dismissed") => void;
+  onRate: (rating: "helpful" | "wrong") => void;
   canRetry: boolean;
 }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const id = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(id);
+  }, [copied]);
+
   if (m.role === "user") {
     return (
       <div className={`${styles.msg} ${styles.user}`}>
@@ -400,6 +586,15 @@ function Message({
       </div>
     );
   }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(m.content);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  const done = !m.streaming && !!m.content;
   return (
     <article className={`${styles.msg} ${styles.assistant}`} aria-busy={m.streaming || undefined}>
       <span className={styles.meta}>
@@ -459,6 +654,41 @@ function Message({
           <span className={styles.usedLabel}>Data used</span> {dataUsedLine(m.used, m.tools)}
         </p>
       ) : null}
+      {done && (
+        <div className={styles.answerFoot}>
+          <span className={styles.answerNote}>{ANSWER_NOTE}</span>
+          <span className={styles.answerTools} role="group" aria-label="This answer">
+            <button type="button" className="icon-btn ghost small" onClick={() => void copy()} aria-label={copied ? "Copied" : "Copy answer"} title={copied ? "Copied" : "Copy answer"}>
+              <Icon name={copied ? "check" : "copy"} size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn ghost small"
+              aria-pressed={m.feedback === "helpful"}
+              aria-label="Helpful"
+              title={m.feedback === "helpful" ? "Marked helpful (click to undo)" : "Helpful"}
+              onClick={() => onRate("helpful")}
+            >
+              <Icon name="helpful" size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn ghost small"
+              aria-pressed={m.feedback === "wrong"}
+              aria-label="Wrong or not useful"
+              title={m.feedback === "wrong" ? "Marked wrong (click to undo)" : "Wrong or not useful"}
+              onClick={() => onRate("wrong")}
+            >
+              <Icon name="wrong" size={14} />
+            </button>
+          </span>
+          {m.feedback && (
+            <span className={styles.thanks} role="status">
+              Thanks, noted.
+            </span>
+          )}
+        </div>
+      )}
     </article>
   );
 }

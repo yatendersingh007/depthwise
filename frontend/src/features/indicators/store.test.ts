@@ -15,7 +15,34 @@ vi.mock("@/lib/cloudSync", () => ({
   },
 }));
 
-const { PREFS_KEY, toggleFavorite, saveTemplate, renameTemplate } = await import("./store");
+const { PREFS_KEY, MAX_RECENT, toggleFavorite, saveTemplate, renameTemplate, noteRecent, saveMyDefault, clearMyDefault, getIndicatorPrefs } = await import("./store");
+const { createInstance } = await import("@/lib/indicatorModel");
+
+describe("recent and my defaults", () => {
+  it("keeps recently added types newest first, de-duplicated and capped", () => {
+    stored.clear();
+    remote?.([PREFS_KEY]);
+    noteRecent(["rsi"]);
+    noteRecent(["macd", "ema"]);
+    noteRecent(["rsi", "not-a-type"]);
+    expect(getIndicatorPrefs().recent).toEqual(["rsi", "ema", "macd"]);
+    noteRecent(["sma", "bb", "vwap", "atr", "obv", "cvd"]);
+    expect(getIndicatorPrefs().recent).toHaveLength(MAX_RECENT);
+    expect(getIndicatorPrefs().recent?.[0]).toBe("cvd");
+  });
+
+  it("saves, reloads and forgets a per-type default", () => {
+    stored.clear();
+    remote?.([PREFS_KEY]);
+    saveMyDefault({ ...createInstance("rsi"), params: { period: 9, source: "close" }, color: "#abcdef" });
+    // Reload from storage (another tab or device) and read it back validated.
+    remote?.([PREFS_KEY]);
+    expect(getIndicatorPrefs().defaults?.rsi).toMatchObject({ params: { period: 9, source: "close" }, color: "#abcdef" });
+    clearMyDefault("rsi");
+    expect(getIndicatorPrefs().defaults).toBeUndefined();
+    expect(stored.get(PREFS_KEY)).toEqual({ favorites: [], templates: [] });
+  });
+});
 
 describe("template rename", () => {
   it("renames in place and refuses empty or duplicate names", () => {

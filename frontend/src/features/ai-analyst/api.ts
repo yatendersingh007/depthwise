@@ -19,6 +19,12 @@ export interface AiStatus {
 
 export const fetchAiStatus = (signal?: AbortSignal) => apiRequest<AiStatus>("/api/ai/status", { signal });
 
+export type AnswerRating = "helpful" | "wrong";
+
+/** POST /api/ai/feedback: a rating on one answer (null withdraws it). No question or answer text is sent. */
+export const sendFeedback = (body: { answerId: string; rating: AnswerRating | null; symbol?: string; interval?: Interval; tools?: string[] }) =>
+  apiRequest<void>("/api/ai/feedback", { method: "POST", json: body });
+
 export interface ChatContext {
   symbol: string;
   interval: Interval;

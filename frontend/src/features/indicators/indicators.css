@@ -316,11 +316,9 @@
   font-weight: 700;
 }
 .ix-template-items {
-  overflow: hidden;
   color: var(--text-3);
-  font: 500 var(--fs-xs) / 1.5 var(--font-mono-stack);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
 }
 
 /* ---------- Instance editor ---------- */
@@ -468,20 +466,78 @@
   padding: 0 8px;
   font-size: var(--fs-xs);
 }
-.ix-legend-tools {
-  display: flex;
-  gap: 1px;
+/* One overflow button per row: shown on hover, keyboard focus, selection, and always on touch screens. */
+.ix-legend-more.icon-btn {
+  width: 24px;
+  height: 22px;
+  min-height: 22px;
   opacity: 0;
   transition: opacity var(--dur-1) var(--ease-out);
 }
-.ix-legend-row:hover .ix-legend-tools,
-.ix-legend-row:focus-within .ix-legend-tools {
+.ix-legend-row:hover .ix-legend-more,
+.ix-legend-row:focus-within .ix-legend-more,
+.ix-legend-row.is-selected .ix-legend-more,
+.ix-legend-row.menu-open .ix-legend-more {
   opacity: 1;
 }
 @media (hover: none) {
-  .ix-legend-tools {
+  .ix-legend-more.icon-btn {
     opacity: 1;
   }
+}
+/* The color dot doubles as the show / hide switch (hollow when hidden). */
+.ix-dot-btn {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 22px;
+  border-radius: var(--r-xs);
+}
+.ix-dot-btn:hover:not(:disabled) {
+  background: var(--fill-active);
+}
+.ix-dot-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ix-dot-btn .ix-dot {
+  border: 1.5px solid transparent;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.ix-dot.is-off {
+  box-shadow: none;
+}
+.ix-legend-row.is-selected {
+  border-color: var(--accent);
+}
+.ix-legend-off {
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+}
+.ix-legend-error {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+.ix-kbd {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+}
+.ix-more-menu .menu-row {
+  gap: var(--s-2);
+}
+.ix-menu-back {
+  color: var(--text-3);
+  border-bottom: 1px solid var(--border);
+}
+.ix-menu-back .icon {
+  transform: rotate(-90deg);
+}
+.ix-menu-note {
+  margin: 4px 8px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
 }
 .ix-tool {
   display: grid;
@@ -686,14 +742,13 @@
 .ix-legend-row {
   position: relative;
 }
-.ix-legend-row.menu-open .ix-legend-tools {
-  opacity: 1;
-}
 .ix-more-menu {
   top: calc(100% + 4px);
   left: auto;
   right: 0;
-  width: 240px;
+  width: 250px;
+  max-height: min(60dvh, 420px);
+  overflow-y: auto;
   padding: 6px;
 }
 .ix-more-menu .menu-row {
@@ -743,8 +798,10 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ix-legend-tools,
-  .ix-pane-head .ix-pane-tools {
+  .ix-legend-more.icon-btn,
+  .ix-pane-head .ix-pane-tools,
+  .ix-pane-head,
+  .ix-dot-btn .ix-dot {
     transition: none;
   }
 }
@@ -833,4 +890,237 @@
     width: 28px;
     height: 28px;
   }
+}
+
+/* ---------- Library: row chips and the detail panel beside the list ---------- */
+.ix-lib-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: var(--s-3);
+  min-height: 0;
+}
+.ix-lib-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ix-lib-meta .badge {
+  flex: none;
+}
+.ix-lib-params {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ix-lib-row.is-current {
+  background: var(--fill-hover);
+}
+.ix-lib-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  align-self: start;
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--fill-sunken);
+}
+.ix-lib-detail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.ix-lib-detail-head > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ix-lib-detail-desc {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.ix-lib-facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+.ix-lib-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.ix-lib-facts dt {
+  color: var(--text-3);
+}
+.ix-lib-facts dd {
+  margin: 0;
+  text-align: right;
+}
+.ix-lib-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+@media (max-width: 760px) {
+  .ix-lib-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- Indicator sets ---------- */
+.ix-templates > section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.ix-templates > section + section {
+  margin-top: var(--s-3);
+}
+.ix-set-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ix-set-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ix-set-chip .ix-dot {
+  width: 6px;
+  height: 6px;
+}
+.ix-set-actions {
+  display: inline-flex;
+  flex: none;
+  gap: var(--s-1);
+}
+.ix-undo-note {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+/* ---------- Settings: fixed-size sections ---------- */
+.ix-editor .pill-tabs {
+  flex: none;
+}
+/* The body keeps one height whatever the section, so the tab strip and footer never move. */
+.ix-editor-body {
+  height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -4px;
+  padding: 2px 4px;
+}
+.ix-active-editor .ix-editor-body {
+  height: 300px;
+}
+.ix-editor-panel {
+  display: flex;
+  flex-direction: column;
+}
+.ix-outputs {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--s-2);
+}
+.ix-hex {
+  flex-wrap: wrap;
+}
+.ix-hex-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ix-hex-row input[type="color"] {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-xs);
+  background: none;
+  cursor: pointer;
+}
+.ix-hex-row input[type="color"].on {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ix-hex-row .input {
+  width: 92px;
+  min-height: 26px;
+  font-size: var(--fs-xs);
+}
+.ix-hex input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+.ix-tf {
+  flex-direction: column;
+  align-items: stretch;
+}
+.ix-section .ix-tf-presets {
+  width: 100%;
+}
+.ix-tf-presets button {
+  font-size: var(--fs-2xs);
+}
+.ix-tf-range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-2);
+}
+.ix-defaults {
+  position: relative;
+}
+.ix-defaults > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.ix-defaults > summary::-webkit-details-marker {
+  display: none;
+}
+.ix-defaults-menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+  left: 0;
+  width: 220px;
+  padding: 6px;
+}
+
+/* ---------- Pane headers: drag to reorder ---------- */
+.ix-pane-grip {
+  cursor: grab;
+  touch-action: none;
+}
+.ix-pane-heads.is-dragging,
+.ix-pane-heads.is-dragging .ix-pane-grip {
+  cursor: grabbing;
+}
+.ix-pane-head.is-dragged {
+  z-index: 2;
+  border-color: var(--accent);
+  background: var(--glass-2);
+  box-shadow: var(--shadow-2);
+}
+.ix-pane-drop {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  pointer-events: none;
+}
+.ix-pane-title {
+  cursor: default;
+  user-select: none;
 }

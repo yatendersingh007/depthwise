@@ -9,7 +9,7 @@ import { loadJson, saveJson } from "@/lib/storage";
 import { openInStrategyLab } from "@/features/strategy-lab/store";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { AiIcon } from "./icons";
+import { Icon } from "@/components/shell/Icon";
 import { KIND_LABELS, pricesOf, proposalDrawings } from "./drawingProposal";
 import { describeParams, strategyLabel, toBacktestSettings, type AlertProposal, type DrawingProposal, type StrategySpec } from "./spec";
 import type { ProposalItem } from "./useCopilot";
@@ -71,7 +71,7 @@ export function AlertCard({ data, state, onState }: { data: AlertProposal; state
       {crossed && <p className={styles.warn}>Price is already {data.direction} this level, so the alert would fire right away.</p>}
       {state === "pending" && (
         <div className={styles.actions}>
-          <button className="btn small primary" onClick={create}>
+          <button className={`btn small ${styles.confirm}`} onClick={create}>
             Create alert
           </button>
           <button className="btn small" onClick={() => onState("dismissed")}>
@@ -82,7 +82,7 @@ export function AlertCard({ data, state, onState }: { data: AlertProposal; state
       {state === "accepted" && (
         <div className={styles.actions}>
           <span className={styles.done}>
-            <AiIcon name="check" size={14} /> Alert created
+            <Icon name="check" size={14} /> Alert created
           </span>
           <button className="link-btn" onClick={() => ws.openSidebarTab("alerts")}>
             View alerts
@@ -175,7 +175,7 @@ export function StrategyCard({ spec, state, onState }: { spec: StrategySpec; sta
         <button className="btn small" onClick={backtest} disabled={preview.kind === "loading"}>
           {preview.kind === "done" ? "Re-run" : `Backtest on ${target}`}
         </button>
-        <button className="btn small primary" onClick={openInLab}>
+        <button className={`btn small ${styles.confirm}`} onClick={openInLab}>
           Open in Strategy Lab
         </button>
         {state === "pending" && (
@@ -184,7 +184,7 @@ export function StrategyCard({ spec, state, onState }: { spec: StrategySpec; sta
           </button>
         )}
         <button className="btn small" onClick={copy} aria-label="Copy strategy JSON">
-          <AiIcon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "JSON"}
+          <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "JSON"}
         </button>
         {state === "pending" && (
           <button className="btn small" onClick={() => onState("dismissed")}>
@@ -194,7 +194,7 @@ export function StrategyCard({ spec, state, onState }: { spec: StrategySpec; sta
       </div>
       {state === "accepted" && (
         <span className={styles.done}>
-          <AiIcon name="check" size={14} /> Saved to your strategies (also listed in Strategy Lab)
+          <Icon name="check" size={14} /> Saved to your strategies (also listed in Strategy Lab)
         </span>
       )}
       {state === "dismissed" && <span className={styles.dismissed}>Dismissed</span>}
@@ -262,7 +262,7 @@ export function DrawingsCard({ data, state, onState }: { data: DrawingProposal; 
           <button className="btn small" aria-pressed={previewing} onClick={togglePreview}>
             {previewing ? "Hide preview" : "Preview on chart"}
           </button>
-          <button className="btn small primary" onClick={apply}>
+          <button className={`btn small ${styles.confirm}`} onClick={apply}>
             Apply
           </button>
           <button className="btn small" onClick={() => onState("dismissed")}>
@@ -273,7 +273,7 @@ export function DrawingsCard({ data, state, onState }: { data: DrawingProposal; 
       {state === "accepted" && (
         <div className={styles.actions}>
           <span className={styles.done}>
-            <AiIcon name="check" size={14} /> Added to {data.symbol}, tagged AI
+            <Icon name="check" size={14} /> Added to {data.symbol}, tagged AI
           </span>
           {added.length > 0 && (
             <button className="link-btn" onClick={removeAdded}>

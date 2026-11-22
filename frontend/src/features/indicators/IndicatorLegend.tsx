@@ -7,28 +7,34 @@ import { focusMenuItem, menuKeys } from "@/lib/a11y";
 import { useCanvasModes } from "@/lib/canvasModes";
 import { useChartInstance } from "@/lib/chartPluginHost";
 import { compact, formatPrice } from "@/lib/format";
-import { indicatorDef } from "@/lib/indicatorCatalog";
+import { acceptsInput, indicatorDef } from "@/lib/indicatorCatalog";
 import {
   duplicateInstance,
+  inputOptions,
   instanceLabels,
   moveInstance,
+  moveInstanceTo,
   movePane,
+  onTimeframe,
   paneGroups,
   removeInstance,
   resolvePanes,
   restoreEditSession,
+  setInput,
+  shownOnTimeframe,
   updateInstance,
   type IndicatorInstance,
 } from "@/lib/indicatorModel";
-import { computeInstance } from "@/lib/plots";
+import { computeWithInput, instanceOutputs } from "@/lib/plots";
+import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { chartKeysBlocked } from "../drawings/coords";
 import { actionFor, resolveKeymap } from "../drawings/shortcuts";
 import { getDrawingsState } from "../drawings/store";
-import { Glyph } from "./icons";
+import { requestIndicatorAlert } from "./alertHandoff";
 import InstanceEditor from "./InstanceEditor";
+import { legendKey } from "./legendKeys";
 import { legendStartsCollapsed } from "./legendLayout";
-import { indicatorUndoKeys } from "./PaneHeaders";
 import { safely } from "./safely";
 import { requestAnchor, toggleFavorite, useIndicatorPrefs } from "./store";
 
@@ -43,10 +49,14 @@ function formatValue(v: number, precision: number | undefined) {
 
 const LOCKED_TIP = "Indicators are locked (Canvas controls)";
 
+/** Which list the overflow menu shows: its main items or one of its sub-lists. */
+type MenuView = "main" | "input" | "layer";
+
 /**
- * Legend rows for a chart's indicators (under the OHLC legend): name and
- * parameters, values at the crosshair, and show/hide, settings, remove and a
- * "more" menu (duplicate, layer order, pane, favorite).
+ * Legend rows for a chart's indicators (under the OHLC legend): a color dot that shows or hides
+ * the indicator, its name (opens its settings), values at the crosshair, and one overflow button
+ * with everything else. A clicked or focused row is selected: Delete removes it and Ctrl+Z / Ctrl+Y
+ * undo and redo indicator changes.
  */
 export default function IndicatorLegend() {
   const cell = useChartInstance();
@@ -57,6 +67,9 @@ export default function IndicatorLegend() {
   const [collapsed, setCollapsed] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [menuView, setMenuView] = useState<MenuView>("main");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
   const popoverRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -115,6 +128,14 @@ export default function IndicatorLegend() {
     return () => window.removeEventListener("keydown", onKey);
   }, [active, openOverlay]);
 
+  // A press outside the legend clears the selection (so Delete there belongs to drawings again).
+  useEffect(() => {
+    if (!selected) return;
+    const onDown = (e: MouseEvent) => !rootRef.current?.contains(e.target as Node) && setSelected(null);
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [selected]);
+
   /** Ends the settings session: "cancel" restores the snapshot, "apply" keeps the live preview. */
   const endEdit = (how: "cancel" | "apply", refocus = true) => {
     const c = live.current;
@@ -130,7 +151,7 @@ export default function IndicatorLegend() {
   // Settings popover: focus inside on open; Escape cancels, an outside press applies.
   useEffect(() => {
     if (!editing) return;
-    popoverRef.current?.querySelector<HTMLElement>("input, select, button")?.focus();
+    popoverRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], input, select, button')?.focus();
     const onDown = (e: MouseEvent) => !popoverRef.current?.contains(e.target as Node) && endEditRef.current("apply", false);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -145,7 +166,7 @@ export default function IndicatorLegend() {
     };
   }, [editing]);
 
-  // "More" menu: focus the first item on open; an outside press closes it.
+  // Overflow menu: focus the first item on open and on every sub-list switch; an outside press closes it.
   useEffect(() => {
     if (!menuFor) return;
     focusMenuItem(menuRef.current);
@@ -155,7 +176,7 @@ export default function IndicatorLegend() {
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [menuFor]);
+  }, [menuFor, menuView]);
 
   if (!cell || (count === 0 && !cell.indicatorHistory.canUndo)) return null;
   const history = cell.indicatorHistory;
@@ -165,18 +186,21 @@ export default function IndicatorLegend() {
   const index = hoverIndex != null ? Math.min(Math.max(hoverIndex, 0), candles.length - 1) : candles.length - 1;
   const editingInst = editing ? list.find((i) => i.id === editing) : undefined;
   const labels = instanceLabels(list);
-  const panes = resolvePanes(list);
+  const drawn = onTimeframe(list, cell.interval);
+  const panes = resolvePanes(drawn);
 
   /** The lower pane an instance is drawn in, for the settings' "Pane order" buttons. */
   const groups = paneGroups(list);
+  const shownGroups = cell.panes.map((s) => s.group);
   const paneOf = (id: string) => {
-    const index = groups.findIndex((g) => g.ids.includes(id));
-    if (index < 0 || locked) return undefined;
-    const group = groups[index].group;
-    return { index, count: groups.length, move: (by: -1 | 1) => set(movePane(live.current?.indicators ?? list, group, by)) };
+    const group = groups.find((g) => g.ids.includes(id))?.group;
+    const index = group ? shownGroups.indexOf(group) : -1;
+    if (!group || index < 0 || locked) return undefined;
+    return { index, count: shownGroups.length, move: (by: -1 | 1) => set(movePane(live.current?.indicators ?? list, group, by, shownGroups)) };
   };
 
   const openEdit = (inst: IndicatorInstance, trigger: HTMLElement) => {
+    setSelected(inst.id);
     if (editing === inst.id) return endEdit("apply");
     if (editing) endEdit("apply", false);
     returnFocus.current = trigger;
@@ -188,18 +212,57 @@ export default function IndicatorLegend() {
 
   const closeMenu = (refocus = true) => {
     setMenuFor(null);
+    setMenuView("main");
     if (refocus) menuTrigger.current?.focus();
   };
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
       e.stopPropagation();
-      closeMenu();
+      // Layered: a sub-list goes back to the main list first, then the menu closes.
+      if (menuView !== "main") setMenuView("main");
+      else closeMenu();
+    } else if (e.key === "ArrowLeft" && menuView !== "main") {
+      e.preventDefault();
+      setMenuView("main");
     } else if (e.key === "Tab") setMenuFor(null);
     else menuKeys(e);
   };
 
+  const remove = (inst: IndicatorInstance) => {
+    if (locked) return;
+    const label = labels.get(inst.id) ?? inst.type;
+    set(removeInstance(list, inst.id));
+    setSelected(null);
+    setStatus(`Removed ${label}. Ctrl+Z here brings it back.`);
+    // Keep focus in the legend: on the undo button (it appears once there is history).
+    requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(".ix-legend-undo, .ix-legend-toggle")?.focus());
+  };
+
+  const onLegendKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const sel = selected ? list.find((i) => i.id === selected) : undefined;
+    const action = legendKey(e, !!sel && !editing && !menuFor);
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (action === "remove" && sel) remove(sel);
+    else if (action === "undo") history.undo();
+    else if (action === "redo") history.redo();
+  };
+
+  const alertOn = (inst: IndicatorInstance) => {
+    const label = labels.get(inst.id) ?? inst.type;
+    const result = computeWithInput(candles, inst, list);
+    const outputs = result.outputs.map((o) => ({ key: o.key, label: o.label }));
+    const values = Object.fromEntries(result.outputs.map((o) => [o.key, o.values[candles.length - 1] ?? null]));
+    const taken = requestIndicatorAlert({ instance: inst, label, symbol: cell.symbol, interval: cell.interval, outputs, values });
+    if (!taken) {
+      ws.openSidebarTab("alerts");
+      ws.notify({ kind: "alert", title: `Alert on ${label}`, body: "Indicator conditions are set in the Alerts panel; it is open now." });
+    }
+  };
+
   return (
-    <div ref={rootRef} className="ix-legend" data-panel="indicators" onKeyDown={(e) => indicatorUndoKeys(e, history)}>
+    <div ref={rootRef} className="ix-legend" data-panel="indicators" onKeyDown={onLegendKey}>
       <span className="ix-legend-bar">
         <button
           type="button"
@@ -211,10 +274,10 @@ export default function IndicatorLegend() {
           }}
           title={collapsed ? "Show indicator legend" : "Hide indicator legend"}
         >
-          <Glyph name="layers" size={13} />
+          <Icon name="layers" size={13} />
           <span>{count}</span>
           <span className={`ix-chevron ${collapsed ? "" : "open"}`} aria-hidden>
-            <Glyph name="chevron" size={12} />
+            <Icon name="chevronDown" size={12} />
           </span>
           <span className="sr-only">indicators</span>
         </button>
@@ -222,13 +285,13 @@ export default function IndicatorLegend() {
           <>
             <button
               type="button"
-              className="ix-tool"
+              className="ix-tool ix-legend-undo"
               disabled={!history.canUndo || locked}
               onClick={history.undo}
               aria-label="Undo indicator change"
               title={locked ? LOCKED_TIP : "Undo indicator change (Ctrl+Z here)"}
             >
-              <Glyph name="undo" size={14} />
+              <Icon name="undo" size={14} />
             </button>
             <button
               type="button"
@@ -238,40 +301,74 @@ export default function IndicatorLegend() {
               aria-label="Redo indicator change"
               title={locked ? LOCKED_TIP : "Redo indicator change (Ctrl+Y here)"}
             >
-              <Glyph name="redo" size={14} />
+              <Icon name="redo" size={14} />
             </button>
           </>
         )}
       </span>
+      <p className="sr-only" role="status" aria-live="polite">
+        {status}
+      </p>
       {!collapsed && (hiddenAll || locked) && (
         <p className="ix-legend-note" role="status">
           {hiddenAll && locked ? "Indicators hidden and locked" : hiddenAll ? "Indicators hidden" : "Indicators locked"} from Canvas controls
         </p>
       )}
       {!collapsed && (
-        <ul className="ix-legend-rows" aria-label="Indicators">
+        <ul className="ix-legend-rows" aria-label="Indicators (select one, then Delete removes it)">
           {list.map((inst, k) => {
             const def = indicatorDef(inst.type);
             if (!def) return null;
             const title = labels.get(inst.id) ?? def.short;
-            const shown = inst.visible && !hiddenAll;
-            const result = shown ? computeInstance(candles, inst) : null;
+            const onTf = shownOnTimeframe(inst, cell.interval);
+            const shown = inst.visible && !hiddenAll && onTf;
+            const result = shown && inst.display?.legendValues !== false ? computeWithInput(candles, inst, list) : null;
+            const precision = inst.display?.precision ?? def.precision;
             const needsAnchor = def.params.some((p) => p.kind === "anchor") && !(Number(inst.params.anchor) > 0);
-            const onPrice = panes.get(inst.id) === "main" || (!inst.visible && (inst.pane ?? (def.placement === "overlay" ? "main" : "own")) === "main");
+            const onPrice = panes.get(inst.id) === "main" || (!panes.has(inst.id) && (inst.pane ?? (def.placement === "overlay" ? "main" : "own")) === "main");
             const fav = favorites.includes(inst.type);
             const menuOpen = menuFor === inst.id;
             const menuId = `ix-more-${inst.id}`;
+            const isSelected = selected === inst.id;
             const run = (fn: () => void) => () => {
               fn();
               closeMenu(false);
             };
+            const inputs = menuOpen && menuView === "input" ? inputOptions(list, inst.id, instanceOutputs) : [];
             return (
-              <li key={inst.id} className={`ix-legend-row ${shown ? "" : "is-hidden"} ${menuOpen ? "menu-open" : ""}`}>
-                <span className="ix-dot" style={{ background: inst.color }} aria-hidden />
-                <button type="button" className="ix-legend-name" onClick={(e) => openEdit(inst, e.currentTarget)} title={`${def.name}: settings`}>
+              <li
+                key={inst.id}
+                className={`ix-legend-row ${shown ? "" : "is-hidden"} ${menuOpen ? "menu-open" : ""} ${isSelected ? "is-selected" : ""}`}
+                aria-current={isSelected || undefined}
+                onFocus={() => setSelected(inst.id)}
+                onMouseDown={() => setSelected(inst.id)}
+              >
+                <button
+                  type="button"
+                  className="ix-dot-btn"
+                  aria-pressed={!inst.visible}
+                  disabled={locked}
+                  onClick={() => set(updateInstance(list, inst.id, { visible: !inst.visible }))}
+                  aria-label={inst.visible ? `Hide ${title}` : `Show ${title}`}
+                  title={locked ? LOCKED_TIP : inst.visible ? "Hide" : "Show"}
+                >
+                  <span className={`ix-dot ${inst.visible ? "" : "is-off"}`} style={{ background: inst.visible ? inst.color : "transparent", borderColor: inst.color }} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className="ix-legend-name"
+                  aria-keyshortcuts="Delete"
+                  onClick={(e) => openEdit(inst, e.currentTarget)}
+                  title={`${def.name}: settings`}
+                >
                   {title}
                 </button>
-                {result?.error && <span className="badge badge-down">error</span>}
+                {!onTf && <span className="ix-legend-off">off on {intervalLabel(cell.interval)}</span>}
+                {result?.error && (
+                  <span className="badge ix-legend-error" title={result.error}>
+                    error
+                  </span>
+                )}
                 {result && !result.error && (
                   <span className="ix-legend-values num">
                     {result.outputs
@@ -281,7 +378,7 @@ export default function IndicatorLegend() {
                         const v = o.values[index];
                         return (
                           <span key={o.key} style={{ color: inst.outputs?.[o.key]?.color ?? o.color ?? inst.color }}>
-                            {v == null ? "∅" : formatValue(v, def.precision)}
+                            {v == null ? "∅" : formatValue(v, precision)}
                           </span>
                         );
                       })}
@@ -289,91 +386,126 @@ export default function IndicatorLegend() {
                 )}
                 {needsAnchor && (
                   <button type="button" className="hint-btn neutral ix-legend-anchor" onClick={() => requestAnchor(inst.id)}>
-                    <Glyph name="anchor" size={12} /> Set anchor
+                    <Icon name="anchor" size={12} /> Set anchor
                   </button>
                 )}
-                <span className="ix-legend-tools">
-                  <button
-                    type="button"
-                    className="ix-tool"
-                    aria-pressed={!inst.visible}
-                    disabled={locked}
-                    onClick={() => set(updateInstance(list, inst.id, { visible: !inst.visible }))}
-                    aria-label={inst.visible ? `Hide ${title}` : `Show ${title}`}
-                    title={locked ? LOCKED_TIP : inst.visible ? "Hide" : "Show"}
-                  >
-                    <Glyph name={inst.visible ? "eye" : "eyeOff"} size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ix-tool"
-                    aria-expanded={editing === inst.id}
-                    onClick={(e) => openEdit(inst, e.currentTarget)}
-                    aria-label={`Settings for ${title}`}
-                    title="Settings"
-                  >
-                    <Glyph name="gear" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ix-tool"
-                    disabled={locked}
-                    onClick={() => set(removeInstance(list, inst.id))}
-                    aria-label={`Remove ${title}`}
-                    title={locked ? LOCKED_TIP : "Remove"}
-                  >
-                    <Icon name="close" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ix-tool"
-                    aria-haspopup="menu"
-                    aria-expanded={menuOpen}
-                    aria-controls={menuOpen ? menuId : undefined}
-                    aria-label={`More actions for ${title}`}
-                    title="More"
-                    onClick={(e) => {
-                      menuTrigger.current = e.currentTarget;
-                      setMenuFor(menuOpen ? null : inst.id);
-                    }}
-                  >
-                    <Glyph name="more" size={14} />
-                  </button>
-                </span>
+                <button
+                  type="button"
+                  className="icon-btn ghost small ix-legend-more"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  aria-controls={menuOpen ? menuId : undefined}
+                  aria-label={`Actions for ${title}`}
+                  title="Actions"
+                  onClick={(e) => {
+                    menuTrigger.current = e.currentTarget;
+                    setSelected(inst.id);
+                    setMenuView("main");
+                    setMenuFor(menuOpen ? null : inst.id);
+                  }}
+                >
+                  <Icon name="menu" size={14} />
+                </button>
                 {menuOpen && (
                   <div id={menuId} ref={menuRef} className="dropdown ix-more-menu" role="menu" aria-label={`${title} actions`} onKeyDown={onMenuKey}>
-                    <button type="button" role="menuitem" className="menu-row" disabled={locked} onClick={run(() => set(duplicateInstance(list, inst.id)))}>
-                      Duplicate
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-row"
-                      disabled={locked}
-                      onClick={run(() => set(updateInstance(list, inst.id, { pane: onPrice ? "own" : "main" })))}
-                    >
-                      {onPrice ? "Move to its own pane" : def.placement === "overlay" ? "Move to the price pane" : "Move to the price pane (own axis)"}
-                    </button>
-                    <button type="button" role="menuitem" className="menu-row" disabled={locked || k === list.length - 1} onClick={run(() => set(moveInstance(list, inst.id, 1)))}>
-                      Layer order: bring forward
-                    </button>
-                    <button type="button" role="menuitem" className="menu-row" disabled={locked || k === 0} onClick={run(() => set(moveInstance(list, inst.id, -1)))}>
-                      Layer order: send backward
-                    </button>
-                    <button type="button" role="menuitemcheckbox" aria-checked={fav} className="menu-row" onClick={run(() => toggleFavorite(inst.type))}>
-                      <Glyph name="star" size={13} filled={fav} /> {fav ? "Remove from favorites" : "Add to favorites"}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="menu-row"
-                      onClick={() => {
-                        setMenuFor(null);
-                        if (menuTrigger.current) openEdit(inst, menuTrigger.current);
-                      }}
-                    >
-                      Settings…
-                    </button>
+                    {menuView === "main" && (
+                      <>
+                        <button type="button" role="menuitem" className="menu-row" disabled={locked} onClick={run(() => set(updateInstance(list, inst.id, { visible: !inst.visible })))}>
+                          <Icon name={inst.visible ? "eyeOff" : "eye"} size={14} /> {inst.visible ? "Hide" : "Show"}
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="menu-row"
+                          onClick={() => {
+                            setMenuFor(null);
+                            if (menuTrigger.current) openEdit(inst, menuTrigger.current);
+                          }}
+                        >
+                          <Icon name="sliders" size={14} /> Settings…
+                        </button>
+                        <button type="button" role="menuitem" className="menu-row" disabled={locked} onClick={run(() => set(duplicateInstance(list, inst.id)))}>
+                          <Icon name="copy" size={14} /> Duplicate
+                        </button>
+                        <button type="button" role="menuitem" className="menu-row" disabled={!!def.custom} onClick={run(() => alertOn(inst))}>
+                          <Icon name="bellWave" size={14} /> Alert on this indicator…
+                        </button>
+                        {acceptsInput(def) && (
+                          <button type="button" role="menuitem" aria-haspopup="menu" className="menu-row" disabled={locked} onClick={() => setMenuView("input")}>
+                            <Icon name="indicator" size={14} /> Apply to output of…
+                          </button>
+                        )}
+                        <button type="button" role="menuitem" aria-haspopup="menu" className="menu-row" disabled={locked || list.length < 2} onClick={() => setMenuView("layer")}>
+                          <Icon name="layers" size={14} /> Layer order…
+                        </button>
+                        {!def.custom && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="menu-row"
+                            disabled={locked}
+                            onClick={run(() => set(updateInstance(list, inst.id, { pane: onPrice ? "own" : "main" })))}
+                          >
+                            <Icon name={onPrice ? "paneDown" : "paneUp"} size={14} />{" "}
+                            {onPrice ? "Move to its own pane" : def.placement === "overlay" ? "Move to the price pane" : "Move to the price pane (own axis)"}
+                          </button>
+                        )}
+                        <button type="button" role="menuitemcheckbox" aria-checked={fav} className="menu-row" onClick={run(() => toggleFavorite(inst.type))}>
+                          <Icon name={fav ? "starFilled" : "star"} size={14} /> {fav ? "Remove from favorites" : "Add to favorites"}
+                        </button>
+                        <button type="button" role="menuitem" className="menu-row ix-danger" disabled={locked} aria-keyshortcuts="Delete" onClick={run(() => remove(inst))}>
+                          <Icon name="trash" size={14} /> Remove <kbd className="ix-kbd">Del</kbd>
+                        </button>
+                      </>
+                    )}
+                    {menuView === "input" && (
+                      <>
+                        <button type="button" role="menuitem" className="menu-row ix-menu-back" onClick={() => setMenuView("main")}>
+                          <Icon name="chevronUp" size={14} /> Apply to output of…
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={!inst.input}
+                          className="menu-row"
+                          onClick={run(() => set(setInput(list, inst.id, null)))}
+                        >
+                          Price
+                        </button>
+                        {inputs.length === 0 && <p className="ix-menu-note">Add another indicator first; this one can then run on its values.</p>}
+                        {inputs.map((o) => (
+                          <button
+                            key={`${o.from}|${o.output}`}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={inst.input?.from === o.from && inst.input.output === o.output}
+                            className="menu-row"
+                            onClick={run(() => set(setInput(list, inst.id, { from: o.from, output: o.output })))}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </>
+                    )}
+                    {menuView === "layer" && (
+                      <>
+                        <button type="button" role="menuitem" className="menu-row ix-menu-back" onClick={() => setMenuView("main")}>
+                          <Icon name="chevronUp" size={14} /> Layer order
+                        </button>
+                        <button type="button" role="menuitem" className="menu-row" disabled={k === list.length - 1} onClick={run(() => set(moveInstanceTo(list, inst.id, "front")))}>
+                          Bring to front
+                        </button>
+                        <button type="button" role="menuitem" className="menu-row" disabled={k === list.length - 1} onClick={run(() => set(moveInstance(list, inst.id, 1)))}>
+                          Bring forward
+                        </button>
+                        <button type="button" role="menuitem" className="menu-row" disabled={k === 0} onClick={run(() => set(moveInstance(list, inst.id, -1)))}>
+                          Send backward
+                        </button>
+                        <button type="button" role="menuitem" className="menu-row" disabled={k === 0} onClick={run(() => set(moveInstanceTo(list, inst.id, "back")))}>
+                          Send to back
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </li>
@@ -392,12 +524,14 @@ export default function IndicatorLegend() {
           <InstanceEditor
             instance={editingInst}
             all={list}
+            interval={cell.interval}
             dirty={
               !!snapshot.current &&
               (JSON.stringify(snapshot.current) !== JSON.stringify(editingInst) ||
                 listSnapshot.current?.map((i) => i.id).join() !== list.map((i) => i.id).join())
             }
             onChange={(patch) => set(updateInstance(list, editingInst.id, patch))}
+            onSetInput={(input) => set(setInput(list, editingInst.id, input))}
             onRemove={() => {
               set(removeInstance(list, editingInst.id));
               snapshot.current = null;

@@ -923,15 +923,6 @@ input[type="checkbox"] {
 .scale-modes .tf {
   padding: 0 8px;
 }
-.fx {
-  font-style: italic;
-  font-weight: 800;
-  margin-right: 2px;
-  background: var(--accent-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
 
 /* Dropdowns (opaque glass: they float over the chart) */
 .symbol-search,

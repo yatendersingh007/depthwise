@@ -804,6 +804,20 @@ export const indicatorDef = (type: string): IndicatorDef | undefined => BY_TYPE.
 /** Default parameter values of an indicator. */
 export const defaultParams = (def: IndicatorDef): Params => Object.fromEntries(def.params.map((p) => [p.key, p.default]));
 
+/**
+ * Whether an indicator can run on another indicator's output ("Apply to output of…"): it reads one
+ * price source and nothing else (Keltner also needs a real high/low range, so it is left out).
+ */
+export const acceptsInput = (def: IndicatorDef) => !def.custom && def.type !== "keltner" && def.params.some((p) => p.key === "source");
+
+/** Default parameters in words for picker rows, e.g. "Length 14 · Close"; empty when there are none. */
+export function paramSummary(def: IndicatorDef): string {
+  return def.params
+    .filter((p) => p.kind !== "anchor")
+    .map((p) => (p.kind === "choice" ? (p.options.find((o) => o.value === p.default)?.label ?? p.default) : `${p.label} ${p.default}`))
+    .join(" · ");
+}
+
 /** Coerces a stored value into a valid one for the parameter. */
 export function sanitizeParam(param: ParamDef, value: unknown): ParamValue {
   if (param.kind === "choice") return param.options.some((o) => o.value === value) ? (value as string) : param.default;

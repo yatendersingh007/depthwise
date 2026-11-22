@@ -6,29 +6,37 @@ import { useChartInstance } from "@/lib/chartPluginHost";
 import { formatPct } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
 import { Icon } from "@/components/shell/Icon";
-import { AiIcon } from "./icons";
 import { AI_RANGE_KEY, isRangeToolChord } from "./keys";
 import { QUICK_RANGE_BARS, requestPrompt, selectLastBars, selectRange, setSelecting, setSelection, useCopilotStore } from "./store";
+import { DESCRIBE_PROMPT, EXPLAIN_PROMPT } from "./suggestions";
 import styles from "./ai.module.css";
 
 export const AI_TAB_ID = "ai-copilot";
-export const EXPLAIN_PROMPT = "Explain this move.";
-export const DESCRIBE_PROMPT = "Describe the setup in the selected range and what it means for the current picture.";
+export { DESCRIBE_PROMPT, EXPLAIN_PROMPT };
 
-/** Rail button that arms the "Explain selection" range tool (Alt+Q, ignored while typing; Esc cancels). */
+/**
+ * Rail button that arms the "Explain selection" range tool (Alt+Q, ignored while typing). Esc while
+ * the tool is armed cancels it and is taken before the drawing tools see it (capture phase), so the
+ * same press does not also reset the drawing tool.
+ */
 export function RangeTool() {
   const { selecting } = useCopilotStore();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && selecting) setSelecting(false);
+      if (e.key === "Escape" && selecting && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelecting(false);
+        return;
+      }
       if (isRangeToolChord(e)) {
         e.preventDefault();
         setSelecting(!selecting);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [selecting]);
 
   return (
@@ -36,10 +44,11 @@ export function RangeTool() {
       className="rail-btn"
       aria-pressed={selecting}
       aria-label={`Explain selection: pick a chart range for the AI analyst (${AI_RANGE_KEY.label})`}
+      aria-keyshortcuts={AI_RANGE_KEY.label}
       title={`Explain selection (${AI_RANGE_KEY.label})`}
       onClick={() => setSelecting(!selecting)}
     >
-      <AiIcon name="range" />
+      <Icon name="range" />
     </button>
   );
 }
@@ -156,7 +165,11 @@ export function RangeSelectOverlay() {
       {matches && !selecting && (
         <div className={`chart-hint selection ${styles.rangeHint}`} role="group" aria-label="Selected range">
           <span className={styles.rangeStat}>
-            <b className="num">{selection.bars}</b> bars <b className={`num ${selection.changePct >= 0 ? "up" : "down"}`}>{formatPct(selection.changePct)}</b>
+            <b className="num">{selection.bars}</b> bars{" "}
+            <b className={styles.change}>
+              <Icon name={selection.changePct > 0 ? "arrowUp" : selection.changePct < 0 ? "arrowDown" : "flat"} size={10} />
+              <span className="num">{formatPct(selection.changePct)}</span>
+            </b>
           </span>
           <button className="hint-btn neutral" onClick={() => ask(EXPLAIN_PROMPT)}>
             <Icon name="analyst" size={14} /> Explain selection
@@ -165,7 +178,7 @@ export function RangeSelectOverlay() {
             Describe
           </button>
           <button className="hint-btn" onClick={() => setSelection(null)} aria-label="Clear selected range">
-            <AiIcon name="trash" size={14} />
+            <Icon name="close" size={14} />
           </button>
         </div>
       )}

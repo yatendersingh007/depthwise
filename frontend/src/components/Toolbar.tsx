@@ -12,6 +12,10 @@ import {
   type ScaleMode,
 } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
+import { resolveKeymap } from "@/features/drawings/shortcuts";
+import { useDrawings } from "@/features/drawings/store";
+import { shortcutLabel } from "@/features/drawings/tools";
+import { Icon } from "./shell/Icon";
 import SymbolSearch from "./SymbolSearch";
 
 interface Props {
@@ -259,15 +263,26 @@ function ChartTypeIcon({ type }: { type: ChartType }) {
   );
 }
 
-/** Opens the indicator picker (registered by src/features/indicators); also bound to "/". */
+/**
+ * Opens the indicator picker (registered by src/features/indicators); also on the rebindable
+ * "indicators" chart key (Shift+I by default). The count badge is the one place the accent
+ * gradient appears in the indicator UI.
+ */
 function IndicatorButton() {
   const ws = useWorkspace();
+  const { prefs } = useDrawings();
   const count = ws.indicators.length;
+  const key = shortcutLabel(resolveKeymap(prefs.keymap).indicators);
   return (
     <div className="indicator-menu">
-      <button className="tf" onClick={() => ws.openOverlay("indicators")} title="Indicators ( / )" aria-haspopup="dialog">
-        <span className="fx">ƒx</span> Indicators
-        {count > 0 && <span className="count">{count}</span>}
+      <button className="tf" onClick={() => ws.openOverlay("indicators")} title={key ? `Indicators (${key})` : "Indicators"} aria-haspopup="dialog" aria-keyshortcuts={key || undefined}>
+        <Icon name="indicator" size={15} /> Indicators
+        {count > 0 && (
+          <span className="count accent">
+            {count}
+            <span className="sr-only"> on this chart</span>
+          </span>
+        )}
       </button>
     </div>
   );
