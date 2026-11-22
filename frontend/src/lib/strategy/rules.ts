@@ -113,6 +113,8 @@ export function specStrategy(spec: StrategySpec, assets: AssetData[]): Strategy 
         if (enter(opposite)) return open(opposite);
         const exit = c.exit[position.side];
         if (exit?.test(i)) return { type: "exit", reason: exit.reason(i) };
+        // A repeat entry signal adds to the position; the engine drops it unless pyramiding allows it.
+        if (enter(position.side)) return open(position.side);
         return null;
       }
       if (enter("long")) return open("long");

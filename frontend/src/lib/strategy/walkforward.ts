@@ -52,7 +52,9 @@ export function pickBest(rows: BatchRow[], metric: RankMetric, minTrades: number
  * in-sample bars as indicator warm-up). Only out-of-sample results count.
  */
 export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: WalkForwardOptions, exec: Executor): Promise<WalkForwardResult> {
-  const timeline = job.assets[0]?.candles.map((c) => c.time) ?? [];
+  // A date range's warm-up bars (before startTime) are not part of any window.
+  const from = job.config.startTime ?? -Infinity;
+  const timeline = job.assets[0]?.candles.filter((c) => c.time >= from).map((c) => c.time) ?? [];
   const windows = walkForwardWindows(timeline, opts.folds, opts.isRatio);
   if (windows.length === 0) throw new Error("Not enough history for that many folds. Load more bars or use fewer folds.");
   const combos = gridCombos(ranges);
@@ -65,6 +67,9 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
   let exposedBars = 0;
   let fees = 0;
   let slippage = 0;
+  let funding = 0;
+  let liquidations = 0;
+  let intrabarBars = 0;
   let isCagr = 0;
   let isYears = 0;
 
@@ -90,6 +95,9 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
     exposedBars += oos.result.exposedBars;
     fees += oos.result.fees;
     slippage += oos.result.slippage;
+    funding += oos.result.funding ?? 0;
+    liquidations += oos.result.liquidations ?? 0;
+    intrabarBars += oos.result.intrabarBars ?? 0;
     const years = (w.isEnd - w.isStart) / (365.25 * 86400);
     if (best.metrics.cagrPct != null) {
       isCagr += best.metrics.cagrPct * years;
@@ -109,6 +117,9 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
     exposedBars,
     fees,
     slippage,
+    funding,
+    liquidations,
+    intrabarBars,
   };
   const metrics = computeMetrics(combined, job.intervalSec);
   const isAvg = isYears > 0 ? isCagr / isYears : null;

@@ -8,7 +8,7 @@ import { DEFAULT_BACKTEST, STRATEGIES, type BacktestSettings, type StrategyKey }
  *   { version: 1, name, description?, strategy: "maCross" | "rsiReversion" | "macdCross" | "bbReversion",
  *     params: { type, fast, slow } | { period, oversold, overbought } | { fast, slow, signal } | { period, mult },
  *     direction: "long" | "both", sizePct, feePct, stopPct, takePct }
- * It is BacktestSettings minus capital and history length, so it maps 1:1 onto the Strategy Tester.
+ * It is BacktestSettings minus capital and history length, so it maps 1:1 onto the legacy backtest settings used by the Strategy Lab.
  */
 
 type Params = {
@@ -80,7 +80,7 @@ export function isProposal(v: unknown): v is Proposal {
   return false;
 }
 
-/** The Strategy Tester settings for a spec, keeping the user's capital and history length. */
+/** The legacy backtest settings for a spec, keeping the user's capital and history length. */
 export function toBacktestSettings(spec: StrategySpec, base: BacktestSettings = DEFAULT_BACKTEST): BacktestSettings {
   return {
     ...base,

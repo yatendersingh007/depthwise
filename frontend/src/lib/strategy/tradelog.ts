@@ -27,6 +27,8 @@ export interface LogRow {
   pnl: number;
   pnlPct: number;
   fees: number;
+  /** Funding paid while held (negative when received); 0 without funding. */
+  funding: number;
   /** Best and worst price move while held, percent of the entry price (mfe >= 0 >= mae). */
   mfePct: number;
   maePct: number;
@@ -62,6 +64,7 @@ export function buildLogRows(trades: readonly Trade[], open: readonly OpenTrade[
       pnl: t.pnl,
       pnlPct: t.pnlPct,
       fees: t.fees,
+      funding: t.funding ?? 0,
       mfePct: t.mfePct ?? 0,
       maePct: t.maePct ?? 0,
       cumPnl: cum,
@@ -87,6 +90,7 @@ export function buildLogRows(trades: readonly Trade[], open: readonly OpenTrade[
       pnl: t.pnl,
       pnlPct: t.pnlPct,
       fees: t.fees,
+      funding: t.funding ?? 0,
       mfePct: t.mfePct ?? 0,
       maePct: t.maePct ?? 0,
       cumPnl: null,
@@ -113,6 +117,7 @@ export type ColumnId =
   | "pnlPct"
   | "cumPnl"
   | "fees"
+  | "funding"
   | "mfe"
   | "mae";
 
@@ -144,6 +149,7 @@ export const LOG_COLUMNS: readonly LogColumn[] = [
   { id: "pnlPct", label: "P&L %", title: "Profit or loss, percent of entry value", numeric: true, value: (r) => r.pnlPct, defaultOn: true },
   { id: "cumPnl", label: "Cum. P&L", title: "Cumulative closed P&L", numeric: true, value: (r) => r.cumPnl, defaultOn: true },
   { id: "fees", label: "Fees", title: "Commission paid", numeric: true, value: (r) => r.fees, defaultOn: false },
+  { id: "funding", label: "Funding", title: "Funding paid while held (perpetuals; negative = received)", numeric: true, value: (r) => r.funding, defaultOn: false },
   { id: "mfe", label: "Best move", title: "Best move while held (max favorable excursion), percent", numeric: true, value: (r) => r.mfePct, defaultOn: false },
   { id: "mae", label: "Worst move", title: "Worst move while held (max adverse excursion), percent", numeric: true, value: (r) => r.maePct, defaultOn: false },
 ];
@@ -201,4 +207,52 @@ export function formatDuration(sec: number): string {
   if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
   const d = Math.floor(h / 24);
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
+}
+
+export interface VirtualWindow {
+  /** First and one-past-last row index to render. */
+  start: number;
+  end: number;
+  /** Spacer heights above and below the rendered rows, px. */
+  before: number;
+  after: number;
+}
+
+/**
+ * Rows to render for a fixed-height virtual list (strategy-29): those inside the viewport plus
+ * `overscan` on each side, with spacer heights that keep the scrollbar true to the full list.
+ */
+export function virtualWindow(scrollTop: number, viewport: number, rowHeight: number, count: number, overscan = 8): VirtualWindow {
+  if (count <= 0 || !(rowHeight > 0)) return { start: 0, end: 0, before: 0, after: 0 };
+  const first = Math.floor(Math.max(0, scrollTop) / rowHeight);
+  const visible = Math.ceil(Math.max(viewport, rowHeight) / rowHeight) + 1;
+  const start = Math.min(count, Math.max(0, first - overscan));
+  const end = Math.min(count, first + visible + overscan);
+  return { start, end, before: start * rowHeight, after: (count - end) * rowHeight };
+}
+
+/** Scroll offset that brings row `index` into a viewport (unchanged when it is already fully visible). */
+export function scrollToRow(index: number, scrollTop: number, viewport: number, rowHeight: number, header = 0): number {
+  const top = index * rowHeight;
+  const bottom = top + rowHeight;
+  const visibleTop = scrollTop;
+  const visibleBottom = scrollTop + viewport - header;
+  if (top < visibleTop) return top;
+  if (bottom > visibleBottom) return Math.max(0, bottom - (viewport - header));
+  return scrollTop;
+}
+
+/**
+ * The trade to describe at an equity-curve time (strategy-28): one open at that time (the latest
+ * entry wins), else the last one closed at or before it, else null.
+ */
+export function rowAtTime(rows: readonly LogRow[], time: number): LogRow | null {
+  let held: LogRow | null = null;
+  let closed: LogRow | null = null;
+  for (const r of rows) {
+    if (r.entryTime <= time && (r.open || time <= r.exitTime)) {
+      if (!held || r.entryTime > held.entryTime) held = r;
+    } else if (!r.open && r.exitTime <= time && (!closed || r.exitTime > closed.exitTime || (r.exitTime === closed.exitTime && r.n > closed.n))) closed = r;
+  }
+  return held ?? closed;
 }

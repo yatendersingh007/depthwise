@@ -49,10 +49,11 @@ export const SCRIPT_API = `onBar(ctx, ta) runs on every closed bar.
 ctx.bar          { time, open, high, low, close, volume }
 ctx.index        bar index; ctx.symbol
 ctx.price(src = "close", offset = 0)
-ctx.position     null | { side, qty, entryPrice, bars, unrealized, stop, take }
+ctx.position     null | { side, qty, entryPrice, bars, entries, unrealized,
+                         stop, take, liquidation }
 ctx.equity, ctx.cash, ctx.params.<name>, ctx.state (kept between bars)
-ctx.buy(opts?)   go long (reverses a short)
-ctx.sell(opts?)  go short (reverses a long)
+ctx.buy(opts?)   go long (reverses a short; adds to a long when pyramiding allows)
+ctx.sell(opts?)  go short (reverses a long; adds to a short when pyramiding allows)
 ctx.close(reason?) flatten
   opts: { size, sizeType: "percentEquity" | "fixed" | "riskPercent",
           stopPct, stopPrice, stopAtr, takePct, takePrice, takeRR, trailPct,

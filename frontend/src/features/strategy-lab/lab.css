@@ -1,27 +1,65 @@
 /* Strategy Lab. Tokens and recipes from frontend/DESIGN.md only; no new colors. */
 
+/* Three zones: Build | Assumptions | Results. Below 1360px Build and Assumptions share a column. */
 .lab {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: 320px 280px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "build assume results";
   height: 100%;
   min-height: 0;
 }
 .lab.lab-research {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-areas: "assume results";
+}
+.lab-zone-switch {
+  display: none;
+  grid-area: switch;
+  padding: var(--s-2) var(--s-3);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.lab-build {
+  grid-area: build;
+}
+.lab-assume {
+  grid-area: assume;
+}
+.lab-results {
+  grid-area: results;
 }
 
-/* ---------- Editor column ---------- */
-.lab-editor {
+/* ---------- Build and Assumptions zones ---------- */
+.lab-zone {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   border-right: 1px solid var(--border);
 }
-.lab-editor-head {
-  padding: var(--s-2) var(--s-3);
+.lab-zone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  min-height: 41px;
+  padding: var(--s-1) var(--s-3);
   border-bottom: 1px solid var(--border);
 }
-.lab-editor-body {
+.lab-zone-head h2 {
+  margin: 0;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+}
+.lab-zone-head .seg button {
+  padding: 0 10px;
+  font-size: var(--fs-xs);
+}
+.lab-zone-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -30,14 +68,14 @@
   gap: var(--s-2);
   padding: var(--s-3) 14px var(--s-4);
 }
-.lab-editor .field .seg {
+.lab-zone .field .seg {
   flex: none;
 }
-.lab-editor .field .seg button {
+.lab-zone .field .seg button {
   padding: 0 10px;
   font-size: var(--fs-xs);
 }
-.lab-editor .field input.lab-name {
+.lab-zone .field input.lab-name {
   flex: 1;
   min-width: 0;
   width: auto;
@@ -442,12 +480,19 @@
   grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
 }
 .lab-stats dt {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
   font-size: var(--fs-2xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-3);
   white-space: nowrap;
+}
+.lab-stats dt > span:first-child {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -689,12 +734,46 @@
   animation: pop-in var(--dur-3) var(--ease-out);
 }
 .lab-expanded {
-  grid-template-columns: 400px minmax(0, 1fr);
+  grid-template-columns: 380px 320px minmax(0, 1fr);
+}
+.lab-expanded.lab-research {
+  grid-template-columns: 320px minmax(0, 1fr);
 }
 .lab-expanded .lab-chart {
   flex-basis: 360px;
 }
 
+/* Build and Assumptions share one column, switched by the Build / Assumptions control. */
+@media (max-width: 1360px) {
+  .lab,
+  .lab-expanded {
+    grid-template-columns: 320px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      "switch results"
+      "side results";
+  }
+  .lab-zone-switch {
+    display: block;
+  }
+  .lab-build,
+  .lab-assume {
+    grid-area: side;
+  }
+  .lab[data-zone="build"] .lab-assume,
+  .lab[data-zone="assumptions"] .lab-build {
+    display: none;
+  }
+  .lab.lab-research {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "results";
+  }
+  .lab.lab-research .lab-zone-switch,
+  .lab.lab-research .lab-assume {
+    display: none;
+  }
+}
 @media (max-width: 1100px) {
   .lab,
   .lab-split,
@@ -708,11 +787,24 @@
 @media (max-width: 900px) {
   .lab,
   .lab-split,
-  .lab-expanded {
+  .lab-expanded,
+  .lab.lab-research {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    grid-template-areas:
+      "switch"
+      "side"
+      "results";
     height: auto;
   }
-  .lab-editor,
+  .lab.lab-research {
+    grid-template-rows: auto;
+    grid-template-areas: "results";
+  }
+  .lab-zone-switch {
+    border-right: 0;
+  }
+  .lab-zone,
   .lab-col-form {
     border-right: 0;
     border-bottom: 1px solid var(--border);
@@ -827,13 +919,12 @@
 }
 .trades td.lab-reason {
   max-width: 260px;
-  white-space: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-xs);
-  line-height: 1.35;
   color: var(--text-2);
 }
 .trades td.lab-reason small {
-  display: block;
   color: var(--text-3);
 }
 .lab-open-row td {
@@ -926,5 +1017,294 @@
 @media (prefers-reduced-motion: reduce) {
   .lab-sort-btn {
     transition: none;
+  }
+}
+
+/* ---------- Strategy Lab P2 ---------- */
+
+/* Custom date range */
+.lab-dates {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.lab-dates input[type="date"] {
+  width: auto;
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-mono-stack);
+}
+
+/* Empty state actions */
+.lab-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-2);
+}
+
+/* Metric info tips: a small button; the tip shows on hover and keyboard focus. */
+.lab-stats .stat {
+  position: relative;
+}
+.lab-tip {
+  position: static;
+  display: inline-flex;
+  flex: none;
+}
+.lab-tip-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--text-3);
+  cursor: help;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.lab-tip-btn:hover,
+.lab-tip-btn:focus-visible {
+  color: var(--text);
+}
+/* display: none while hidden, so a tip never widens the scroll area of the view. */
+.lab-tip-pop {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% - 4px);
+  left: 0;
+  display: none;
+  width: max(100%, 180px);
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-2);
+  box-shadow: var(--shadow-2);
+  color: var(--text-2);
+  font: 500 var(--fs-xs) / 1.45 var(--font-sans-stack);
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  pointer-events: none;
+}
+.lab-stats .stat:last-child .lab-tip-pop {
+  left: auto;
+  right: 0;
+}
+.lab-tip-btn:hover + .lab-tip-pop,
+.lab-tip-btn:focus-visible + .lab-tip-pop {
+  display: block;
+  animation: lab-in var(--dur-1) var(--ease-out);
+}
+
+/* Run actions above the scorecard */
+.lab-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: var(--s-2) 12px 0;
+}
+
+/* Share link */
+.lab-share {
+  position: relative;
+}
+.lab-share-pop {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  width: min(340px, calc(100vw - 32px));
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--glass-2);
+  box-shadow: var(--shadow-2);
+}
+.lab-share-url input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  text-align: left;
+  font: 500 var(--fs-xs) var(--font-mono-stack);
+}
+.lab-share-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* Virtual trade log: fixed-height rows inside its own scroller */
+.lab-trade-log {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.lab-vlist {
+  flex: 1;
+  min-height: 240px;
+}
+.lab-vlist tbody tr:not(.lab-spacer) {
+  height: 32px;
+}
+.lab-vlist tbody td {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.lab-vlist tr.lab-spacer td {
+  padding: 0;
+  border: 0;
+}
+.lab-vlist tr.lab-spacer:hover td {
+  background: none;
+}
+.lab-row-num {
+  display: inline-block;
+  min-width: 32px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+/* Equity curve tooltip */
+.lab-pickable {
+  cursor: pointer;
+}
+.lab-eq-tip {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 260px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-2);
+  box-shadow: var(--shadow-2);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  pointer-events: none;
+}
+.lab-eq-tip b {
+  color: var(--text);
+  font-weight: 600;
+}
+.lab-eq-tip-time {
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+}
+.lab-eq-tip-trade {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.lab-eq-tip-trade em {
+  color: var(--text-3);
+  font-style: normal;
+  font-size: var(--fs-2xs);
+}
+.swatch.lab-pinned {
+  margin-left: 8px;
+  background: var(--data-3);
+}
+
+/* Compare A/B */
+.lab-compare {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.lab-compare-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) 12px;
+}
+.lab-compare-table {
+  flex: none;
+  overflow: visible;
+}
+.lab-compare-table th[scope="row"] {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.lab-compare .lab-chart {
+  flex: 1 0 240px;
+}
+.lab-compare .lab-assumptions {
+  margin: 0 12px 12px;
+}
+
+/* Shared read-only report page */
+.lab-shared {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-shell);
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--s-4);
+}
+.lab-shared-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-lg);
+}
+.lab-shared-head h1 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 700;
+}
+.lab-shared-title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.lab-shared-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+.lab-shared-chart {
+  height: 420px;
+}
+.lab-shared-log {
+  height: 560px;
+}
+.lab-shared .lab-assumptions {
+  margin: var(--s-2) var(--s-3);
+}
+@media (max-width: 640px) {
+  .lab-shared {
+    padding: var(--s-2);
+  }
+  .lab-shared-head {
+    flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lab-tip-pop,
+  .lab-tip-btn {
+    animation: none;
+    transition: none;
+  }
+}
+@media (hover: none) {
+  /* Touch: a tap focuses the button, which shows the tip. */
+  .lab-tip-btn:focus + .lab-tip-pop {
+    display: block;
   }
 }

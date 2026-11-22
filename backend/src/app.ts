@@ -20,6 +20,7 @@ import { marketRouter } from "./routes/market.js";
 import { devBillingRouter, plansRouter } from "./routes/plans.js";
 import { screenerRouter } from "./screener/routes.js";
 import { stateRouter } from "./routes/state.js";
+import { strategyRouter } from "./strategy/reports.js";
 
 /** The HTTP API without the listening server or WebSocket hub, so tests can mount it on any port. */
 export function createApp(ctx: AppContext) {
@@ -49,6 +50,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/screener", requireSourceEnabled("binance"), screenerRouter());
   app.use("/api/ai", aiRouter(ctx));
   app.use("/api/execution", executionRouter(ctx));
+  app.use("/api/strategy", strategyRouter(ctx));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   // One shared per-IP budget: these proxies need no login and each call can spend upstream weight.
   const marketBudget = marketLimit(http.marketLimit);

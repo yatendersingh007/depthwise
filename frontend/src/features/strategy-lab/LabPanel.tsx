@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { TabPanels, TabStrip, type TabItem } from "@/components/shell/Tabs";
-import { formatTime } from "@/lib/format";
+import { formatPct, formatTime } from "@/lib/format";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
-import { clearHistoryCache, runBacktest, symbolsFor } from "./actions";
+import { clearHistoryCache, runBacktest, setLabNotifier, symbolsFor } from "./actions";
+import { entrySides, openAlertFromStrategy } from "./alertDraft";
+import CompareView from "./Compare";
 import { OVERLAY_ID } from "./constants";
 import { ProgressBar, Seg } from "./fields";
 import Library from "./Library";
@@ -16,24 +18,38 @@ import ResultChart from "./ResultChart";
 import RuleBuilder from "./RuleBuilder";
 import ScriptEditor from "./ScriptEditor";
 import SettingsPanel from "./SettingsPanel";
-import { currentSource, selectTrade, updatePrefs, useLab, type LabState } from "./store";
+import { ShareButton } from "./Share";
+import { currentSource, pinRun, selectTrade, updatePrefs, useLab, type LabState } from "./store";
 import WalkForwardPanel from "./WalkForwardPanel";
 
-type View = "overview" | "trades" | "monthly" | "optimize" | "walk" | "log";
+type View = "scorecard" | "trades" | "monthly" | "compare" | "optimize" | "walk" | "log";
+type Zone = "build" | "assumptions";
+
+/** Chart types drawn from synthetic prices; the Lab always tests real OHLC, so its markers can sit off those candles. */
+const SYNTHETIC_CHARTS: Record<string, string> = { heikin: "Heikin Ashi", renko: "Renko", kagi: "Kagi", linebreak: "Line break", pnf: "Point & figure" };
 
 /** Last auto-run input, shared by every mounted panel so the dock and the expanded view don't both run it. */
 let lastAutoRun = "";
 
+/**
+ * Strategy Lab: three zones side by side, Build (the strategy) | Assumptions (every setting that
+ * shapes the result, plus the finished run's card) | Results (Scorecard, Trade log, Monthly,
+ * Compare, Optimize, Walk-forward). On narrow screens Build and Assumptions share a column.
+ */
 export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
   const ws = useWorkspace();
   const lab = useLab();
   const { prefs, backtest } = lab;
-  const [view, setView] = useState<View>("overview");
-  const [pane, setPane] = useState<"strategy" | "settings">("strategy");
+  const [view, setView] = useState<View>("scorecard");
+  const [zone, setZone] = useState<Zone>("build");
+  const buildRef = useRef<HTMLElement>(null);
   const symbols = useMemo(() => symbolsFor(prefs.settings, ws.symbol), [prefs.settings, ws.symbol]);
-  const run = () => runBacktest(symbols, ws.interval);
+  const run = () => runBacktest(symbols, ws.interval, { announce: true });
 
-  // Rule strategies rerun as you edit (debounced); scripts run on demand.
+  // Finished runs report through the app's toasts.
+  useEffect(() => setLabNotifier(ws.notify), [ws.notify]);
+
+  // Rule strategies rerun as you edit (debounced, without a toast); scripts run on demand.
   const autoKey = prefs.mode === "rules" ? JSON.stringify([prefs.spec, prefs.settings, symbols, ws.interval]) : "";
   useEffect(() => {
     if (!autoKey || autoKey === lastAutoRun) return;
@@ -49,18 +65,36 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
     if (lab.selected?.from === "chart") setView("trades");
   }, [lab.selected]);
 
+  /** Shows the Build zone (on narrow screens it shares a column) and runs `then` once it is on screen. */
+  const showBuild = (then: (root: HTMLElement) => void) => {
+    setZone("build");
+    requestAnimationFrame(() => requestAnimationFrame(() => buildRef.current && then(buildRef.current)));
+  };
+  const pickTemplate = () =>
+    showBuild((root) => {
+      const lib = root.querySelector<HTMLDetailsElement>("details.lab-library");
+      if (lib) lib.open = true;
+      root.querySelector<HTMLButtonElement>(".lab-template-row button")?.focus();
+    });
+  const buildRule = () => {
+    updatePrefs({ mode: "rules" });
+    showBuild((root) => root.querySelector<HTMLElement>(".lab-builder input, .lab-builder select, .lab-builder button")?.focus());
+  };
+
   const done = backtest.status === "done" ? backtest : null;
   const multi = (done?.context.symbols.length ?? 1) > 1;
   const stale = done && (done.context.interval !== ws.interval || done.context.symbols.join() !== symbols.join());
+  const synthetic = SYNTHETIC_CHARTS[ws.chartType as string];
   const views: { id: View; title: string }[] = [
-    { id: "overview", title: "Overview" },
-    { id: "trades", title: `Trades${done ? ` (${done.value.result.trades.length + (done.value.result.open?.length ?? 0)})` : ""}` },
+    { id: "scorecard", title: "Scorecard" },
+    { id: "trades", title: `Trade log${done ? ` (${(done.value.result.trades.length + (done.value.result.open?.length ?? 0)).toLocaleString()})` : ""}` },
     { id: "monthly", title: "Monthly" },
+    ...(lab.pinned ? [{ id: "compare" as const, title: "Compare A/B" }] : []),
     { id: "optimize", title: "Optimize" },
     { id: "walk", title: "Walk-forward" },
-    ...(prefs.mode === "script" ? [{ id: "log" as const, title: `Log${done?.value.logs.length ? ` (${done.value.logs.length})` : ""}` }] : []),
+    ...(prefs.mode === "script" ? [{ id: "log" as const, title: `Script log${done?.value.logs.length ? ` (${done.value.logs.length})` : ""}` }] : []),
   ];
-  const current = views.some((v) => v.id === view) ? view : "overview";
+  const current = views.some((v) => v.id === view) ? view : "scorecard";
   const research = current === "optimize" || current === "walk";
   const scope = expanded ? "lab-x" : "lab";
   const items: TabItem[] = views.map((v) => ({
@@ -72,53 +106,73 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
       ) : v.id === "walk" ? (
         <WalkForwardPanel symbols={symbols} />
       ) : (
-        <BacktestView view={v.id} backtest={backtest} multi={multi} onRun={run} />
+        <BacktestView view={v.id} backtest={backtest} multi={multi} onRun={run} onPickTemplate={pickTemplate} onBuildRule={buildRule} onCompare={() => setView("compare")} />
       ),
   }));
 
+  // The run behind the view on screen, for the Assumptions zone's card.
+  const task = current === "optimize" ? lab.optimize : current === "walk" ? lab.walk : backtest;
+  const live =
+    backtest.status === "loading" || backtest.status === "running"
+      ? `${backtest.label}…`
+      : backtest.status === "done"
+        ? `Backtest finished: ${backtest.value.metrics.trades.toLocaleString()} closed trades, net ${formatPct(backtest.value.metrics.netProfitPct)}.`
+        : backtest.status === "error"
+          ? `Backtest failed: ${backtest.message}`
+          : "";
+
   return (
-    <section className={`lab ${expanded ? "lab-expanded" : ""} ${research ? "lab-research" : ""}`} aria-label="Strategy Lab">
+    <section className={`lab ${expanded ? "lab-expanded" : ""} ${research ? "lab-research" : ""}`} data-zone={zone} aria-label="Strategy Lab">
+      <div className="lab-zone-switch">
+        <Seg
+          label="Lab zone"
+          value={zone}
+          options={[
+            { value: "build", label: "Build" },
+            { value: "assumptions", label: "Assumptions" },
+          ]}
+          onChange={setZone}
+        />
+      </div>
+
       {!research && (
-        <aside className="lab-editor" aria-label="Strategy">
-          <div className="lab-editor-head">
+        <aside className="lab-zone lab-build" aria-label="Build" ref={buildRef}>
+          <header className="lab-zone-head">
+            <h2>Build</h2>
             <Seg
-              label="Editor section"
-              value={pane}
+              label="Strategy type"
+              value={prefs.mode}
               options={[
-                { value: "strategy", label: "Strategy" },
-                { value: "settings", label: "Settings" },
+                { value: "rules", label: "Rules" },
+                { value: "script", label: "Script" },
               ]}
-              onChange={setPane}
+              onChange={(mode) => updatePrefs({ mode })}
             />
-          </div>
-          <div className="lab-editor-body">
-            {pane === "settings" ? (
-              <SettingsPanel settings={prefs.settings} focused={ws.symbol} />
+          </header>
+          <div className="lab-zone-body">
+            <Library prefs={prefs} />
+            {prefs.mode === "rules" ? (
+              <RuleBuilder spec={prefs.spec} onChange={(spec) => updatePrefs({ spec })} />
             ) : (
-              <>
-                <div className="field">
-                  <span>Build with</span>
-                  <Seg
-                    label="Strategy type"
-                    value={prefs.mode}
-                    options={[
-                      { value: "rules", label: "Rules" },
-                      { value: "script", label: "Script" },
-                    ]}
-                    onChange={(mode) => updatePrefs({ mode })}
-                  />
-                </div>
-                <Library prefs={prefs} />
-                {prefs.mode === "rules" ? (
-                  <RuleBuilder spec={prefs.spec} onChange={(spec) => updatePrefs({ spec })} />
-                ) : (
-                  <ScriptEditor script={prefs.script} onChange={(script) => updatePrefs({ script })} onRun={run} />
-                )}
-              </>
+              <ScriptEditor script={prefs.script} onChange={(script) => updatePrefs({ script })} onRun={run} />
             )}
           </div>
         </aside>
       )}
+
+      <aside className="lab-zone lab-assume" aria-label="Assumptions">
+        <header className="lab-zone-head">
+          <h2>Assumptions</h2>
+        </header>
+        <div className="lab-zone-body">
+          <SettingsPanel settings={prefs.settings} focused={ws.symbol} interval={ws.interval} spec={prefs.mode === "rules" ? prefs.spec : null} />
+          {task.status === "done" ? (
+            <AssumptionsCard items={task.context.assumptions} title={research ? (current === "optimize" ? "This search" : "This walk-forward") : "This run"} />
+          ) : (
+            <p className="lab-hint">Each finished run lists exactly what it assumed here, and in its CSV.</p>
+          )}
+        </div>
+      </aside>
 
       <div className="lab-results">
         <div className="tester-head lab-head">
@@ -129,11 +183,16 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
               !stale &&
               ` · tested ${formatTime(done.context.first)} – ${formatTime(done.context.last)} · ${done.context.bars.toLocaleString()} bars${done.context.complete && !done.context.short ? " (full history)" : ""}`}
             {done && !stale && done.context.short && (
-              <span className="badge badge-warn" title="The market has less history than the bar count you asked for">
-                Only {done.context.bars.toLocaleString()} of {done.context.requested.toLocaleString()} bars exist
+              <span className="badge badge-warn" title="The market has less history than the range you asked for">
+                {done.context.requested > 0 ? `Only ${done.context.bars.toLocaleString()} of ${done.context.requested.toLocaleString()} bars exist` : "History starts after the range"}
               </span>
             )}
             {stale && <span className="badge badge-warn">results are for {done.context.symbols.join(", ")} · {intervalLabel(done.context.interval)}</span>}
+            {synthetic && (
+              <span className="badge badge-warn" title={`The chart draws ${synthetic} candles, but the Lab tests the market's real open, high, low and close. Trade markers can sit away from the drawn candles.`}>
+                Chart shows {synthetic}; tests use real prices
+              </span>
+            )}
           </span>
           <label className="lab-switch" title="Show entries and exits on the chart">
             <input type="checkbox" checked={prefs.showMarkers} onChange={(e) => updatePrefs({ showMarkers: e.target.checked })} />
@@ -141,15 +200,15 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
           </label>
           <button
             type="button"
-            className="btn"
-            disabled={backtest.status === "loading"}
-            title="Fetch the latest candles and run again"
+            className="btn primary"
+            disabled={backtest.status === "loading" || backtest.status === "running"}
+            title="Fetch the latest candles and run the backtest"
             onClick={() => {
               clearHistoryCache();
               run();
             }}
           >
-            {prefs.mode === "script" ? "Run" : "Refresh"}
+            Run
           </button>
           {expanded ? (
             <button type="button" className="icon-btn" aria-label="Close Strategy Lab" title="Close (Esc)" onClick={ws.closeOverlay}>
@@ -162,29 +221,51 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
           )}
         </div>
         <TabPanels scope={scope} items={items} selected={current} className="lab-view" />
-        {(() => {
-          // One Assumptions card for the report on screen: the run behind the current view.
-          const task = current === "optimize" ? lab.optimize : current === "walk" ? lab.walk : backtest;
-          return task.status === "done" ? (
-            <AssumptionsCard items={task.context.assumptions} />
-          ) : (
-            <p className="tester-note">Simulated on closed bars with no lookahead. Each finished run lists its assumptions here. Past results don&apos;t predict future returns.</p>
-          );
-        })()}
+        <p className="tester-note">Simulated on closed bars with no lookahead. Past results don&apos;t predict future returns.</p>
+        <p className="sr-only" role="status" aria-live="polite">
+          {live}
+        </p>
       </div>
     </section>
   );
 }
 
-function BacktestView({ view, backtest, multi, onRun }: { view: View; backtest: LabState["backtest"]; multi: boolean; onRun: () => void }) {
-  const { prefs, selected } = useLab();
+function BacktestView({
+  view,
+  backtest,
+  multi,
+  onRun,
+  onPickTemplate,
+  onBuildRule,
+  onCompare,
+}: {
+  view: View;
+  backtest: LabState["backtest"];
+  multi: boolean;
+  onRun: () => void;
+  onPickTemplate: () => void;
+  onBuildRule: () => void;
+  onCompare: () => void;
+}) {
+  const { prefs, selected, pinned } = useLab();
   if (backtest.status === "idle") {
     return (
       <div className="empty-state lab-empty">
-        {prefs.mode === "script" ? "Write your onBar function, then run it." : "Edit the rules to run a backtest."}
-        <button type="button" className="btn primary" onClick={onRun}>
-          Run backtest
-        </button>
+        <strong>No backtest yet</strong>
+        <p className="lab-hint">
+          {prefs.mode === "script" ? "Write your onBar function and run it, or start from a template or the rule builder." : "Start from a template, build your own rule, or run what is in the editor."}
+        </p>
+        <div className="lab-empty-actions">
+          <button type="button" className="btn" onClick={onPickTemplate}>
+            Pick a template
+          </button>
+          <button type="button" className="btn" onClick={onBuildRule}>
+            Build a rule
+          </button>
+          <button type="button" className="btn primary" onClick={onRun}>
+            Run backtest
+          </button>
+        </div>
       </div>
     );
   }
@@ -245,14 +326,101 @@ function BacktestView({ view, backtest, multi, onRun }: { view: View; backtest: 
       <div className="empty-state">No log lines. Call ctx.log(…) in onBar to print values here (first 200 lines).</div>
     );
   }
+  const label = runLabel(prefs, ctx.symbols, ctx.interval);
+  if (view === "compare") {
+    return pinned ? (
+      <CompareView pinned={pinned} current={{ label, metrics, equity: result.equity, benchmark: result.benchmark, capital: result.capital }} />
+    ) : (
+      <div className="empty-state">Pin a run on the Scorecard first, then change the strategy or settings to compare.</div>
+    );
+  }
   if (metrics.trades === 0 && metrics.openTrades === 0) return <EmptyRun />;
   return (
     <div className="lab-overview">
+      <RunActions label={label} onCompare={onCompare} />
       <StatsGrid m={metrics} />
-      <ResultChart equity={result.equity} benchmark={result.benchmark} capital={result.capital} label="Equity and drawdown" />
+      <ResultChart
+        equity={result.equity}
+        benchmark={result.benchmark}
+        capital={result.capital}
+        label="Equity and drawdown"
+        trades={result.trades}
+        open={result.open}
+        onPickTrade={(key) => selectTrade({ key, from: "equity" })}
+      />
     </div>
   );
 }
+
+/** Pin for comparison, create an alert from the entry rule, share a read-only link. */
+function RunActions({ label, onCompare }: { label: string; onCompare: () => void }) {
+  const ws = useWorkspace();
+  const { prefs, backtest, pinned } = useLab();
+  if (backtest.status !== "done") return null;
+  const { value, context } = backtest;
+  const isPinned = pinned?.equity === value.result.equity;
+  const pin = () => {
+    pinRun({
+      label,
+      symbols: context.symbols,
+      interval: context.interval,
+      capital: value.result.capital,
+      metrics: value.metrics,
+      equity: value.result.equity,
+      assumptions: context.assumptions,
+      pinnedAt: Math.floor(Date.now() / 1000),
+    });
+    ws.notify({ kind: "fill", title: "Run pinned as A", body: "Change the strategy or settings and run again, then open Compare A/B." });
+  };
+  const spec = prefs.mode === "rules" ? prefs.spec : null;
+  const sides = spec ? entrySides(spec) : [];
+  const alert = (side: "long" | "short") => {
+    if (!spec) return;
+    const symbol = context.symbols[0];
+    const r = openAlertFromStrategy(spec, side, symbol, context.interval, ws.openOverlay);
+    if (!r.ok) ws.notify({ kind: "error", title: "Can't make an alert from this rule", body: r.reason });
+    else if (r.value.skipped.length || r.value.notes.length) {
+      ws.notify({
+        kind: "alert",
+        title: "Check the alert before saving",
+        body: [...r.value.notes, ...(r.value.skipped.length ? [`Left out: ${r.value.skipped.join("; ")}`] : [])].join(". "),
+      });
+    }
+  };
+  return (
+    <div className="lab-run-actions" role="group" aria-label="Run actions">
+      {isPinned ? (
+        <span className="badge">Pinned as A</span>
+      ) : (
+        <button type="button" className="btn small" onClick={pin} title="Keep this run to compare later runs against">
+          {pinned ? "Replace A with this run" : "Pin for comparison"}
+        </button>
+      )}
+      {pinned && !isPinned && (
+        <button type="button" className="btn small" onClick={onCompare}>
+          Compare with A
+        </button>
+      )}
+      {spec ? (
+        sides.map((side) => (
+          <button key={side} type="button" className="btn small" onClick={() => alert(side)} title="Open a server alert that watches this entry rule live">
+            {sides.length > 1 ? `Alert on ${side} entry` : "Create alert from entry rule"}
+          </button>
+        ))
+      ) : (
+        <button type="button" className="btn small" disabled title="Alerts can be made from rule strategies">
+          Create alert from entry rule
+        </button>
+      )}
+      <ShareButton title={label} kind={prefs.mode} description={spec?.description} output={value} context={context} />
+    </div>
+  );
+}
+
+const runLabel = (prefs: LabState["prefs"], symbols: string[], interval: Parameters<typeof intervalLabel>[0]) => {
+  const s = currentSource(prefs);
+  return `${s.kind === "rules" ? s.spec.name : "Script"} · ${symbols.join(", ")} · ${intervalLabel(interval)}`;
+};
 
 const source = (prefs: LabState["prefs"]) => {
   const s = currentSource(prefs);

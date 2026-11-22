@@ -30,6 +30,8 @@ export interface TradeStats {
   largestLoss: number;
   /** Commission of these closed trades. */
   fees: number;
+  /** Funding these closed trades paid (negative when received). */
+  funding: number;
 }
 
 export type SideKey = "all" | "long" | "short";
@@ -48,10 +50,12 @@ export function computeTradeStats(trades: readonly Trade[]): TradeStats {
   let largestLoss = 0;
   let pctSum = 0;
   let fees = 0;
+  let funding = 0;
   for (const t of [...trades].sort((a, b) => a.exitTime - b.exitTime)) {
     bars += t.bars;
     pctSum += t.pnlPct;
     fees += t.fees;
+    funding += t.funding ?? 0;
     if (t.pnl > 0) {
       grossProfit += t.pnl;
       wins++;
@@ -85,6 +89,7 @@ export function computeTradeStats(trades: readonly Trade[]): TradeStats {
     largestWin,
     largestLoss,
     fees,
+    funding,
   };
 }
 
@@ -129,6 +134,12 @@ export interface Metrics {
   /** All commission paid, including the entry side of open positions. */
   fees: number;
   slippage: number;
+  /** Net funding paid on perpetual positions (negative when received), open ones included. */
+  funding: number;
+  /** Positions closed by liquidation. */
+  liquidations: number;
+  /** Bars that touched both a stop and a target and were settled with finer candles. */
+  intrabarBars: number;
   buyHoldPct: number;
 }
 
@@ -225,6 +236,9 @@ export function computeMetrics(r: EngineResult, intervalSec: number): Metrics {
     largestLoss: all.largestLoss,
     fees: r.fees,
     slippage: r.slippage,
+    funding: r.funding ?? 0,
+    liquidations: r.liquidations ?? 0,
+    intrabarBars: r.intrabarBars ?? 0,
     buyHoldPct: bench.length ? (bench[bench.length - 1].value / capital - 1) * 100 : 0,
   };
 }
@@ -305,6 +319,7 @@ export const CSV_COLUMNS = [
   "pnl",
   "pnl_pct",
   "fees",
+  "funding",
   "bars",
   "duration_sec",
   "mfe_pct",
@@ -345,6 +360,7 @@ export function tradesToCsv(trades: readonly Trade[], opts: CsvOptions = {}): st
       t.pnl.toFixed(4),
       t.pnlPct.toFixed(4),
       t.fees.toFixed(4),
+      (t.funding ?? 0).toFixed(4),
       t.bars,
       Math.max(0, t.exitTime - t.entryTime),
       t.mfePct.toFixed(4),
@@ -369,6 +385,7 @@ export function tradesToCsv(trades: readonly Trade[], opts: CsvOptions = {}): st
       t.pnl.toFixed(4),
       t.pnlPct.toFixed(4),
       t.fees.toFixed(4),
+      (t.funding ?? 0).toFixed(4),
       t.bars,
       Math.max(0, t.markTime - t.entryTime),
       t.mfePct.toFixed(4),

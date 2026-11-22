@@ -7,6 +7,9 @@ import type { ParamRange } from "@/lib/strategy/optimizer";
 import type { ScriptSource } from "@/lib/strategy/script";
 import { parseStrategySpec, type StrategySpec } from "@/lib/strategy/spec";
 import type { Assumption } from "@/lib/strategy/assumptions";
+import type { EquityPoint } from "@/lib/strategy/engine";
+import type { Metrics } from "@/lib/strategy/metrics";
+import { isRangePreset, type RangePreset } from "@/lib/strategy/range";
 import { DEFAULT_SPEC, SCRIPT_TEMPLATE, parseLegacyPreset, presetToSpec, type LegacyPreset } from "@/lib/strategy/templates";
 import type { BatchRow, WalkForwardResult } from "@/lib/strategy/walkforward";
 import { DEFAULT_HIDDEN, sanitizeHidden, tradeKey, type ColumnId } from "@/lib/strategy/tradelog";
@@ -22,14 +25,36 @@ export const MAX_LIBRARY = 30;
 
 export interface LabSettings {
   capital: number;
+  /** Taker commission: market orders and stops, percent per side. */
   commissionPct: number;
+  /** Maker commission: take-profit limit fills, percent. */
+  makerFeePct: number;
   slippageBps: number;
   slippageTicks: number;
   /** 0 = estimate from prices. */
   tickSize: number;
   fill: FillModel;
-  /** Bars of history; 0 = all (capped). */
+  /** What to test: a bar count, a calendar preset, all history or custom dates. */
+  range: RangePreset;
+  /** Bars of history for the "bars" range; 0 = all (capped). */
   bars: number;
+  /** Custom range bounds, unix seconds (to: null = now). */
+  from: number | null;
+  to: number | null;
+  /** Exposure cap as a multiple of equity; above 1 liquidations are simulated. */
+  leverage: number;
+  /** Maintenance margin, percent of position value. */
+  maintenancePct: number;
+  /** Extra same-side entries allowed on an open position. */
+  pyramiding: number;
+  /** Spot, or a perpetual future that pays/receives funding. */
+  market: "spot" | "perp";
+  /** Estimated funding per 8 hours, percent (longs pay when positive). */
+  fundingPct: number;
+  /** Use the exchange's settled funding rates where available. */
+  fundingHistory: boolean;
+  /** Check stops and targets on finer candles inside each bar. */
+  intrabar: boolean;
   portfolio: boolean;
   symbols: string[];
 }
@@ -37,14 +62,61 @@ export interface LabSettings {
 export const DEFAULT_SETTINGS: LabSettings = {
   capital: 10_000,
   commissionPct: 0.1,
+  makerFeePct: 0.1,
   slippageBps: 2,
   slippageTicks: 1,
   tickSize: 0,
   fill: "nextOpen",
+  range: "bars",
   bars: 5000,
+  from: null,
+  to: null,
+  leverage: 1,
+  maintenancePct: 0.5,
+  pyramiding: 0,
+  market: "spot",
+  fundingPct: 0.01,
+  fundingHistory: true,
+  intrabar: false,
   portfolio: false,
   symbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
 };
+
+export const MAX_LEVERAGE = 125;
+export const MAX_PYRAMIDING = 20;
+
+/** Settings from storage or sync, with every field checked (older builds lack the newer ones). */
+export function sanitizeSettings(raw: unknown): LabSettings {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Partial<Record<keyof LabSettings, unknown>>;
+  const d = DEFAULT_SETTINGS;
+  const n = (v: unknown, min: number, max: number, fallback: number) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : fallback);
+  const time = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+  const commissionPct = n(r.commissionPct, 0, 5, d.commissionPct);
+  return {
+    capital: n(r.capital, 1, 1e12, d.capital),
+    commissionPct,
+    // Before the maker/taker split there was one rate for every fill.
+    makerFeePct: n(r.makerFeePct, 0, 5, commissionPct),
+    slippageBps: n(r.slippageBps, 0, 500, d.slippageBps),
+    slippageTicks: n(r.slippageTicks, 0, 1000, d.slippageTicks),
+    tickSize: n(r.tickSize, 0, 1e6, d.tickSize),
+    fill: r.fill === "close" ? "close" : "nextOpen",
+    // Older builds had only a bar count, where 0 meant all history.
+    range: isRangePreset(r.range) ? r.range : r.bars === 0 ? "all" : d.range,
+    bars: n(r.bars, 1, 1e7, d.bars),
+    from: time(r.from),
+    to: time(r.to),
+    leverage: n(r.leverage, 1, MAX_LEVERAGE, d.leverage),
+    maintenancePct: n(r.maintenancePct, 0, 10, d.maintenancePct),
+    pyramiding: Math.floor(n(r.pyramiding, 0, MAX_PYRAMIDING, d.pyramiding)),
+    market: r.market === "perp" ? "perp" : "spot",
+    fundingPct: n(r.fundingPct, -1, 1, d.fundingPct),
+    fundingHistory: typeof r.fundingHistory === "boolean" ? r.fundingHistory : d.fundingHistory,
+    intrabar: r.intrabar === true,
+    portfolio: r.portfolio === true,
+    symbols: Array.isArray(r.symbols) ? r.symbols.filter((x): x is string => typeof x === "string" && /^[A-Z0-9]{2,20}$/.test(x)).slice(0, MAX_PORTFOLIO) : d.symbols,
+  };
+}
 
 export interface SavedStrategy {
   id: string;
@@ -102,12 +174,27 @@ export interface RunContext {
   short: boolean;
   /** The run's Assumptions card (also the CSV header). */
   assumptions: Assumption[];
+  /** Finer candles used for intrabar precision, or null. */
+  intrabar?: Interval | null;
 }
 
-/** A trade picked on the chart or in the trade log; `from` says where, so the other side can follow. */
+/** A trade picked on the chart, in the trade log or on the equity curve; `from` says where, so the other side can follow. */
 export interface TradeSelection {
   key: string;
-  from: "chart" | "table";
+  /** "table" and "equity" selections scroll the price chart to the trade; "chart" ones open the trade log. */
+  from: "chart" | "table" | "equity";
+}
+
+/** A finished backtest pinned as "A" to compare later runs against (strategy-35). In memory only. */
+export interface PinnedRun {
+  label: string;
+  symbols: string[];
+  interval: Interval;
+  capital: number;
+  metrics: Metrics;
+  equity: EquityPoint[];
+  assumptions: Assumption[];
+  pinnedAt: number;
 }
 
 /** Stable id of a trade (closed or open) within one run. */
@@ -131,6 +218,7 @@ export interface LabState {
   optimize: Task<OptimizeValue>;
   walk: Task<WalkForwardResult>;
   selected: TradeSelection | null;
+  pinned: PinnedRun | null;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -153,7 +241,7 @@ function readPrefs(): LabPrefs {
     mode: raw.mode === "script" ? "script" : "rules",
     spec: parsed.ok ? parsed.spec : DEFAULT_SPEC,
     script,
-    settings: { ...DEFAULT_SETTINGS, ...(raw.settings ?? {}) },
+    settings: sanitizeSettings(raw.settings),
     library: Array.isArray(raw.library) ? raw.library.filter(isSaved).slice(0, MAX_LIBRARY) : [],
     ranges: Array.isArray(raw.ranges) ? raw.ranges.filter(isRange) : [],
     metric: RANK_METRICS.some((m) => m.key === raw.metric) ? raw.metric! : DEFAULT_PREFS.metric,
@@ -176,6 +264,7 @@ function get(): LabState {
       optimize: { status: "idle" },
       walk: { status: "idle" },
       selected: null,
+      pinned: null,
     };
     if (typeof window !== "undefined" && !syncHooked) {
       syncHooked = true;
@@ -218,6 +307,9 @@ export function setTask<K extends "backtest" | "optimize" | "walk">(key: K, task
 
 /** Selects a trade (or clears with null). */
 export const selectTrade = (selected: TradeSelection | null) => set({ selected }, false);
+
+/** Pins a run as "A" (or clears with null). */
+export const pinRun = (pinned: PinnedRun | null) => set({ pinned }, false);
 
 /** Strategies the AI analyst saved (written by features/ai-analyst; read here to open them in the Lab). */
 export const AI_STRATEGIES_KEY = "tradeview:ai-strategies";

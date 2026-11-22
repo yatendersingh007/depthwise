@@ -1,10 +1,24 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { AreaSeries, BaselineSeries, ColorType, LineSeries, createChart, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AreaSeries,
+  BaselineSeries,
+  ColorType,
+  LineSeries,
+  LineStyle,
+  createChart,
+  type IChartApi,
+  type ISeriesApi,
+  type MouseEventParams,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
 import { downsample } from "@/lib/backtest";
-import type { EquityPoint } from "@/lib/strategy/engine";
+import { formatPct, formatSignedMoney, formatTime } from "@/lib/format";
+import type { EquityPoint, OpenTrade, Trade } from "@/lib/strategy/engine";
 import { drawdownSeries } from "@/lib/strategy/metrics";
+import { buildLogRows, rowAtTime, type LogRow } from "@/lib/strategy/tradelog";
 import { chartPalette, useTheme } from "@/lib/theme";
 import { Seg } from "./fields";
 
@@ -26,13 +40,59 @@ const readUnit = (): EquityUnit => {
   }
 };
 
-/** Equity curve (with buy & hold) above a drawdown pane, in currency or percent. */
-export default function ResultChart({ equity, benchmark, capital, label }: { equity: EquityPoint[]; benchmark: EquityPoint[]; capital: number; label: string }) {
+/** A run drawn over this one for comparison (pinned "A"); forces the percent axis. */
+export interface CompareLine {
+  equity: EquityPoint[];
+  capital: number;
+  label: string;
+}
+
+interface Tip {
+  x: number;
+  y: number;
+  /** Chart width, to flip the tip left of the cursor on the right half. */
+  w: number;
+  time: number;
+  equity: number | null;
+  drawdown: number | null;
+  compare: number | null;
+  row: LogRow | null;
+}
+
+/**
+ * Equity curve (with buy & hold) above a drawdown pane, in currency or percent. Hovering shows the
+ * value and the trade held (or last closed) at that time with its P&L and best/worst move; clicking
+ * selects that trade and scrolls the price chart to it (strategy-28).
+ */
+export default function ResultChart({
+  equity,
+  benchmark,
+  capital,
+  label,
+  trades,
+  open,
+  onPickTrade,
+  compare,
+}: {
+  equity: EquityPoint[];
+  benchmark: EquityPoint[];
+  capital: number;
+  label: string;
+  trades?: readonly Trade[];
+  open?: readonly OpenTrade[];
+  onPickTrade?: (key: string) => void;
+  compare?: CompareLine | null;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const series = useRef<{ equity: ISeriesApi<"Area">; hold: ISeriesApi<"Line">; dd: ISeriesApi<"Baseline"> } | null>(null);
+  const series = useRef<{ equity: ISeriesApi<"Area">; hold: ISeriesApi<"Line">; pinned: ISeriesApi<"Line">; dd: ISeriesApi<"Baseline"> } | null>(null);
   const theme = useTheme();
-  const [unit, setUnitState] = useState<EquityUnit>(readUnit);
+  const [ownUnit, setUnitState] = useState<EquityUnit>(readUnit);
+  const unit: EquityUnit = compare ? "percent" : ownUnit;
+  const [tip, setTip] = useState<Tip | null>(null);
+  const rows = useMemo(() => (trades ? buildLogRows([...trades], [...(open ?? [])]) : []), [trades, open]);
+  const latest = useRef({ rows, onPickTrade });
+  latest.current = { rows, onPickTrade };
   const setUnit = (u: EquityUnit) => {
     setUnitState(u);
     try {
@@ -52,6 +112,7 @@ export default function ResultChart({ equity, benchmark, capital, label }: { equ
       handleScale: false,
     });
     const hold = chart.addSeries(LineSeries, { lineWidth: 1, title: "Buy & hold", priceLineVisible: false, crosshairMarkerVisible: false });
+    const pinned = chart.addSeries(LineSeries, { lineWidth: 2, lineStyle: LineStyle.Dashed, title: "Pinned", priceLineVisible: false, lastValueVisible: false, visible: false });
     const eq = chart.addSeries(AreaSeries, { lineWidth: 2, title: "Equity", priceLineVisible: false });
     const dd = chart.addSeries(
       BaselineSeries,
@@ -60,8 +121,27 @@ export default function ResultChart({ equity, benchmark, capital, label }: { equ
     );
     chart.panes()[1]?.setStretchFactor(0.35);
     chartRef.current = chart;
-    series.current = { equity: eq, hold, dd };
+    series.current = { equity: eq, hold, pinned, dd };
+
+    const onMove = (p: MouseEventParams<Time>) => {
+      if (p.time == null || !p.point || p.point.x < 0 || p.point.y < 0) return setTip(null);
+      const time = p.time as number;
+      const value = (s: ISeriesApi<"Area" | "Line" | "Baseline">) => {
+        const d = p.seriesData.get(s) as { value?: number } | undefined;
+        return d?.value ?? null;
+      };
+      setTip({ x: p.point.x, y: p.point.y, w: ref.current?.clientWidth ?? 0, time, equity: value(eq), drawdown: value(dd), compare: value(pinned), row: rowAtTime(latest.current.rows, time) });
+    };
+    const onClick = (p: MouseEventParams<Time>) => {
+      if (p.time == null) return;
+      const row = rowAtTime(latest.current.rows, p.time as number);
+      if (row) latest.current.onPickTrade?.(row.key);
+    };
+    chart.subscribeCrosshairMove(onMove);
+    chart.subscribeClick(onClick);
     return () => {
+      chart.unsubscribeCrosshairMove(onMove);
+      chart.unsubscribeClick(onClick);
       chart.remove();
       chartRef.current = null;
       series.current = null;
@@ -78,6 +158,7 @@ export default function ResultChart({ equity, benchmark, capital, label }: { equ
     });
     const s = series.current;
     s?.hold.applyOptions({ color: C.muted });
+    s?.pinned.applyOptions({ color: C.data[2] ?? C.text });
     s?.equity.applyOptions({ lineColor: C.line, topColor: C.areaTop, bottomColor: C.areaBottom });
     s?.dd.applyOptions({ bottomLineColor: C.down, bottomFillColor1: C.downVol, bottomFillColor2: C.downVol, topLineColor: C.down, topFillColor1: C.downVol, topFillColor2: C.downVol });
   }, [theme]);
@@ -88,29 +169,74 @@ export default function ResultChart({ equity, benchmark, capital, label }: { equ
     const format = unit === "percent" ? ({ type: "percent", precision: 2, minMove: 0.01 } as const) : ({ type: "price", precision: 2, minMove: 0.01 } as const);
     s.equity.applyOptions({ priceFormat: format });
     s.hold.applyOptions({ priceFormat: format });
+    s.pinned.applyOptions({ priceFormat: format, visible: !!compare, title: compare?.label ?? "Pinned" });
     s.equity.setData(toLine(inUnit(equity, capital, unit)));
     s.hold.setData(toLine(inUnit(benchmark, capital, unit)));
+    s.pinned.setData(compare ? toLine(inUnit(compare.equity, compare.capital, "percent")) : []);
     s.dd.setData(toLine(drawdownSeries(equity, capital)));
     chartRef.current?.timeScale().fitContent();
-  }, [equity, benchmark, capital, unit]);
+  }, [equity, benchmark, capital, unit, compare]);
+
+  const fmt = (v: number | null) => (v == null ? "—" : unit === "percent" ? formatPct(v) : formatSignedMoney(v).replace(/^\+/, ""));
+  const flip = tip ? tip.x > tip.w / 2 : false;
 
   return (
     <figure className="equity lab-chart" aria-label={`${label}, ${unit === "percent" ? "percent return" : "quote currency"}`}>
-      <div ref={ref} className="equity-chart" />
+      <div ref={ref} className={`equity-chart ${onPickTrade ? "lab-pickable" : ""}`} onMouseLeave={() => setTip(null)} />
+      {tip && (
+        <div className="lab-eq-tip" style={{ left: flip ? undefined : tip.x + 14, right: flip ? tip.w - tip.x + 14 : undefined, top: Math.max(4, tip.y - 20) }} aria-hidden>
+          <div className="lab-eq-tip-time">{formatTime(tip.time)}</div>
+          <div>
+            Equity <b className="num">{fmt(tip.equity)}</b>
+          </div>
+          {compare && (
+            <div>
+              {compare.label} <b className="num">{fmt(tip.compare)}</b>
+            </div>
+          )}
+          {tip.drawdown != null && tip.drawdown < 0 && (
+            <div>
+              Below peak <b className="num down">{formatPct(tip.drawdown)}</b>
+            </div>
+          )}
+          {tip.row && (
+            <div className="lab-eq-tip-trade">
+              <span>
+                Trade #{tip.row.n} · {tip.row.side === "long" ? "Long" : "Short"} · {tip.row.open ? "open" : tip.row.exitTime > tip.time ? "held" : "last closed"}
+              </span>
+              <span className={`num ${tip.row.pnl > 0 ? "up" : tip.row.pnl < 0 ? "down" : ""}`}>
+                {tip.row.pnl > 0 ? "▴ " : tip.row.pnl < 0 ? "▾ " : ""}
+                {formatSignedMoney(tip.row.pnl)} ({formatPct(tip.row.pnlPct)})
+              </span>
+              <span className="num">
+                Best {formatPct(tip.row.mfePct)} · worst {formatPct(tip.row.maePct)}
+              </span>
+              {onPickTrade && <em>Click to find it on the chart</em>}
+            </div>
+          )}
+        </div>
+      )}
       <figcaption className="equity-legend">
         <span className="swatch strategy" /> Equity <span className="swatch hold" /> Buy &amp; hold <span className="swatch lab-dd" /> Drawdown
+        {compare && (
+          <>
+            <span className="swatch lab-pinned" /> {compare.label}
+          </>
+        )}
       </figcaption>
-      <div className="lab-chart-unit">
-        <Seg
-          label="Equity axis unit"
-          value={unit}
-          options={[
-            { value: "amount", label: "Amount" },
-            { value: "percent", label: "Percent" },
-          ]}
-          onChange={setUnit}
-        />
-      </div>
+      {!compare && (
+        <div className="lab-chart-unit">
+          <Seg
+            label="Equity axis unit"
+            value={unit}
+            options={[
+              { value: "amount", label: "Amount" },
+              { value: "percent", label: "Percent" },
+            ]}
+            onChange={setUnit}
+          />
+        </div>
+      )}
     </figure>
   );
 }
