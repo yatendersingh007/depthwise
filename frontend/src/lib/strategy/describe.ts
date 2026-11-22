@@ -37,6 +37,7 @@ export const EXIT_LABELS: Record<ExitReason, string> = {
   stop: "Stop loss",
   take: "Take profit",
   trail: "Trailing stop",
+  liquidation: "Liquidation",
   end: "End of test",
 };
 

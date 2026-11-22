@@ -65,6 +65,9 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
   let exposedBars = 0;
   let fees = 0;
   let slippage = 0;
+  let funding = 0;
+  let liquidations = 0;
+  let intrabarBars = 0;
   let isCagr = 0;
   let isYears = 0;
 
@@ -90,6 +93,9 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
     exposedBars += oos.result.exposedBars;
     fees += oos.result.fees;
     slippage += oos.result.slippage;
+    funding += oos.result.funding ?? 0;
+    liquidations += oos.result.liquidations ?? 0;
+    intrabarBars += oos.result.intrabarBars ?? 0;
     const years = (w.isEnd - w.isStart) / (365.25 * 86400);
     if (best.metrics.cagrPct != null) {
       isCagr += best.metrics.cagrPct * years;
@@ -109,6 +115,9 @@ export async function walkForward(job: BacktestJob, ranges: ParamRange[], opts: 
     exposedBars,
     fees,
     slippage,
+    funding,
+    liquidations,
+    intrabarBars,
   };
   const metrics = computeMetrics(combined, job.intervalSec);
   const isAvg = isYears > 0 ? isCagr / isYears : null;
