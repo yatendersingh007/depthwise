@@ -41,8 +41,11 @@ const workerPolicy = policy({
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  // Dev-only badge; bottom-left would cover the Strategy Tester tab.
-  devIndicators: { position: "bottom-right" },
+  // The dev-only route badge sat on the footer credits (bottom-right) or the dock tabs (bottom-left)
+  // and the top corners hold the toolbar and account menu, so it is off; build and runtime errors
+  // still show in the dev overlay.
+  devIndicators: false,
+
   // The Docker image sets NEXT_OUTPUT=standalone for a self-contained server.js; Vercel and local builds don't need it.
   ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
   headers() {
