@@ -295,16 +295,23 @@ export function riskAmount(account: number, risk: number, mode: "pct" | "amount"
   return mode === "pct" ? (account * risk) / 100 : risk;
 }
 
+/** Quantity decimals used when a planner sets none. */
+export const DEFAULT_QTY_DECIMALS = 4;
+
+/** Fees for a round trip (entry, then exit at `exit`) of `qty` units at `feePct` % of the traded value per fill. */
+export const roundTripFee = (entry: number, exit: number, qty: number, feePct: number) => (feePct > 0 ? (Math.abs(entry) + Math.abs(exit)) * Math.abs(qty) * (feePct / 100) : 0);
+
 /**
- * Quantity that loses exactly the risk amount at the stop, floored to
- * `decimals` places so the real risk never exceeds it. Zero when the stop
- * sits on the entry or the inputs are unusable.
+ * Quantity that loses exactly the risk amount at the stop, fees included
+ * (`feePct` % per fill, on entry and on exit), floored to `decimals` places
+ * so the real risk never exceeds it. Zero when the stop sits on the entry or
+ * the inputs are unusable.
  */
-export function riskQty(account: number, risk: number, mode: "pct" | "amount", entry: number, stop: number, decimals = 4): number {
+export function riskQty(account: number, risk: number, mode: "pct" | "amount", entry: number, stop: number, decimals = DEFAULT_QTY_DECIMALS, feePct = 0): number {
   const amount = riskAmount(account, risk, mode);
-  const perUnit = Math.abs(entry - stop);
-  if (!(amount > 0) || !(perUnit > 0) || !Number.isFinite(amount / perUnit)) return 0;
-  const f = 10 ** decimals;
+  const perUnit = Math.abs(entry - stop) + roundTripFee(entry, stop, 1, feePct);
+  if (!(amount > 0) || !(Math.abs(entry - stop) > 0) || !Number.isFinite(amount / perUnit)) return 0;
+  const f = 10 ** Math.max(0, Math.min(8, Math.round(decimals)));
   // The epsilon keeps 100 / 5 = 19.999999… from flooring to 19.9999.
   return Math.floor((amount / perUnit) * f + 1e-7) / f;
 }
@@ -313,30 +320,43 @@ export interface PlannerFigures extends PositionStats {
   qty: number;
   /** True when qty came from account and risk. */
   sized: boolean;
-  /** Money lost at the stop / made at the target for `qty` (both positive). */
+  /** Money lost at the stop / made at the target for `qty` (both positive), fees included. */
   riskMoney: number;
   rewardMoney: number;
+  /** Round-trip fees when the trade ends at the target / at the stop (0 without a fee). */
+  feeAtTarget: number;
+  feeAtStop: number;
   rewardTicks: number | null;
   riskTicks: number | null;
 }
 
-/** Everything the trade planner card shows, from its three prices, its sizing and the chart's tick. */
+/**
+ * Everything the trade planner card shows, from its three prices, its sizing, fee and qty
+ * precision, and the chart's tick. With a fee, money figures and R:R are net of it.
+ */
 export function plannerFigures(
   side: Side,
   entry: number,
   target: number,
   stop: number,
-  opts: { qty?: number; sizing?: { account: number; risk: number; mode: "pct" | "amount" }; tick: number },
+  opts: { qty?: number; sizing?: { account: number; risk: number; mode: "pct" | "amount" }; tick: number; fee?: number; qtyDecimals?: number },
 ): PlannerFigures {
   const sized = opts.sizing != null;
-  const qty = opts.sizing ? riskQty(opts.sizing.account, opts.sizing.risk, opts.sizing.mode, entry, stop) : (opts.qty ?? 1);
+  const fee = opts.fee && opts.fee > 0 ? opts.fee : 0;
+  const qty = opts.sizing ? riskQty(opts.sizing.account, opts.sizing.risk, opts.sizing.mode, entry, stop, opts.qtyDecimals ?? DEFAULT_QTY_DECIMALS, fee) : (opts.qty ?? 1);
   const st = positionStats(side, entry, target, stop, qty);
+  const feeAtTarget = roundTripFee(entry, target, qty, fee);
+  const feeAtStop = roundTripFee(entry, stop, qty, fee);
+  const net = fee > 0 ? { reward: st.reward - roundTripFee(entry, target, 1, fee), risk: st.risk + roundTripFee(entry, stop, 1, fee) } : null;
   return {
     ...st,
+    rr: net ? (net.risk > 0 && net.reward > 0 ? net.reward / net.risk : null) : st.rr,
     qty,
     sized,
-    riskMoney: Math.abs(st.stopPnl),
-    rewardMoney: Math.abs(st.targetPnl),
+    riskMoney: Math.abs(st.stopPnl) + feeAtStop,
+    rewardMoney: st.targetPnl - feeAtTarget,
+    feeAtTarget,
+    feeAtStop,
     rewardTicks: ticksBetween(target, entry, opts.tick),
     riskTicks: ticksBetween(stop, entry, opts.tick),
   };

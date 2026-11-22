@@ -13,7 +13,8 @@ import { chartPalette } from "@/lib/theme";
 import type { Candle } from "@/lib/types";
 import { hitDrawing, type Part } from "./hit";
 import type { Drawing } from "./model";
-import { paintDrawing } from "./paint";
+import type { Pt } from "./geometry";
+import { paintDrawing, paintPointerDot } from "./paint";
 import type { Rect, View } from "./screen";
 import { styleOf } from "./tools";
 
@@ -33,6 +34,10 @@ export interface LayerState {
   allHidden: boolean;
   /** Proposed drawings being previewed (AI analyst): painted translucent and dashed, never hit. */
   ghosts: Drawing[];
+  /** The eraser is armed: drawings under the pointer show a pointing hand. */
+  eraser: boolean;
+  /** Where to paint the Dot pointer style (null: no dot). */
+  pointer: Pt | null;
 }
 
 export interface LayerHelpers {
@@ -59,7 +64,7 @@ const TIME_AXIS_TYPES = new Set(["vline", "cross"]);
 /** Series primitive that paints every drawing of one chart on its price pane. Interaction lives in controller.ts. */
 export class DrawingsLayer implements ISeriesPrimitive<Time> {
   private param: SeriesAttachedParameter<Time> | null = null;
-  private state: LayerState = { drawings: [], preview: null, selected: null, hovered: null, interactive: true, editing: null, allHidden: false, ghosts: [] };
+  private state: LayerState = { drawings: [], preview: null, selected: null, hovered: null, interactive: true, editing: null, allHidden: false, ghosts: [], eraser: false, pointer: null };
   private readonly views: readonly IPrimitivePaneView[];
   private priceViews: readonly ISeriesPrimitiveAxisView[] = [];
   private timeViews: readonly ISeriesPrimitiveAxisView[] = [];
@@ -156,7 +161,8 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
     const h = this.hit(x, y);
     if (!h) return null;
     const body = h.part.kind === "body";
-    return { externalId: h.id, zOrder: "top", cursorStyle: body ? "move" : "grab", hitTestPriority: body ? 1 : 2 };
+    const cursorStyle = this.state.eraser ? "pointer" : body ? "move" : "grab";
+    return { externalId: h.id, zOrder: "top", cursorStyle, hitTestPriority: body ? 1 : 2 };
   }
 
   private buildAxisViews() {
@@ -213,6 +219,7 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
         paintDrawing(ctx, preview, v, { selected: false, hovered: true });
         ctx.restore();
       }
+      if (this.state.pointer) paintPointerDot(ctx, this.state.pointer, v);
     });
   }
 }
