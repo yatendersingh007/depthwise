@@ -63,9 +63,11 @@ export function dataStamp(market: MarketData, symbol: string) {
         ? "end-of-day values"
         : s.feed === "daily_ref"
           ? "a once-a-day reference rate"
-          : s.feed === "closed"
-            ? "from a closed market"
-            : null;
+          : s.feed === "annual"
+            ? "annual statistics"
+            : s.feed === "closed"
+              ? "from a closed market"
+              : null;
   return {
     source: s.source,
     feed: s.feed,

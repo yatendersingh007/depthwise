@@ -187,4 +187,6 @@ export const SOURCE_LIMITS = {
   /** 10 calls per second. */
   sec: { perMinute: 600 },
   fred: { perMinute: 120 },
+  /** No published limit; self-imposed and small, since the data is annual (3 calls a day in practice). */
+  worldbank: { perMinute: 6, perDay: 100 },
 } as const satisfies Record<string, BudgetLimits>;

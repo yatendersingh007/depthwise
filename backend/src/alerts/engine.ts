@@ -2,6 +2,7 @@ import type { Candle } from "../binance/rest.js";
 import { calendarForSymbol, missedBars, type CalendarDef } from "../calendar/index.js";
 import type { StreamMessage } from "../binance/stream.js";
 import type { Interval } from "../config.js";
+import type { Feed } from "../exchanges/types.js";
 import type { Notifier } from "./delivery/index.js";
 import { isJsonText } from "./delivery/webhook.js";
 import { evaluateAlert, fmt, isExpired, shouldFire, type Evaluation } from "./evaluate.js";
@@ -26,7 +27,7 @@ export interface EngineDeps {
 
 /** The freshness facts alert copy needs (a subset of FeedStamp). */
 export interface AlertFeed {
-  feed: "live" | "delayed" | "eod" | "daily_ref" | "closed";
+  feed: Feed;
   delaySec: number;
 }
 
@@ -36,6 +37,7 @@ export function feedNote(f: AlertFeed | undefined): string {
   if (f.feed === "delayed") return ` · Data delayed ${Math.max(1, Math.round(f.delaySec / 60))} min`;
   if (f.feed === "eod") return " · End-of-day data";
   if (f.feed === "daily_ref") return " · Daily reference rate";
+  if (f.feed === "annual") return " · Annual statistics";
   return " · Market closed; last available value";
 }
 

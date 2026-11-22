@@ -100,6 +100,7 @@ by the server only, once per cache period whatever the number of users, inside i
 | U.S. Treasury XML feed (`treasury`) | none | we allow 10/min | 2 h | "Yields: U.S. Department of the Treasury" |
 | FRED (`fred`) | `FRED_API_KEY` (free at fred.stlouisfed.org) | 120/min | 1 h | FRED credit plus the required notice "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis." Public-domain series only |
 | U.S. EIA Open Data v2 (`eia`) | `EIA_API_KEY` (free at eia.gov/opendata) | unpublished throttle; we allow 30/min and 500/day | 3 h | "Source: U.S. Energy Information Administration" with the data date |
+| World Bank Indicators API v2 (`worldbank`) | none | no published limit; we allow 6/min and 100/day (3 calls per refresh) | 24 h (annual data) | "World Bank, World Development Indicators (CC BY 4.0)" with a link; no World Bank logo, no implied endorsement |
 | SEC EDGAR (`sec`) | `SEC_USER_AGENT`, e.g. `TradeView ops@example.com` (the SEC requires app name + contact) | 10 req/s | 12 h per company, 24 h ticker list | "Source: SEC EDGAR filings" (never the SEC seal) |
 | TradingView widgets (`tradingview`) | none | loaded by the browser from TradingView | n/a | "Delayed · Data by TradingView"; widget scripts and branding unmodified |
 

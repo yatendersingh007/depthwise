@@ -35,8 +35,9 @@ npm run dev
   100 (CoinMarketCap), the daily Fear & Greed index (alternative.me) and recent headlines about the coin on
   the chart, each linking to its source (GDELT). The **Macro** tab shows daily FX reference rates
   (Frankfurter), gold and silver reference prices, US Treasury yields, Fed funds/breakeven inflation
-  (FRED) and WTI/Brent (EIA). The Derivatives tab adds open interest, OI-weighted funding and 24h
-  liquidations summed across perpetual venues (Coinalyze), with stored snapshot history. Every value has
+  (FRED), WTI/Brent (EIA) and annual GDP growth, inflation and current-account balance for India, the US,
+  China, the euro area, Japan and the UK (World Bank, labelled ANNUAL). The Derivatives tab adds open
+  interest, OI-weighted funding and 24h liquidations summed across perpetual venues (Coinalyze), with stored snapshot history. Every value has
   its source's credit line right under it and a freshness badge; a source that is down keeps showing its
   last value with a "showing data from hh:mm, retrying" line. Keyless sources are on by default; keyed ones
   appear once their key is set on the server.
@@ -318,12 +319,12 @@ venues at runtime: `ENABLE_NONCOMMERCIAL_VENUES` (Bybit and OKX, off by default)
 kill switch, which stops a source on every REST route and socket channel and drops its live subscriptions
 within 30 s.
 The Tier 0 data panels are one folder per source under `backend/src/providers/` (`cmc`, `coinalyze`,
-`feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `sec`) and share
+`feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `worldbank`, `sec`) and share
 `providers/data/`: `source.ts` describes each source (credit line, feed, cache TTL, budget, required env
 var), fetches through its budget (backing off on 429), and caches each answer per key so any number of
 users cost one upstream call per TTL; when a source fails the last good value is served marked `stale`,
 falling back to the newest row of `market_snapshots` after a restart. GDELT calls go through one queue
-spaced 5 s apart. Coinalyze aggregates, Fear & Greed, CMC, Treasury, FX and EIA values are snapshotted into
+spaced 5 s apart. Coinalyze aggregates, Fear & Greed, CMC, Treasury, FX, EIA and World Bank values are snapshotted into
 `market_snapshots`; a background recorder snapshots the coins in `COINALYZE_RECORD` every 15 minutes.
 `providers/data/routes.ts` serves them under `/api/data`. In the browser, `features/markets-data` renders
 the Pulse and Macro tabs, the cross-venue card and the World markets widget view; the page CSP
@@ -372,7 +373,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/data/derivs/aggregate?base=BTC` / `…/aggregate/history?base=BTC&days=30` | Coinalyze open interest, OI-weighted funding and 24h liquidations across venues; stored snapshot history |
 | `GET /api/data/sentiment/fear-greed` | alternative.me index, latest and 31 days |
 | `GET /api/data/news?base=BTC` | GDELT headlines (title, outlet, time, link) about a coin |
-| `GET /api/data/macro/fx` · `/macro/metals` · `/macro/yields` · `/macro/rates` · `/macro/energy` | Frankfurter FX, metal reference prices, Treasury par yields, FRED rates, EIA crude (latest and previous value each) |
+| `GET /api/data/macro/fx` · `/macro/metals` · `/macro/yields` · `/macro/rates` · `/macro/energy` · `/macro/world` | Frankfurter FX, metal reference prices, Treasury par yields, FRED rates, EIA crude (latest and previous value each); World Bank annual indicators per economy (latest and previous year) |
 | `GET /api/data/fundamentals/:ticker` | SEC EDGAR figures (latest year and quarter) and recent filings; 404 `unknown_ticker` for funds |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie and mails a confirmation link |
@@ -468,7 +469,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `ORDERFLOW_EVICT_AFTER_SEC` | `120` (at capacity, how long a symbol must be idle before another may displace it) |
 | `SCREENER_WEIGHT_PER_MIN` | `900` Binance request weight per minute for the screener refresher (minimum 200) |
 | `WS_REQUIRE_AUTH` | unset; `1` refuses WebSocket connections without a signed-in session (charts then need an account) |
-| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s. Also takes the data-panel ids `cmc`, `coinalyze`, `feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `sec` and `tradingview` (the widget view) |
+| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s. Also takes the data-panel ids `cmc`, `coinalyze`, `feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `worldbank`, `sec` and `tradingview` (the widget view) |
 | `CMC_API_KEY` | unset (crypto market overview hidden); CoinMarketCap Basic key |
 | `COINALYZE_API_KEY` / `COINALYZE_RECORD` | unset (cross-venue derivatives hidden) / `BTC,ETH` coins snapshotted every 15 min (`off` disables) |
 | `FRED_API_KEY` / `EIA_API_KEY` | unset (policy rates / crude hidden) |
@@ -583,5 +584,5 @@ Every data panel shows its source's credit line beside the values (`SourceCredit
 `components/Attribution.tsx`), and the footer lists the credit of every source on screen: CoinMarketCap,
 Coinalyze (with a link back), alternative.me, the GDELT Project, Frankfurter, the fawazahmed0 currency API
 (CC0), the U.S. Treasury, FRED (with its required "not endorsed or certified" notice), "Source: U.S. Energy
-Information Administration" and SEC EDGAR (no SEC seal). The World markets view embeds TradingView's
+Information Administration", "World Bank, World Development Indicators (CC BY 4.0)" and SEC EDGAR (no SEC seal). The World markets view embeds TradingView's
 widgets with their scripts and branding unmodified, captioned "Delayed · Data by TradingView".

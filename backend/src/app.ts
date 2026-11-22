@@ -62,7 +62,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/markets/derivs", requireSourceEnabled("binance"), requireCapability(ctx, "binance", (req) => (req.path.startsWith("/liquidations") ? "liquidations" : "derivatives")));
   app.use("/api/markets", marketBudget, marketsRouter());
   app.use("/api/orderflow", marketBudget, requireSourceEnabled("binance"), requireCapability(ctx, "binance", "orderflow"), orderflowRouter());
-  // Tier 0 data panels (CoinMarketCap, Coinalyze, Fear & Greed, GDELT, FX, yields, energy, SEC).
+  // Tier 0 data panels (CoinMarketCap, Coinalyze, Fear & Greed, GDELT, FX, yields, energy, World Bank, SEC).
   app.use("/api/data", marketBudget, dataRouter(dataServicesFor(ctx.db)));
   app.use("/api", marketBudget, marketRouter(ctx));
 
