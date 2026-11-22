@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Repos } from "./db/repos/index.js";
+import type { Mailer } from "./mail/types.js";
 
 export interface RateLimitSettings {
   windowMs: number;
@@ -14,6 +15,10 @@ export interface AuthSettings {
   bcryptRounds: number;
   loginLimit: RateLimitSettings;
   registerLimit: RateLimitSettings;
+  /** Per-IP budget for reset / confirmation mail requests (default 5 per 15 min). */
+  mailLimit?: RateLimitSettings;
+  /** Per-account budget for reset / confirmation mail (default 3 per hour per address). */
+  accountMailLimit?: RateLimitSettings;
 }
 
 export interface GoogleOAuthSettings {
@@ -41,6 +46,8 @@ export interface AppContext {
   frontendOrigins: string[];
   publicApiUrl: string;
   google?: GoogleOAuthSettings;
+  /** Account mail (reset and confirmation links); built from the environment on first use when absent. */
+  mail?: Mailer;
   /** Enables POST /api/billing/dev-upgrade. Never true in production. */
   devBilling: boolean;
   /** Express "trust proxy": hop count, true/false, or IP/subnet names (see parseTrustProxy). */

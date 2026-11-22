@@ -27,6 +27,7 @@ import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { createRepos } from "./db/repos/index.js";
 import { executionChannel } from "./execution/index.js";
+import { mailerFromEnv } from "./mail/index.js";
 import { clientIpResolver } from "./http/clientIp.js";
 import { attachHub, registerHubChannel } from "./ws/hub.js";
 
@@ -46,6 +47,7 @@ const ctx: AppContext = {
   frontendOrigins: FRONTEND_ORIGINS,
   publicApiUrl: PUBLIC_API_URL,
   google: GOOGLE_OAUTH,
+  mail: mailerFromEnv(),
   devBilling: !IS_PROD,
   trustProxy: TRUST_PROXY,
   http: {
@@ -86,7 +88,7 @@ const stopAlerts = startAlertEngine(ctx);
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
   console.log(`[api] upstream REST ${BINANCE_REST}, WS ${BINANCE_WS}`);
-  console.log(`[api] database ${DB_PATH}; Google sign-in ${GOOGLE_OAUTH ? "on" : "off"}`);
+  console.log(`[api] database ${DB_PATH}; Google sign-in ${GOOGLE_OAUTH ? "on" : "off"}; mail ${ctx.mail?.provider}`);
 });
 
 let stopping = false;

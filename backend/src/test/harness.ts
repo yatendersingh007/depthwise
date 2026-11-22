@@ -5,12 +5,15 @@ import { createApp } from "../app.js";
 import type { AppContext } from "../context.js";
 import { openDatabase } from "../db/index.js";
 import { createRepos } from "../db/repos/index.js";
+import { createMailer, memoryTransport } from "../mail/index.js";
 
 export const TEST_ORIGIN = "http://localhost:3000";
 
 /** A fresh in-memory app listening on a random port. */
 export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}, alerts?: AlertServiceOptions) {
   const db = openDatabase(":memory:");
+  // Account mail (reset / confirmation links) lands here instead of the console.
+  const outbox = memoryTransport();
   const ctx: AppContext = {
     db,
     repos: createRepos(db),
@@ -26,6 +29,7 @@ export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}, 
     frontendOrigins: [TEST_ORIGIN],
     publicApiUrl: "http://localhost:0",
     devBilling: true,
+    mail: createMailer(outbox, "TradeView <test@localhost>"),
   };
   if (alerts) alertService(ctx, alerts);
   const server: Server = createServer(createApp(ctx));
@@ -34,6 +38,8 @@ export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}, 
   return {
     ctx,
     base,
+    /** Every account email sent so far. */
+    outbox: outbox.sent,
     client: () => new TestClient(base),
     async close() {
       await new Promise<void>((resolve) => server.close(() => resolve()));

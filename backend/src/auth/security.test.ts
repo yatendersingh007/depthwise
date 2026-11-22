@@ -45,6 +45,29 @@ describe("Google sign-in linking by email", () => {
   });
 });
 
+describe("Google and email confirmation", () => {
+  it("creates new Google accounts already confirmed", () => {
+    expect(findOrCreate(app.ctx, google({ email: "new@example.com", sub: "g-new" })).emailVerified).toBe(true);
+  });
+
+  it("confirms a linked account the next time Google vouches for the same address", () => {
+    const user = findOrCreate(app.ctx, google({ email: "late@example.com", sub: "g-late", email_verified: false }));
+    expect(user.emailVerified).toBe(false);
+    expect(findOrCreate(app.ctx, google({ email: "late@example.com", sub: "g-late" })).emailVerified).toBe(true);
+    expect(app.ctx.repos.users.findById(user.id)?.emailVerified).toBe(true);
+  });
+
+  it("voids reset links the squatter asked for before Google claimed the account", async () => {
+    await app.client().register("victim@example.com", "attacker-password");
+    await app.client().post("/api/auth/forgot", { email: "victim@example.com" });
+    await new Promise((r) => setTimeout(r, 20));
+    const mail = app.outbox.find((m) => /password/.test(m.subject))!;
+    const token = /#token=([\w-]+)/.exec(mail.text)![1];
+    findOrCreate(app.ctx, google());
+    expect((await app.client().post("/api/auth/reset", { token, password: "taking it back" })).status).toBe(400);
+  });
+});
+
 describe("password length", () => {
   it("rejects passwords bcrypt would truncate (over 72 bytes)", async () => {
     const c = app.client();
