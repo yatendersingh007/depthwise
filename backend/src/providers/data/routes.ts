@@ -90,6 +90,7 @@ export function dataRouter(services: DataServices) {
   r.get("/macro/yields", (_req, res) => send(res, services.treasury.info, () => services.treasury.curve()));
   r.get("/macro/rates", (_req, res) => send(res, services.fred.info, () => services.fred.board()));
   r.get("/macro/energy", (_req, res) => send(res, services.eia.info, () => services.eia.board()));
+  r.get("/macro/world", (_req, res) => send(res, services.worldBank.info, () => services.worldBank.board()));
 
   r.get("/fundamentals/:ticker", (req, res) => send(res, services.sec.info, () => services.sec.fundamentals(String(req.params.ticker))));
 

@@ -24,9 +24,10 @@ export const isMarket = (v: unknown): v is MarketType => typeof v === "string" &
 
 /**
  * How fresh a number is. "live" streams as it happens; "delayed" lags by `delaySec`; "eod" is the
- * last session close; "daily_ref" is a once-a-day reference value; "closed" means the market is shut.
+ * last session close; "daily_ref" is a once-a-day reference value; "annual" is a yearly statistic (macro
+ * indicators); "closed" means the market is shut.
  */
-export const FEEDS = ["live", "delayed", "eod", "daily_ref", "closed"] as const;
+export const FEEDS = ["live", "delayed", "eod", "daily_ref", "annual", "closed"] as const;
 export type Feed = (typeof FEEDS)[number];
 
 /** Freshness stamp carried by every market-data message and REST payload. */

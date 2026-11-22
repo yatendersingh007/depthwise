@@ -36,6 +36,8 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
 | `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused. Also takes the data-panel ids (see "Data provider keys") |
+| `ANTHROPIC_API_KEY` | backend | The server's key for the AI Analyst (plan credits are spent on it). Unset: the Analyst works only for users who saved their own key (see "AI Analyst: plan credits and users' own keys") |
+| `KEY_ENCRYPTION_SECRET` | backend | 32+ random characters (`openssl rand -base64 48`), stored as a secret. **Required** to save exchange API keys and users' own Anthropic keys (AES-256-GCM). Changing or losing it makes every stored key unreadable: users must add them again |
 | `CMC_API_KEY` / `COINALYZE_API_KEY` / `FRED_API_KEY` / `EIA_API_KEY` / `SEC_USER_AGENT` | backend | Optional data-panel sources; each panel stays hidden until its key is set (see "Data provider keys"). Keep them in your secret store |
 | `<VENDOR>_API_KEY` | backend | Any provider registered with `requiresEnv` in the provider registry (`backend/src/exchanges/registry.ts`) is served only once its variable is set. The frontend lists venues from `/api/markets/exchanges`, so nothing else changes |
 | `NEXT_PUBLIC_API_URL` | frontend (build time) | `https://api.example.com` |
@@ -100,6 +102,7 @@ by the server only, once per cache period whatever the number of users, inside i
 | U.S. Treasury XML feed (`treasury`) | none | we allow 10/min | 2 h | "Yields: U.S. Department of the Treasury" |
 | FRED (`fred`) | `FRED_API_KEY` (free at fred.stlouisfed.org) | 120/min | 1 h | FRED credit plus the required notice "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis." Public-domain series only |
 | U.S. EIA Open Data v2 (`eia`) | `EIA_API_KEY` (free at eia.gov/opendata) | unpublished throttle; we allow 30/min and 500/day | 3 h | "Source: U.S. Energy Information Administration" with the data date |
+| World Bank Indicators API v2 (`worldbank`) | none | no published limit; we allow 6/min and 100/day (3 calls per refresh) | 24 h (annual data) | "World Bank, World Development Indicators (CC BY 4.0)" with a link; no World Bank logo, no implied endorsement |
 | SEC EDGAR (`sec`) | `SEC_USER_AGENT`, e.g. `TradeView ops@example.com` (the SEC requires app name + contact) | 10 req/s | 12 h per company, 24 h ticker list | "Source: SEC EDGAR filings" (never the SEC seal) |
 | TradingView widgets (`tradingview`) | none | loaded by the browser from TradingView | n/a | "Delayed · Data by TradingView"; widget scripts and branding unmodified |
 
@@ -118,6 +121,32 @@ by the server only, once per cache period whatever the number of users, inside i
   loader script from `https://s3.tradingview.com` and its frames from `https://s.tradingview.com` and
   `https://www.tradingview-widget.com`, and nothing else outside the site and the API. A reverse proxy that
   sets its own CSP must keep those origins, or the World markets view shows its "could not load" state.
+
+### AI Analyst: plan credits and users' own keys
+
+Every plan includes monthly AI credits, spent on the server's `ANTHROPIC_API_KEY`. A signed-in user may
+also save their own Anthropic API key in Settings → AI ("bring your own key"):
+
+- **When it is used.** While plan credits remain, questions spend a credit on the server's key. Once they
+  are used up, questions go to the user's own key and spend no credits. A user can switch on "Always use
+  my key" to use it from the start. Guests can't save a key. If the server has no `ANTHROPIC_API_KEY`,
+  users with a saved key can still use the Analyst.
+- **Billing.** Requests made with a user's key are billed by Anthropic to that user's Anthropic account.
+  They use the same model and settings as the server's key; the model id is still never sent to the browser.
+- **No silent fallback.** If the user's key fails (401/403 rejected, 429 rate-limited or out of quota,
+  400, 5xx, unreachable), the answer stream ends with a clear error (`byok_rejected`,
+  `byok_rate_limited`, …) and the failure is shown on the key in Settings. Once credits are used up the
+  request is never retried on the server's key.
+- **Storage.** Requires `KEY_ENCRYPTION_SECRET` (without it, saving answers 503 `byok_unavailable` and
+  the settings say keys can't be saved). Keys are AES-256-GCM encrypted, bound to their user, in table
+  `ai_byok` (migration 042); only the last four characters are ever shown. Keys are never returned by
+  the API, never sent to the browser after saving, and never logged; error text is redacted.
+- **Checks and limits.** Before saving, the key's format (`sk-ant-…`) is checked, then the key itself with
+  one free request to Anthropic (`GET /v1/models`). 401/403 answers 422 `byok_rejected` and nothing is
+  stored. Saves are rate-limited to 5 per user per 10 minutes; the per-minute chat limit
+  (`AI_RATE_PER_MINUTE`) applies to own-key questions too.
+- **Rotating `KEY_ENCRYPTION_SECRET`** makes saved keys unreadable; affected users see "add your key
+  again" in Settings and in the Analyst.
 
 ## 2. Frontend on Vercel
 
@@ -287,6 +316,8 @@ node -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('/data/tra
 - [ ] Google OAuth redirect URI registered exactly as `$PUBLIC_API_URL/api/auth/google/callback`.
 - [ ] A mail provider is configured (`MAIL_PROVIDER`, `MAIL_FROM` on a verified domain) and a
       reset email arrives at a real inbox; `MAIL_PROVIDER=console` is not used in production (it logs links).
+- [ ] `KEY_ENCRYPTION_SECRET` is set (32+ random characters) and kept in the secret store and in your
+      backup of secrets: losing it makes stored exchange keys and users' own AI keys unreadable.
 - [ ] `/api/billing/dev-upgrade` is absent (it is only mounted when `NODE_ENV` is not production).
 - [ ] Containers run as non-root (the images do) with `no-new-privileges`; the backend filesystem
       can be read-only apart from `/data` and `/tmp` (see `docker-compose.yml`).

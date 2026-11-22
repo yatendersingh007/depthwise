@@ -5,6 +5,8 @@ import { FrankfurterProvider, parseFx } from "./frankfurter/index.js";
 import { FRED, FRED_NOTICE, FRED_SERIES, FredProvider, isCopyrighted, parseObservations } from "./fred/index.js";
 import { MetalsProvider, parseMetals } from "./metals/index.js";
 import { parseCurveXml, TreasuryProvider, yieldBoard } from "./treasury/index.js";
+import { buildBoard, parseIndicator, WB_COUNTRIES, WB_INDICATORS, WORLD_BANK, WorldBankProvider, wbUrl } from "./worldbank/index.js";
+import { sourceStatuses } from "./data/services.js";
 
 afterEach(() => {
   delete process.env.FRED_API_KEY;
@@ -165,5 +167,83 @@ describe("EIA", () => {
     const stale = await p.board();
     expect(stale.stale).toBe(true);
     expect(stale.data.series[0].value).toBe(71);
+  });
+});
+
+describe("World Bank", () => {
+  const row = (code: string, date: string, value: number | null) => ({ indicator: { id: "x", value: "x" }, country: { id: code.slice(0, 2), value: code }, countryiso3code: code, date, value, unit: "", obs_status: "", decimal: 1 });
+  const body = (rows: unknown[]) => [{ page: 1, pages: 1, per_page: 60, total: rows.length, sourceid: "2", lastupdated: "2026-10-28" }, rows];
+  const GDP = body([row("IND", "2025", null), row("IND", "2024", 6.5), row("IND", "2023", 8.2), row("USA", "2024", 2.8), row("EMU", "2023", 0.4), row("EMU", "2022", 3.5)]);
+
+  it("asks for every country in one call per indicator, keyless", () => {
+    const url = wbUrl("NY.GDP.MKTP.KD.ZG");
+    expect(url).toContain("/v2/country/IND;USA;CHN;EMU;JPN;GBR/indicator/NY.GDP.MKTP.KD.ZG?format=json");
+    expect(url).toMatch(/mrv=\d+/);
+    expect(url).not.toMatch(/key/i);
+    expect(WB_COUNTRIES.map((c) => c.code)).toEqual(["IND", "USA", "CHN", "EMU", "JPN", "GBR"]);
+  });
+
+  it("takes the latest and previous non-empty year per country", () => {
+    const m = parseIndicator(GDP);
+    expect(m.get("IND")).toEqual({ value: 6.5, year: "2024", prev: 8.2, prevYear: "2023" });
+    expect(m.get("USA")).toEqual({ value: 2.8, year: "2024", prev: null, prevYear: null });
+    expect(m.get("EMU")).toMatchObject({ value: 0.4, year: "2023" });
+    expect(m.has("CHN")).toBe(false);
+    const b = buildBoard([m, new Map(), new Map()]);
+    expect(b.year).toBe("2024");
+    expect(b.indicators.map((i) => i.id)).toEqual(WB_INDICATORS.map((i) => i.id));
+    const china = b.countries.find((c) => c.code === "CHN")!;
+    expect(china.cells[0]).toEqual({ indicator: "NY.GDP.MKTP.KD.ZG", value: null, year: null, prev: null, prevYear: null });
+  });
+
+  it("turns the API's in-band error message into a failure", () => {
+    expect(() => parseIndicator([{ message: [{ id: "120", key: "Invalid value", value: "The provided parameter value is not valid" }] }])).toThrow(/parameter value is not valid/);
+    expect(() => parseIndicator({ nope: true })).toThrow();
+  });
+
+  it("caches a day (three calls), carries the CC BY credit, and is labelled annual", async () => {
+    let t = NOW;
+    const f = fakeFetch({ "api.worldbank.org": { body: GDP } });
+    const p = new WorldBankProvider({ fetch: f.fetch, now: () => t, budget: freshBudgets(() => t) });
+    const got = await p.board();
+    expect(f.calls).toHaveLength(3);
+    expect(got.asOf).toBe(Date.UTC(2024, 11, 31));
+    t += 23 * 3600_000;
+    await p.board();
+    expect(f.calls).toHaveLength(3);
+    t += 2 * 3600_000;
+    await p.board();
+    expect(f.calls).toHaveLength(6);
+    expect(WORLD_BANK.feed).toBe("annual");
+    expect(WORLD_BANK.ttlMs).toBe(24 * 3600_000);
+    expect(WORLD_BANK.envKey).toBeUndefined();
+    expect(WORLD_BANK.credit.text).toBe("World Bank, World Development Indicators (CC BY 4.0)");
+    expect(WORLD_BANK.credit.url).toMatch(/^https:\/\//);
+  });
+
+  it("serves the last good board when the API is down, and fails cleanly with none", async () => {
+    let t = NOW;
+    let down = false;
+    const f = fakeFetch({ "api.worldbank.org": () => (down ? { status: 502, body: "<html>bad gateway</html>" } : { body: GDP }) });
+    const p = new WorldBankProvider({ fetch: f.fetch, now: () => t, budget: freshBudgets(() => t) });
+    await p.board();
+    down = true;
+    t += 25 * 3600_000;
+    const stale = await p.board();
+    expect(stale.stale).toBe(true);
+    expect(stale.data.countries[0].cells[0].value).toBe(6.5);
+
+    const offline = new WorldBankProvider({ fetch: fakeFetch({}).fetch, budget: freshBudgets() });
+    await expect(offline.board()).rejects.toMatchObject({ message: expect.stringMatching(/World Bank is unreachable/) });
+  });
+
+  it("honours DISABLED_SOURCES=worldbank without calling the API", async () => {
+    process.env.DISABLED_SOURCES = "worldbank";
+    const f = fakeFetch({ "api.worldbank.org": { body: GDP } });
+    await expect(new WorldBankProvider({ fetch: f.fetch, budget: freshBudgets() }).board()).rejects.toMatchObject({ code: "source_disabled" });
+    expect(f.calls).toHaveLength(0);
+    expect(sourceStatuses().find((s) => s.id === "worldbank")).toMatchObject({ enabled: false, reason: "disabled", feed: "annual", cacheSec: 86_400 });
+    delete process.env.DISABLED_SOURCES;
+    expect(sourceStatuses().find((s) => s.id === "worldbank")?.enabled).toBe(true);
   });
 });

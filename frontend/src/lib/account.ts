@@ -20,7 +20,7 @@ export const ACCOUNT_OVERLAY = {
   plans: "account:plans",
 } as const;
 
-export type SettingsTabId = "profile" | "preferences" | "notifications" | "exchanges" | "security";
+export type SettingsTabId = "profile" | "preferences" | "notifications" | "exchanges" | "ai" | "security";
 
 /** Short names of plan entitlements, for lock badges and the pricing table. */
 export const FEATURE_LABELS: Record<keyof PlanLimits, string> = {

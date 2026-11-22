@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, changeText, compactUsd, dayLabel, freshness, fundingText, metricValue, nextDelay, periodLabel, refValue, sentimentBand, signedPct } from "./format";
+import { ago, annualCell, changeText, compactUsd, dayLabel, freshness, fundingText, metricValue, newestYear, nextDelay, periodLabel, refValue, sentimentBand, signedPct } from "./format";
 import { isSourceOff, sourceShown } from "./api";
 import { ApiError } from "@/lib/api";
 
@@ -57,6 +57,22 @@ describe("freshness", () => {
     expect(f.line).toBe("As of 20 Nov 2026 · checked 5m ago");
     const d = freshness({ feed: "delayed", delaySec: 60, asOf: now, fetchedAt: now - 30_000, stale: false }, now);
     expect(d.line).toBe("Updated 30s ago");
+  });
+
+  it("labels annual statistics by their year, never as a date", () => {
+    const f = freshness({ feed: "annual", delaySec: 0, asOf: Date.UTC(2024, 11, 31), fetchedAt: now - 2 * 3600_000, stale: false }, now);
+    expect(f.badge.text).toBe("ANNUAL");
+    expect(f.badge.title).toContain("2024");
+    expect(f.line).toBe("Annual data, latest year 2024 · checked 2h ago");
+  });
+
+  it("shows a cell's year when it lags its column", () => {
+    expect(newestYear(["2023", null, "2024", "2022"])).toBe("2024");
+    expect(newestYear([null])).toBeNull();
+    expect(annualCell(6.4932, "2024", "2024")).toBe("6.5%");
+    expect(annualCell(-1.25, "2024", "2024")).toBe("−1.3%");
+    expect(annualCell(0.4, "2023", "2024")).toBe("0.4% ’23");
+    expect(annualCell(null, null, "2024")).toBe("n/a");
   });
 
   it("says when it is showing old data and retrying", () => {

@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import type { DatabaseSync } from "node:sqlite";
 import { SpotClient, type Credentials, type ExecOrder } from "./binance.js";
 import type { Environment, ExecutionSettings } from "./config.js";
-import { createSecretBox, SECRET_REQUIREMENT } from "./crypto.js";
+import { createSecretBox, SECRET_REQUIREMENT } from "../security/secretBox.js";
 import { formatDec, parseDec } from "./decimal.js";
 import { ExchangeError } from "./errors.js";
 import { normalizeOrder, type FilterResult, type OrderKind, type Side, type SymbolRules } from "./filters.js";

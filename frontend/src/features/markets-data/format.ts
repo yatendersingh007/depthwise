@@ -43,6 +43,19 @@ export function changeText(change: number | null, changePct: number | null, unit
   return signedPct(changePct);
 }
 
+/** The newest year among cells ("2024"), or null. */
+export const newestYear = (years: readonly (string | null)[]): string | null => years.reduce<string | null>((a, y) => (y && (!a || y > a) ? y : a), null);
+
+/**
+ * An annual percentage cell: "6.5%", with its year appended when it is older than the column's
+ * newest year ("0.4% ’23"), so a lagging economy is never read as this year's figure.
+ */
+export function annualCell(value: number | null, year: string | null, columnYear: string | null): string {
+  if (value == null || !Number.isFinite(value)) return "n/a";
+  const text = `${value < 0 ? "−" : ""}${Math.abs(value).toFixed(1)}%`;
+  return year && columnYear && year !== columnYear ? `${text} ’${year.slice(2)}` : text;
+}
+
 /**
  * The band a Fear & Greed reading falls in, in our words, and a tone token. Sentiment is not price
  * direction, so it uses the warn/info tones, never up/down.
@@ -93,6 +106,7 @@ export function freshness(env: FeedMeta & { fetchedAt: number; stale: boolean },
     const hhmm = `${String(t.getUTCHours()).padStart(2, "0")}:${String(t.getUTCMinutes()).padStart(2, "0")} UTC`;
     return { badge, line: `Source unavailable. Showing data from ${hhmm}, retrying`, stale: true };
   }
+  if (env.feed === "annual") return { badge, line: `Annual data, latest year ${new Date(env.asOf).getUTCFullYear()} · checked ${ago(env.fetchedAt, now)}`, stale: false };
   const daily = env.feed === "daily_ref" || env.feed === "eod";
   return { badge, line: daily ? `As of ${dayLabel(env.asOf)} · checked ${ago(env.fetchedAt, now)}` : `Updated ${ago(env.fetchedAt, now)}`, stale: false };
 }

@@ -135,6 +135,22 @@ export interface SeriesBoard {
   series: SeriesValue[];
 }
 
+/** One economy's value for one World Bank indicator (backend/src/providers/worldbank). */
+export interface WbCell {
+  indicator: string;
+  value: number | null;
+  /** e.g. "2024". */
+  year: string | null;
+  prev: number | null;
+  prevYear: string | null;
+}
+export interface WorldBankBoard {
+  /** Newest year among all values. */
+  year: string | null;
+  indicators: { id: string; label: string; short: string; unit: "%" }[];
+  countries: { code: string; label: string; cells: WbCell[] }[];
+}
+
 export interface FactValue {
   value: number;
   end: string;
@@ -187,6 +203,7 @@ export const api = {
   yields: (signal?: AbortSignal) => get<Envelope<YieldBoard>>("/macro/yields", signal),
   rates: (signal?: AbortSignal) => get<Envelope<SeriesBoard>>("/macro/rates", signal),
   energy: (signal?: AbortSignal) => get<Envelope<SeriesBoard>>("/macro/energy", signal),
+  world: (signal?: AbortSignal) => get<Envelope<WorldBankBoard>>("/macro/world", signal),
   fundamentals: (ticker: string, signal?: AbortSignal) => get<Envelope<Fundamentals>>(`/fundamentals/${enc(ticker)}`, signal),
 };
 

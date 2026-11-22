@@ -463,7 +463,7 @@ export function loadInstrument(id: string, fetchImpl: typeof fetch = fetch): Pro
 // ---- Freshness ----------------------------------------------------------------------------
 
 /** How fresh a number is; mirrors the backend's FeedStamp (backend/src/exchanges/types.ts). */
-export type Feed = "live" | "delayed" | "eod" | "daily_ref" | "closed";
+export type Feed = "live" | "delayed" | "eod" | "daily_ref" | "annual" | "closed";
 
 export interface FeedMeta {
   feed: Feed;
@@ -473,7 +473,7 @@ export interface FeedMeta {
   asOf: number;
 }
 
-const FEEDS: readonly Feed[] = ["live", "delayed", "eod", "daily_ref", "closed"];
+const FEEDS: readonly Feed[] = ["live", "delayed", "eod", "daily_ref", "annual", "closed"];
 
 /** The freshness fields of a WS message or REST payload, or null when it carries none. */
 export function feedMetaOf(v: unknown): FeedMeta | null {
@@ -503,7 +503,7 @@ export function utcClock(ms: number): string {
 const agoText = (ms: number) => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.round(ms / 60_000)}m`);
 
 /**
- * The freshness badge for a value: LIVE, DELAYED (with its lag), EOD, DAILY REF or CLOSED.
+ * The freshness badge for a value: LIVE, DELAYED (with its lag), EOD, DAILY REF, ANNUAL or CLOSED.
  * A live value that has not updated for LIVE_STALE_MS is shown as delayed, with its age.
  */
 export function feedBadge(meta: FeedMeta, now: number): FeedBadge {
@@ -522,6 +522,8 @@ export function feedBadge(meta: FeedMeta, now: number): FeedBadge {
       return { text: "EOD", tone: "delayed", title: `End-of-day value as of ${at}` };
     case "daily_ref":
       return { text: "DAILY REF", tone: "delayed", title: `Daily reference value as of ${at}` };
+    case "annual":
+      return { text: "ANNUAL", tone: "delayed", title: `Annual statistics; latest year ${new Date(meta.asOf).getUTCFullYear()}` };
     case "closed":
       return { text: "CLOSED", tone: "closed", title: `Market closed. Last value ${at}` };
   }

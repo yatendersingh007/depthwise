@@ -35,8 +35,9 @@ npm run dev
   100 (CoinMarketCap), the daily Fear & Greed index (alternative.me) and recent headlines about the coin on
   the chart, each linking to its source (GDELT). The **Macro** tab shows daily FX reference rates
   (Frankfurter), gold and silver reference prices, US Treasury yields, Fed funds/breakeven inflation
-  (FRED) and WTI/Brent (EIA). The Derivatives tab adds open interest, OI-weighted funding and 24h
-  liquidations summed across perpetual venues (Coinalyze), with stored snapshot history. Every value has
+  (FRED), WTI/Brent (EIA) and annual GDP growth, inflation and current-account balance for India, the US,
+  China, the euro area, Japan and the UK (World Bank, labelled ANNUAL). The Derivatives tab adds open
+  interest, OI-weighted funding and 24h liquidations summed across perpetual venues (Coinalyze), with stored snapshot history. Every value has
   its source's credit line right under it and a freshness badge; a source that is down keeps showing its
   last value with a "showing data from hh:mm, retrying" line. Keyless sources are on by default; keyed ones
   appear once their key is set on the server.
@@ -262,7 +263,11 @@ npm run dev
   disclaimer. Every market-data tool result says its source, feed and age. Signed out, the composer
   stays visible but disabled with a Sign in button, and an unsent draft survives a reload. The panel is
   called "Analyst" everywhere; the model id stays on the server. One credit per question from the plan's
-  monthly allowance. Analysis, not financial advice.
+  monthly allowance. Signed-in users can also add their own Anthropic API key in Settings → AI: it takes
+  over when the credits run out (or always, with "Always use my key"), spends no credits and is billed by
+  Anthropic to their own account. The key is checked with Anthropic before it is saved, stored encrypted,
+  and only its last four characters are ever shown; a failing key is reported in the answer, never
+  silently replaced by the server's. Analysis, not financial advice.
 
 - **Accounts and plans:** email + password or Google sign-in. "Forgot password?" mails a 30-minute reset
   link (the same answer for any address; a reset signs out every session), and a new account gets a 24-hour
@@ -318,12 +323,12 @@ venues at runtime: `ENABLE_NONCOMMERCIAL_VENUES` (Bybit and OKX, off by default)
 kill switch, which stops a source on every REST route and socket channel and drops its live subscriptions
 within 30 s.
 The Tier 0 data panels are one folder per source under `backend/src/providers/` (`cmc`, `coinalyze`,
-`feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `sec`) and share
+`feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `worldbank`, `sec`) and share
 `providers/data/`: `source.ts` describes each source (credit line, feed, cache TTL, budget, required env
 var), fetches through its budget (backing off on 429), and caches each answer per key so any number of
 users cost one upstream call per TTL; when a source fails the last good value is served marked `stale`,
 falling back to the newest row of `market_snapshots` after a restart. GDELT calls go through one queue
-spaced 5 s apart. Coinalyze aggregates, Fear & Greed, CMC, Treasury, FX and EIA values are snapshotted into
+spaced 5 s apart. Coinalyze aggregates, Fear & Greed, CMC, Treasury, FX, EIA and World Bank values are snapshotted into
 `market_snapshots`; a background recorder snapshots the coins in `COINALYZE_RECORD` every 15 minutes.
 `providers/data/routes.ts` serves them under `/api/data`. In the browser, `features/markets-data` renders
 the Pulse and Macro tabs, the cross-venue card and the World markets widget view; the page CSP
@@ -372,7 +377,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/data/derivs/aggregate?base=BTC` / `…/aggregate/history?base=BTC&days=30` | Coinalyze open interest, OI-weighted funding and 24h liquidations across venues; stored snapshot history |
 | `GET /api/data/sentiment/fear-greed` | alternative.me index, latest and 31 days |
 | `GET /api/data/news?base=BTC` | GDELT headlines (title, outlet, time, link) about a coin |
-| `GET /api/data/macro/fx` · `/macro/metals` · `/macro/yields` · `/macro/rates` · `/macro/energy` | Frankfurter FX, metal reference prices, Treasury par yields, FRED rates, EIA crude (latest and previous value each) |
+| `GET /api/data/macro/fx` · `/macro/metals` · `/macro/yields` · `/macro/rates` · `/macro/energy` · `/macro/world` | Frankfurter FX, metal reference prices, Treasury par yields, FRED rates, EIA crude (latest and previous value each); World Bank annual indicators per economy (latest and previous year) |
 | `GET /api/data/fundamentals/:ticker` | SEC EDGAR figures (latest year and quarter) and recent filings; 404 `unknown_ticker` for funds |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie and mails a confirmation link |
@@ -390,8 +395,11 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/state` | All synced state for the signed-in user |
 | `PUT /api/state/:key` | `{ value, version }`; optimistic concurrency (409 with `current` on mismatch), 256 KB per key |
 | `DELETE /api/state/:key[?version=n]` | Removes a key |
-| `GET /api/ai/status` | `{ enabled, signedIn, credits }` for the Analyst (the model id stays on the server) |
-| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range?, visible?, indicators? } }` → `text/event-stream` (`meta`, `text`, `tool`, `proposal`, `notice`, `done` / `error`); signed in, 1 credit, per-user rate limit (402 when credits run out, 503 when not configured) |
+| `GET /api/ai/status` | `{ enabled, signedIn, credits, byok }` for the Analyst (the model id stays on the server); `byok` is `{ available, present, alwaysUse }` for signed-in users |
+| `POST /api/ai/chat` | `{ messages, context: { symbol, interval, range?, visible?, indicators? } }` → `text/event-stream` (`meta` with `using: "plan" \| "own_key"`, `text`, `tool`, `proposal`, `notice`, `done` / `error`); signed in, 1 credit (none on the user's own key), per-user rate limit (402 when credits run out and no own key is saved, 503 when not configured) |
+| `GET /api/ai/byok` | The user's own Anthropic key: `{ available, present, last4, addedAt, lastUsedAt, lastError, lastErrorAt, alwaysUse }`, never the key |
+| `PUT /api/ai/byok` | `{ apiKey }` (`sk-ant-…`); checked live with Anthropic, then stored encrypted (422 `byok_rejected`, 502 `byok_unverified`, 503 `byok_unavailable` without `KEY_ENCRYPTION_SECRET`); 5 saves per user per 10 min |
+| `PATCH /api/ai/byok` / `DELETE /api/ai/byok` | `{ alwaysUse }` (use the key even while credits remain) / remove the key |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
 | `GET /api/alerts` | Server alerts with `usage: { active, limit }` and the channels `available` to the user |
 | `POST /api/alerts` / `PUT /api/alerts/:id` | Create / replace an alert (`symbol`, `interval`, `conditions[]`, `evaluateOn`, `triggerMode`, `cooldownSec`, `channels[]`, `message`, `expiresAt`, `active`); editing re-arms it |
@@ -419,7 +427,9 @@ thinking, server-side refusal fallback, and prompt caching on the frozen system 
 (`prompt.ts`, `tools.ts`). Tools read Binance through `marketData.ts` and compute with `quant/`, ports of the
 frontend indicator and backtest math so quoted numbers match the chart. Alert and strategy proposals are
 validated with zod (`schemas.ts`) and sent to the browser as cards. Credits per user and month live in
-`ai_usage` (migration 005). The panel, range tool and chart overlay are in `frontend/src/features/ai-analyst/`.
+`ai_usage` (migration 005). Users' own Anthropic keys (`byok.ts`, table `ai_byok`, migration 042) are
+sealed with the shared AES-256-GCM box in `backend/src/security/secretBox.ts` (also used for exchange
+keys); `routes.ts` decides per request whether a plan credit and the server key or the user's key answers. The panel, range tool and chart overlay are in `frontend/src/features/ai-analyst/`.
 
 ### Live execution
 
@@ -454,7 +464,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `JWT_SECRET` | required in production; in development one is generated in `$DATA_DIR/.jwt-secret` |
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
-| `ANTHROPIC_API_KEY` | unset (Analyst off, with a clear message in the panel) |
+| `ANTHROPIC_API_KEY` | unset (Analyst off, with a clear message in the panel, except for users who saved their own key) |
 | `AI_MODEL` | `claude-opus-5-5` |
 | `AI_EFFORT` | `medium` (`low` … `max`) |
 | `AI_RATE_PER_MINUTE` | `6` chat requests per user per minute |
@@ -468,7 +478,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `ORDERFLOW_EVICT_AFTER_SEC` | `120` (at capacity, how long a symbol must be idle before another may displace it) |
 | `SCREENER_WEIGHT_PER_MIN` | `900` Binance request weight per minute for the screener refresher (minimum 200) |
 | `WS_REQUIRE_AUTH` | unset; `1` refuses WebSocket connections without a signed-in session (charts then need an account) |
-| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s. Also takes the data-panel ids `cmc`, `coinalyze`, `feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `sec` and `tradingview` (the widget view) |
+| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s. Also takes the data-panel ids `cmc`, `coinalyze`, `feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `worldbank`, `sec` and `tradingview` (the widget view) |
 | `CMC_API_KEY` | unset (crypto market overview hidden); CoinMarketCap Basic key |
 | `COINALYZE_API_KEY` / `COINALYZE_RECORD` | unset (cross-venue derivatives hidden) / `BTC,ETH` coins snapshotted every 15 min (`off` disables) |
 | `FRED_API_KEY` / `EIA_API_KEY` | unset (policy rates / crude hidden) |
@@ -481,7 +491,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@tradeview.invalid` |
 | `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users store their chat id in the Channels view |
 | `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `TradeView Alerts <alerts@localhost>` |
-| `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys (AES-256-GCM). Changing it makes stored keys unreadable |
+| `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys and users' own Anthropic keys (AES-256-GCM). Changing it makes stored keys unreadable |
 | `ALLOW_LIVE_TRADING` | unset; `true` allows mainnet keys and live mode (each user must still opt in with a typed confirmation) |
 | `BINANCE_TESTNET_REST`, `BINANCE_TESTNET_WS` | `https://testnet.binance.vision`, `wss://stream.testnet.binance.vision/ws` |
 | `BINANCE_TRADE_REST`, `BINANCE_TRADE_WS` | `https://api.binance.com`, `wss://stream.binance.com:9443/ws` (mainnet trading; separate from the market-data `BINANCE_REST`) |
@@ -510,7 +520,7 @@ backtests and the screener work out of the box). Set these to turn on the rest:
 | Feature | Variables |
 | --- | --- |
 | Production sessions | `JWT_SECRET` (32+ chars), `NODE_ENV=production`, `FRONTEND_ORIGIN`, `PUBLIC_API_URL`, `TRUST_PROXY` behind a proxy |
-| Analyst | `ANTHROPIC_API_KEY` |
+| Analyst | `ANTHROPIC_API_KEY`; `KEY_ENCRYPTION_SECRET` too for users' own keys |
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | Email alerts / confirmation links | `SMTP_URL`, `SMTP_FROM` |
 | Telegram alerts | `TELEGRAM_BOT_TOKEN` |
@@ -529,6 +539,8 @@ backtests and the screener work out of the box). Set these to turn on the rest:
 - The WebSocket hub caps connections per address, streams per connection and distinct upstream topics,
   and rejects unknown markets; the WS origin allowlist is enforced in production.
 - Strategy scripts run in a locked-down Web Worker with no network, storage or messaging, and a time limit.
+- Users' own Anthropic keys are encrypted the same way, checked with Anthropic before saving, never returned
+  by the API or logged (error text is redacted), and never sent to the browser after saving.
 - AI requests need an account, are rate-limited and metered by plan credits; the model only sees our own
   market data through tools. Plan gates in the UI are presentation; the server enforces alert, webhook,
   AI and sync limits.
@@ -583,5 +595,5 @@ Every data panel shows its source's credit line beside the values (`SourceCredit
 `components/Attribution.tsx`), and the footer lists the credit of every source on screen: CoinMarketCap,
 Coinalyze (with a link back), alternative.me, the GDELT Project, Frankfurter, the fawazahmed0 currency API
 (CC0), the U.S. Treasury, FRED (with its required "not endorsed or certified" notice), "Source: U.S. Energy
-Information Administration" and SEC EDGAR (no SEC seal). The World markets view embeds TradingView's
+Information Administration", "World Bank, World Development Indicators (CC BY 4.0)" and SEC EDGAR (no SEC seal). The World markets view embeds TradingView's
 widgets with their scripts and branding unmodified, captioned "Delayed · Data by TradingView".

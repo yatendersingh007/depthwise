@@ -1,11 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessageParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import express, { Router, type Response } from "express";
+import { z } from "zod";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import type { Interval } from "../config.js";
 import type { AppContext } from "../context.js";
 import { validationError } from "../http/validation.js";
 import { limitsFor } from "../plans.js";
+import { createSecretBox, SECRET_REQUIREMENT } from "../security/secretBox.js";
+import { ANTHROPIC_KEY_RE, byokRepo, checkAnthropicKey, ownKeyFailure, redactKeys, type KeyChecker } from "./byok.js";
 import { describeError, runChat, type ChatClient, type ChatEvent } from "./chat.js";
 import { marketDataFor, type MarketData } from "./marketData.js";
 import { contextBlock } from "./prompt.js";
@@ -20,7 +23,21 @@ export interface AiRouterDeps {
   /** Defaults to the Anthropic SDK when ANTHROPIC_API_KEY is set. */
   client?: ChatClient;
   market?: MarketData;
+  /** KEY_ENCRYPTION_SECRET (default: from the environment); without it users can't save their own key. */
+  encryptionSecret?: string;
+  /** Client for a user's own key (default: the Anthropic SDK). Same model and settings as the server's. */
+  ownClient?: (apiKey: string) => ChatClient;
+  /** Live check of a key before it is saved (default: one GET /v1/models). */
+  checkKey?: KeyChecker;
+  /** Saves of an own key per user (each makes one request to Anthropic). Default 5 per 10 minutes. */
+  byokSaveLimit?: { windowMs: number; max: number };
 }
+
+const byokPutBody = z.object({
+  // The message never echoes the value.
+  apiKey: z.string().trim().regex(ANTHROPIC_KEY_RE, "Paste a full Anthropic API key (it starts with sk-ant-)"),
+});
+const byokPatchBody = z.object({ alwaysUse: z.boolean() });
 
 const MINUTE = 60;
 const HOUR = 3600;
@@ -63,37 +80,113 @@ const sse = (res: Response, event: string, data: unknown) => res.write(`event: $
  * POST /api/ai/chat    { messages, context } → text/event-stream of meta, text, tool, proposal,
  *                      notice, then done or error. One credit per request (refunded if the
  *                      request fails before any answer text).
+ *                      Answers with the user's own key (below) spend no credit; meta says which
+ *                      was used ("plan" or "own_key").
  * POST /api/ai/feedback { answerId, rating: "helpful" | "wrong" | null, symbol?, interval?, tools? }
  *                      → 204. One rating per user and answer; no question or answer text is stored.
+ *
+ * Bring your own key (signed in; the key is write-only and never returned or logged):
+ * GET    /api/ai/byok  { available, present, last4, addedAt, lastUsedAt, lastError, lastErrorAt, alwaysUse }
+ * PUT    /api/ai/byok  { apiKey } → checked live with Anthropic, then stored encrypted (rate-limited)
+ * PATCH  /api/ai/byok  { alwaysUse } → use the key even while plan credits remain
+ * DELETE /api/ai/byok  → 204
+ *
+ * Routing: "always use my key" → the user's key. Otherwise a plan credit and the server's key while
+ * credits remain, then the user's key. A failing user key is reported in the stream and recorded;
+ * the request is never retried on the server's key.
  */
 export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   const settings = deps.settings ?? aiSettingsFromEnv();
   const client: ChatClient | null = deps.client ?? (settings.apiKey ? new Anthropic({ apiKey: settings.apiKey }) : null);
+  const ownClient = deps.ownClient ?? ((apiKey: string): ChatClient => new Anthropic({ apiKey }));
+  const checkKey = deps.checkKey ?? checkAnthropicKey;
   const market = deps.market ?? marketDataFor(ctx.db);
   const usage = aiUsageRepo(ctx.db);
   const feedback = aiFeedbackRepo(ctx.db);
+  const byok = byokRepo(ctx.db, createSecretBox("encryptionSecret" in deps ? deps.encryptionSecret : process.env.KEY_ENCRYPTION_SECRET));
   const limiter = slidingWindow(60_000, settings.perMinute);
+  const saveLimit = deps.byokSaveLimit ?? { windowMs: 10 * 60_000, max: 5 };
+  const saveLimiter = slidingWindow(saveLimit.windowMs, saveLimit.max);
   const { optionalAuth, requireAuth } = createAuthMiddleware(ctx);
   const router = Router();
 
+  /** Whether this user has a usable own key on file (encryption configured and a key saved). */
+  const hasOwnKey = (userId: string) => byok.available && byok.summary(userId).present;
+
   router.get("/status", optionalAuth, (req, res) => {
     const user = req.user;
+    const own = user ? byok.summary(user.id) : null;
     res.json({
-      enabled: client !== null,
+      enabled: client !== null || (user ? hasOwnKey(user.id) : false),
       signedIn: Boolean(user),
       credits: user ? usage.credits(user.id, limitsFor(user.plan).aiCreditsPerMonth) : null,
+      byok: user && own ? { available: byok.available, present: own.present, alwaysUse: own.alwaysUse } : null,
     });
   });
 
+  // ---- Bring your own key ----
+
+  const byokView = (userId: string) => ({ available: byok.available, ...byok.summary(userId) });
+
+  router.get("/byok", requireAuth, (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(byokView(currentUser(req).id));
+  });
+
+  router.put("/byok", express.json({ limit: "2kb" }), requireAuth, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const user = currentUser(req);
+    if (!byok.available) {
+      res.status(503).json({ error: `Saving your own API key is not available on this server: ${SECRET_REQUIREMENT}`, code: "byok_unavailable" });
+      return;
+    }
+    const parsed = byokPutBody.safeParse(req.body);
+    if (!parsed.success) return validationError(res, parsed.error);
+    // Counted once the key is well-formed: each save makes one request to Anthropic.
+    const wait = saveLimiter.take(user.id);
+    if (wait > 0) {
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil(wait / 1000))));
+      res.status(429).json({ error: "Too many key changes. Try again in a few minutes.", code: "rate_limited" });
+      return;
+    }
+    const check = await checkKey(parsed.data.apiKey);
+    if (!check.ok) {
+      const rejected = check.reason === "rejected";
+      res.status(rejected ? 422 : 502).json({ error: redactKeys(check.message), code: rejected ? "byok_rejected" : "byok_unverified" });
+      return;
+    }
+    byok.save(user.id, parsed.data.apiKey);
+    res.json(byokView(user.id));
+  });
+
+  router.patch("/byok", express.json({ limit: "1kb" }), requireAuth, (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const parsed = byokPatchBody.safeParse(req.body);
+    if (!parsed.success) return validationError(res, parsed.error);
+    const user = currentUser(req);
+    if (!byok.setAlwaysUse(user.id, parsed.data.alwaysUse)) {
+      res.status(404).json({ error: "Add your API key first.", code: "byok_missing" });
+      return;
+    }
+    res.json(byokView(user.id));
+  });
+
+  router.delete("/byok", requireAuth, (req, res) => {
+    byok.remove(currentUser(req).id);
+    res.status(204).end();
+  });
+
+  // ---- Chat ----
+
   router.post("/chat", express.json({ limit: "96kb" }), requireAuth, async (req, res) => {
-    if (!client) {
+    const user = currentUser(req);
+    if (!client && !hasOwnKey(user.id)) {
       res.status(503).json({ error: "The AI analyst is not configured on this server (ANTHROPIC_API_KEY is not set).", code: "ai_disabled" });
       return;
     }
     const parsed = chatBodySchema.safeParse(req.body);
     if (!parsed.success) return validationError(res, parsed.error);
     const body = parsed.data;
-    const user = currentUser(req);
 
     const wait = limiter.take(user.id);
     if (wait > 0) {
@@ -102,15 +195,27 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       return;
     }
     const limit = limitsFor(user.plan).aiCreditsPerMonth;
-    const month = usage.tryConsume(user.id, limit);
-    if (!month) {
+    const own = byok.load(user.id);
+    // Which key answers: the user's own when they always want it (or the server has none), else a
+    // plan credit on the server's key, else the user's own key once the credits are used up.
+    let month: string | null = null;
+    if (client && !own?.alwaysUse) month = usage.tryConsume(user.id, limit);
+    const chatClient = month ? client : own ? ownClient(own.key) : null;
+    if (!chatClient) {
+      if (!client) {
+        // The saved key exists but could not be read (recorded on the key for the settings page).
+        res.status(503).json({ error: "Your saved API key can't be used. Add it again in Settings → AI.", code: "byok_unreadable" });
+        return;
+      }
       res.status(402).json({
         error: "You've used this month's AI credits.",
         code: "credits_exhausted",
         credits: usage.credits(user.id, limit),
+        byok: { available: byok.available, present: byok.summary(user.id).present },
       });
       return;
     }
+    const using = month ? "plan" : "own_key";
 
     const { symbol, interval } = body.context;
     // The selected range wins; the visible bars are read only when nothing is selected.
@@ -137,24 +242,34 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       sse(res, e.type, e);
     };
 
-    sse(res, "meta", { credits: usage.credits(user.id, limit) });
+    sse(res, "meta", { credits: usage.credits(user.id, limit), using });
     try {
       const result = await runChat({
-        client,
+        client: chatClient,
         settings,
         messages: toApiMessages(body, contextBlock(body.context, range, visible)),
         deps: { market },
         emit,
         signal: abort.signal,
       });
-      usage.recordTokens(user.id, month, result.inputTokens, result.outputTokens);
+      if (month) usage.recordTokens(user.id, month, result.inputTokens, result.outputTokens);
+      else byok.markUsed(user.id);
       sse(res, "done", { stopReason: result.stopReason, credits: usage.credits(user.id, limit) });
     } catch (err) {
-      if (!answered) usage.refund(user.id, month);
+      if (month && !answered) usage.refund(user.id, month);
       if (!abort.signal.aborted) {
-        const failure = describeError(err);
-        if (failure.code === "internal" || failure.code === "ai_misconfigured") console.error("[ai]", err);
-        sse(res, "error", { ...failure, credits: usage.credits(user.id, limit) });
+        if (month) {
+          const failure = describeError(err);
+          if (failure.code === "internal" || failure.code === "ai_misconfigured") console.error("[ai]", err);
+          sse(res, "error", { ...failure, credits: usage.credits(user.id, limit) });
+        } else {
+          // The user's own key failed: say so, keep it on the key's record, never retry on the server key.
+          const failure = ownKeyFailure(err);
+          if (failure.record) byok.markFailed(user.id, failure.message);
+          // Only our own bugs are logged, and only as redacted text (an SDK error object could carry request details).
+          else console.error("[ai] own-key request failed:", redactKeys(err instanceof Error ? (err.stack ?? err.message) : String(err)));
+          sse(res, "error", { code: failure.code, message: failure.message, using, credits: usage.credits(user.id, limit) });
+        }
       }
     } finally {
       clearInterval(heartbeat);

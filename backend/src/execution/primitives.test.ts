@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSecretBox } from "./crypto.js";
+import { createSecretBox } from "../security/secretBox.js";
 import { formatDec, parseDec, roundToStep } from "./decimal.js";
 import { fromBinance } from "./errors.js";
 import { normalizeOrder, parseRules, type RawSymbolInfo } from "./filters.js";
