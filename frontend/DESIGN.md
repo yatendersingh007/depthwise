@@ -133,6 +133,8 @@ Use these class names; they are already themed.
 | Skeleton | `<span class="skeleton skeleton-text" style="width: 80px">` or `.skeleton` on any block |
 | Section label | `.search-section` / `.ind-group` style (uppercase 10px) |
 | Icons | `components/shell/Icon.tsx` (24px grid, 1.7 stroke, round caps). No emoji as icons |
+| Source credit | `<SourceCredit id="cmc" credit={{ text, url, notice? }} />` from `components/Attribution.tsx`, directly under the values it credits; it also adds the credit to the footer while mounted |
+| Third-party widget | `features/markets-data/TradingViewWidget.tsx` only. Never style, cover or hide anything inside the vendor's container; new widget origins go in `lib/csp.ts` (and its test) |
 
 Interaction rules (from the web interface guidelines): every interactive element is a
 `<button>`/`<a>` or has `role` + `tabIndex` + Enter/Space handling (`lib/a11y.ts`
@@ -182,6 +184,7 @@ registerRailGroup(g: RailGroup): () => void
 registerOverlay(o: Overlay): () => void
 registerChartPlugin(p: ChartPlugin): () => void
 registerChartOverlay(o: ChartOverlay): () => void
+registerSearchExtra(x: SearchExtra): () => void // rows under the symbol search results ({ query, close })
 
 interface PanelTab { id; order?; title: string; icon?: ReactNode; badge?: ComponentType; component: ComponentType; keepMounted?: boolean }
 interface TopBarAction { id; order?; component: ComponentType; secondary?: boolean }

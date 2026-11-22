@@ -27,6 +27,20 @@ npm run dev
   derivatives snapshot ("snapshot hh:mm"). A feed that stops updating loses its LIVE badge after a few
   seconds. The backend stamps every socket message and REST payload with `source`, `feed`, `delaySec` and
   `asOf`. A rewound chart shows no feed badge, because its candles are historical.
+- **Market data panels:** the **Pulse** tab shows total crypto market cap, BTC/ETH dominance and the top
+  100 (CoinMarketCap), the daily Fear & Greed index (alternative.me) and recent headlines about the coin on
+  the chart, each linking to its source (GDELT). The **Macro** tab shows daily FX reference rates
+  (Frankfurter), gold and silver reference prices, US Treasury yields, Fed funds/SOFR/breakeven inflation
+  (FRED) and WTI/Brent (EIA). The Derivatives tab adds open interest, OI-weighted funding and 24h
+  liquidations summed across perpetual venues (Coinalyze), with stored snapshot history. Every value has
+  its source's credit line right under it and a freshness badge; a source that is down keeps showing its
+  last value with a "showing data from hh:mm, retrying" line. Keyless sources are on by default; keyed ones
+  appear once their key is set on the server.
+- **World markets (widget view):** Indian indices and stocks (Nifty 50, Nifty Bank, Sensex, the large
+  banks, Reliance, Infosys…), US funds and large caps, world indices and an economic calendar, shown inside
+  TradingView's free widgets (delayed, their branding untouched), plus SEC EDGAR fundamentals and latest
+  filings for US companies. Open it from the **World** top-bar button or from symbol search ("Other
+  markets"). These symbols never load on our chart, and paper trading, alerts and the Analyst refuse them.
 - **Keyboard:** press `?` for the shortcuts sheet. It lists every chart key (drawing tools, Rewind, the
   indicator picker, the alert key) and lets you rebind them. Chart keys act on the focused chart only, and
   they pause while you type or work in a panel, dialog or menu. They are our own map, not another
@@ -229,6 +243,18 @@ Every venue declares its attribution, freshness (`feed`, `delaySec`) and whether
 venues at runtime: `ENABLE_NONCOMMERCIAL_VENUES` (Bybit and OKX, off by default) and the `DISABLED_SOURCES`
 kill switch, which stops a source on every REST route and socket channel and drops its live subscriptions
 within 30 s.
+The Tier 0 data panels are one folder per source under `backend/src/providers/` (`cmc`, `coinalyze`,
+`feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `sec`) and share
+`providers/data/`: `source.ts` describes each source (credit line, feed, cache TTL, budget, required env
+var), fetches through its budget (backing off on 429), and caches each answer per key so any number of
+users cost one upstream call per TTL; when a source fails the last good value is served marked `stale`,
+falling back to the newest row of `market_snapshots` after a restart. GDELT calls go through one queue
+spaced 5 s apart. Coinalyze aggregates, Fear & Greed, CMC, Treasury, FX and EIA values are snapshotted into
+`market_snapshots`; a background recorder snapshots the coins in `COINALYZE_RECORD` every 15 minutes.
+`providers/data/routes.ts` serves them under `/api/data`. In the browser, `features/markets-data` renders
+the Pulse and Macro tabs, the cross-venue card and the World markets widget view; the page CSP
+(`frontend/src/lib/csp.ts`, used by `next.config.ts`) allows exactly TradingView's widget script and frame
+origins and nothing else outside our own origin and API.
 Indicators are computed client-side: pure math in `frontend/src/lib/indicators/` (unit-tested), the
 library of definitions in `lib/indicatorCatalog.ts`, per-chart instances in `lib/indicatorModel.ts`, and
 series built by `lib/plots.ts`; the picker, legend, anchoring and volume profile are `src/features/indicators/`.
@@ -267,6 +293,13 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/orderflow/heatmap?symbol=BTCUSDT[&since=ms]` | Depth-heatmap columns `{ step, bucketMs, retentionMs, columns: [{ t, lo, q[] }] }` (average size per price bucket); live columns on the `heatmap` channel |
 | `GET /api/orderflow/footprint?symbol=BTCUSDT[&since=ms]` | 1-minute footprint bars `{ tick, coverageStart, threshold, bars: [{ t, lv: [[idx, bid, ask]], b, s }], large }`; live updates on the `footprint` channel |
 | `GET /api/orderflow/delta?symbol=BTCUSDT&interval=1h&limit=500[&startTime=ms][&endTime=ms]` | Taker buy / sell volume per candle `[{ t, b, s }]` (for CVD) |
+| `GET /api/data/sources` | Every data-panel source with `credit { text, url, notice? }`, `feed`, `delaySec`, `cacheSec`, `enabled` and, when off, `reason` (`disabled` / `no_key`) and the env var it `needs` |
+| `GET /api/data/crypto/overview` | CoinMarketCap: total cap, 24h volume and change, BTC/ETH dominance, top 100. Every `/api/data` answer is `{ source, label, credit, feed, delaySec, asOf, fetchedAt, stale, error?, data }`; an off source answers `503 { code: "source_disabled" \| "source_no_key" }`, a spent budget `503 budget_exhausted` + `Retry-After` |
+| `GET /api/data/derivs/aggregate?base=BTC` / `…/aggregate/history?base=BTC&days=30` | Coinalyze open interest, OI-weighted funding and 24h liquidations across venues; stored snapshot history |
+| `GET /api/data/sentiment/fear-greed` | alternative.me index, latest and 31 days |
+| `GET /api/data/news?base=BTC` | GDELT headlines (title, outlet, time, link) about a coin |
+| `GET /api/data/macro/fx` · `/macro/metals` · `/macro/yields` · `/macro/rates` · `/macro/energy` | Frankfurter FX, metal reference prices, Treasury par yields, FRED rates, EIA crude (latest and previous value each) |
+| `GET /api/data/fundamentals/:ticker` | SEC EDGAR figures (latest year and quarter) and recent filings; 404 `unknown_ticker` for funds |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie and mails a confirmation link |
 | `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |
@@ -361,7 +394,11 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `ORDERFLOW_EVICT_AFTER_SEC` | `120` (at capacity, how long a symbol must be idle before another may displace it) |
 | `SCREENER_WEIGHT_PER_MIN` | `900` Binance request weight per minute for the screener refresher (minimum 200) |
 | `WS_REQUIRE_AUTH` | unset; `1` refuses WebSocket connections without a signed-in session (charts then need an account) |
-| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s |
+| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s. Also takes the data-panel ids `cmc`, `coinalyze`, `feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `sec` and `tradingview` (the widget view) |
+| `CMC_API_KEY` | unset (crypto market overview hidden); CoinMarketCap Basic key |
+| `COINALYZE_API_KEY` / `COINALYZE_RECORD` | unset (cross-venue derivatives hidden) / `BTC,ETH` coins snapshotted every 15 min (`off` disables) |
+| `FRED_API_KEY` / `EIA_API_KEY` | unset (policy rates / crude hidden) |
+| `SEC_USER_AGENT` | unset (US fundamentals hidden); the SEC requires app name and contact email, e.g. `TradeView ops@example.com` |
 | `SHOW_PLAN_PRICES` (backend) / `NEXT_PUBLIC_SHOW_PLAN_PRICES` (frontend) | unset: paid prices are hidden in production builds (development always shows them) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 | `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
@@ -405,6 +442,7 @@ backtests and the screener work out of the box). Set these to turn on the rest:
 | Telegram alerts | `TELEGRAM_BOT_TOKEN` |
 | Stable Web Push keys across databases | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` |
 | Exchange-key trading | `KEY_ENCRYPTION_SECRET` (and `ALLOW_LIVE_TRADING=true` only if mainnet is wanted) |
+| Keyed data panels | `CMC_API_KEY`, `COINALYZE_API_KEY`, `FRED_API_KEY`, `EIA_API_KEY`, `SEC_USER_AGENT` (see DEPLOY.md "Data provider keys") |
 
 ## Security notes
 
@@ -456,3 +494,10 @@ on those venues reopen on the matching Binance market.
 Charts use [TradingView Lightweight Charts™](https://github.com/tradingview/lightweight-charts) (Apache 2.0).
 The NOTICE attribution and a link to https://www.tradingview.com/ are shown in the page footer, and the
 chart displays TradingView's attribution logo (`layout.attributionLogo`).
+
+Every data panel shows its source's credit line beside the values (`SourceCredit` in
+`components/Attribution.tsx`), and the footer lists the credit of every source on screen: CoinMarketCap,
+Coinalyze (with a link back), alternative.me, the GDELT Project, Frankfurter, the fawazahmed0 currency API
+(CC0), the U.S. Treasury, FRED (with its required "not endorsed or certified" notice), "Source: U.S. Energy
+Information Administration" and SEC EDGAR (no SEC seal). The World markets view embeds TradingView's
+widgets with their scripts and branding unmodified, captioned "Delayed · Data by TradingView".
