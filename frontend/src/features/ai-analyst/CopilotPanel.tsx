@@ -10,6 +10,7 @@ import { loadJson, saveJson } from "@/lib/storage";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { contextIndicators, onByokChange } from "./api";
+import { answeredByLine } from "./byok";
 import { dataUsedLine } from "./dataUsed";
 import { AI_PANEL_KEY, AI_RANGE_KEY, escapeStep } from "./keys";
 import { Markdown } from "./Markdown";
@@ -110,6 +111,7 @@ export default function AnalystPanel() {
   // With their own Anthropic key saved, a user keeps asking after the plan's credits run out.
   const ownKeyAnswers = Boolean(byok?.present) && (byok?.alwaysUse || outOfCredits);
   const blocked = outOfCredits && !byok?.present;
+  const ownProvider = byok?.provider || "AI provider";
   const canSend = ready && !streaming && !blocked;
 
   /** Legend labels of the indicators drawn on the chart (sent with every question). */
@@ -384,11 +386,11 @@ export default function AnalystPanel() {
                 <>
                   <span>
                     You&apos;ve used this month&apos;s AI credits. They reset on {new Date(credits.resetsAt).toLocaleDateString()}. To keep asking now, add your own
-                    Anthropic API key; Anthropic bills what you use to your account. Your question is kept.
+                    key for an AI provider (Anthropic, OpenAI, OpenRouter and others); the provider bills what you use to your account. Your question is kept.
                   </span>
                   <span className={styles.gateActions}>
                     <button type="button" className="btn small" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.settings, { tab: "ai" })}>
-                      Add your API key
+                      Add an AI provider key
                     </button>
                   </span>
                 </>
@@ -401,7 +403,7 @@ export default function AnalystPanel() {
           )}
           {signedIn && ownKeyAnswers && !byok?.alwaysUse && (
             <div className={styles.notice} role="status">
-              This month&apos;s credits are used up, so answers now use your own Anthropic key (billed to your Anthropic account).
+              This month&apos;s credits are used up, so answers now use your own {ownProvider} key (billed by {ownProvider} to your account).
             </div>
           )}
           <div className={styles.composer}>
@@ -430,7 +432,7 @@ export default function AnalystPanel() {
             )}
           </div>
           <span id="ai-composer-hint" className={styles.hint}>
-            Enter to send · Shift+Enter for a new line · Esc steps back · {ownKeyAnswers ? "questions use your own Anthropic key" : "each question uses 1 credit"}
+            Enter to send · Shift+Enter for a new line · Esc steps back · {ownKeyAnswers ? `questions use your own ${ownProvider} key` : "each question uses 1 credit"}
           </span>
         </>
       )}
@@ -476,7 +478,7 @@ function Body({
     return (
       <div className="empty-state">
         The AI analyst isn&apos;t set up on this server yet. Add an <code>ANTHROPIC_API_KEY</code> to the backend environment and restart it to turn it on.
-        {status.status.byok?.available && <> You can also use your own Anthropic API key: add it in Settings → AI.</>}
+        {status.status.byok?.available && <> You can also use your own AI provider key (Anthropic, OpenAI, OpenRouter and others): add it in Settings → AI.</>}
       </div>
     );
   }
@@ -695,6 +697,7 @@ function Message({
           <span className={styles.usedLabel}>Data used</span> {dataUsedLine(m.used, m.tools)}
         </p>
       ) : null}
+      {m.answeredBy && !m.streaming && <p className={styles.answeredBy}>{answeredByLine(m.answeredBy)}</p>}
       {done && (
         <div className={styles.answerFoot}>
           <span className={styles.answerNote}>{ANSWER_NOTE}</span>

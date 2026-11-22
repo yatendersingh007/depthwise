@@ -15,16 +15,51 @@ export interface AiStatus {
   enabled: boolean;
   signedIn: boolean;
   credits: Credits | null;
-  /** The signed-in user's own Anthropic key (null for guests): whether one can be saved, is saved, and always used. */
-  byok: { available: boolean; present: boolean; alwaysUse: boolean } | null;
+  /**
+   * The signed-in user's own provider key (null for guests): whether one can be saved, one is active,
+   * it is always used, and the active provider's name.
+   */
+  byok: { available: boolean; present: boolean; alwaysUse: boolean; provider?: string | null } | null;
 }
 
 export const fetchAiStatus = (signal?: AbortSignal) => apiRequest<AiStatus>("/api/ai/status", { signal });
 
-/** GET/PUT/PATCH /api/ai/byok: the user's own key, as the server describes it (never the key itself). */
+/** A provider the user can bring a key for (backend/src/ai/providers/presets.ts). */
+export interface ProviderOption {
+  id: string;
+  label: string;
+  kind: "anthropic" | "openai-compatible";
+  /** Fixed base URL; null for Anthropic (SDK) and Custom (typed by the user). */
+  baseUrl: string | null;
+  keysUrl: string | null;
+  keyPlaceholder: string;
+  modelExample: string | null;
+  help: string | null;
+}
+
+/** One saved key, as the server describes it (never the key itself). */
+export interface SavedKey {
+  provider: string;
+  label: string;
+  baseUrl: string | null;
+  /** The user's chosen model; null = the analyst's default (Anthropic only). */
+  model: string | null;
+  last4: string;
+  addedAt: number;
+  lastUsedAt: number | null;
+  lastError: string | null;
+  lastErrorAt: number | null;
+  active: boolean;
+}
+
+/** GET/PUT/PATCH /api/ai/byok: the user's own keys. The flat fields describe the active one. */
 export interface ByokState {
   /** False when the server can't store keys (no encryption secret). */
   available: boolean;
+  /** Whether a custom base URL may be entered. */
+  customAllowed?: boolean;
+  providers?: ProviderOption[];
+  saved?: SavedKey[];
   present: boolean;
   last4: string | null;
   addedAt: number | null;
@@ -32,13 +67,36 @@ export interface ByokState {
   lastError: string | null;
   lastErrorAt: number | null;
   alwaysUse: boolean;
+  provider?: string | null;
+  providerLabel?: string | null;
+  model?: string | null;
+}
+
+/** What test and save send: the key only when typed (the saved one is reused otherwise). */
+export interface ByokInput {
+  provider: string;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string | null;
+}
+
+export interface ByokTestResult {
+  ok: true;
+  provider: string;
+  /** The key's models when the provider lists them, else null (type a model id). */
+  models: string[] | null;
+  warning?: string;
 }
 
 /** Anthropic API keys start with "sk-ant-" (mirrors backend/src/ai/byok.ts). */
 export const ANTHROPIC_KEY_RE = /^sk-ant-[A-Za-z0-9_-]{20,200}$/;
+/** Other providers' keys: 8 to 512 printable characters without spaces (mirrors the backend). */
+export const GENERIC_KEY_RE = /^[\x21-\x7e]{8,512}$/;
+/** Model ids as providers write them (mirrors the backend). */
+export const MODEL_ID_RE = /^[\w.:/@+-]{1,200}$/;
 
 const byokListeners = new Set<() => void>();
-/** Runs `fn` whenever the user's own key is saved, toggled or removed (the analyst panel rechecks its status). */
+/** Runs `fn` whenever the user's own key is saved, switched, toggled or removed (the analyst panel rechecks its status). */
 export function onByokChange(fn: () => void): () => void {
   byokListeners.add(fn);
   return () => void byokListeners.delete(fn);
@@ -50,13 +108,15 @@ const changed = <T>(p: Promise<T>) =>
   });
 
 export const fetchByok = (signal?: AbortSignal) => apiRequest<ByokState>("/api/ai/byok", { signal });
-/** Checked live with Anthropic by the server before it is stored; 422 when Anthropic rejects it. */
-export const saveByok = (apiKey: string) => changed(apiRequest<ByokState>("/api/ai/byok", { method: "PUT", json: { apiKey } }));
+/** Checks the key (typed, or the saved one) with the provider and returns its models; saves nothing. */
+export const testByok = (input: ByokInput) => apiRequest<ByokTestResult>("/api/ai/byok/test", { method: "POST", json: input });
+/** Checked live with the provider by the server before it is stored, then made active; 422 when rejected. */
+export const saveByok = (input: ByokInput) => changed(apiRequest<ByokState & { models?: string[] | null }>("/api/ai/byok", { method: "PUT", json: input }));
 export const setByokAlwaysUse = (alwaysUse: boolean) => changed(apiRequest<ByokState>("/api/ai/byok", { method: "PATCH", json: { alwaysUse } }));
-export const deleteByok = () => changed(apiRequest<void>("/api/ai/byok", { method: "DELETE" }));
-
-/** Where to create and manage Anthropic API keys and see what they cost. */
-export const ANTHROPIC_CONSOLE_URL = "https://console.anthropic.com/settings/keys";
+export const activateByok = (provider: string) => changed(apiRequest<ByokState>("/api/ai/byok", { method: "PATCH", json: { active: provider } }));
+/** Removes one provider's key, or every saved key. */
+export const deleteByok = (provider?: string) =>
+  changed(apiRequest<void>(provider ? `/api/ai/byok/${encodeURIComponent(provider)}` : "/api/ai/byok", { method: "DELETE" }));
 
 export type AnswerRating = "helpful" | "wrong";
 
@@ -87,13 +147,15 @@ export const contextIndicators = (labels: readonly string[]) => labels.map((l) =
 
 /** Events of POST /api/ai/chat (backend/src/ai/routes.ts). */
 export type ChatStreamEvent =
-  | { type: "meta"; credits: Credits; using?: "plan" | "own_key" }
+  /** Own-key answers name the user's provider and (when they chose one) their model. */
+  | { type: "meta"; credits: Credits; using?: "plan" | "own_key"; provider?: string; model?: string }
   | { type: "text"; delta: string }
   | { type: "tool"; id: string; name: string; status: "running" | "done" | "error"; summary?: string }
   | { type: "proposal"; proposal: Proposal }
   | { type: "notice"; message: string }
-  | { type: "done"; credits: Credits }
-  | { type: "error"; code: string; message: string; credits?: Credits; using?: "plan" | "own_key" };
+  /** `usage`: tokens the user's own provider reported for this answer. */
+  | { type: "done"; credits: Credits; usage?: { inputTokens: number; outputTokens: number } }
+  | { type: "error"; code: string; message: string; credits?: Credits; using?: "plan" | "own_key"; provider?: string; model?: string };
 
 const EVENTS = new Set(["meta", "text", "tool", "proposal", "notice", "done", "error"]);
 

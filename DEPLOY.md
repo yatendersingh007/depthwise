@@ -37,7 +37,8 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
 | `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused. Also takes the data-panel ids (see "Data provider keys") |
 | `ANTHROPIC_API_KEY` | backend | The server's key for the AI Analyst (plan credits are spent on it). Unset: the Analyst works only for users who saved their own key (see "AI Analyst: plan credits and users' own keys") |
-| `KEY_ENCRYPTION_SECRET` | backend | 32+ random characters (`openssl rand -base64 48`), stored as a secret. **Required** to save exchange API keys and users' own Anthropic keys (AES-256-GCM). Changing or losing it makes every stored key unreadable: users must add them again |
+| `BYOK_ALLOW_CUSTOM_BASE_URL` | backend | Default `true`. `false` hides the "Custom (OpenAI-compatible)" AI provider, so users can only pick the built-in presets (see "AI Analyst: plan credits and users' own keys") |
+| `KEY_ENCRYPTION_SECRET` | backend | 32+ random characters (`openssl rand -base64 48`), stored as a secret. **Required** to save exchange API keys and users' own AI provider keys (AES-256-GCM). Changing or losing it makes every stored key unreadable: users must add them again |
 | `CMC_API_KEY` / `COINALYZE_API_KEY` / `FRED_API_KEY` / `EIA_API_KEY` / `SEC_USER_AGENT` | backend | Optional data-panel sources; each panel stays hidden until its key is set (see "Data provider keys"). Keep them in your secret store |
 | `<VENDOR>_API_KEY` | backend | Any provider registered with `requiresEnv` in the provider registry (`backend/src/exchanges/registry.ts`) is served only once its variable is set. The frontend lists venues from `/api/markets/exchanges`, so nothing else changes |
 | `BILLING_ENABLED` / `BILLING_SANDBOX` | backend | Leave unset (checkout off, sandbox on) until Binance's written OK (data-lic-14); see "Payments" |
@@ -230,26 +231,52 @@ client token, and log lines carry the provider's status and error code, never a 
 ### AI Analyst: plan credits and users' own keys
 
 Every plan includes monthly AI credits, spent on the server's `ANTHROPIC_API_KEY`. A signed-in user may
-also save their own Anthropic API key in Settings → AI ("bring your own key"):
+also save their own key for an AI provider in Settings → AI → "AI provider" ("bring your own key"):
 
+- **Providers.** Anthropic (the same Messages API path as the server key), and any OpenAI-compatible
+  Chat Completions service: presets for OpenAI, OpenRouter, Novita AI, AI/ML API (aimlapi.com), Groq,
+  Together AI, DeepSeek, Mistral, Google Gemini (OpenAI-compatible endpoint) and xAI, plus **Custom**:
+  any provider with an OpenAI-compatible `/chat/completions` endpoint at a user-entered https base URL
+  (turn Custom off with `BYOK_ALLOW_CUSTOM_BASE_URL=false`). Presets are data in
+  `backend/src/ai/providers/presets.ts`; adding one is a few lines. A user can keep one key per
+  provider; one is active.
+- **Models.** For OpenAI-compatible providers the user picks a model: "Test connection" calls
+  `GET {base}/models` with their key and offers the list (searchable); a provider without a models
+  endpoint (404) takes a typed model id, checked with a 1-token completion. For an Anthropic key the
+  analyst's default model is used unless the user picks one of their key's models. The user's own model
+  id is shown to them; the server's model id is still never sent to the browser.
+- **Tools.** The analyst's tools (market data, drawings, alerts, strategies) are sent as OpenAI function
+  tools. If the model refuses tools (400/404/422 mentioning tools or function calling), the answer is
+  retried without them and a note says chart actions are unavailable with that model.
 - **When it is used.** While plan credits remain, questions spend a credit on the server's key. Once they
-  are used up, questions go to the user's own key and spend no credits. A user can switch on "Always use
-  my key" to use it from the start. Guests can't save a key. If the server has no `ANTHROPIC_API_KEY`,
-  users with a saved key can still use the Analyst.
-- **Billing.** Requests made with a user's key are billed by Anthropic to that user's Anthropic account.
-  They use the same model and settings as the server's key; the model id is still never sent to the browser.
-- **No silent fallback.** If the user's key fails (401/403 rejected, 429 rate-limited or out of quota,
-  400, 5xx, unreachable), the answer stream ends with a clear error (`byok_rejected`,
-  `byok_rate_limited`, …) and the failure is shown on the key in Settings. Once credits are used up the
-  request is never retried on the server's key.
+  are used up, questions go to the user's active key and spend no credits. A user can switch on "Always
+  use my key" to use it from the start. Guests can't save a key. If the server has no
+  `ANTHROPIC_API_KEY`, users with a saved key can still use the Analyst.
+- **Billing and data.** Requests made with a user's key are billed by that provider to the user's own
+  account; token usage is shown under the answer when the provider reports it. The question and the
+  chart context (symbol, timeframe, selected/visible bars, indicator names) go to the chosen provider
+  under its own data policy; the settings page says so.
+- **No silent fallback.** If the user's key fails (401/403 rejected, 402 out of credit, 429 rate-limited,
+  400/404 refused, 5xx, unreachable, blocked address), the answer stream ends with a clear error
+  (`byok_rejected`, `byok_no_credit`, `byok_rate_limited`, `byok_bad_request`, …) and the failure is
+  shown on the key in Settings. The request is never retried on the server's key.
+- **Network safety (SSRF).** OpenAI-compatible requests go through `providers/netGuard.ts`: https only
+  (`http://localhost` only when `NODE_ENV` is not `production`), no IP-literal hosts, and no host that
+  resolves to a private, loopback, link-local or metadata address (10/8, 172.16/12, 192.168/16, 127/8,
+  169.254/16, ::1, fc00::/7, fe80::/10, …). The DNS check runs when a custom URL is saved and again in
+  the socket lookup of every request (DNS rebinding). Redirects are not followed; responses are limited
+  in time (60 s idle, 180 s total) and size (8 MB). Changing a saved custom key's base URL requires
+  entering the key again, and the base URL is bound into the key's encryption context.
 - **Storage.** Requires `KEY_ENCRYPTION_SECRET` (without it, saving answers 503 `byok_unavailable` and
-  the settings say keys can't be saved). Keys are AES-256-GCM encrypted, bound to their user, in table
-  `ai_byok` (migration 042); only the last four characters are ever shown. Keys are never returned by
-  the API, never sent to the browser after saving, and never logged; error text is redacted.
-- **Checks and limits.** Before saving, the key's format (`sk-ant-…`) is checked, then the key itself with
-  one free request to Anthropic (`GET /v1/models`). 401/403 answers 422 `byok_rejected` and nothing is
-  stored. Saves are rate-limited to 5 per user per 10 minutes; the per-minute chat limit
-  (`AI_RATE_PER_MINUTE`) applies to own-key questions too.
+  the settings say keys can't be saved). Keys are AES-256-GCM encrypted, bound to their user and
+  provider, in table `ai_byok_keys` (migration 044, which moved the Anthropic keys of migration 042's
+  `ai_byok` over unchanged); only the last four characters are ever shown. Keys are never returned by
+  the API, never sent to the browser after saving, and never logged; upstream error text is redacted
+  (known key shapes and the key itself) before it is stored or streamed.
+- **Checks and limits.** Before saving, the key's format is checked (`sk-ant-…` for Anthropic), then the
+  key itself with the provider (models list or 1-token completion). Rejections answer 422 and nothing is
+  stored. Key checks ("Test connection" and saves) are rate-limited to 5 per user per 10 minutes; the
+  per-minute chat limit (`AI_RATE_PER_MINUTE`) applies to own-key questions too.
 - **Rotating `KEY_ENCRYPTION_SECRET`** makes saved keys unreadable; affected users see "add your key
   again" in Settings and in the Analyst.
 

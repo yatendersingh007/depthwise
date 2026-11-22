@@ -7,6 +7,7 @@ import { loadJson, saveJson } from "@/lib/storage";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import type { Interval } from "@/lib/types";
 import { fetchAiStatus, sendFeedback, streamChat, type AiStatus, type AnswerRating, type ChatContext, type ChatStreamEvent, type Credits } from "./api";
+import type { AnsweredBy } from "./byok";
 import { isProposal, type Proposal } from "./spec";
 import type { RangeSelection } from "./store";
 import { THREADS_KEY, fileThread, sanitizeThreads, takeThread, type ChatThread } from "./threads";
@@ -60,6 +61,8 @@ export interface ChatMessage {
   streaming?: boolean;
   /** The user's rating of an answer. */
   feedback?: AnswerRating;
+  /** Answers given with the user's own provider key: which provider and model, and the tokens it reported. */
+  answeredBy?: AnsweredBy;
 }
 
 /** Extra chart context for one request. */
@@ -113,6 +116,11 @@ export function messageAfter(m: ChatMessage, e: ChatStreamEvent, newId: () => st
       return { ...m, notices: [...(m.notices ?? []), e.message] };
     case "error":
       return { ...m, error: e.message };
+    case "meta":
+      // Only own-key answers name a provider; plan answers never say which model answered.
+      return e.using === "own_key" && e.provider ? { ...m, answeredBy: { provider: e.provider, ...(e.model ? { model: e.model } : {}) } } : m;
+    case "done":
+      return e.usage && m.answeredBy ? { ...m, answeredBy: { ...m.answeredBy, usage: e.usage } } : m;
     default:
       return m;
   }
@@ -225,7 +233,7 @@ export function useCopilot(symbol: string, interval: Interval) {
 
   const apply = useCallback(
     (id: string, e: ChatStreamEvent) => {
-      if (e.type === "meta" || e.type === "done") return setCredits(e.credits);
+      if (e.type === "meta" || e.type === "done") setCredits(e.credits);
       if (e.type === "error" && e.credits) setCredits(e.credits);
       patch(id, (m) => messageAfter(m, e));
     },
