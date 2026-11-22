@@ -150,10 +150,11 @@
   padding: 0;
   list-style: none;
 }
+/* One card per condition: field + remove, then timeframe, comparison, values and quick picks. */
 .cond {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   padding: 6px;
   border-radius: var(--r-md);
@@ -166,12 +167,6 @@
     opacity: 0;
     transform: translateY(-4px);
   }
-}
-/* Field + remove, then timeframe, comparison, values and quick picks, each on its own line. */
-.cond {
-  flex-direction: column;
-  align-items: stretch;
-  flex-wrap: nowrap;
 }
 .condLine {
   display: flex;
@@ -312,7 +307,7 @@
   text-align: right;
 }
 .condTrend {
-  flex: 1 1 auto;
+  width: 100%;
 }
 .condTrend option {
   background: var(--glass-2);
@@ -327,7 +322,6 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 120px;
   min-width: 0;
 }
 .labelRow {
