@@ -1,21 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { utcClock } from "@/lib/markets";
-import { PRESETS, type ScreenerState } from "./screens";
+import { DEFAULT_STATE, definitionOf, PRESETS, setColumns, type Draft, type Screen, type ScreenerState } from "./screens";
 import {
+  _getScreensForTests,
   _resetScreensForTests,
   agoText,
+  coverageOf,
+  coveragePending,
   createScreenerPoller,
+  deleteScreen,
+  dismissDeleted,
+  draftFromSearch,
   freshnessOf,
+  getScreenerQuery,
   MAX_RETRY_MS,
+  neededTimeframes,
+  openLinkedDraft,
   POLL_MS,
+  screenerPath,
+  searchWithDraft,
+  selectScreen,
   SERVER_REFRESH_MS,
+  setScreenerQuery,
   STALE_AFTER_MS,
   redoScreens,
   retryDelay,
+  undoDelete,
   undoScreens,
   updateScreens,
   WARMING_RETRY_MS,
+  WARMUP_POLL_MS,
 } from "./store";
 import type { ScreenerSnapshot } from "./types";
 
@@ -148,7 +163,7 @@ describe("freshness badge", () => {
 });
 
 describe("scan edits undo / redo", () => {
-  const base: ScreenerState = { saved: [], activeId: PRESETS[0].id, draft: { conditions: [], sort: PRESETS[0].sort } };
+  const base: ScreenerState = { saved: [], activeId: PRESETS[0].id, draft: definitionOf(PRESETS[0]), stash: {} };
   beforeEach(() => _resetScreensForTests(base));
 
   it("undoes and redoes draft edits, and choosing a scan starts a new history", () => {
@@ -168,8 +183,158 @@ describe("scan edits undo / redo", () => {
     updateScreens((s) => ((current = s), s));
     expect(current!.draft.conditions).toHaveLength(1);
 
-    updateScreens((s) => ({ ...s, activeId: PRESETS[1].id, draft: { conditions: PRESETS[1].conditions, sort: PRESETS[1].sort } }), false);
+    updateScreens((s) => ({ ...s, activeId: PRESETS[1].id, draft: definitionOf(PRESETS[1]) }), false);
     expect(undoScreens()).toBe(false);
+  });
+
+  it("switching column set is one undoable step", () => {
+    updateScreens((s) => ({ ...s, draft: { ...s.draft, columns: setColumns("volatility") } }));
+    expect(_getScreensForTests().draft.columns).toEqual(setColumns("volatility"));
+    expect(undoScreens()).toBe(true);
+    expect(_getScreensForTests().draft.columns).toEqual(setColumns("standard"));
+  });
+
+  it("switching scans keeps the edits of the one left behind", () => {
+    updateScreens((s) => ({ ...s, draft: { ...s.draft, sort: { key: "price", dir: "asc" } } }));
+    selectScreen("preset:gainers");
+    expect(_getScreensForTests().activeId).toBe("preset:gainers");
+    selectScreen("preset:all");
+    expect(_getScreensForTests().draft.sort).toEqual({ key: "price", dir: "asc" });
+    selectScreen("unknown");
+    expect(_getScreensForTests().activeId).toBe("preset:all");
+  });
+});
+
+describe("delete with undo", () => {
+  const mine: Screen = { id: "m1", name: "Mine", conditions: [], sort: { key: "price", dir: "asc" }, columns: setColumns("momentum") };
+  beforeEach(() => _resetScreensForTests({ saved: [mine], activeId: "m1", draft: definitionOf(mine), stash: {} }));
+
+  it("deletes at once and brings the scan back on undo", () => {
+    expect(deleteScreen("m1")).toBe(true);
+    expect(_getScreensForTests().saved).toEqual([]);
+    expect(_getScreensForTests().activeId).toBe("preset:all");
+    expect(undoDelete()).toBe(true);
+    expect(_getScreensForTests().saved).toEqual([mine]);
+    expect(_getScreensForTests().activeId).toBe("m1");
+    // The toast is gone after an undo; a second undo does nothing.
+    expect(undoDelete()).toBe(false);
+  });
+
+  it("can't be undone once dismissed", () => {
+    deleteScreen("m1");
+    dismissDeleted();
+    expect(undoDelete()).toBe(false);
+    expect(_getScreensForTests().saved).toEqual([]);
+    expect(deleteScreen("nope")).toBe(false);
+  });
+});
+
+describe("scan in the URL", () => {
+  const momentum: Draft = { conditions: [{ id: "a", field: "rsi1h", op: "<=", value: 30 }], sort: { key: "rsi1h", dir: "asc" }, columns: setColumns("momentum") };
+
+  it("sets its parameters and keeps the others", () => {
+    expect(searchWithDraft("?symbol=ETHUSDT", momentum)).toBe("?symbol=ETHUSDT&scan=rsi1h_le_30&scanSort=rsi1h_asc&scanCols=momentum");
+    const twice = searchWithDraft(searchWithDraft("?symbol=ETHUSDT", momentum), { ...momentum, sort: { key: "price", dir: "desc" } });
+    expect(twice).toBe("?symbol=ETHUSDT&scan=rsi1h_le_30&scanSort=price_desc&scanCols=momentum");
+  });
+
+  it("leaves the URL clean for the default scan", () => {
+    expect(searchWithDraft("?scan=x&scanSort=y&scanCols=z&symbol=BTCUSDT", definitionOf(PRESETS[0]))).toBe("?symbol=BTCUSDT");
+    expect(searchWithDraft("", definitionOf(PRESETS[0]))).toBe("");
+  });
+
+  it("a reload or shared link restores conditions, sort and columns", () => {
+    const linked = draftFromSearch(searchWithDraft("", momentum))!;
+    expect(linked.conditions).toEqual([{ id: "u1", field: "rsi1h", op: "<=", value: 30 }]);
+    expect(linked.sort).toEqual(momentum.sort);
+    expect(linked.columns).toEqual(momentum.columns);
+    expect(draftFromSearch("?symbol=BTCUSDT")).toBeNull();
+  });
+
+  it("opens a linked scan on the scan it matches, or as edits on All pairs, stashing open edits", () => {
+    const oversold = PRESETS.find((p) => p.id === "preset:oversold")!;
+    const start: ScreenerState = { saved: [], activeId: "preset:gainers", draft: { ...definitionOf(PRESETS[1]), sort: { key: "price", dir: "asc" } }, stash: {} };
+    const onPreset = openLinkedDraft(start, draftFromSearch(searchWithDraft("", oversold))!);
+    expect(onPreset.activeId).toBe("preset:oversold");
+    expect(onPreset.stash["preset:gainers"].sort).toEqual({ key: "price", dir: "asc" });
+    const custom = openLinkedDraft(start, momentum);
+    expect(custom.activeId).toBe("preset:all");
+    expect(custom.draft).toEqual(momentum);
+    // Already showing exactly that scan (e.g. a reload): nothing changes.
+    expect(openLinkedDraft(custom, momentum)).toBe(custom);
+  });
+});
+
+describe("search text", () => {
+  it("lives in the shared store, so it survives switching between the dock and the full view", () => {
+    _resetScreensForTests();
+    expect(getScreenerQuery()).toBe("");
+    setScreenerQuery("eth");
+    expect(getScreenerQuery()).toBe("eth");
+    _resetScreensForTests();
+    expect(getScreenerQuery()).toBe("");
+  });
+});
+
+describe("timeframes on demand", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("asks the server for the extra timeframes the scan uses", () => {
+    expect(screenerPath([])).toBe("/api/screener");
+    expect(screenerPath(["15m", "1d"])).toBe("/api/screener?tf=15m,1d");
+    _resetScreensForTests({ ...DEFAULT_STATE, draft: { ...DEFAULT_STATE.draft, conditions: [{ id: "a", field: "rsi15m", op: "<=", value: 30 }] } });
+    expect(neededTimeframes()).toEqual(["15m"]);
+    _resetScreensForTests();
+    expect(neededTimeframes()).toEqual([]);
+  });
+
+  it("reports progress per timeframe in use and when it is done", () => {
+    const c = { symbols: 100, ready1h: 100, ready4h: 99 };
+    expect(coveragePending(c, [])).toBe(false);
+    expect(coveragePending(c, ["15m"])).toBe(true);
+    expect(coverageOf({ ...c, ready15m: 40 }, ["15m", "1d"])).toEqual([
+      { tf: "15m", ready: 40, total: 100 },
+      { tf: "1h", ready: 100, total: 100 },
+      { tf: "4h", ready: 99, total: 100 },
+      { tf: "1D", ready: 0, total: 100 },
+    ]);
+    expect(coveragePending({ ...c, ready15m: 99, ready1d: 98 }, ["15m", "1d"])).toBe(false);
+    expect(coveragePending({ symbols: 0, ready1h: 0, ready4h: 0 }, [])).toBe(false);
+  });
+
+  it("polls faster while indicators are still being computed", async () => {
+    let warming = true;
+    const poller = createScreenerPoller({
+      fetchSnapshot: async () => snapshot(Date.now()),
+      isHidden: () => false,
+      now: () => Date.now(),
+      isWarming: () => warming,
+    });
+    const release = poller.acquire();
+    await settle();
+    expect(poller.get().nextAt).toBe(Date.now() + WARMUP_POLL_MS);
+    warming = false;
+    await vi.advanceTimersByTimeAsync(WARMUP_POLL_MS);
+    expect(poller.get().nextAt).toBe(Date.now() + POLL_MS);
+    release();
+  });
+
+  it("refreshIfWatched fetches only while a view is showing the screener", async () => {
+    const fetchSnapshot = vi.fn(async () => snapshot(Date.now()));
+    const poller = createScreenerPoller({ fetchSnapshot, isHidden: () => false, now: () => Date.now() });
+    poller.refreshIfWatched();
+    await settle();
+    expect(fetchSnapshot).not.toHaveBeenCalled();
+    const release = poller.acquire();
+    await settle();
+    poller.refreshIfWatched();
+    await settle();
+    expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+    release();
   });
 });
 

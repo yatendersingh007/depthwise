@@ -6,11 +6,43 @@ import { formatTime } from "@/lib/format";
 import { utcClock } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
 import { FilterBuilder, focusCondition } from "./FilterBuilder";
-import { ScreenerIcon } from "./icons";
 import { ScreenerTable } from "./ScreenerTable";
-import { ScreenPicker } from "./ScreenPicker";
-import { applyScreen, conditionLabel, newId, nextSort, PRESETS, sameDefinition, type Screen, type ScreenerState } from "./screens";
-import { agoText, freshnessOf, inText, useDraftHistory, useScreenerData, useScreens } from "./store";
+import { ScanMenu, SaveBar } from "./ScreenPicker";
+import {
+  applyScreen,
+  conditionLabel,
+  draftTimeframes,
+  isDirty,
+  isEdited,
+  isPreset,
+  newId,
+  nextSort,
+  renameScan,
+  revertDraft,
+  saveActive,
+  saveAsNew,
+  sourceOf,
+  type Draft,
+  type Screen,
+} from "./screens";
+import {
+  agoText,
+  coverageOf,
+  coveragePending,
+  deleteScreen,
+  dismissDeleted,
+  freshnessOf,
+  inText,
+  selectScreen,
+  undoDelete,
+  UNDO_DELETE_MS,
+  useDeletedScan,
+  useDraftHistory,
+  useScreenerData,
+  useScreenerQuery,
+  useScreens,
+} from "./store";
+import { TableBar } from "./TableBar";
 import styles from "./screener.module.css";
 
 export const SCREENER_ID = "screener";
@@ -23,7 +55,6 @@ function useNow(ms: number) {
   }, [ms]);
   return now;
 }
-
 
 /** Text fields keep their own Ctrl+Z (editing the text), everything else in the panel undoes scan edits. */
 const isTextField = (t: EventTarget | null) =>
@@ -45,49 +76,63 @@ function SkeletonRows() {
   );
 }
 
+/** "Scan deleted · Undo", shown in the panel until undone, dismissed or timed out. */
+function UndoDeleteToast() {
+  const deleted = useDeletedScan();
+  useEffect(() => {
+    if (!deleted) return;
+    const t = setTimeout(dismissDeleted, UNDO_DELETE_MS);
+    return () => clearTimeout(t);
+  }, [deleted]);
+  return (
+    <div className={styles.toastSlot} role="status" aria-live="polite">
+      {deleted && (
+        <div className={`toast ${styles.undoToast}`}>
+          <span className="toast-text">
+            <b>Scan deleted</b>
+            <span>“{deleted.screen.name}”</span>
+          </span>
+          <button className="btn small primary" onClick={undoDelete}>
+            <Icon name="undo" size={14} /> Undo
+          </button>
+          <button className="icon-btn ghost small" onClick={dismissDeleted} aria-label="Dismiss">
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
- * The screener: scans and conditions on the left, live results on the right. Rendered in the
- * bottom dock and, with `onClose`, as the full-screen view.
+ * The screener: the scan picker, search, result count and freshness in the header; active
+ * conditions as chips; column sets, chooser and CSV export above the table; the condition editor
+ * in the side column. Rendered in the bottom dock and, with `onClose`, as the full-screen view.
  */
 export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
   const ws = useWorkspace();
   const { status, data, error, refreshing, refresh, nextAt } = useScreenerData();
   const [state, update] = useScreens();
   const history = useDraftHistory();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useScreenerQuery();
   const now = useNow(1000);
   const expanded = !!onClose;
 
-  const source = [...PRESETS, ...state.saved].find((s) => s.id === state.activeId) ?? PRESETS[0];
-  const dirty = !sameDefinition(state.draft, source);
+  const source = sourceOf(state);
+  const dirty = isDirty(state);
   const allRows = useMemo(() => data?.rows ?? [], [data]);
   const rows = useMemo(() => applyScreen(allRows, state.draft, query), [allRows, state.draft, query]);
   const conditions = state.draft.conditions;
   const fresh = freshnessOf({ data, error, nextAt }, now);
 
-  // Choosing a scan starts a fresh undo history; edits to the draft are recorded.
-  const select = (s: Screen) => update((st) => ({ ...st, activeId: s.id, draft: { conditions: s.conditions, sort: s.sort } }), false);
-  const setDraft = (draft: Partial<ScreenerState["draft"]>) => update((st) => ({ ...st, draft: { ...st.draft, ...draft } }));
+  const setDraft = (draft: Partial<Draft>) => update((st) => ({ ...st, draft: { ...st.draft, ...draft } }));
   const saveAs = (name: string) => {
-    const screen: Screen = { id: newId(), name, ...state.draft };
-    update((st) => ({ ...st, saved: [...st.saved, screen], activeId: screen.id }));
+    update((st) => saveAsNew(st, newId(), name));
     ws.notify({ kind: "fill", title: "Scan saved", body: name });
   };
-  const saveActive = () => update((st) => ({ ...st, saved: st.saved.map((s) => (s.id === st.activeId ? { ...s, ...st.draft } : s)) }));
   const rename = (s: Screen, name: string) => {
-    update((st) => ({ ...st, saved: st.saved.map((x) => (x.id === s.id ? { ...x, name } : x)) }));
+    update((st) => renameScan(st, s.id, name));
     ws.notify({ kind: "fill", title: "Scan renamed", body: `${s.name} → ${name}` });
-  };
-  const remove = (s: Screen) => {
-    update(
-      (st) => ({
-        ...st,
-        saved: st.saved.filter((x) => x.id !== s.id),
-        ...(st.activeId === s.id ? { activeId: PRESETS[0].id, draft: { conditions: [], sort: PRESETS[0].sort } } : {}),
-      }),
-      false,
-    );
-    ws.notify({ kind: "fill", title: "Scan deleted", body: s.name });
   };
   const pick = (symbol: string) => {
     ws.setSymbol(symbol);
@@ -110,9 +155,12 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
     else history.redo();
   };
 
+  // Indicators still being computed on a timeframe in use (1h / 4h, plus 15m / 1D while used).
   const coverage = data?.coverage;
-  const warmingUp = coverage && coverage.symbols > 0 && Math.min(coverage.ready1h, coverage.ready4h) < coverage.symbols * 0.98;
-  const progress = coverage && coverage.symbols > 0 ? (coverage.ready1h + coverage.ready4h) / (2 * coverage.symbols) : 0;
+  const extras = draftTimeframes(state.draft);
+  const warmingUp = coverage ? coveragePending(coverage, extras) : false;
+  const parts = coverage ? coverageOf(coverage, extras) : [];
+  const progress = parts.length ? parts.reduce((a, p) => a + Math.min(1, p.total ? p.ready / p.total : 1), 0) / parts.length : 0;
 
   let body;
   if (status === "loading" || status === "warming") {
@@ -161,7 +209,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
             </div>
           </>
         ) : (
-          " Clear the filter or pick another preset."
+          " Clear the filter or pick another scan."
         )}
       </div>
     );
@@ -170,6 +218,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
       <ScreenerTable
         rows={rows}
         allRows={allRows}
+        columnIds={state.draft.columns}
         sort={state.draft.sort}
         onSort={(key) => setDraft({ sort: nextSort(state.draft.sort, key, source.sort) })}
         activeSymbol={ws.symbol}
@@ -182,37 +231,41 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
 
   return (
     <div className={`${styles.root} ${expanded ? styles.expanded : ""}`} data-panel="screener" onKeyDown={onKeyDown}>
-      <aside className={styles.side} aria-label="Scans and conditions">
-        <ScreenPicker
-          saved={state.saved}
-          activeId={state.activeId}
-          dirty={dirty}
-          onSelect={select}
-          onDelete={remove}
-          onRename={rename}
-          onSaveAs={saveAs}
-          onUpdate={saveActive}
-          onRevert={() => select(source)}
-        />
+      <aside className={styles.side} aria-label="Conditions">
         <div className={styles.labelRow}>
           <span className={styles.label}>Conditions</span>
           <span className={styles.historyBtns}>
             <button className="icon-btn ghost small" onClick={history.undo} disabled={!history.canUndo} aria-label="Undo scan edit" title="Undo (Ctrl+Z)">
-              <ScreenerIcon name="undo" size={14} />
+              <Icon name="undo" size={14} />
             </button>
             <button className="icon-btn ghost small" onClick={history.redo} disabled={!history.canRedo} aria-label="Redo scan edit" title="Redo (Ctrl+Shift+Z)">
-              <ScreenerIcon name="redo" size={14} />
+              <Icon name="redo" size={14} />
             </button>
           </span>
         </div>
         <FilterBuilder conditions={conditions} onChange={(next) => setDraft({ conditions: next })} />
+        <SaveBar
+          canSave={!isPreset(state.activeId)}
+          dirty={dirty}
+          onSave={() => update(saveActive)}
+          onSaveAs={saveAs}
+          onRevert={() => update(revertDraft)}
+        />
       </aside>
 
       <section className={styles.main} aria-label="Screener results">
         <header className={styles.head}>
           {expanded && <h2 className={styles.title}>Screener</h2>}
+          <ScanMenu
+            saved={state.saved}
+            activeId={state.activeId}
+            edited={(id) => isEdited(state, id)}
+            onSelect={selectScreen}
+            onRename={rename}
+            onDelete={(s) => deleteScreen(s.id)}
+          />
           <label className={styles.search}>
-            <ScreenerIcon name="search" size={14} />
+            <Icon name="search" size={14} />
             <input
               className="input"
               type="search"
@@ -233,7 +286,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
             />
           </label>
           {data && (
-            <span className="badge" aria-live="polite">
+            <span className={`count accent ${styles.count}`} aria-live="polite" aria-label={`${rows.length} of ${allRows.length} pairs pass`}>
               {rows.length} / {allRows.length}
             </span>
           )}
@@ -258,7 +311,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
             ) : null}
           </span>
           <button className={`icon-btn ghost small ${refreshing ? styles.spinning : ""}`} onClick={refresh} disabled={refreshing} aria-label="Refresh screener" title="Refresh">
-            <ScreenerIcon name="refresh" size={15} />
+            <Icon name="refresh" size={15} />
           </button>
           {expanded ? (
             <button className="icon-btn ghost small" onClick={onClose} aria-label="Close full view" title="Close (Esc)">
@@ -266,7 +319,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
             </button>
           ) : (
             <button className="icon-btn ghost small" onClick={() => ws.openOverlay(SCREENER_ID)} aria-label="Open full view" title="Full view">
-              <ScreenerIcon name="expand" size={15} />
+              <Icon name="expand" size={15} />
             </button>
           )}
         </header>
@@ -287,15 +340,15 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
             })}
           </ul>
         )}
-        {warmingUp && (
+        {warmingUp && coverage && (
           <div className={styles.progress} role="status" title={`Indicators are computed in the background within Binance rate limits (${data?.budget.perMinute} weight/min).`}>
             <span className={styles.progressBar} style={{ transform: `scaleX(${progress.toFixed(3)})` }} />
-            <span className={styles.progressText}>
-              Computing indicators · 1h {coverage.ready1h}/{coverage.symbols} · 4h {coverage.ready4h}/{coverage.symbols}
-            </span>
+            <span className={styles.progressText}>Computing indicators · {parts.map((p) => `${p.tf} ${p.ready}/${p.total}`).join(" · ")}</span>
           </div>
         )}
+        {status === "ready" && <TableBar columns={state.draft.columns} onColumns={(columns) => setDraft({ columns })} rows={rows} allRows={allRows} scanName={source.name} />}
         {body}
+        <UndoDeleteToast />
       </section>
     </div>
   );
