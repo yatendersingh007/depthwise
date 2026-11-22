@@ -72,7 +72,7 @@ export function AlertCard({ data, state, onState }: { data: AlertProposal; state
       {state === "pending" && (
         <div className={styles.actions}>
           <button className={`btn small ${styles.confirm}`} onClick={create}>
-            Create alert
+            Set alert
           </button>
           <button className="btn small" onClick={() => onState("dismissed")}>
             Dismiss

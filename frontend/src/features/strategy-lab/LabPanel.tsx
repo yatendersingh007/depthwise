@@ -404,12 +404,12 @@ function RunActions({ label, onCompare }: { label: string; onCompare: () => void
       {spec ? (
         sides.map((side) => (
           <button key={side} type="button" className="btn small" onClick={() => alert(side)} title="Open a server alert that watches this entry rule live">
-            {sides.length > 1 ? `Alert on ${side} entry` : "Create alert from entry rule"}
+            {sides.length > 1 ? `Alert on ${side} entry` : "Set alert on entry rule"}
           </button>
         ))
       ) : (
         <button type="button" className="btn small" disabled title="Alerts can be made from rule strategies">
-          Create alert from entry rule
+          Set alert on entry rule
         </button>
       )}
       <ShareButton title={label} kind={prefs.mode} description={spec?.description} output={value} context={context} />

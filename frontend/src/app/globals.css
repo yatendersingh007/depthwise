@@ -56,6 +56,11 @@
   --warn-soft: rgba(247, 185, 85, 0.15);
   --info: #5b9dff;
   --info-soft: rgba(91, 157, 255, 0.15);
+  /* Form/status feedback (errors, success). Separate from --up/--down, which mean price direction only. */
+  --danger: #ff8a6b;
+  --danger-soft: rgba(255, 138, 107, 0.14);
+  --ok: #4cc9d0;
+  --ok-soft: rgba(76, 201, 208, 0.14);
   /* Data palette (drawings, link groups, series): hues kept apart from --up/--down so a
      color never reads as a price direction. Literal colors: lib/theme.ts reads them for canvases. */
   --data-1: #3b9eff;
@@ -163,6 +168,10 @@
   --warn-soft: rgba(194, 124, 14, 0.13);
   --info: #2f6fe0;
   --info-soft: rgba(47, 111, 224, 0.12);
+  --danger: #b3361d;
+  --danger-soft: rgba(179, 54, 29, 0.1);
+  --ok: #0b7a82;
+  --ok-soft: rgba(11, 122, 130, 0.1);
   /* Data palette, darker steps that keep >= 3:1 on the white chart */
   --data-1: #2f6fe0;
   --data-2: #0f9488;

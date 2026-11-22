@@ -28,6 +28,8 @@ export interface User {
   displayName: string;
   plan: PlanId;
   createdAt: number;
+  /** False until the address is confirmed. Older backends omit it. */
+  emailVerified?: boolean;
 }
 
 export interface Account {
@@ -38,6 +40,8 @@ export interface Account {
 export interface AuthProviders {
   password: boolean;
   google: boolean;
+  /** Whether this server can mail password-reset links. Older backends omit it. */
+  passwordReset?: boolean;
 }
 
 type MeResponse = Account | { user: null; plan: null };

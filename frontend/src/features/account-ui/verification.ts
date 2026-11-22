@@ -7,11 +7,11 @@ import type { AuthProviders, User } from "@/lib/auth";
  * field, and then nobody is nagged.
  */
 export function isUnverified(user: User | null | undefined): boolean {
-  return (user as (User & { emailVerified?: boolean }) | null | undefined)?.emailVerified === false;
+  return user?.emailVerified === false;
 }
 
 /** Whether this server can mail reset links; assumed yes when an older backend doesn't say. */
-export const canResetByEmail = (p: AuthProviders | null | undefined) => (p as (AuthProviders & { passwordReset?: boolean }) | null)?.passwordReset !== false;
+export const canResetByEmail = (p: AuthProviders | null | undefined) => p?.passwordReset !== false;
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{20,200}$/;
 

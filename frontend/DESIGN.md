@@ -44,6 +44,7 @@ paint by `lib/themeBoot.ts`, changed with `setTheme()` from `lib/theme.ts`, read
 | `--accent` / `--accent-soft` / `--accent-glow` | Solid accent for active icons, links, focus border; soft fill; glow shadow under gradient elements |
 | `--focus` | Focus ring color |
 | `--up` / `--down` (+ `-soft`, `-depth`) | Price direction. Text-safe (≥ 4.5:1 on glass and `--bg`) in both themes. Never use the accent for price meaning |
+| `--danger` / `--ok` (+ `-soft`) | Form and status feedback (validation errors, sync state, password strength, success notes). Distinct hues from `--up`/`--down` so feedback never reads as a price move |
 | `--warn` / `--info` (+ `-soft`) | Alerts, notices; fills/info toasts |
 | `--link-1..5` | Chart link groups (layouts' colored chain icons); always shown with the group number too |
 | `--chart-*` | Canvas colors read by `lib/theme.ts` (see §4), incl. `--chart-up`/`--chart-down` for candles (brighter than the text-safe `--up`/`--down` in the light theme). Keep these literal colors (no `var()`/`color-mix`) |

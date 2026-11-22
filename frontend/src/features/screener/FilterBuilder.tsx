@@ -166,7 +166,7 @@ export function FilterBuilder({ conditions, onChange }: { conditions: readonly C
       </ul>
       <div className={styles.builderActions}>
         <button className="btn small" onClick={add}>
-          <Icon name="plus" size={14} /> Add condition
+          <Icon name="plus" size={14} /> Add filter
         </button>
         {conditions.length > 0 && (
           <button className="btn small" onClick={() => onChange([])} title="Remove every condition (Ctrl+Z brings them back)">
