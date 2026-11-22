@@ -1,5 +1,6 @@
-import { defaultParams, indicatorDef, indicatorTitle, sanitizeParam, type IndicatorDef, type Params } from "./indicatorCatalog";
+import { acceptsInput, defaultParams, indicatorDef, indicatorTitle, sanitizeParam, type IndicatorDef, type Params } from "./indicatorCatalog";
 import { COLORS, INDICATOR_SWATCHES } from "./indicatorPalette";
+import { INTERVAL_SECONDS, TIMEFRAMES, type Interval } from "./types";
 
 /**
  * Indicators on a chart are a list of instances: any number of the same type,
@@ -30,6 +31,32 @@ export interface OutputStyle {
   plot?: PlotKind;
 }
 
+/** Display switches of one instance; omitted fields keep the default (shown, catalog precision). */
+export interface DisplayOptions {
+  /** false hides the last-value tag on the value axis. */
+  axisLabel?: false;
+  /** false hides the values in the legend row. */
+  legendValues?: false;
+  /** false shows the short name only in the legend ("RSI" instead of "RSI 14"). */
+  legendInputs?: false;
+  /** Decimals for values (legend and axis); omitted = the indicator's own. */
+  precision?: number;
+}
+
+/** Timeframes an instance draws on (inclusive); an omitted end is open. Omitted entirely = every timeframe. */
+export interface TimeframeRange {
+  min?: Interval;
+  max?: Interval;
+}
+
+/** "Apply to output of…": the instance computes on another instance's output instead of price. */
+export interface InputSource {
+  /** Id of the source instance. */
+  from: string;
+  /** Output key of the source (Output.key). */
+  output: string;
+}
+
 export interface IndicatorInstance {
   id: string;
   type: string;
@@ -47,6 +74,9 @@ export interface IndicatorInstance {
   paneStretch?: number;
   /** The lower pane this instance owns is collapsed to its header strip. */
   paneCollapsed?: boolean;
+  display?: DisplayOptions;
+  timeframes?: TimeframeRange;
+  input?: InputSource;
 }
 
 export const LINE_WIDTHS: readonly LineWidth[] = [1, 2, 3, 4];
@@ -81,17 +111,57 @@ export function pickInstanceColor(def: IndicatorDef, existing: readonly Indicato
   return free.find((c) => !used.has(c.toLowerCase())) ?? free[0] ?? def.color;
 }
 
-/** A fresh instance with default parameters (or `params` overrides), colored apart from `existing` instances of its type. */
-export function createInstance(type: string, params: Params = {}, existing: readonly IndicatorInstance[] = []): IndicatorInstance {
+/** A user's saved starting point for new instances of one type ("Save as my default"). */
+export type InstanceDefaults = Pick<IndicatorInstance, "params"> & Partial<Pick<IndicatorInstance, "color" | "lineWidth" | "outputs" | "display" | "timeframes">>;
+
+/**
+ * A fresh instance with default parameters (or `params` overrides), colored apart from `existing`
+ * instances of its type. `mine` (the user's saved default for the type) replaces the catalog
+ * defaults; its color is kept unless a sibling already uses it.
+ */
+export function createInstance(type: string, params: Params = {}, existing: readonly IndicatorInstance[] = [], mine?: InstanceDefaults): IndicatorInstance {
   const def = indicatorDef(type);
   if (!def) throw new Error(`Unknown indicator "${type}"`);
+  const color = mine?.color;
+  const taken = color != null && existing.some((i) => i.type === type && i.color.toLowerCase() === color.toLowerCase());
   return {
     id: newInstanceId(),
     type,
-    params: sanitizeParams(def, { ...defaultParams(def), ...params }),
-    color: pickInstanceColor(def, existing),
-    lineWidth: def.placement === "overlay" ? 2 : 1,
+    params: sanitizeParams(def, { ...defaultParams(def), ...(mine?.params ?? {}), ...params }),
+    color: color && !taken ? color : pickInstanceColor(def, existing),
+    lineWidth: mine?.lineWidth ?? (def.placement === "overlay" ? 2 : 1),
     visible: true,
+    ...(mine?.outputs ? { outputs: cloneOutputs(mine.outputs) } : {}),
+    ...(mine?.display ? { display: { ...mine.display } } : {}),
+    ...(mine?.timeframes ? { timeframes: { ...mine.timeframes } } : {}),
+  };
+}
+
+/** The part of an instance kept as "my default" for its type (no id, pane, visibility or input link). */
+export function defaultsOf(inst: IndicatorInstance): InstanceDefaults {
+  return {
+    params: { ...inst.params },
+    color: inst.color,
+    lineWidth: inst.lineWidth,
+    ...(inst.outputs ? { outputs: cloneOutputs(inst.outputs) } : {}),
+    ...(inst.display ? { display: { ...inst.display } } : {}),
+    ...(inst.timeframes ? { timeframes: { ...inst.timeframes } } : {}),
+  };
+}
+
+/** Validates a stored "my default"; undefined when the type is unknown or the shape is wrong. */
+export function sanitizeDefaults(type: string, raw: unknown): InstanceDefaults | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const inst = sanitizeInstance({ ...(raw as object), id: "d", type });
+  if (!inst) return undefined;
+  const r = raw as Record<string, unknown>;
+  return {
+    params: inst.params,
+    ...(typeof r.color === "string" && inst.color === r.color ? { color: inst.color } : {}),
+    ...(r.lineWidth != null ? { lineWidth: inst.lineWidth } : {}),
+    ...(inst.outputs ? { outputs: inst.outputs } : {}),
+    ...(inst.display ? { display: inst.display } : {}),
+    ...(inst.timeframes ? { timeframes: inst.timeframes } : {}),
   };
 }
 
@@ -122,6 +192,81 @@ export function sanitizeOutputStyles(raw: unknown): Record<string, OutputStyle> 
   return Object.keys(out).length ? out : undefined;
 }
 
+export const MAX_PRECISION = 8;
+
+/** Validates stored display switches; undefined when nothing is set. */
+export function sanitizeDisplay(raw: unknown): DisplayOptions | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: DisplayOptions = {};
+  if (r.axisLabel === false) out.axisLabel = false;
+  if (r.legendValues === false) out.legendValues = false;
+  if (r.legendInputs === false) out.legendInputs = false;
+  const p = Number(r.precision);
+  if (r.precision != null && Number.isInteger(p) && p >= 0 && p <= MAX_PRECISION) out.precision = p;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Every timeframe, shortest first. */
+export const INTERVALS: readonly Interval[] = TIMEFRAMES.map((t) => t.value);
+const isInterval = (v: unknown): v is Interval => typeof v === "string" && (INTERVALS as readonly string[]).includes(v);
+const secondsOf = (i: Interval) => INTERVAL_SECONDS[i];
+
+/** Validates a stored timeframe range; undefined when it is open on both ends or unusable. */
+export function sanitizeTimeframes(raw: unknown): TimeframeRange | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  let min = isInterval(r.min) ? r.min : undefined;
+  let max = isInterval(r.max) ? r.max : undefined;
+  if (min && max && secondsOf(min) > secondsOf(max)) [min, max] = [max, min];
+  if (min === INTERVALS[0]) min = undefined;
+  if (max === INTERVALS[INTERVALS.length - 1]) max = undefined;
+  if (!min && !max) return undefined;
+  return { ...(min ? { min } : {}), ...(max ? { max } : {}) };
+}
+
+/** The timeframe closest to a bar length in seconds (for code that only knows the candles). */
+export function intervalForSeconds(seconds: number): Interval {
+  let best: Interval = "1h";
+  let gap = Infinity;
+  for (const i of INTERVALS) {
+    const d = Math.abs(Math.log(secondsOf(i) / Math.max(1, seconds)));
+    if (d < gap) [best, gap] = [i, d];
+  }
+  return best;
+}
+
+/** Whether an instance draws on this timeframe (its "Show on timeframes" range). */
+export function shownOnTimeframe(inst: Pick<IndicatorInstance, "timeframes">, interval: Interval): boolean {
+  const r = inst.timeframes;
+  if (!r) return true;
+  const sec = secondsOf(interval);
+  return (!r.min || sec >= secondsOf(r.min)) && (!r.max || sec <= secondsOf(r.max));
+}
+
+export type TimeframePreset = "all" | "only" | "up" | "down";
+
+/** The range a preset means on the current timeframe ("only" = this one; "up" = this and longer; "down" = this and shorter). */
+export function timeframePreset(preset: TimeframePreset, interval: Interval): TimeframeRange | undefined {
+  if (preset === "all") return undefined;
+  if (preset === "only") return { min: interval, max: interval };
+  return sanitizeTimeframes(preset === "up" ? { min: interval } : { max: interval });
+}
+
+/** Which preset a range matches on the current timeframe, or "custom". */
+export function presetOf(range: TimeframeRange | undefined, interval: Interval): TimeframePreset | "custom" {
+  const same = (a: TimeframeRange | undefined, b: TimeframeRange | undefined) => (a?.min ?? null) === (b?.min ?? null) && (a?.max ?? null) === (b?.max ?? null);
+  if (!range) return "all";
+  for (const p of ["only", "up", "down"] as const) if (same(range, timeframePreset(p, interval))) return p;
+  return "custom";
+}
+
+/** The list with every instance that does not draw on `interval` marked hidden (what the chart draws). */
+export function onTimeframe(list: readonly IndicatorInstance[], interval: Interval): readonly IndicatorInstance[] {
+  const off = (i: IndicatorInstance) => i.visible && !shownOnTimeframe(i, interval);
+  return list.some(off) ? list.map((i) => (off(i) ? { ...i, visible: false } : i)) : list;
+}
+
 /** Weight of the price pane; lower panes default to 1. */
 export const PRICE_PANE_STRETCH = 3;
 const MIN_STRETCH = 0.1;
@@ -145,6 +290,9 @@ export function sanitizeInstance(raw: unknown): IndicatorInstance | null {
   const width = Number(r.lineWidth);
   const outputs = sanitizeOutputStyles(r.outputs);
   const stretch = sanitizeStretch(r.paneStretch);
+  const display = sanitizeDisplay(r.display);
+  const timeframes = sanitizeTimeframes(r.timeframes);
+  const input = acceptsInput(def) ? sanitizeInput(r.input) : undefined;
   return {
     id: typeof r.id === "string" && /^[\w-]{1,40}$/.test(r.id) ? r.id : newInstanceId(),
     type: def.type,
@@ -156,7 +304,41 @@ export function sanitizeInstance(raw: unknown): IndicatorInstance | null {
     ...(outputs ? { outputs } : {}),
     ...(stretch != null ? { paneStretch: stretch } : {}),
     ...(r.paneCollapsed === true ? { paneCollapsed: true } : {}),
+    ...(display ? { display } : {}),
+    ...(timeframes ? { timeframes } : {}),
+    ...(input ? { input } : {}),
   };
+}
+
+function sanitizeInput(raw: unknown): InputSource | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { from, output } = raw as Record<string, unknown>;
+  return typeof from === "string" && /^[\w-]{1,40}$/.test(from) && typeof output === "string" && OUTPUT_KEY_RE.test(output) ? { from, output } : undefined;
+}
+
+/** Drops input links to a missing instance, to itself, or around a loop (each loop loses one link). */
+export function dropBrokenInputs(list: IndicatorInstance[]): IndicatorInstance[] {
+  const byId = new Map(list.map((i) => [i.id, i]));
+  let changed = false;
+  for (const inst of list) {
+    const current = byId.get(inst.id)!;
+    if (!current.input) continue;
+    const seen = new Set([current.id]);
+    let at = byId.get(current.input.from);
+    let broken = !at;
+    while (at && !broken) {
+      if (seen.has(at.id)) broken = true;
+      seen.add(at.id);
+      at = at.input ? byId.get(at.input.from) : undefined;
+    }
+    if (broken) {
+      const next = { ...current };
+      delete next.input;
+      byId.set(inst.id, next);
+      changed = true;
+    }
+  }
+  return changed ? list.map((i) => byId.get(i.id)!) : list;
 }
 
 /** Validates a stored list: drops bad entries, de-duplicates ids, applies the (very high) storage ceiling. */
@@ -172,7 +354,7 @@ export function sanitizeInstances(raw: unknown): IndicatorInstance[] {
     out.push(inst);
     if (out.length >= MAX_STORED_INDICATORS) break;
   }
-  return out.map((i) => (i.pane?.startsWith("with:") && !seen.has(i.pane.slice(5)) ? { ...i, pane: undefined } : i));
+  return dropBrokenInputs(out.map((i) => (i.pane?.startsWith("with:") && !seen.has(i.pane.slice(5)) ? { ...i, pane: undefined } : i)));
 }
 
 export const DEFAULT_INDICATORS: readonly IndicatorInstance[] = [
@@ -223,7 +405,13 @@ export function cloneInstances(list: readonly IndicatorInstance[]): IndicatorIns
   const ids = new Map(list.map((i) => [i.id, newInstanceId()]));
   return list.map((i) => {
     const pane = i.pane?.startsWith("with:") ? (ids.has(i.pane.slice(5)) ? (`with:${ids.get(i.pane.slice(5))}` as const) : undefined) : i.pane;
-    return { ...i, id: ids.get(i.id)!, params: { ...i.params }, pane, ...(i.outputs ? { outputs: cloneOutputs(i.outputs) } : {}) };
+    const copy: IndicatorInstance = { ...i, id: ids.get(i.id)!, params: { ...i.params }, pane, ...(i.outputs ? { outputs: cloneOutputs(i.outputs) } : {}) };
+    // An input link follows its source into the copy; a link to an instance outside the set is dropped.
+    if (i.input && ids.has(i.input.from)) copy.input = { from: ids.get(i.input.from)!, output: i.input.output };
+    else delete copy.input;
+    if (i.display) copy.display = { ...i.display };
+    if (i.timeframes) copy.timeframes = { ...i.timeframes };
+    return copy;
   });
 }
 
@@ -234,6 +422,14 @@ export function duplicateInstance(list: readonly IndicatorInstance[], id: string
   const src = list[i];
   const copy: IndicatorInstance = { ...src, id: newInstanceId(), params: { ...src.params }, ...(src.outputs ? { outputs: cloneOutputs(src.outputs) } : {}) };
   return [...list.slice(0, i + 1), copy, ...list.slice(i + 1)];
+}
+
+/** Moves an instance to the top ("front", drawn last) or the bottom ("back") of the layer order. */
+export function moveInstanceTo(list: readonly IndicatorInstance[], id: string, to: "front" | "back"): IndicatorInstance[] {
+  const inst = list.find((x) => x.id === id);
+  if (!inst) return [...list];
+  const rest = list.filter((x) => x.id !== id);
+  return to === "front" ? [...rest, inst] : [inst, ...rest];
 }
 
 /** Moves an instance one step in layer order (-1 = back, 1 = front); an impossible move returns the list unchanged. */
@@ -263,9 +459,78 @@ export function restoreEditSession(list: readonly IndicatorInstance[], before: r
   return [...kept, ...list.filter((i) => !was.has(i.id))];
 }
 
-/** Removes an instance and unlinks any instance that shared its pane. */
+/** Removes an instance and unlinks any instance that shared its pane or took its output as input. */
 export function removeInstance(list: readonly IndicatorInstance[], id: string): IndicatorInstance[] {
-  return list.filter((i) => i.id !== id).map((i) => (i.pane === `with:${id}` ? { ...i, pane: undefined } : i));
+  return list
+    .filter((i) => i.id !== id)
+    .map((i) => {
+      if (i.pane !== `with:${id}` && i.input?.from !== id) return i;
+      const next: IndicatorInstance = { ...i, pane: i.pane === `with:${id}` ? undefined : i.pane };
+      if (i.input?.from === id) {
+        delete next.input;
+        next.pane = undefined;
+      }
+      return next;
+    });
+}
+
+/** One output another instance can take as input ("Apply to output of…"). */
+export interface InputOption {
+  from: string;
+  output: string;
+  /** "MACD 12 26 9 · Signal" style label (just the instance label when it has one output). */
+  label: string;
+}
+
+/**
+ * Outputs instance `id` may take as input: those of every other series-drawn instance that does
+ * not itself (directly or through others) take input from `id`. `outputsOf` lists an instance's outputs.
+ */
+export function inputOptions(
+  list: readonly IndicatorInstance[],
+  id: string,
+  outputsOf: (inst: IndicatorInstance) => readonly { key: string; label: string }[],
+): InputOption[] {
+  const byId = new Map(list.map((i) => [i.id, i]));
+  const dependsOn = (inst: IndicatorInstance) => {
+    let at: IndicatorInstance | undefined = inst;
+    for (let n = 0; at && n <= list.length; n++) {
+      if (at.id === id) return true;
+      at = at.input ? byId.get(at.input.from) : undefined;
+    }
+    return false;
+  };
+  const labels = instanceLabels(list);
+  return list
+    .filter((i) => i.id !== id && indicatorDef(i.type) && !indicatorDef(i.type)!.custom && !dependsOn(i))
+    .flatMap((i) => {
+      const outs = outputsOf(i);
+      const name = labels.get(i.id) ?? i.type;
+      return outs.map((o) => ({ from: i.id, output: o.key, label: outs.length > 1 ? `${name} · ${o.label}` : name }));
+    });
+}
+
+/**
+ * Sets (or, with null, clears) an instance's input. With an input it draws where its source draws:
+ * in the source's lower pane, or on the price pane when the source is drawn there.
+ */
+export function setInput(list: readonly IndicatorInstance[], id: string, input: InputSource | null): IndicatorInstance[] {
+  const panes = resolvePanes(list);
+  const src = input ? list.find((x) => x.id === input.from) : undefined;
+  const srcDef = src ? indicatorDef(src.type) : undefined;
+  const onPrice = src ? (panes.get(src.id) ?? (src.pane ?? (srcDef?.placement === "overlay" ? "main" : "own"))) === "main" : false;
+  return list.map((i) => {
+    if (i.id !== id) return i;
+    const next: IndicatorInstance = { ...i };
+    if (!input || !src) {
+      delete next.input;
+      next.pane = undefined;
+      return next;
+    }
+    next.input = { from: input.from, output: input.output };
+    next.pane = onPrice ? "main" : `with:${input.from}`;
+    return next;
+  });
 }
 
 export function updateInstance(list: readonly IndicatorInstance[], id: string, patch: Partial<Omit<IndicatorInstance, "id" | "type">>): IndicatorInstance[] {
@@ -285,9 +550,12 @@ export function withOutputStyle(inst: IndicatorInstance, key: string, patch: Out
  * added when several instances would otherwise read the same.
  */
 export function instanceLabels(list: readonly IndicatorInstance[]): Map<string, string> {
+  const byId = new Map(list.map((i) => [i.id, i]));
   const titles = list.map((i) => {
     const def = indicatorDef(i.type);
-    return def ? indicatorTitle(def, i.params) : i.type;
+    const base = !def ? i.type : i.display?.legendInputs === false ? def.short : indicatorTitle(def, i.params);
+    const src = i.input ? byId.get(i.input.from) : undefined;
+    return src ? `${base} of ${indicatorDef(src.type)?.short ?? src.type}` : base;
   });
   const totals = new Map<string, number>();
   titles.forEach((t) => totals.set(t, (totals.get(t) ?? 0) + 1));
@@ -347,21 +615,44 @@ export function paneGroups(list: readonly IndicatorInstance[]): PaneGroup[] {
 }
 
 /**
- * Moves a lower pane one step up (-1) or down (1). Pane order is the order in which panes first
- * appear in the list, so the instances of the two swapped panes trade list slots; every other
- * instance (price-pane overlays, hidden ones) keeps its place. An impossible move returns a copy.
+ * Puts lower pane `group` right before or after pane `target` (drag to reorder). Pane order is the
+ * order in which panes first appear in the list, so the instances of the panes trade list slots;
+ * every other instance (price-pane overlays, hidden ones) keeps its place. An impossible move
+ * returns a copy.
  */
-export function movePane(list: readonly IndicatorInstance[], group: string, by: -1 | 1): IndicatorInstance[] {
+export function placePane(list: readonly IndicatorInstance[], group: string, target: string, where: "before" | "after"): IndicatorInstance[] {
   const groups = paneGroups(list);
-  const i = groups.findIndex((g) => g.group === group);
-  const j = i + by;
-  if (i < 0 || j < 0 || j >= groups.length) return [...list];
-  const order = [...groups];
-  [order[i], order[j]] = [order[j], order[i]];
+  const moving = groups.find((g) => g.group === group);
+  if (!moving || group === target || !groups.some((g) => g.group === target)) return [...list];
+  const order = groups.filter((g) => g.group !== group);
+  order.splice(order.findIndex((g) => g.group === target) + (where === "after" ? 1 : 0), 0, moving);
   const inPane = new Set(groups.flatMap((g) => g.ids));
   const byId = new Map(list.map((x) => [x.id, x]));
   const queue = order.flatMap((g) => g.ids.map((id) => byId.get(id)!));
   return list.map((x) => (inPane.has(x.id) ? queue.shift()! : x));
+}
+
+/**
+ * Moves a lower pane one step up (-1) or down (1) among the `shown` panes (default: every pane),
+ * so a pane hidden on this timeframe is stepped over. An impossible move returns a copy.
+ */
+export function movePane(list: readonly IndicatorInstance[], group: string, by: -1 | 1, shown?: readonly string[]): IndicatorInstance[] {
+  const order = shown ?? paneGroups(list).map((g) => g.group);
+  const i = order.indexOf(group);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= order.length) return [...list];
+  return placePane(list, group, order[j], by < 0 ? "before" : "after");
+}
+
+/**
+ * Where a pane dragged to `index` (0 = top, among `shown` panes) lands: the neighbour it goes
+ * before or after, or null when it stays put.
+ */
+export function dropTarget(shown: readonly string[], group: string, index: number): { target: string; where: "before" | "after" } | null {
+  const from = shown.indexOf(group);
+  const to = Math.max(0, Math.min(shown.length - 1, index));
+  if (from < 0 || to === from) return null;
+  return to < from ? { target: shown[to], where: "before" } : { target: shown[to], where: "after" };
 }
 
 /** Removes every instance drawn in a lower pane (the pane's delete button). */
