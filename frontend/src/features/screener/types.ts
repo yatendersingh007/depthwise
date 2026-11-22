@@ -17,6 +17,11 @@ export interface ScreenerRow {
   rsi4h: number | null;
   trend1h: Trend | null;
   trend4h: Trend | null;
+  /** Present only while the server serves the 15m / 1D timeframe (asked for with `?tf=`); null while loading. */
+  rsi15m?: number | null;
+  rsi1d?: number | null;
+  trend15m?: Trend | null;
+  trend1d?: Trend | null;
   volSpike: number | null;
   spark: number[];
   /** Present once a derivatives source feeds the screener. */
@@ -27,7 +32,8 @@ export interface ScreenerRow {
 export interface ScreenerSnapshot {
   updatedAt: number | null;
   tickersAt: number | null;
-  coverage: { symbols: number; ready1h: number; ready4h: number };
+  /** ready15m / ready1d are present only while those timeframes are served. */
+  coverage: { symbols: number; ready1h: number; ready4h: number; ready15m?: number; ready1d?: number };
   budget: { perMinute: number; used: number; pausedUntil: number | null };
   error: string | null;
   rows: ScreenerRow[];

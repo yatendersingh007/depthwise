@@ -1,21 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ScreenerIcon } from "./icons";
-import { isPreset, PRESETS, type Screen } from "./screens";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Icon } from "@/components/shell/Icon";
+import { rovingIndex } from "@/lib/a11y";
+import { useFitHeight } from "./popover";
+import { findScan, PRESETS, type Screen } from "./screens";
 import styles from "./screener.module.css";
-
-interface Props {
-  saved: readonly Screen[];
-  activeId: string;
-  dirty: boolean;
-  onSelect(screen: Screen): void;
-  onDelete(screen: Screen): void;
-  onRename(screen: Screen, name: string): void;
-  onSaveAs(name: string): void;
-  onUpdate(): void;
-  onRevert(): void;
-}
 
 /** Esc in an inline form closes only that form (OverlayHost skips `[data-esc-layer]`). */
 function escOnly(e: KeyboardEvent, close: () => void) {
@@ -25,57 +15,103 @@ function escOnly(e: KeyboardEvent, close: () => void) {
   close();
 }
 
-/** Preset and saved scans, plus save / save as / rename / revert for the scan being edited. */
-export function ScreenPicker({ saved, activeId, dirty, onSelect, onDelete, onRename, onSaveAs, onUpdate, onRevert }: Props) {
-  const [naming, setNaming] = useState(false);
-  const [name, setName] = useState("");
+interface MenuProps {
+  saved: readonly Screen[];
+  activeId: string;
+  /** Whether a scan has unsaved edits (the draft for the active one, stashed edits for the others). */
+  edited(id: string): boolean;
+  onSelect(id: string): void;
+  onRename(screen: Screen, name: string): void;
+  onDelete(screen: Screen): void;
+}
+
+/**
+ * The scan picker in the panel header: a button with the scan's name that opens a dropdown of
+ * presets and saved scans. Saved scans can be renamed inline and deleted (the panel offers undo).
+ * Up/Down move between scans, Esc closes the innermost layer (rename form, then the dropdown).
+ */
+export function ScanMenu({ saved, activeId, edited, onSelect, onRename, onDelete }: MenuProps) {
+  const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const saveAsRef = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
-  /** Where focus goes once an inline form closes: "save-as" or a scan id ("rename:<id>" / "delete:<id>"). */
-  const restore = useRef<string | null>(null);
-  const activeSaved = !isPreset(activeId) && saved.some((s) => s.id === activeId);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  /** Selector of the element to focus after the next render (after open, rename or delete). */
+  const focusNext = useRef<string | null>(null);
+  const popId = useId();
+  const maxHeight = useFitHeight(open, popRef);
+  const active = findScan({ saved }, activeId) ?? PRESETS[0];
+
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    setRenaming(null);
+    if (refocus) triggerRef.current?.focus();
+  };
+
+  useLayoutEffect(() => {
+    const sel = focusNext.current;
+    if (!sel || !popRef.current) return;
+    focusNext.current = null;
+    (popRef.current.querySelector<HTMLElement>(sel) ?? popRef.current.querySelector<HTMLElement>('[data-rove="scan"]'))?.focus();
+  });
 
   useEffect(() => {
-    const target = restore.current;
-    if (!target || naming || renaming || confirmDelete) return;
-    restore.current = null;
-    if (target === "save-as") saveAsRef.current?.focus();
-    else listRef.current?.querySelector<HTMLElement>(`[data-focus="${target}"]`)?.focus();
-  }, [naming, renaming, confirmDelete]);
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (boxRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+      setRenaming(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
 
-  const closeNaming = () => {
-    restore.current = "save-as";
-    setNaming(false);
-    setName("");
+  const show = () => {
+    focusNext.current = '[aria-current="true"]';
+    setOpen(true);
   };
 
-  const submit = () => {
-    const n = name.trim();
-    if (!n) return;
-    onSaveAs(n);
-    closeNaming();
+  const onPopKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+      return;
+    }
+    if ((e.target as HTMLElement).tagName === "INPUT") return;
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-rove="scan"]')];
+    const to = rovingIndex(e.key, items.indexOf(document.activeElement as HTMLElement), items.length);
+    if (to == null) return;
+    e.preventDefault();
+    items[to].focus();
   };
 
-  const closeRename = (s: Screen) => {
-    restore.current = `rename:${s.id}`;
+  const finishRename = (s: Screen, commit: boolean) => {
+    const n = renameText.trim();
+    if (commit && n && n !== s.name) onRename(s, n);
+    focusNext.current = `[data-rename="${s.id}"]`;
     setRenaming(null);
+  };
+
+  const remove = (s: Screen) => {
+    // Focus moves to the next saved scan, or the previous one, or the presets.
+    const i = saved.findIndex((x) => x.id === s.id);
+    const neighbour = saved[i + 1] ?? saved[i - 1];
+    focusNext.current = neighbour ? `[data-scan="${neighbour.id}"]` : '[aria-current="true"]';
+    onDelete(s);
   };
 
   const item = (s: Screen, own: boolean) => {
     const on = s.id === activeId;
     if (own && renaming === s.id) {
       return (
-        <li key={s.id} className={styles.screenItem} data-esc-layer="">
+        <li key={s.id} className={styles.scanItem} data-esc-layer="">
           <form
             className={styles.saveForm}
             onSubmit={(e) => {
               e.preventDefault();
-              const n = renameText.trim();
-              if (n && n !== s.name) onRename(s, n);
-              closeRename(s);
+              finishRename(s, true);
             }}
           >
             <input
@@ -85,50 +121,34 @@ export function ScreenPicker({ saved, activeId, dirty, onSelect, onDelete, onRen
               aria-label={`New name for the scan ${s.name}`}
               value={renameText}
               onChange={(e) => setRenameText(e.target.value)}
-              onKeyDown={(e) => escOnly(e, () => closeRename(s))}
+              onKeyDown={(e) => escOnly(e, () => finishRename(s, false))}
             />
             <button className="btn small primary" type="submit" disabled={!renameText.trim()}>
               Rename
             </button>
-            <button className="btn small" type="button" onClick={() => closeRename(s)}>
+            <button className="btn small" type="button" onClick={() => finishRename(s, false)}>
               Cancel
             </button>
           </form>
         </li>
       );
     }
-    if (own && confirmDelete === s.id) {
-      return (
-        <li key={s.id} className={`${styles.screenItem} ${styles.confirm}`} data-esc-layer="" role="group" aria-label={`Delete the scan ${s.name}?`}>
-          <span>Delete “{s.name}”?</span>
-          <button className="btn small" onClick={() => onDelete(s)}>
-            Delete
-          </button>
-          <button
-            className="btn small"
-            autoFocus
-            onClick={() => {
-              restore.current = `delete:${s.id}`;
-              setConfirmDelete(null);
-            }}
-            onKeyDown={(e) =>
-              escOnly(e, () => {
-                restore.current = `delete:${s.id}`;
-                setConfirmDelete(null);
-              })
-            }
-          >
-            Keep
-          </button>
-        </li>
-      );
-    }
     return (
-      <li key={s.id} className={styles.screenItem}>
-        <button className={`${styles.screenBtn} ${on ? styles.screenOn : ""}`} aria-pressed={on} onClick={() => onSelect(s)}>
-          <span>{s.name}</span>
-          {on && dirty && (
-            <span className={styles.edited} title="Edited, not saved">
+      <li key={s.id} className={styles.scanItem}>
+        <button
+          className={`menu-row ${styles.scanRow} ${on ? "active" : ""}`}
+          data-rove="scan"
+          data-scan={s.id}
+          aria-current={on ? "true" : undefined}
+          onClick={() => {
+            onSelect(s.id);
+            close(true);
+          }}
+        >
+          <span className={styles.scanCheck}>{on && <Icon name="check" size={14} />}</span>
+          <span className={styles.scanName}>{s.name}</span>
+          {edited(s.id) && (
+            <span className={styles.edited} title="Has unsaved edits">
               edited
             </span>
           )}
@@ -136,8 +156,8 @@ export function ScreenPicker({ saved, activeId, dirty, onSelect, onDelete, onRen
         {own && (
           <>
             <button
-              className={`icon-btn ghost small ${styles.screenDelete}`}
-              data-focus={`rename:${s.id}`}
+              className="icon-btn ghost small"
+              data-rename={s.id}
               onClick={() => {
                 setRenameText(s.name);
                 setRenaming(s.id);
@@ -145,16 +165,10 @@ export function ScreenPicker({ saved, activeId, dirty, onSelect, onDelete, onRen
               aria-label={`Rename scan ${s.name}`}
               title="Rename"
             >
-              <ScreenerIcon name="edit" size={14} />
+              <Icon name="edit" size={14} />
             </button>
-            <button
-              className={`icon-btn ghost small ${styles.screenDelete}`}
-              data-focus={`delete:${s.id}`}
-              onClick={() => setConfirmDelete(s.id)}
-              aria-label={`Delete scan ${s.name}`}
-              title="Delete"
-            >
-              <ScreenerIcon name="trash" size={14} />
+            <button className="icon-btn ghost small" onClick={() => remove(s)} aria-label={`Delete scan ${s.name}`} title="Delete">
+              <Icon name="trash" size={14} />
             </button>
           </>
         )}
@@ -163,65 +177,119 @@ export function ScreenPicker({ saved, activeId, dirty, onSelect, onDelete, onRen
   };
 
   return (
-    <div className={styles.picker}>
-      <div className={styles.label} id="screener-presets">
-        Presets
-      </div>
-      <ul className={styles.screenList} aria-labelledby="screener-presets">
-        {PRESETS.map((p) => item(p, false))}
-      </ul>
-      <div className={styles.label} id="screener-saved">
-        Saved scans
-      </div>
-      {saved.length === 0 ? (
-        <p className={styles.hint}>Tune the conditions below, then save them as your own scan.</p>
-      ) : (
-        <ul ref={listRef} className={styles.screenList} aria-labelledby="screener-saved">
-          {saved.map((s) => item(s, true))}
-        </ul>
-      )}
-      {naming ? (
-        <form
-          className={styles.saveForm}
-          data-esc-layer=""
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <input
-            className="input"
-            autoFocus
-            maxLength={40}
-            placeholder="Scan name"
-            aria-label="New scan name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => escOnly(e, closeNaming)}
-          />
-          <button className="btn small primary" type="submit" disabled={!name.trim()}>
-            Save
-          </button>
-          <button className="btn small" type="button" onClick={closeNaming}>
-            Cancel
-          </button>
-        </form>
-      ) : (
-        <div className={styles.saveRow}>
-          {activeSaved && dirty && (
-            <button className="btn small primary" onClick={onUpdate}>
-              Save
-            </button>
-          )}
-          <button ref={saveAsRef} className="btn small" onClick={() => setNaming(true)}>
-            Save as…
-          </button>
-          {dirty && (
-            <button className="btn small" onClick={onRevert}>
-              Revert
-            </button>
+    <div className={styles.scanMenu} ref={boxRef}>
+      <button
+        ref={triggerRef}
+        className={styles.scanTrigger}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? popId : undefined}
+        aria-label={`Scan: ${active.name}${edited(activeId) ? ", edited" : ""}. Choose a scan`}
+        onClick={() => (open ? close(false) : show())}
+      >
+        <Icon name="radar" size={15} />
+        <span className={styles.scanName}>{active.name}</span>
+        {edited(activeId) && <span className={styles.edited}>edited</span>}
+        <Icon name={open ? "chevronUp" : "chevronDown"} size={14} />
+      </button>
+      {open && (
+        <div ref={popRef} id={popId} className={`dropdown ${styles.scanPop}`} role="dialog" aria-label="Scans" data-esc-layer="" style={{ maxHeight }} onKeyDown={onPopKey}>
+          <div className={styles.label} id={`${popId}-presets`}>
+            Presets
+          </div>
+          <ul className={styles.scanList} aria-labelledby={`${popId}-presets`}>
+            {PRESETS.map((p) => item(p, false))}
+          </ul>
+          <div className={styles.label} id={`${popId}-saved`}>
+            Saved scans
+          </div>
+          {saved.length === 0 ? (
+            <p className={styles.hint}>Tune the conditions, then use “Save as…” to keep them as your own scan.</p>
+          ) : (
+            <ul className={styles.scanList} aria-labelledby={`${popId}-saved`}>
+              {saved.map((s) => item(s, true))}
+            </ul>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+interface SaveProps {
+  /** The active scan is one of the user's own (so "Save" can overwrite it). */
+  canSave: boolean;
+  dirty: boolean;
+  onSave(): void;
+  onSaveAs(name: string): void;
+  onRevert(): void;
+}
+
+/** Save / Save as… / Revert for the scan being edited. */
+export function SaveBar({ canSave, dirty, onSave, onSaveAs, onRevert }: SaveProps) {
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState("");
+  const saveAsRef = useRef<HTMLButtonElement>(null);
+  const restore = useRef(false);
+
+  useEffect(() => {
+    if (naming || !restore.current) return;
+    restore.current = false;
+    saveAsRef.current?.focus();
+  }, [naming]);
+
+  const closeNaming = () => {
+    restore.current = true;
+    setNaming(false);
+    setName("");
+  };
+
+  if (naming) {
+    return (
+      <form
+        className={styles.saveForm}
+        data-esc-layer=""
+        onSubmit={(e) => {
+          e.preventDefault();
+          const n = name.trim();
+          if (!n) return;
+          onSaveAs(n);
+          closeNaming();
+        }}
+      >
+        <input
+          className="input"
+          autoFocus
+          maxLength={40}
+          placeholder="Scan name"
+          aria-label="New scan name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => escOnly(e, closeNaming)}
+        />
+        <button className="btn small primary" type="submit" disabled={!name.trim()}>
+          Save
+        </button>
+        <button className="btn small" type="button" onClick={closeNaming}>
+          Cancel
+        </button>
+      </form>
+    );
+  }
+  return (
+    <div className={styles.saveRow}>
+      {canSave && dirty && (
+        <button className="btn small primary" onClick={onSave}>
+          Save
+        </button>
+      )}
+      <button ref={saveAsRef} className="btn small" onClick={() => setNaming(true)}>
+        Save as…
+      </button>
+      {dirty && (
+        <button className="btn small" onClick={onRevert}>
+          Revert
+        </button>
       )}
     </div>
   );

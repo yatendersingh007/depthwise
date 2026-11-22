@@ -4,7 +4,30 @@ import { useEffect, useSyncExternalStore } from "react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { loadJson, saveJson } from "@/lib/storage";
-import { DEFAULT_STATE, EMPTY_HISTORY, parseState, recordDraft, redoDraft, sameDefinition, undoDraft, type Draft, type DraftHistory, type ScreenerState } from "./screens";
+import {
+  DEFAULT_STATE,
+  definitionOf,
+  deleteScan,
+  draftFromParams,
+  draftTimeframes,
+  draftToParams,
+  EMPTY_HISTORY,
+  findScan,
+  parseState,
+  PRESETS,
+  recordDraft,
+  redoDraft,
+  restoreScan,
+  sameDefinition,
+  selectScan,
+  undoDraft,
+  URL_PARAMS,
+  type DeletedScan,
+  type Draft,
+  type DraftHistory,
+  type ExtraTf,
+  type ScreenerState,
+} from "./screens";
 import type { ScreenerSnapshot } from "./types";
 
 /**
@@ -51,6 +74,26 @@ export const POLL_MS = 30_000;
 export const MAX_RETRY_MS = 5 * 60_000;
 /** While the server is still loading its first prices (503) and nothing is on screen yet. */
 export const WARMING_RETRY_MS = 4000;
+/** While indicators are still being computed (coverage incomplete), poll this often to show progress. */
+export const WARMUP_POLL_MS = 10_000;
+/** Share of pairs with candles at which a timeframe counts as loaded (a few pairs never get any). */
+export const COVERAGE_DONE = 0.98;
+
+type Coverage = ScreenerSnapshot["coverage"];
+
+/** Pairs with candles on each timeframe in use, as [label, ready, total]; extras the server isn't serving yet count as 0. */
+export function coverageOf(c: Coverage, extras: readonly ExtraTf[]): { tf: string; ready: number; total: number }[] {
+  const out = [
+    { tf: "1h", ready: c.ready1h, total: c.symbols },
+    { tf: "4h", ready: c.ready4h, total: c.symbols },
+  ];
+  if (extras.includes("15m")) out.unshift({ tf: "15m", ready: c.ready15m ?? 0, total: c.symbols });
+  if (extras.includes("1d")) out.push({ tf: "1D", ready: c.ready1d ?? 0, total: c.symbols });
+  return out;
+}
+
+/** Whether some timeframe in use is still loading. */
+export const coveragePending = (c: Coverage, extras: readonly ExtraTf[]) => c.symbols > 0 && coverageOf(c, extras).some((x) => x.ready < x.total * COVERAGE_DONE);
 
 /** Delay before the next fetch after `failures` failed fetches in a row: 30 s, 60 s, 120 s, 240 s, then 5 min. */
 export const retryDelay = (failures: number) => (failures <= 0 ? POLL_MS : Math.min(POLL_MS * 2 ** (failures - 1), MAX_RETRY_MS));
@@ -60,6 +103,8 @@ export interface PollerDeps {
   /** The page is in a background tab: skip the fetch and check again later. */
   isHidden(): boolean;
   now(): number;
+  /** The server is still computing something on screen: poll every WARMUP_POLL_MS instead of POLL_MS. */
+  isWarming?(snapshot: ScreenerSnapshot): boolean;
 }
 
 const INITIAL: DataState = { status: "loading", data: null, error: null, refreshing: false, failures: 0, nextAt: null };
@@ -92,7 +137,7 @@ export function createScreenerPoller(deps: PollerDeps) {
       const snapshot = await deps.fetchSnapshot(ctrl.signal);
       if (ctrl.signal.aborted) return;
       store.set({ status: "ready", data: snapshot, error: null, refreshing: false, failures: 0, nextAt: null });
-      schedule(POLL_MS);
+      schedule(deps.isWarming?.(snapshot) ? WARMUP_POLL_MS : POLL_MS);
     } catch (err) {
       if (ctrl.signal.aborted) return;
       const warming = err instanceof ApiError && err.status === 503;
@@ -131,13 +176,24 @@ export function createScreenerPoller(deps: PollerDeps) {
       timer = null;
       void load();
     },
+    /** Fetch now if a view is showing the screener (e.g. the scan started using another timeframe). */
+    refreshIfWatched() {
+      if (consumers > 0) this.refresh();
+    },
   };
 }
 
+/** `/api/screener`, asking for the extra timeframes (15m / 1D) the scan being edited uses. */
+export const screenerPath = (extras: readonly ExtraTf[]) => (extras.length ? `/api/screener?tf=${extras.join(",")}` : "/api/screener");
+
+/** Extra timeframes the current draft needs from the server. */
+export const neededTimeframes = () => draftTimeframes(screens.get().draft);
+
 const poller = createScreenerPoller({
-  fetchSnapshot: (signal) => apiRequest<ScreenerSnapshot>("/api/screener", { signal }),
+  fetchSnapshot: (signal) => apiRequest<ScreenerSnapshot>(screenerPath(neededTimeframes()), { signal }),
   isHidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",
   now: () => Date.now(),
+  isWarming: (s) => coveragePending(s.coverage, neededTimeframes()),
 });
 
 const onVisible = () => {
@@ -196,7 +252,7 @@ export function agoText(sec: number): string {
 /** "in 45s", "in 4m". */
 export const inText = (sec: number) => (sec < 60 ? `in ${sec}s` : `in ${Math.round(sec / 60)}m`);
 
-// --- Scans (persisted, cloud-synced through saveJson) ----------------------------------
+// --- Scans (persisted, cloud-synced through saveJson, mirrored in the URL) -------------------
 
 export const STORAGE_KEY = "tradeview:screener";
 
@@ -208,24 +264,72 @@ const fromStorage = () => parseState(loadJson<unknown>(STORAGE_KEY, DEFAULT_STAT
 /** Undo/redo for the draft (this session only; not saved). */
 const history = createStore<DraftHistory>(EMPTY_HISTORY);
 
-/** Loads saved scans once, on the client, and follows remote (cloud sync) changes after that. */
+const DEFAULT_DRAFT = definitionOf(PRESETS[0]);
+
+/**
+ * The query string with the draft's URL parameters set (other parameters are kept). The default
+ * scan ("All pairs" as shipped) leaves the URL clean.
+ */
+export function searchWithDraft(search: string, draft: Draft): string {
+  const params = new URLSearchParams(search);
+  const isDefault = sameDefinition(draft, DEFAULT_DRAFT);
+  for (const [k, v] of Object.entries(draftToParams(draft))) {
+    if (isDefault) params.delete(k);
+    else params.set(k, v);
+  }
+  const s = params.toString();
+  return s ? `?${s}` : "";
+}
+
+/** The draft a link carries, or null. */
+export const draftFromSearch = (search: string) => {
+  const params = new URLSearchParams(search);
+  return draftFromParams((k) => params.get(k));
+};
+
+/**
+ * Opens a draft from a link: on the scan it is exactly (if any), otherwise as edits on "All pairs".
+ * Unsaved edits of the scan that was open are stashed first, so the link never destroys them.
+ */
+export function openLinkedDraft(s: ScreenerState, d: Draft): ScreenerState {
+  if (sameDefinition(s.draft, d)) return s;
+  const match = [...PRESETS, ...s.saved].find((x) => sameDefinition(x, d));
+  const next = selectScan(s, match ?? PRESETS[0]);
+  return { ...next, draft: match ? definitionOf(match) : d };
+}
+
+function writeUrl(draft: Draft) {
+  if (typeof window === "undefined") return;
+  const { pathname, search, hash } = window.location;
+  const next = searchWithDraft(search, draft);
+  if (next !== search) window.history.replaceState(window.history.state, "", `${pathname}${next}${hash}`);
+}
+
+/** Shows a new state, saves it (unless it came from storage), mirrors the draft in the URL and loads newly used timeframes. */
+function commit(next: ScreenerState, persist = true) {
+  const before = draftTimeframes(screens.get().draft);
+  screens.set(next);
+  if (persist) saveJson(STORAGE_KEY, next);
+  writeUrl(next.draft);
+  if (draftTimeframes(next.draft).some((tf) => !before.includes(tf))) poller.refreshIfWatched();
+}
+
+/** Loads saved scans once, on the client (a scan in the URL wins), and follows remote (cloud sync) changes after that. */
 function ensureScreensLoaded() {
   if (screensLoaded) return;
   screensLoaded = true;
-  screens.set(fromStorage());
+  const stored = fromStorage();
+  const linked = draftFromSearch(window.location.search);
+  const state = linked ? openLinkedDraft(stored, linked) : stored;
+  commit(state, state !== stored);
   onRemoteStateApplied((keys) => {
-    if (keys.includes(STORAGE_KEY)) screens.set(fromStorage());
+    if (keys.includes(STORAGE_KEY)) commit(fromStorage(), false);
   });
 }
 
-function commit(next: ScreenerState) {
-  screens.set(next);
-  saveJson(STORAGE_KEY, next);
-}
-
 /**
- * Applies a change. A change to the draft (conditions or sort) is recorded for undo unless
- * `record` is false (choosing another scan starts its own history).
+ * Applies a change. A change to the draft (conditions, sort or columns) is recorded for undo
+ * unless `record` is false (choosing another scan starts its own history).
  */
 export function updateScreens(fn: (s: ScreenerState) => ScreenerState, record = true) {
   const prev = screens.get();
@@ -248,6 +352,12 @@ function step(pick: (h: DraftHistory, current: Draft) => { draft: Draft; history
 export const undoScreens = () => step(undoDraft);
 export const redoScreens = () => step(redoDraft);
 
+/** Switches scans; edits of the scan left behind are stashed, the chosen scan's own come back. */
+export function selectScreen(id: string) {
+  const screen = findScan(screens.get(), id);
+  if (screen) updateScreens((s) => selectScan(s, screen), false);
+}
+
 export function useScreens(): [ScreenerState, typeof updateScreens] {
   const state = useSyncExternalStore(screens.subscribe, screens.get, screens.get);
   useEffect(ensureScreensLoaded, []);
@@ -259,8 +369,54 @@ export function useDraftHistory() {
   return { canUndo: h.past.length > 0, canRedo: h.future.length > 0, undo: undoScreens, redo: redoScreens };
 }
 
-/** For tests: forget the draft history and reset the scans to the defaults. */
+// --- Delete with undo ----------------------------------------------------------------------
+
+/** The last deleted scan, until its undo toast is dismissed or times out. */
+const deleted = createStore<DeletedScan | null>(null);
+
+/** How long the "Scan deleted · Undo" toast stays. */
+export const UNDO_DELETE_MS = 10_000;
+
+/** Deletes a saved scan at once; undoDelete() brings it back while the toast is up. */
+export function deleteScreen(id: string): boolean {
+  const r = deleteScan(screens.get(), id);
+  if (!r) return false;
+  updateScreens(() => r.state, false);
+  deleted.set(r.deleted);
+  return true;
+}
+
+export function undoDelete(): boolean {
+  const d = deleted.get();
+  if (!d) return false;
+  deleted.set(null);
+  updateScreens((s) => restoreScan(s, d), false);
+  return true;
+}
+
+export const dismissDeleted = () => deleted.set(null);
+
+const noDeleted = () => null;
+export const useDeletedScan = () => useSyncExternalStore(deleted.subscribe, deleted.get, noDeleted);
+
+// --- Search text (shared, so it survives switching between the dock and the full view) -------
+
+const query = createStore("");
+const noQuery = () => "";
+
+export const getScreenerQuery = query.get;
+export const setScreenerQuery = query.set;
+
+export function useScreenerQuery(): [string, (q: string) => void] {
+  return [useSyncExternalStore(query.subscribe, query.get, noQuery), setScreenerQuery];
+}
+
+/** For tests: forget the draft history, the search and the last delete, and reset the scans. */
 export function _resetScreensForTests(state: ScreenerState = DEFAULT_STATE) {
   history.set(EMPTY_HISTORY);
+  deleted.set(null);
+  query.set("");
   screens.set(state);
 }
+
+export const _getScreensForTests = () => screens.get();

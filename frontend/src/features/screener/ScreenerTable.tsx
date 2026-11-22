@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { COLUMNS } from "./columns";
-import { anchoredScrollTop, changedCells, rowWindow, type CellValues, type Screen, type SortKey } from "./screens";
+import { Icon } from "@/components/shell/Icon";
+import { visibleColumns } from "./columns";
+import { anchoredScrollTop, changedCells, rowWindow, scrollToReveal, type CellValues, type ColumnId, type Screen, type SortKey } from "./screens";
 import type { ScreenerRow } from "./types";
 import styles from "./screener.module.css";
 
@@ -13,6 +14,8 @@ interface Props {
   rows: readonly ScreenerRow[];
   /** All rows, to decide which optional columns have data. */
   allRows: readonly ScreenerRow[];
+  /** The scan's columns, in order. */
+  columnIds: readonly ColumnId[];
   sort: Screen["sort"];
   onSort(key: SortKey): void;
   activeSymbol: string;
@@ -26,16 +29,16 @@ interface Props {
  * pair" stays light. Rows use a roving tab stop: Tab enters the table once, arrows / Home / End /
  * Page keys move between rows, Enter loads the pair on the chart, W toggles the watchlist. A
  * background refresh keeps the focused or selected row where it was on screen and briefly marks
- * the cells whose value changed.
+ * the cells whose value changed. When the chart's symbol changes elsewhere, its row scrolls into view.
  */
-export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPick, watchlist, onToggleWatch }: Props) {
+export function ScreenerTable({ rows, allRows, columnIds, sort, onSort, activeSymbol, onPick, watchlist, onToggleWatch }: Props) {
   const [focusSym, setFocusSym] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const [view, setView] = useState({ top: 0, height: 600 });
   const pendingFocus = useRef<string | null>(null);
 
-  const columns = useMemo(() => COLUMNS.filter((c) => !c.optional || allRows.some(c.optional)), [allRows]);
+  const columns = useMemo(() => visibleColumns(columnIds, allRows), [columnIds, allRows]);
   const symbols = useMemo(() => rows.map((r) => r.symbol), [rows]);
 
   // Track the scroll position and viewport height for windowing.
@@ -69,6 +72,21 @@ export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPic
       if (focusInside && anchor) pendingFocus.current = anchor;
     }
   }, [symbols, focusSym, activeSymbol]);
+
+  // The chart's symbol changed elsewhere (search, watchlist, another chart): bring its row into view.
+  // Only on a change of symbol, never on a refresh, so reading further down the list isn't interrupted.
+  const prevActive = useRef(activeSymbol);
+  useLayoutEffect(() => {
+    if (prevActive.current === activeSymbol) return;
+    prevActive.current = activeSymbol;
+    const el = wrapRef.current;
+    if (!el || bodyRef.current?.contains(document.activeElement)) return;
+    const head = el.querySelector("thead")?.getBoundingClientRect().height ?? ROW_H;
+    const next = scrollToReveal(symbols.indexOf(activeSymbol), el.scrollTop, el.clientHeight, ROW_H, head);
+    if (next == null) return;
+    el.scrollTop = next;
+    setView({ top: el.scrollTop, height: el.clientHeight });
+  }, [activeSymbol, symbols]);
 
   // Cells whose value changed since the previous snapshot flash once.
   const sortKeys = useMemo(() => columns.flatMap((c) => (c.sort ? [c.sort] : [])), [columns]);
@@ -132,7 +150,7 @@ export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPic
   };
 
   const ariaSort = (key?: SortKey) => (key && sort.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined);
-  const arrow = (key?: SortKey) => (key && sort.key === key ? (sort.dir === "asc" ? "▲" : "▼") : "");
+  const arrow = (key?: SortKey) => (key && sort.key === key ? <Icon name={sort.dir === "asc" ? "arrowUp" : "arrowDown"} size={10} /> : null);
   const span = columns.length + 2;
 
   return (
@@ -197,7 +215,7 @@ export function ScreenerTable({ rows, allRows, sort, onSort, activeSymbol, onPic
                       onToggleWatch(r.symbol);
                     }}
                   >
-                    {watched ? "★" : "☆"}
+                    <Icon name={watched ? "starFilled" : "star"} size={16} />
                   </button>
                 </td>
                 <td className={styles.symCol}>

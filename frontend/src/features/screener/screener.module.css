@@ -38,63 +38,92 @@
   line-height: 1.5;
   color: var(--text-3);
 }
-.picker {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
+/* ---------- Scan picker (header dropdown) ---------- */
+.scanMenu {
+  position: relative;
+  min-width: 0;
 }
-.screenList {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.screenItem {
-  display: flex;
-  align-items: center;
-}
-.screenBtn {
+.scanTrigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
-  padding: 0 12px;
+  max-width: 260px;
+  min-height: 32px;
+  padding: 0 10px 0 12px;
   border-radius: var(--r-pill);
   border: 1px solid var(--border);
   background: var(--fill-hover);
-  color: var(--text-2);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 700;
   transition:
-    background-color var(--dur-1) var(--ease-out),
     border-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out),
-    transform var(--dur-2) var(--ease-spring);
+    background-color var(--dur-1) var(--ease-out);
 }
-.screenBtn:hover {
-  color: var(--text);
+.scanTrigger:hover,
+.scanTrigger[aria-expanded="true"] {
   border-color: var(--border-strong);
+  background: var(--fill-active);
 }
-.screenBtn:active {
-  transform: scale(0.96);
+.scanTrigger svg {
+  flex: none;
+  color: var(--text-3);
 }
-.screenOn,
-.screenOn:hover {
-  color: var(--text);
-  background: var(--accent-soft);
-  border-color: var(--accent);
+.scanName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scanPop {
+  top: calc(100% + 6px);
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.scanPop .label {
+  padding: 4px 6px 2px;
+}
+.scanPop .hint {
+  padding: 2px 6px 6px;
+}
+.scanList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.scanItem {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.scanRow {
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+.scanCheck {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+}
+.scanCheck svg {
+  color: var(--accent);
 }
 .edited {
+  flex: none;
   font-size: var(--fs-2xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--accent);
-}
-.screenDelete {
-  margin-left: -2px;
 }
 .saveRow,
 .saveForm {
@@ -121,10 +150,11 @@
   padding: 0;
   list-style: none;
 }
+/* One card per condition: field + remove, then timeframe, comparison, values and quick picks. */
 .cond {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   padding: 6px;
   border-radius: var(--r-md);
@@ -138,20 +168,133 @@
     transform: translateY(-4px);
   }
 }
-/* Line 1: field + remove; line 2: comparison, value and unit. */
-.cond > * {
-  order: 2;
-}
-.cond > .condField {
-  order: 0;
-  flex: 1 1 calc(100% - 40px);
+.condLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
-.cond > button:last-child {
-  order: 1;
+.condTf button,
+.condOp button {
+  min-height: 26px;
+  font-size: var(--fs-xs);
 }
 .condOp {
   flex: none;
+}
+
+/* Searchable field picker; the list opens in place (the side column scrolls). */
+.fieldPicker {
+  flex: 1;
+  min-width: 0;
+}
+.fieldTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  font-weight: 600;
+  text-align: left;
+}
+.fieldTrigger svg {
+  flex: none;
+  color: var(--text-3);
+}
+.fieldPop {
+  position: static;
+  margin-top: 6px;
+  padding: 6px;
+  border-radius: var(--r-md);
+}
+.fieldSearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  color: var(--text-3);
+}
+.fieldSearch svg {
+  position: absolute;
+  left: 9px;
+  pointer-events: none;
+}
+.fieldSearch input {
+  width: 100%;
+  padding-left: 28px;
+}
+.fieldList,
+.fieldList ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fieldList {
+  max-height: 220px;
+  margin-top: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.fieldGroup {
+  padding: 6px 8px 2px;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+}
+.fieldOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.fieldOption[aria-selected="true"] {
+  color: var(--accent);
+}
+.fieldOptionActive {
+  color: var(--text);
+  background: var(--fill-hover);
+}
+
+/* Quick picks: plain numeric values, one click each. */
+.quickRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.quick {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  font: 600 var(--fs-2xs) / 1 var(--font-mono-stack);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  transition:
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+.quick:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.quickOn,
+.quickOn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.builderActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .condOp button {
   min-width: 32px;
@@ -164,9 +307,8 @@
   text-align: right;
 }
 .condTrend {
-  flex: 1 1 auto;
+  width: 100%;
 }
-.condField option,
 .condTrend option {
   background: var(--glass-2);
   color: var(--text);
@@ -176,14 +318,10 @@
   color: var(--text-3);
   white-space: nowrap;
 }
-.addBtn {
-  align-self: flex-start;
-}
 .condValues {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 1 120px;
   min-width: 0;
 }
 .labelRow {
@@ -199,13 +337,6 @@
   display: inline-flex;
   gap: 2px;
 }
-.confirm {
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: var(--fs-xs);
-  color: var(--text-2);
-}
-
 /* Active conditions above the table: click the text to edit, ✕ to remove. */
 .chipBar {
   display: flex;
@@ -262,6 +393,7 @@
 
 /* ---------- Right column: results ---------- */
 .main {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -300,6 +432,12 @@
 .search input {
   width: 100%;
   padding-left: 30px;
+}
+.count {
+  flex: none;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  line-height: 20px;
 }
 .status {
   margin-left: auto;
@@ -362,6 +500,114 @@
   padding: 3px 12px;
   font: 600 var(--fs-2xs) / 1.5 var(--font-mono-stack);
   color: var(--text-2);
+}
+
+/* Strip on top of the table head: column sets, chooser, CSV. */
+.tableBar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--glass-2);
+}
+.setSeg button {
+  flex: none;
+  min-height: 26px;
+  padding: 0 12px;
+  font-size: var(--fs-xs);
+}
+.custom {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
+}
+.barSpacer {
+  flex: 1;
+}
+.chooser {
+  position: relative;
+}
+.chooserPop {
+  top: calc(100% + 6px);
+  right: 0;
+  left: auto;
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform-origin: top right;
+}
+.chooserPop .hint {
+  padding: 2px 4px 6px;
+}
+.chooserList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chooserRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 2px 0 6px;
+  border-radius: var(--r-sm);
+}
+.chooserRow:hover,
+.chooserRow:focus-within {
+  background: var(--fill-hover);
+}
+.chooserLabel {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.chooserLabel input {
+  accent-color: var(--accent);
+}
+.chooserLabel small {
+  font-size: var(--fs-2xs);
+}
+.chooserMove {
+  display: inline-flex;
+  flex: none;
+}
+/* Chevrons turned to point left / right: columns move sideways in the table. */
+.chooserMove svg {
+  transform: rotate(-90deg);
+}
+
+/* Undo toast for a deleted scan, inside the panel. */
+.toastSlot {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+.undoToast {
+  align-items: center;
+  width: auto;
+  max-width: 100%;
+  padding: 8px 8px 8px 14px;
+  pointer-events: auto;
+}
+.undoToast :global(.toast-text) {
+  padding-top: 0;
+  min-width: 0;
 }
 
 /* Table (inside the shared `.trades` recipe) */
@@ -439,9 +685,19 @@
 .rowActive td:first-child {
   box-shadow: inset 2px 0 0 var(--accent);
 }
+.trend,
+.signed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
 .trend {
   font-size: var(--fs-xs);
   font-weight: 600;
+}
+.table :global(.star) svg {
+  display: block;
 }
 .badgeInfo {
   background: var(--info-soft);

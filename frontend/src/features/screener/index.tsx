@@ -1,5 +1,5 @@
+import { Icon } from "@/components/shell/Icon";
 import { registerDockTab, registerOverlay, type OverlayProps } from "@/lib/registry";
-import { ScreenerIcon } from "./icons";
 import { SCREENER_ID, ScreenerPanel } from "./ScreenerPanel";
 import styles from "./screener.module.css";
 
@@ -16,5 +16,5 @@ function ScreenerFullView({ close }: OverlayProps) {
 
 const DockPanel = () => <ScreenerPanel />;
 
-registerDockTab({ id: SCREENER_ID, order: 110, title: "Screener", icon: <ScreenerIcon name="radar" size={18} />, component: DockPanel });
+registerDockTab({ id: SCREENER_ID, order: 110, title: "Screener", icon: <Icon name="radar" size={18} />, component: DockPanel });
 registerOverlay({ id: SCREENER_ID, title: "Screener", variant: "bare", component: ScreenerFullView });
