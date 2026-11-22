@@ -1,0 +1,85 @@
+import { Router, type Request, type Response } from "express";
+import { sendUpstreamError } from "../../exchanges/errors.js";
+import { BASE_RE } from "../coinalyze/index.js";
+import { UnknownTickerError } from "../sec/index.js";
+import type { DataServices } from "./services.js";
+import { sourceStatuses } from "./services.js";
+import { envelope, SourceUnavailableError, type Cached, type DataSourceInfo } from "./source.js";
+
+/** Browser cache lifetime: what is left of the server's TTL, at least 5 s and at most 5 min; a stale answer 15 s. */
+export function maxAgeSec(info: DataSourceInfo, c: Cached<unknown>, now = Date.now()): number {
+  if (c.stale) return 15;
+  return Math.min(300, Math.max(5, Math.floor((c.fetchedAt + info.ttlMs - now) / 1000)));
+}
+
+/**
+ * /api/data: the Tier 0 data panels. Every answer is an envelope with the data, the source's
+ * credit line and its freshness (feed, asOf, stale). A source that is switched off or has no key
+ * answers 503 with code source_disabled / source_no_key, so the browser hides that panel.
+ */
+export function dataRouter(services: DataServices) {
+  const r = Router();
+
+  const send = async <T>(res: Response, info: DataSourceInfo, load: () => Promise<Cached<T>>) => {
+    try {
+      const c = await load();
+      res.setHeader("Cache-Control", `public, max-age=${maxAgeSec(info, c)}`);
+      res.json(envelope(info, c));
+    } catch (err) {
+      if (err instanceof SourceUnavailableError) {
+        res.status(503).json({ error: err.message, code: err.code, source: info.id });
+        return;
+      }
+      if (err instanceof UnknownTickerError) {
+        res.status(404).json({ error: err.message, code: err.code });
+        return;
+      }
+      sendUpstreamError(res, err);
+    }
+  };
+
+  /** ?base=BTC (a coin ticker), or null after answering 400. */
+  const baseOf = (req: Request, res: Response): string | null => {
+    const v = typeof req.query.base === "string" ? req.query.base.trim().toUpperCase() : "";
+    if (BASE_RE.test(v)) return v;
+    res.status(400).json({ error: "base must be a coin ticker such as BTC" });
+    return null;
+  };
+
+  r.get("/sources", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.json(sourceStatuses());
+  });
+
+  r.get("/crypto/overview", (_req, res) => send(res, services.cmc.info, () => services.cmc.overview()));
+
+  r.get("/derivs/aggregate", (req, res) => {
+    const base = baseOf(req, res);
+    if (base) void send(res, services.coinalyze.info, () => services.coinalyze.aggregate(base));
+  });
+
+  r.get("/derivs/aggregate/history", (req, res) => {
+    const base = baseOf(req, res);
+    if (!base) return;
+    const days = Math.min(Math.max(Math.floor(Number(req.query.days)) || 30, 1), 365);
+    res.setHeader("Cache-Control", "public, max-age=60");
+    res.json({ source: services.coinalyze.info.id, credit: services.coinalyze.info.credit, base, points: services.coinalyze.history(base, Date.now() - days * 86_400_000) });
+  });
+
+  r.get("/sentiment/fear-greed", (_req, res) => send(res, services.fearGreed.info, () => services.fearGreed.latest()));
+
+  r.get("/news", (req, res) => {
+    const base = baseOf(req, res);
+    if (base) void send(res, services.gdelt.info, () => services.gdelt.headlines(base));
+  });
+
+  r.get("/macro/fx", (_req, res) => send(res, services.fx.info, () => services.fx.board()));
+  r.get("/macro/metals", (_req, res) => send(res, services.metals.info, () => services.metals.board()));
+  r.get("/macro/yields", (_req, res) => send(res, services.treasury.info, () => services.treasury.curve()));
+  r.get("/macro/rates", (_req, res) => send(res, services.fred.info, () => services.fred.board()));
+  r.get("/macro/energy", (_req, res) => send(res, services.eia.info, () => services.eia.board()));
+
+  r.get("/fundamentals/:ticker", (req, res) => send(res, services.sec.info, () => services.sec.fundamentals(String(req.params.ticker))));
+
+  return r;
+}
