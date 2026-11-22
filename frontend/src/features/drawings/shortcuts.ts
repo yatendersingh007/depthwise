@@ -1,3 +1,4 @@
+import { AI_PANEL_KEY, AI_RANGE_KEY } from "../ai-analyst/keys";
 import type { DrawingType } from "./model";
 import { ALERT_KEY, TOOLS, shortcutLabel, type Binding } from "./tools";
 
@@ -184,6 +185,16 @@ export function shortcutSections(keymap: ResolvedKeymap = DEFAULT_KEYMAP): Short
         { keys: "Shift+F10", label: "Chart menu with Alert at price, at the crosshair or last price" },
         { keys: "Right-click", label: "Chart or price scale: Alert at the price under the pointer" },
         { keys: "Enter", label: "With the alert tool armed: new alert at the last price" },
+      ],
+    },
+    {
+      title: "AI analyst",
+      rows: [
+        {
+          keys: AI_PANEL_KEY.label,
+          label: "Go to the analyst's message box, or back to the chart. Inside the panel, Esc closes the history, stops an answer, clears the range, then returns to the chart",
+        },
+        { keys: AI_RANGE_KEY.label, label: "Explain selection: pick bars on the chart to ask about" },
       ],
     },
     { title: "Help", rows: [{ keys: SHORTCUTS_KEY, label: "Show this list" }] },

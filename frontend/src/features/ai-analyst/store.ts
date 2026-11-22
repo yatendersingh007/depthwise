@@ -48,6 +48,38 @@ const subscribe = (fn: () => void) => {
 
 export const useCopilotStore = () => useSyncExternalStore(subscribe, () => state, () => state);
 
+/** Bumped by the panel chord (Alt+Y): the panel focuses its message box when it changes. */
+let focusRequest = 0;
+const focusListeners = new Set<() => void>();
+export const requestComposerFocus = () => {
+  focusRequest++;
+  focusListeners.forEach((fn) => fn());
+};
+export const useComposerFocusRequest = () =>
+  useSyncExternalStore(
+    (fn) => {
+      focusListeners.add(fn);
+      return () => {
+        focusListeners.delete(fn);
+      };
+    },
+    () => focusRequest,
+    () => 0,
+  );
+
+/** Where focus was before the chord moved it into the panel; Escape or the chord again returns there. */
+let returnTarget: HTMLElement | null = null;
+export const rememberReturnFocus = (el: Element | null) => {
+  returnTarget = el instanceof HTMLElement && el !== document.body ? el : null;
+};
+/** Moves focus back out of the panel: to where it came from, or else to the chart grid. */
+export function leavePanel() {
+  const target = returnTarget?.isConnected ? returnTarget : document.getElementById("charts");
+  returnTarget = null;
+  if (target) target.focus();
+  else (document.activeElement as HTMLElement | null)?.blur();
+}
+
 export const setSelecting = (selecting: boolean) => set({ selecting });
 export const setSelection = (selection: RangeSelection | null) => set({ selection, selecting: false });
 export const requestPrompt = (prompt: string) => set({ request: { id: nextRequest++, prompt } });

@@ -5,9 +5,10 @@ import { ApiError } from "@/lib/api";
 import { loadJson, saveJson } from "@/lib/storage";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import type { Interval } from "@/lib/types";
-import { fetchAiStatus, streamChat, type AiStatus, type ChatContext, type ChatStreamEvent, type Credits } from "./api";
+import { fetchAiStatus, sendFeedback, streamChat, type AiStatus, type AnswerRating, type ChatContext, type ChatStreamEvent, type Credits } from "./api";
 import { isProposal, type Proposal } from "./spec";
 import type { RangeSelection } from "./store";
+import { THREADS_KEY, fileThread, sanitizeThreads, takeThread, type ChatThread } from "./threads";
 
 const STORAGE_KEY = "tradeview:ai-chat";
 const KEEP_MESSAGES = 40;
@@ -53,6 +54,8 @@ export interface ChatMessage {
   notices?: string[];
   error?: string;
   streaming?: boolean;
+  /** The user's rating of an answer. */
+  feedback?: AnswerRating;
 }
 
 /** Extra chart context for one request. */
@@ -63,14 +66,19 @@ export interface SendExtras {
 
 export type StatusState = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; status: AiStatus };
 
-const uid = () => Math.random().toString(36).slice(2, 10);
+const uid = () => Math.random().toString(36).slice(2, 10).padEnd(8, "0");
 
-function restore(): ChatMessage[] {
-  const saved = loadJson<{ messages?: unknown }>(STORAGE_KEY, {});
-  if (!Array.isArray(saved.messages)) return [];
-  return (saved.messages as ChatMessage[])
-    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-    .map((m) => ({ ...m, streaming: false, proposals: m.proposals?.filter((p) => isProposal(p.proposal)) }));
+const validMessages = (raw: unknown): ChatMessage[] =>
+  Array.isArray(raw)
+    ? (raw as ChatMessage[])
+        .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+        .map((m) => ({ ...m, streaming: false, proposals: m.proposals?.filter((p) => isProposal(p.proposal)) }))
+    : [];
+
+function restore(): { messages: ChatMessage[]; threadId: string } {
+  const saved = loadJson<{ messages?: unknown; threadId?: unknown }>(STORAGE_KEY, {});
+  const threadId = typeof saved.threadId === "string" && /^[a-z0-9]{4,40}$/i.test(saved.threadId) ? saved.threadId : uid();
+  return { messages: validMessages(saved.messages), threadId };
 }
 
 export function errorMessage(err: unknown): string {
@@ -80,6 +88,30 @@ export function errorMessage(err: unknown): string {
   }
   if (err instanceof TypeError) return "Couldn't reach the server. Check your connection and try again.";
   return "Something went wrong. Try again.";
+}
+
+/**
+ * One stream event applied to the answer being written (pure; credits are handled by the caller).
+ * `newId` names a proposal card.
+ */
+export function messageAfter(m: ChatMessage, e: ChatStreamEvent, newId: () => string = uid): ChatMessage {
+  switch (e.type) {
+    case "text":
+      return { ...m, content: m.content + e.delta };
+    case "tool": {
+      const tools = m.tools ?? [];
+      const next = { id: e.id, name: e.name, status: e.status, summary: e.summary };
+      return { ...m, tools: tools.some((t) => t.id === e.id) ? tools.map((t) => (t.id === e.id ? next : t)) : [...tools, next] };
+    }
+    case "proposal":
+      return isProposal(e.proposal) ? { ...m, proposals: [...(m.proposals ?? []), { id: newId(), proposal: e.proposal, state: "pending" }] } : m;
+    case "notice":
+      return { ...m, notices: [...(m.notices ?? []), e.message] };
+    case "error":
+      return { ...m, error: e.message };
+    default:
+      return m;
+  }
 }
 
 /** The request context and the matching "data used" record for one question. */
@@ -120,14 +152,20 @@ export function retryRequest(
   return { range: original, extras: { indicators, visible: failed.used?.visible } };
 }
 
-/** Conversation state, streaming and persistence for the AI analyst panel. */
+/** Conversation state, streaming, earlier conversations and persistence for the AI analyst panel. */
 export function useCopilot(symbol: string, interval: Interval) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [threadId, setThreadId] = useState("");
+  const [threads, setThreadsState] = useState<ChatThread[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [status, setStatus] = useState<StatusState>({ kind: "loading" });
   const abortRef = useRef<AbortController | null>(null);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
 
   const loadStatus = useCallback(async (signal?: AbortSignal) => {
     setStatus((s) => (s.kind === "ready" ? s : { kind: "loading" }));
@@ -140,12 +178,20 @@ export function useCopilot(symbol: string, interval: Interval) {
   }, []);
 
   useEffect(() => {
-    setMessages(restore());
+    const saved = restore();
+    setMessages(saved.messages);
+    setThreadId(saved.threadId);
+    setThreadsState(sanitizeThreads(loadJson<unknown>(THREADS_KEY, [])));
     setHydrated(true);
     const ctrl = new AbortController();
     void loadStatus(ctrl.signal);
     const off = onRemoteStateApplied((keys) => {
-      if (keys.includes(STORAGE_KEY) && !abortRef.current) setMessages(restore());
+      if (keys.includes(STORAGE_KEY) && !abortRef.current) {
+        const next = restore();
+        setMessages(next.messages);
+        setThreadId(next.threadId);
+      }
+      if (keys.includes(THREADS_KEY)) setThreadsState(sanitizeThreads(loadJson<unknown>(THREADS_KEY, [])));
     });
     return () => {
       ctrl.abort();
@@ -156,8 +202,14 @@ export function useCopilot(symbol: string, interval: Interval) {
 
   useEffect(() => {
     if (!hydrated || messages.some((m) => m.streaming)) return;
-    saveJson(STORAGE_KEY, { messages: messages.slice(-KEEP_MESSAGES) });
-  }, [hydrated, messages]);
+    saveJson(STORAGE_KEY, { messages: messages.slice(-KEEP_MESSAGES), threadId });
+  }, [hydrated, messages, threadId]);
+
+  const setThreads = useCallback((next: ChatThread[]) => {
+    threadsRef.current = next;
+    setThreadsState(next);
+    saveJson(THREADS_KEY, next);
+  }, []);
 
   const setCredits = useCallback((credits: Credits) => {
     setStatus((s) => (s.kind === "ready" ? { kind: "ready", status: { ...s.status, credits } } : s));
@@ -169,28 +221,9 @@ export function useCopilot(symbol: string, interval: Interval) {
 
   const apply = useCallback(
     (id: string, e: ChatStreamEvent) => {
-      switch (e.type) {
-        case "meta":
-        case "done":
-          setCredits(e.credits);
-          return;
-        case "text":
-          return patch(id, (m) => ({ ...m, content: m.content + e.delta }));
-        case "tool":
-          return patch(id, (m) => {
-            const tools = m.tools ?? [];
-            const next = { id: e.id, name: e.name, status: e.status, summary: e.summary };
-            return { ...m, tools: tools.some((t) => t.id === e.id) ? tools.map((t) => (t.id === e.id ? next : t)) : [...tools, next] };
-          });
-        case "proposal":
-          if (!isProposal(e.proposal)) return;
-          return patch(id, (m) => ({ ...m, proposals: [...(m.proposals ?? []), { id: uid(), proposal: e.proposal, state: "pending" }] }));
-        case "notice":
-          return patch(id, (m) => ({ ...m, notices: [...(m.notices ?? []), e.message] }));
-        case "error":
-          if (e.credits) setCredits(e.credits);
-          return patch(id, (m) => ({ ...m, error: e.message }));
-      }
+      if (e.type === "meta" || e.type === "done") return setCredits(e.credits);
+      if (e.type === "error" && e.credits) setCredits(e.credits);
+      patch(id, (m) => messageAfter(m, e));
     },
     [patch, setCredits],
   );
@@ -274,11 +307,51 @@ export function useCopilot(symbol: string, interval: Interval) {
     [patch],
   );
 
-  const clear = useCallback(() => {
+  /** Rates an answer (or, with the same rating again, withdraws it). Saved with the chat; sent to the server when signed in. */
+  const rate = useCallback(
+    (messageId: string, rating: AnswerRating) => {
+      const m = messagesRef.current.find((x) => x.id === messageId);
+      if (!m || m.role !== "assistant") return;
+      const next = m.feedback === rating ? undefined : rating;
+      patch(messageId, (x) => ({ ...x, feedback: next }));
+      void sendFeedback({
+        answerId: messageId,
+        rating: next ?? null,
+        symbol: m.used?.symbol,
+        interval: m.used?.interval,
+        tools: [...new Set((m.tools ?? []).map((t) => t.name).filter((n) => /^[a-z_]{1,40}$/.test(n)))].slice(0, 12),
+      }).catch(() => {
+        // Ratings are best effort: the local mark stays even when the server can't be reached.
+      });
+    },
+    [patch],
+  );
+
+  /** Files the open conversation in the history and starts an empty one. */
+  const newChat = useCallback(() => {
     abortRef.current?.abort();
+    setThreads(fileThread(threadsRef.current, { id: threadIdRef.current || uid(), messages: messagesRef.current, symbol, interval }));
+    setThreadId(uid());
     setMessages([]);
-  }, []);
+  }, [setThreads, symbol, interval]);
+
+  /** Opens an earlier conversation; the open one is filed first. */
+  const openThread = useCallback(
+    (id: string) => {
+      if (id === threadIdRef.current) return;
+      abortRef.current?.abort();
+      const filed = fileThread(threadsRef.current, { id: threadIdRef.current || uid(), messages: messagesRef.current, symbol, interval });
+      const taken = takeThread(filed, id);
+      if (!taken) return;
+      setThreads(taken.rest);
+      setThreadId(taken.thread.id);
+      setMessages(taken.thread.messages.map((m) => ({ ...m, streaming: false })));
+    },
+    [setThreads, symbol, interval],
+  );
+
+  const deleteThread = useCallback((id: string) => setThreads(threadsRef.current.filter((t) => t.id !== id)), [setThreads]);
 
   const streaming = messages.some((m) => m.streaming);
-  return { messages, status, streaming, send, stop, retry, questionFor, clear, setProposalState, reloadStatus: loadStatus };
+  return { messages, status, streaming, send, stop, retry, questionFor, newChat, openThread, deleteThread, threads, threadId, rate, setProposalState, reloadStatus: loadStatus };
 }

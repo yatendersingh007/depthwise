@@ -22,22 +22,9 @@
   height: 28px;
   flex: none;
   border-radius: var(--r-sm);
-  background: var(--accent-gradient);
-  box-shadow: var(--accent-glow);
-  color: var(--on-accent);
-}
-.brand :global(.icon) {
-  animation: twinkle 3.2s var(--ease-out) infinite;
-}
-@keyframes twinkle {
-  0%,
-  80%,
-  100% {
-    transform: scale(1) rotate(0);
-  }
-  88% {
-    transform: scale(1.18) rotate(12deg);
-  }
+  background: var(--fill-active);
+  border: 1px solid var(--border);
+  color: var(--accent);
 }
 .titles {
   display: flex;
@@ -73,11 +60,27 @@
   background: var(--warn-soft);
 }
 
-.disclaimer {
+.subtitle kbd {
   font-size: var(--fs-2xs);
-  color: var(--text-3);
+}
+/* Readable at a glance: body-size text in the secondary ink (not the faint tertiary one). */
+.disclaimer {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
   line-height: 1.45;
-  padding: 0 4px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--fill-sunken);
+  border: 1px solid var(--border);
+}
+/* A signed change with a neutral direction mark (never the price up/down colors). */
+.change {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-2);
+  font-weight: 700;
 }
 
 /* Context row */
@@ -238,14 +241,14 @@
   height: 6px;
   flex: none;
   border-radius: 50%;
-  background: var(--up);
+  background: var(--text-3);
 }
 .tool.toolRunning .dot {
   background: var(--accent);
   animation: pulse 1s var(--ease-out) infinite;
 }
 .tool.toolError .dot {
-  background: var(--down);
+  background: var(--warn);
 }
 @keyframes pulse {
   50% {
@@ -287,7 +290,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s-2);
-  background: var(--down-soft);
+  background: var(--fill-sunken);
+  border: 1px solid var(--warn);
 }
 
 /* Markdown */
@@ -468,67 +472,147 @@
   gap: 6px;
   font-size: var(--fs-xs);
   font-weight: 700;
-  color: var(--up);
+  color: var(--text-2);
+}
+.done :global(.icon) {
+  color: var(--accent);
+}
+/* The confirming action of a card: an accent tint, not the gradient (that is kept for Send). */
+.confirm:global(.btn) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.confirm:global(.btn):hover:not(:disabled) {
+  background: var(--fill-active);
 }
 .dismissed {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
 
-/* Empty state / suggestions */
+/* Empty state (.empty-state recipe): a compact card for this chart, then suggestions built from it. */
 .welcome {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: var(--s-3);
-  padding: var(--s-2) 2px;
+  padding: var(--s-3) 2px;
+}
+.ctxCard {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
 }
 .welcomeText {
+  margin: 0;
   font-size: var(--fs-sm);
   color: var(--text-2);
   line-height: 1.55;
 }
 .suggestions {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 6px;
 }
 .suggestion {
   display: flex;
-  align-items: flex-start;
-  gap: var(--s-2);
-  width: 100%;
-  min-height: 44px;
-  padding: 9px 12px;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 52px;
+  padding: 8px 12px;
   border-radius: var(--r-md);
   text-align: left;
   background: var(--fill-sunken);
   border: 1px solid var(--border);
-  transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), transform var(--dur-2) var(--ease-spring);
+  transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
 .suggestion:hover:not(:disabled) {
   background: var(--fill-hover);
   border-color: var(--border-strong);
-  transform: translateY(-1px);
 }
 .suggestion:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.suggestion :global(.icon) {
-  flex: none;
-  margin-top: 1px;
-  color: var(--accent);
-}
 .suggestion b {
-  display: block;
   font-size: var(--fs-sm);
   font-weight: 700;
+  color: var(--text);
 }
 .suggestion small {
-  display: block;
-  margin-top: 1px;
   font-size: var(--fs-xs);
-  color: var(--text-3);
+  color: var(--text-2);
   line-height: 1.4;
+}
+
+/* Earlier chats, listed inside the panel. */
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  flex: 1;
+  min-height: 0;
+}
+.threadList {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.threadRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.threadOpen:global(.menu-row) {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-height: 44px;
+  text-align: left;
+}
+.threadTitle {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.threadMeta {
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+}
+
+/* Under every finished answer: the short reminder, copy and the helpful / wrong marks. */
+.answerFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--s-2);
+}
+.answerNote {
+  flex: 1;
+  min-width: 140px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.answerTools {
+  display: inline-flex;
+  gap: 2px;
+}
+.answerTools :global(.icon-btn)[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.thanks {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
 }
 .skeletonStack {
   display: flex;
@@ -677,7 +761,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .brand :global(.icon),
   .tool.toolRunning .dot,
   .typing span,
   .msg,
