@@ -21,7 +21,7 @@ export const scriptUrl = (kind: WidgetKind) => `${WIDGET_SCRIPT_BASE}embed-widge
 export type WidgetMarket = "india" | "global" | "calendar";
 
 export interface WidgetSymbol {
-  /** Exchange-qualified id the widget understands, e.g. "NSE:RELIANCE". */
+  /** Exchange-qualified id the widget understands, e.g. "BSE:RELIANCE". */
   id: string;
   /** Our label. */
   name: string;
@@ -31,18 +31,20 @@ export interface WidgetSymbol {
   secTicker?: string;
 }
 
-/** India: the index complex first (what Indian users watch most), then the large caps. */
+/**
+ * India: the index first, then the large caps. Every id is a BSE listing: the free embeddable
+ * widgets refuse NSE symbols (they load as an invalid symbol), so NSE ids, and the NSE-only Nifty
+ * indices, must not come back here. widgets.test.ts pins this.
+ */
 export const INDIA_SYMBOLS: readonly WidgetSymbol[] = [
-  { id: "NSE:NIFTY", name: "Nifty 50", kind: "index", market: "india" },
-  { id: "NSE:BANKNIFTY", name: "Nifty Bank", kind: "index", market: "india" },
   { id: "BSE:SENSEX", name: "BSE Sensex", kind: "index", market: "india" },
-  { id: "NSE:HDFCBANK", name: "HDFC Bank", kind: "stock", market: "india" },
-  { id: "NSE:ICICIBANK", name: "ICICI Bank", kind: "stock", market: "india" },
-  { id: "NSE:RELIANCE", name: "Reliance Industries", kind: "stock", market: "india" },
-  { id: "NSE:SBIN", name: "State Bank of India", kind: "stock", market: "india" },
-  { id: "NSE:INFY", name: "Infosys", kind: "stock", market: "india" },
-  { id: "NSE:TCS", name: "Tata Consultancy Services", kind: "stock", market: "india" },
-  { id: "NSE:AXISBANK", name: "Axis Bank", kind: "stock", market: "india" },
+  { id: "BSE:HDFCBANK", name: "HDFC Bank", kind: "stock", market: "india" },
+  { id: "BSE:ICICIBANK", name: "ICICI Bank", kind: "stock", market: "india" },
+  { id: "BSE:RELIANCE", name: "Reliance Industries", kind: "stock", market: "india" },
+  { id: "BSE:SBIN", name: "State Bank of India", kind: "stock", market: "india" },
+  { id: "BSE:INFY", name: "Infosys", kind: "stock", market: "india" },
+  { id: "BSE:TCS", name: "Tata Consultancy Services", kind: "stock", market: "india" },
+  { id: "BSE:AXISBANK", name: "Axis Bank", kind: "stock", market: "india" },
 ];
 
 /**
@@ -72,7 +74,7 @@ export const WIDGET_SYMBOLS: readonly WidgetSymbol[] = [...INDIA_SYMBOLS, ...GLO
 
 export const symbolsFor = (market: Exclude<WidgetMarket, "calendar">) => (market === "india" ? INDIA_SYMBOLS : GLOBAL_SYMBOLS);
 
-/** The ticker part of "NSE:RELIANCE". */
+/** The ticker part of "BSE:RELIANCE". */
 export const tickerOf = (id: string) => id.slice(id.indexOf(":") + 1);
 
 /** Catalogue entry for a widget id, or a bare entry for any other widget-only id. */
@@ -81,8 +83,15 @@ export function widgetSymbol(id: string): WidgetSymbol | null {
   if (known) return known;
   if (!isWidgetOnly(id)) return null;
   const exchange = id.slice(0, id.indexOf(":")).toUpperCase();
-  const india = exchange === "NSE" || exchange === "BSE";
-  return { id, name: tickerOf(id), kind: "stock", market: india ? "india" : "global" };
+  if (exchange === "NSE") {
+    // The free widgets refuse NSE ids: open the same company's BSE listing instead. The Nifty
+    // indices are NSE-only, so they have no widget entry (the view falls back to its default).
+    const ticker = tickerOf(id).toUpperCase();
+    if (/NIFTY/.test(ticker)) return null;
+    const bse = `BSE:${ticker}`;
+    return WIDGET_SYMBOLS.find((s) => s.id === bse) ?? { id: bse, name: ticker, kind: "stock", market: "india" };
+  }
+  return { id, name: tickerOf(id), kind: "stock", market: exchange === "BSE" ? "india" : "global" };
 }
 
 /** Catalogue matches for a symbol-search query (ticker or name, prefix matches first). */
@@ -115,7 +124,7 @@ export function widgetConfig(kind: WidgetKind, theme: WidgetTheme, opts: { symbo
     case "advanced-chart":
       return {
         autosize: true,
-        symbol: opts.symbol ?? "NSE:NIFTY",
+        symbol: opts.symbol ?? INDIA_SYMBOLS[0].id,
         interval: "D",
         timezone: (opts.market ?? widgetSymbol(opts.symbol ?? "")?.market) === "india" ? "Asia/Kolkata" : "Etc/UTC",
         theme,

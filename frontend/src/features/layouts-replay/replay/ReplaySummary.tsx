@@ -10,7 +10,7 @@ const W = 480;
 const H = 96;
 
 /** Equity over the replay, with the starting balance as a dashed baseline. */
-function EquityCurve({ values, start }: { values: number[]; start: number }) {
+function EquityCurve({ values, start, currency }: { values: number[]; start: number; currency: string }) {
   const lo = Math.min(start, ...values);
   const hi = Math.max(start, ...values);
   const span = hi - lo || 1;
@@ -18,7 +18,7 @@ function EquityCurve({ values, start }: { values: number[]; start: number }) {
   const pts = values.map((v, i) => `${((i / (values.length - 1)) * W).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   const up = values[values.length - 1] >= start;
   return (
-    <svg className="lr-curve" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`Equity from ${formatMoney(start)} to ${formatMoney(values[values.length - 1])} USDT`}>
+    <svg className="lr-curve" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`Equity from ${formatMoney(start)} to ${formatMoney(values[values.length - 1])} ${currency}`}>
       <line x1="0" x2={W} y1={y(start)} y2={y(start)} className="lr-curve-base" />
       <polyline points={pts} className={up ? "lr-curve-up" : "lr-curve-down"} />
     </svg>
@@ -46,6 +46,7 @@ export default function ReplaySummary({ data, close }: OverlayProps) {
     );
   }
   const { stats: s } = data;
+  const currency = data.currency ?? "USDT";
   const beat = s.returnPct - s.buyHoldPct;
 
   return (
@@ -61,13 +62,13 @@ export default function ReplaySummary({ data, close }: OverlayProps) {
       <div className="lr-summary-hero">
         <span className={`lr-summary-ret num ${s.returnPct >= 0 ? "up" : "down"}`}>{formatPct(s.returnPct)}</span>
         <span className="muted">
-          {formatSignedMoney(s.net)} USDT · {beat >= 0 ? "beat" : "trailed"} buy &amp; hold ({formatPct(s.buyHoldPct)}) by {formatPct(Math.abs(beat), false)}
+          {formatSignedMoney(s.net)} {currency} · {beat >= 0 ? "beat" : "trailed"} buy &amp; hold ({formatPct(s.buyHoldPct)}) by {formatPct(Math.abs(beat), false)}
         </span>
       </div>
       {s.trades === 0 ? (
         <p className="tester-desc">No trades in this replay, so the balance stayed at the start.</p>
       ) : (
-        Array.isArray(data.curve) && data.curve.length > 1 && <EquityCurve values={data.curve} start={s.startBalance} />
+        Array.isArray(data.curve) && data.curve.length > 1 && <EquityCurve values={data.curve} start={s.startBalance} currency={currency} />
       )}
       <div className="stats">
         <Stat label="Trades" value={String(s.trades)} hint={`${s.wins} won · ${s.losses} lost`} />

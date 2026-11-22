@@ -36,6 +36,29 @@
   font-size: var(--fs-md);
   font-weight: 800;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Header plus the credits row. The pill sits beside the title when the panel is wide enough, else
+   on its own row under it (only one of the two copies is ever displayed). */
+.top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  container-type: inline-size;
+}
+.creditsRow {
+  display: none;
+  padding-left: calc(28px + var(--s-2) + 2px);
+}
+@container (max-width: 480px) {
+  .creditsInline {
+    display: none;
+  }
+  .creditsRow {
+    display: flex;
+  }
 }
 .subtitle {
   font-size: var(--fs-2xs);

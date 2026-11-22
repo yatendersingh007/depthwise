@@ -59,7 +59,7 @@ const ctx: AppContext = {
     bcryptRounds: 12,
     loginLimit: E2E ? e2eLimit : { windowMs: 15 * 60_000, max: 10 },
     registerLimit: E2E ? e2eLimit : { windowMs: 60 * 60_000, max: 5 },
-    ...(E2E ? { mailLimit: e2eLimit, accountMailLimit: e2eLimit } : {}),
+    ...(E2E ? { mailLimit: e2eLimit, accountMailLimit: e2eLimit, takenEmailLimit: e2eLimit } : {}),
   },
   frontendOrigins: FRONTEND_ORIGINS,
   publicApiUrl: PUBLIC_API_URL,

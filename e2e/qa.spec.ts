@@ -114,6 +114,31 @@ test.describe("V5 manual checks", () => {
     await expect(controls).toBeHidden();
   });
 
+  test("in a 4-chart grid the Rewind badge keeps clear of every legend", async ({ page }) => {
+    await openApp(page);
+    await page.getByRole("group", { name: "Chart layout" }).getByRole("button", { name: "4 charts", exact: true }).click();
+    await expect(cell(page, 3)).toBeVisible();
+    await expect(legend(page, 3)).toBeVisible({ timeout: 60_000 });
+    await cell(page, 0).click({ position: { x: 120, y: 120 } });
+    await page.locator(".topbar").getByRole("button", { name: "Rewind", exact: true }).click();
+    await page.getByRole("region", { name: "Rewind: pick a start" }).getByRole("group", { name: "Start bars back" }).getByRole("button").first().click();
+    const controls = page.getByRole("region", { name: "Rewind controls" });
+    await expect(controls).toBeVisible({ timeout: 30_000 });
+    await expect(cell(page, 0).locator(".lr-rewind-badge")).toBeVisible();
+    await page.waitForTimeout(500);
+    for (let i = 0; i < 4; i++) {
+      const badge = cell(page, i).locator(".lr-rewind-badge");
+      if (!(await badge.isVisible())) continue; // only linked cells follow along
+      const [badgeBox, legendBox] = await Promise.all([badge.boundingBox(), legend(page, i).boundingBox()]);
+      expect(intersects(badgeBox!, legendBox!), `Rewind badge covers the legend in cell ${i + 1}`).toBe(false);
+      const ix = cell(page, i).locator(".chart-wrap > .ix-legend").first();
+      if (await ix.isVisible()) expect(intersects(badgeBox!, (await ix.boundingBox())!), `Rewind badge covers the indicator legend in cell ${i + 1}`).toBe(false);
+    }
+    await shot(page, "qa-rewind-badge-grid");
+    await controls.getByRole("button", { name: "Exit" }).click();
+    await expect(controls).toBeHidden();
+  });
+
   test("the date-range bar keeps clear of the RSI pane", async ({ page }) => {
     await openApp(page);
     const range = cell(page).getByRole("toolbar", { name: "Date range" });

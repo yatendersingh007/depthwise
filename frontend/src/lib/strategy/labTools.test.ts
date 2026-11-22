@@ -7,7 +7,7 @@ import { runJob } from "./job";
 import { computeMetrics } from "./metrics";
 import { METRIC_INFO, metricInfo } from "./metricInfo";
 import { barsInRange, describeRange, finerInterval, klineWindows, rangeProblem, resolveRange, WARMUP_BARS } from "./range";
-import { MAX_SNAPSHOT_BYTES, buildSnapshot, encodeSnapshot, pairsToPoints, parseSnapshot } from "./share";
+import { MAX_SNAPSHOT_BYTES, buildSnapshot, encodeSnapshot, pairsToPoints, parseSnapshot, reportSources } from "./share";
 import { SPEC_TEMPLATES } from "./templates";
 import { buildLogRows, rowAtTime, scrollToRow, virtualWindow } from "./tradelog";
 
@@ -298,6 +298,23 @@ describe("shared report snapshots (strategy-37)", () => {
     expect(parseSnapshot({ ...raw, metrics: { ...raw.metrics, netProfit: "lots" } })).toBeNull();
     const back = parseSnapshot({ ...raw, trades: [...raw.trades, { side: "up" }, 7] })!;
     expect(back.trades).toHaveLength(raw.trades.length);
+  });
+
+  it("freezes the market-data credit of the venues it read", () => {
+    const { snapshot, json } = buildSnapshot({ ...input, symbols: ["BTCUSDT", "BINANCE:ETHUSDT.P"] });
+    expect(snapshot.sources).toEqual([{ id: "binance", text: "Binance public market data", url: expect.stringMatching(/^https:\/\/developers\.binance\.com\//) }]);
+    expect(reportSources(parseSnapshot(JSON.parse(json))!)).toEqual(snapshot.sources);
+  });
+
+  it("credits older reports from their symbols, and never keeps unsafe links", () => {
+    const { snapshot } = buildSnapshot(input);
+    const raw = JSON.parse(encodeSnapshot(snapshot));
+    delete raw.sources;
+    const old = parseSnapshot(raw)!;
+    expect(old.sources).toBeUndefined();
+    expect(reportSources(old).map((s) => s.text)).toEqual(["Binance public market data"]);
+    const hostile = parseSnapshot({ ...raw, sources: [{ id: "x", text: "Click", url: "javascript:alert(1)" }, { id: "", text: "no id" }, 5] })!;
+    expect(hostile.sources).toEqual([{ id: "x", text: "Click", url: "" }]);
   });
 });
 

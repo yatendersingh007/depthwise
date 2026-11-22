@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type RefObject, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { formatPrice, formatTime } from "@/lib/format";
 import { INTERVAL_SECONDS, intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -10,7 +10,7 @@ import { shortcutLabel } from "../../drawings/tools";
 import { timeStep } from "../chart/goto";
 import { FIcon } from "../icons";
 import { SPEEDS } from "./engine";
-import { clampDrag, snapDock, type DragOffset } from "./drag";
+import { clampDrag, reclampDrag, snapDock, type DragOffset } from "./drag";
 import { rewindReserve } from "./reserve";
 import { typedStart } from "./start";
 import {
@@ -79,12 +79,12 @@ function useDraggable() {
   const [offset, setOffset] = useState<DragOffset | null>(null);
   const drag = useRef<{ x: number; y: number; from: DragOffset } | null>(null);
 
-  const bounds = (el: HTMLElement) => {
-    const bar = el.closest<HTMLElement>(".lr-replay");
-    const wrap = el.closest<HTMLElement>(".chart-wrap");
-    if (!bar || !wrap) return null;
-    return { cellW: wrap.clientWidth, cellH: wrap.clientHeight, barW: bar.offsetWidth, barH: bar.offsetHeight };
-  };
+  /** Keeps a moved bar inside its cell when the cell resizes, and re-docks it in a too-short cell. */
+  const reclamp = useCallback((el: HTMLElement) => {
+    if (drag.current) return; // the pointer handlers clamp while dragging
+    const b = bounds(el);
+    if (b) setOffset((o) => reclampDrag(o, b));
+  }, []);
 
   const moveTo = (el: HTMLElement, next: DragOffset) => {
     const b = bounds(el);
@@ -134,7 +134,28 @@ function useDraggable() {
   };
 
   const style = offset ? { transform: `translate(calc(-50% + ${offset.x}px), ${offset.y}px)` } : undefined;
-  return { docked: offset == null, style, grip };
+  return { docked: offset == null, style, grip, reclamp };
+}
+
+/** The cell and bar sizes the drag is clamped to. */
+function bounds(el: HTMLElement) {
+  const bar = el.closest<HTMLElement>(".lr-replay");
+  const wrap = el.closest<HTMLElement>(".chart-wrap");
+  if (!bar || !wrap) return null;
+  return { cellW: wrap.clientWidth, cellH: wrap.clientHeight, barW: bar.offsetWidth, barH: bar.offsetHeight };
+}
+
+/** Re-clamps a dragged bar whenever its cell (or the bar itself) changes size. */
+function useReclampOnResize(ref: RefObject<HTMLDivElement | null>, reclamp: (el: HTMLElement) => void, phase: string) {
+  useLayoutEffect(() => {
+    const bar = ref.current;
+    const wrap = bar?.closest<HTMLElement>(".chart-wrap");
+    if (!bar || !wrap) return;
+    const ro = new ResizeObserver(() => reclamp(bar));
+    ro.observe(wrap);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, [ref, reclamp, phase]); // each phase renders its own bar element
 }
 
 function Grip({ grip }: { grip: ReturnType<typeof useDraggable>["grip"] }) {
@@ -161,8 +182,9 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
   const { keymap } = useRewindKeys();
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
-  const { docked, style, grip } = useDraggable();
+  const { docked, style, grip, reclamp } = useDraggable();
   const room = useReserveRoom(session.phase, docked);
+  useReclampOnResize(room, reclamp, session.phase);
   const intraday = INTERVAL_SECONDS[session.interval] < 86_400;
 
   const startFromDate = (e: FormEvent) => {

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { menuKeys } from "@/lib/a11y";
 import { ACCOUNT_OVERLAY, type SettingsTabId } from "@/lib/account";
-import { flushCloudSync } from "@/lib/cloudSync";
 import { useWorkspace } from "@/lib/workspace";
 import Avatar from "./Avatar";
 import { sendVerificationEmail, toFormError } from "./api";
@@ -120,7 +119,9 @@ export default function AccountMenu() {
   const syncNow = async () => {
     setBusy("sync");
     try {
-      await flushCloudSync();
+      await auth.syncNow();
+    } catch {
+      // Unreachable server: the sync status already says offline.
     } finally {
       setBusy(null);
     }

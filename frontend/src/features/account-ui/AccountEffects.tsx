@@ -55,6 +55,16 @@ export default function AccountEffects() {
     notify({ kind: "fill", title: `Welcome, ${auth.user.displayName}`, body: "Signed in with Google. Cloud sync is on." });
   }, [auth.status, auth.user, notify]);
 
+  // The server ended this session (a password reset elsewhere signs out every device): say so, offer sign-in.
+  const ended = auth.sessionEnded;
+  const seenEnded = useRef(ended);
+  useEffect(() => {
+    if (ended === seenEnded.current) return;
+    seenEnded.current = ended;
+    notify({ kind: "error", title: "You were signed out", body: "Your session ended, for example after a password change. Sign in again to keep syncing." });
+    openOverlay(ACCOUNT_OVERLAY.signIn);
+  }, [ended, notify, openOverlay]);
+
   useEffect(
     () =>
       onRemoteStateApplied((keys) => {

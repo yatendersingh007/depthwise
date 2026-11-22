@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInstance, removePane } from "@/lib/indicatorModel";
 import { INDICATOR_UNDO_LIMIT, emptyHistory, record, redoStep, undoStep } from "./history";
-import { paneTitle } from "./PaneHeaders";
+import { paneHeadTop, paneTitle } from "./PaneHeaders";
 
 describe("indicator undo/redo (indicators-14)", () => {
   it("undoes a removed pane and redoes it", () => {
@@ -33,5 +33,13 @@ describe("indicator undo/redo (indicators-14)", () => {
   it("names a pane after the legend labels of its indicators", () => {
     const list = [{ ...createInstance("macd"), id: "m" }, { ...createInstance("atr"), id: "a", pane: "with:m" as const }];
     expect(paneTitle(list, ["m", "a"])).toMatch(/^MACD .* · ATR \d+$/);
+  });
+});
+
+describe("pane header placement", () => {
+  it("sits just inside its pane, but never over the OHLC legend (a maximized pane starts at the top)", () => {
+    expect(paneHeadTop(300, 54)).toBe(302);
+    expect(paneHeadTop(0, 54)).toBe(54);
+    expect(paneHeadTop(0, 0)).toBe(2);
   });
 });

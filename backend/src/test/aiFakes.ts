@@ -27,7 +27,7 @@ export function fakeMarket(overrides: Partial<MarketData> = {}): MarketData {
       };
     },
     async fundingOi() {
-      return { markPrice: 100.2, indexPrice: 100, fundingRate: 0.0001, nextFundingTime: 1_763_020_800_000, openInterest: 5000 };
+      return { pair: "BTCUSDT", intervalHours: 8, markPrice: 100.2, indexPrice: 100, fundingRate: 0.0001, nextFundingTime: 1_763_020_800_000, openInterest: 5000 };
     },
     ...overrides,
   };

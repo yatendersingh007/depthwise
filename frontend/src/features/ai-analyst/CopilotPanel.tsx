@@ -37,6 +37,18 @@ function Change({ pct }: { pct: number }) {
   );
 }
 
+/** Credits left this period ("12 / 50 credits"), warning-tinted when low. */
+function CreditsPill({ credits, className = "" }: { credits: { remaining: number; limit: number; resetsAt: string | number }; className?: string }) {
+  return (
+    <span
+      className={`${styles.credits} ${credits.remaining <= Math.max(3, credits.limit * 0.1) ? styles.low : ""} ${className}`}
+      title={`Resets ${new Date(credits.resetsAt).toLocaleDateString()}`}
+    >
+      <span className="num">{credits.remaining}</span> / <span className="num">{credits.limit}</span> credits
+    </span>
+  );
+}
+
 /** The AI analyst sidebar panel: conversation, suggestions, earlier chats, chart context and composer. */
 export default function AnalystPanel() {
   const ws = useWorkspace();
@@ -204,46 +216,47 @@ export default function AnalystPanel() {
 
   return (
     <div className={styles.panel} data-ai-panel="" onKeyDown={onPanelKey}>
-      <header className={styles.header}>
-        <span className={styles.brand} aria-hidden>
-          <Icon name="analyst" size={16} />
-        </span>
-        <div className={styles.titles}>
-          <span className={styles.title}>AI Analyst</span>
-          <span className={styles.subtitle}>
-            Reads this chart&apos;s market data · <kbd>{AI_PANEL_KEY.label}</kbd>
+      <div className={styles.top}>
+        <header className={styles.header}>
+          <span className={styles.brand} aria-hidden>
+            <Icon name="analyst" size={16} />
           </span>
-        </div>
-        {credits && (
-          <span
-            className={`${styles.credits} ${credits.remaining <= Math.max(3, credits.limit * 0.1) ? styles.low : ""}`}
-            title={`Resets ${new Date(credits.resetsAt).toLocaleDateString()}`}
+          <div className={styles.titles}>
+            <span className={styles.title}>AI Analyst</span>
+            <span className={styles.subtitle}>
+              Reads this chart&apos;s market data · <kbd>{AI_PANEL_KEY.label}</kbd>
+            </span>
+          </div>
+          {credits && <CreditsPill credits={credits} className={styles.creditsInline} />}
+          <button
+            ref={historyBtn}
+            type="button"
+            className="icon-btn ghost small"
+            aria-pressed={historyOpen}
+            aria-controls="ai-history"
+            aria-label={`Earlier chats (${copilot.threads.length})`}
+            title="Earlier chats"
+            onClick={() => setHistoryOpen((o) => !o)}
           >
-            <span className="num">{credits.remaining}</span> / <span className="num">{credits.limit}</span> credits
-          </span>
+            <Icon name="history" size={16} />
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            onClick={newChat}
+            disabled={messages.length === 0 && !range}
+            title="Start a new conversation (this one moves to Earlier chats; the selected range is cleared)"
+          >
+            <Icon name="plus" size={14} /> New chat
+          </button>
+        </header>
+        {/* A narrow panel has no room for the pill beside the title: it gets its own row (ai.module.css swaps them). */}
+        {credits && (
+          <div className={styles.creditsRow}>
+            <CreditsPill credits={credits} />
+          </div>
         )}
-        <button
-          ref={historyBtn}
-          type="button"
-          className="icon-btn ghost small"
-          aria-pressed={historyOpen}
-          aria-controls="ai-history"
-          aria-label={`Earlier chats (${copilot.threads.length})`}
-          title="Earlier chats"
-          onClick={() => setHistoryOpen((o) => !o)}
-        >
-          <Icon name="history" size={16} />
-        </button>
-        <button
-          type="button"
-          className="btn small"
-          onClick={newChat}
-          disabled={messages.length === 0 && !range}
-          title="Start a new conversation (this one moves to Earlier chats; the selected range is cleared)"
-        >
-          <Icon name="plus" size={14} /> New chat
-        </button>
-      </header>
+      </div>
 
       <p className={styles.disclaimer}>{DISCLAIMER}</p>
 

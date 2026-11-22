@@ -101,6 +101,21 @@ export const DEFAULT_CURRENCY = "USDT";
 const MAX_FILLS = 500;
 const EPS = 1e-12;
 
+/**
+ * Round practice amounts for accounts that settle in a crypto quote asset (ETHBTC, SOLETH...), so a
+ * BTC account doesn't start with 10,000 BTC. Stablecoins and fiat get DEFAULT_BALANCE.
+ */
+const CRYPTO_QUOTE_BALANCE: Readonly<Record<string, number>> = { BTC: 1, ETH: 10, BNB: 50 };
+
+/** The starting balance for an account in `currency`, scaled from `base` (in DEFAULT_BALANCE terms). */
+export function defaultBalanceFor(currency: string, base = DEFAULT_BALANCE): number {
+  const units = CRYPTO_QUOTE_BALANCE[currency.toUpperCase()];
+  return units != null ? units * (base / DEFAULT_BALANCE) : base;
+}
+
+/** The currency a paper account must settle in to trade `symbol` (its quote), or the default. */
+export const accountCurrencyFor = (symbol: string): string => (symbol && !isWidgetOnly(symbol) && currencyOf(symbol)) || DEFAULT_CURRENCY;
+
 export const newAccount = (balance = DEFAULT_BALANCE, feePct = 0.1, currency = DEFAULT_CURRENCY): PaperAccount => ({
   currency,
   startBalance: balance,

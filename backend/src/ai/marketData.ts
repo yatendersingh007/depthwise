@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Candle, Depth, KlineQuery } from "../binance/rest.js";
 import type { Interval } from "../config.js";
-import { openInterest, premiumIndex } from "../exchanges/binanceFutures.js";
+import { fundingIntervalHours, openInterest, premiumIndex } from "../exchanges/binanceFutures.js";
 import { UpstreamError } from "../exchanges/http.js";
 import { feedStamp, getAdapter } from "../exchanges/index.js";
 import { assertOwnData, parseMarketRef } from "../exchanges/symbols.js";
@@ -9,6 +9,10 @@ import type { FeedStamp, MarketRef } from "../exchanges/types.js";
 import { cachedKlines } from "../providers/candleCache.js";
 
 export interface FundingOi {
+  /** The Binance USD-M perpetual the numbers are from (e.g. "BTCUSDT"). */
+  pair: string;
+  /** Hours between funding settlements for this perp (8, 4 or 1 on Binance). */
+  intervalHours: number;
   markPrice: number;
   indexPrice: number;
   /** Last settled funding rate as a fraction (0.0001 = 0.01%). */
@@ -23,7 +27,10 @@ export interface FundingOi {
 export interface MarketData {
   klines(symbol: string, interval: Interval, q: KlineQuery): Promise<Candle[]>;
   depth(symbol: string, limit: number): Promise<Depth>;
-  /** null when the symbol has no USDT-margined perpetual. */
+  /**
+   * Binance USD-M funding and open interest. null when the pair has no Binance perpetual, and for
+   * markets on other venues (their numbers would not be Binance's).
+   */
   fundingOi(symbol: string): Promise<FundingOi | null>;
   /**
    * Where `symbol`'s data comes from and how fresh it is (data-lic-2b). Tool outputs carry it, so
@@ -70,11 +77,16 @@ export function marketDataFor(db?: DatabaseSync): MarketData {
       return getAdapter(ref.exchange, ref.market).depth(ref.symbol, limit);
     },
     async fundingOi(symbol) {
-      const { symbol: pair } = refOf(symbol);
+      const ref = refOf(symbol);
+      // Only Binance USD-M is read here: an OKX or Bybit market gets no Binance numbers under its name.
+      if (ref.exchange !== "binance") return null;
+      const pair = ref.symbol;
       getAdapter("binance", "perp"); // throws VenueDisabledError while Binance is switched off
       try {
-        const [premium, oi] = await Promise.all([premiumIndex(pair), openInterest(pair)]);
+        const [premium, oi, intervalHours] = await Promise.all([premiumIndex(pair), openInterest(pair), fundingIntervalHours(pair)]);
         return {
+          pair,
+          intervalHours,
           markPrice: premium.markPrice,
           indexPrice: premium.indexPrice,
           fundingRate: premium.fundingRate,

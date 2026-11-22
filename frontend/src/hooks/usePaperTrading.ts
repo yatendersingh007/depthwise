@@ -129,7 +129,11 @@ export function usePaperTrading(focusSymbol: string, notify: Notify) {
     [cancelOrder, setBracket, closePosition, notify],
   );
 
-  const reset = useCallback((balance: number) => setAccount(paper.newAccount(balance, accRef.current.feePct, accRef.current.currency)), [setAccount]);
+  /** A fresh account; `currency` switches what it settles in (e.g. to trade a USDC or BTC pair). */
+  const reset = useCallback(
+    (balance: number, currency?: string) => setAccount(paper.newAccount(balance, accRef.current.feePct, currency || accRef.current.currency)),
+    [setAccount],
+  );
 
   return { account, prices, placeOrder, closePosition, cancelOrder, setBracket, moveLine, cancelLine, reset };
 }

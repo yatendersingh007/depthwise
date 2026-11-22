@@ -4,7 +4,6 @@ import { useState, type FormEvent } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import type { User } from "@/lib/auth";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
-import { flushCloudSync } from "@/lib/cloudSync";
 import { useWorkspace } from "@/lib/workspace";
 import Avatar from "../Avatar";
 import { toFormError, updateProfile } from "../api";
@@ -35,7 +34,9 @@ export default function ProfileTab() {
   const syncNow = async () => {
     setSyncing(true);
     try {
-      await flushCloudSync();
+      await auth.syncNow();
+    } catch {
+      // Unreachable server: the sync status already says offline.
     } finally {
       setSyncing(false);
     }

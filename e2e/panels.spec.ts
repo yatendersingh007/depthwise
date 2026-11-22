@@ -73,7 +73,7 @@ test.describe("panels", () => {
     if (count > 0) await expect(table.getByRole("row", { name: /^Trade \d+/ }).first()).toBeVisible();
   });
 
-  test("an NSE symbol opens in the widget view, with paper trading off", async ({ page }) => {
+  test("an Indian symbol opens in the widget view, with paper trading off", async ({ page }) => {
     await page.locator(".topbar").getByRole("button", { name: "BTCUSDT", exact: true }).click();
     const search = page.getByRole("dialog", { name: "Symbol search" });
     await search.getByRole("combobox", { name: "Search symbols" }).fill("RELIANCE");

@@ -309,3 +309,9 @@ node -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('/data/tra
   rate limits, Origin check on state-changing requests.
 - Account recovery: hashed single-use reset and confirmation tokens, no account enumeration on
   `/api/auth/forgot`, per-IP and per-address mail limits, and every session revoked after a reset.
+- Accepted risk (owner decision pending): `POST /api/auth/register` still answers 409 "already
+  exists" for a taken address, because sign-up signs the new account in at once, and any answer
+  that differs between a new and a taken address tells the caller which it is. Making it
+  enumeration-safe means a confirm-by-email sign-up for everyone (202 "check your inbox", plus a
+  "someone tried to register" mail to the owner). Until then, each IP gets at most 3 "already
+  exists" answers a day (`takenEmailLimit`, a plain 429 after that) on top of the 5 sign-ups an hour.

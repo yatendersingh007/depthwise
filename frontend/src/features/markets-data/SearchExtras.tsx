@@ -6,7 +6,7 @@ import { searchWidgetSymbols, tickerOf, WORLD_OVERLAY, type WidgetMarket, type W
 import styles from "./markets-data.module.css";
 
 const CLASSES: { market: WidgetMarket; title: string; hint: string }[] = [
-  { market: "india", title: "India", hint: "Nifty, Sensex, NSE stocks" },
+  { market: "india", title: "India", hint: "Sensex and large caps (BSE)" },
   { market: "global", title: "US & global", hint: "US funds and stocks, world indices" },
   { market: "calendar", title: "Economic calendar", hint: "Upcoming releases" },
 ];

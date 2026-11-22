@@ -16,6 +16,11 @@ export interface AuthSettings {
   bcryptRounds: number;
   loginLimit: RateLimitSettings;
   registerLimit: RateLimitSettings;
+  /**
+   * Per-IP budget for registrations that hit an existing address (default 3 per 24 h). Register
+   * still says "already exists" (accepted risk, DEPLOY.md), so this caps how fast it can be probed.
+   */
+  takenEmailLimit?: RateLimitSettings;
   /** Per-IP budget for reset / confirmation mail requests (default 5 per 15 min). */
   mailLimit?: RateLimitSettings;
   /** Per-account budget for reset / confirmation mail (default 3 per hour per address). */

@@ -8,7 +8,21 @@ import { fromInstId, okxCandle, okxParser, okxTicker, okxTrade } from "./okx.js"
 import { pagedKlines, type PageFn } from "./paging.js";
 import { parseMarketRef, qualify, splitSymbol } from "./symbols.js";
 import type { Candle } from "./types.js";
-import { toFundingPoint, toOpenInterestPoint, toPremiumIndex, toRatioPoint } from "./binanceFutures.js";
+import { DEFAULT_FUNDING_INTERVAL_HOURS, fundingIntervalFrom, toFundingPoint, toOpenInterestPoint, toPremiumIndex, toRatioPoint } from "./binanceFutures.js";
+
+describe("Binance funding interval", () => {
+  it("reads the perp's interval from /fapi/v1/fundingInfo, else the 8h default", () => {
+    const rows = [
+      { symbol: "MEMEUSDT", fundingIntervalHours: 4 },
+      { symbol: "HOTUSDT", fundingIntervalHours: "1" },
+      { symbol: "BADUSDT", fundingIntervalHours: 0 },
+    ];
+    expect(fundingIntervalFrom(rows, "MEMEUSDT")).toBe(4);
+    expect(fundingIntervalFrom(rows, "HOTUSDT")).toBe(1);
+    expect(fundingIntervalFrom(rows, "BTCUSDT")).toBe(DEFAULT_FUNDING_INTERVAL_HOURS);
+    expect(fundingIntervalFrom(rows, "BADUSDT")).toBe(8);
+  });
+});
 
 describe("market symbols", () => {
   it("defaults plain symbols to Binance spot and keeps them plain", () => {

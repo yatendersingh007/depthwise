@@ -33,6 +33,16 @@ describe("auth", () => {
     expect(dup.status).toBe(409);
   });
 
+  it("caps how often one IP can learn that an address is taken (probing lists of addresses)", async () => {
+    await app.client().register("taken@example.com");
+    const answers: number[] = [];
+    for (let i = 0; i < 5; i++) answers.push((await app.client().register("taken@example.com")).status);
+    // The first `TAKEN_EMAIL_LIMIT.max` answers say "exists"; after that the IP gets a plain 429.
+    expect(answers).toEqual([409, 409, 409, 429, 429]);
+    // A new address still registers (the cap is on "taken" answers only).
+    expect((await app.client().register("fresh@example.com")).status).toBe(201);
+  });
+
   it("logs in with the right password only, case-insensitively by email", async () => {
     await app.client().register();
     const bad = await app.client().post("/api/auth/login", { email: "trader@example.com", password: "wrong password" });
@@ -57,7 +67,11 @@ describe("auth", () => {
 
     const replay = app.client();
     replay.cookie = stolen;
-    expect((await replay.get("/api/state")).status).toBe(401);
+    const gone = await replay.get("/api/state");
+    expect(gone.status).toBe(401);
+    // Clients sign out on this code; a wrong password (login) never carries it.
+    expect(gone.body).toEqual({ error: "Sign in required", code: "auth_required" });
+    expect((await app.client().post("/api/auth/login", { email: "trader@example.com", password: "wrong password" })).body.code).toBeUndefined();
   });
 
   it("ignores forged or garbage cookies", async () => {

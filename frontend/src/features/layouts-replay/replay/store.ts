@@ -69,6 +69,8 @@ export interface ReplayResult {
   /** Equity curve, downsampled for the summary chart. */
   curve: number[];
   endedAt: number;
+  /** What the Rewind account settled in (older results: USDT). */
+  currency?: string;
 }
 
 interface Prefs {
@@ -159,6 +161,12 @@ const startTimer = () => {
   timer = window.setInterval(() => step(1), 1000 / getPrefs().speed);
 };
 
+/** The Rewind paper account for `symbol`: in its quote currency, with a balance suited to it. */
+export function replayAccount(symbol: string): paper.PaperAccount {
+  const currency = paper.accountCurrencyFor(symbol);
+  return paper.newAccount(paper.defaultBalanceFor(currency, REPLAY_BALANCE), undefined, currency);
+}
+
 /** Only fully closed bars: the forming one would leak the live price into the replay. */
 const closedBars = (list: readonly Candle[], interval: Interval) => {
   const now = Date.now() / 1000;
@@ -183,7 +191,8 @@ export function armReplay(cell: number, symbol: string, interval: Interval) {
     complete: false,
     loadingMore: false,
     error: null,
-    account: paper.newAccount(REPLAY_BALANCE),
+    // Settles in the replayed pair's own quote (USDC, BTC, EUR...), so every pair can be traded in Rewind.
+    account: replayAccount(symbol),
     equity: [],
     startTime: 0,
     startPrice: 0,
@@ -230,7 +239,7 @@ export async function startReplayAt(time: number, opts: { random?: boolean } = {
       complete: ahead.length < PAGE,
       startTime: bars[cursor].time,
       startPrice: bars[cursor].close,
-      equity: [{ time: bars[cursor].time, equity: REPLAY_BALANCE }],
+      equity: [{ time: bars[cursor].time, equity: session.account.startBalance }],
     });
     // Followers registered while the start was being picked have no bars yet: load them now.
     syncPeers();
@@ -384,6 +393,7 @@ export function endReplay(): ReplayResult | null {
       CURVE_POINTS,
     ),
     endedAt: Date.now(),
+    currency: s.account.currency,
   };
   setPrefs({ results: [result, ...getPrefs().results].slice(0, MAX_RESULTS) });
   return result;

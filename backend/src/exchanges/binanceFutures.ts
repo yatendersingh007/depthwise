@@ -216,6 +216,34 @@ export async function fundingHistory(symbol: string, limit: number, startTime?: 
   return raw.map(toFundingPoint).sort((a, b) => a.time - b.time);
 }
 
+/** Binance's default funding interval; /fapi/v1/fundingInfo lists only the perps that differ. */
+export const DEFAULT_FUNDING_INTERVAL_HOURS = 8;
+const FUNDING_INFO_TTL_MS = 60 * 60_000;
+let fundingInfo: { at: number; hours: Map<string, number> } | null = null;
+
+/** The hours per funding interval from /fapi/v1/fundingInfo rows (the default when absent). */
+export function fundingIntervalFrom(rows: readonly { symbol: string; fundingIntervalHours: number | string }[], symbol: string): number {
+  const row = rows.find((r) => r.symbol === symbol);
+  const hours = row ? Number(row.fundingIntervalHours) : NaN;
+  return Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_FUNDING_INTERVAL_HOURS;
+}
+
+/**
+ * How often `symbol`'s funding settles, in hours (Binance moves some perps to 4h or 1h). The list
+ * is cached for an hour; when it can't be read, the 8h default is returned.
+ */
+export async function fundingIntervalHours(symbol: string): Promise<number> {
+  if (!fundingInfo || Date.now() - fundingInfo.at > FUNDING_INFO_TTL_MS) {
+    try {
+      const rows = await get<{ symbol: string; fundingIntervalHours: number }[]>("/fapi/v1/fundingInfo");
+      fundingInfo = { at: Date.now(), hours: new Map(rows.map((r) => [r.symbol, fundingIntervalFrom([r], r.symbol)])) };
+    } catch {
+      return fundingInfo?.hours.get(symbol) ?? DEFAULT_FUNDING_INTERVAL_HOURS;
+    }
+  }
+  return fundingInfo.hours.get(symbol) ?? DEFAULT_FUNDING_INTERVAL_HOURS;
+}
+
 export async function openInterest(symbol: string): Promise<{ openInterest: number; time: number }> {
   const r = await get<{ openInterest: string; time: number }>(`/fapi/v1/openInterest?symbol=${symbol}`);
   return { openInterest: +r.openInterest, time: +r.time };

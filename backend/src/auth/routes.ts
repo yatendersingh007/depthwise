@@ -30,20 +30,30 @@ const loginBody = z.object({ email, password: z.string().min(1).max(200) });
  */
 export const accountJson = (user: User) => ({ user, plan: toPublicPlan(planFor(user.plan), showPlanPrices()) });
 
-const isUniqueViolation = (err: unknown) => err instanceof Error && /UNIQUE constraint failed/.test(err.message);
+/** Default budget for "already exists" answers per IP: 3 a day (a person mistyping needs one or two). */
+export const TAKEN_EMAIL_LIMIT = { windowMs: 24 * 60 * 60_000, max: 3 };
+
+const isUniqueViolation =(err: unknown) => err instanceof Error && /UNIQUE constraint failed/.test(err.message);
 
 export function authRouter(ctx: AppContext): Router {
   const router = Router();
   const { optionalAuth } = createAuthMiddleware(ctx);
   router.use(express.json({ limit: "10kb" }));
   const recovery = recoveryRoutes(ctx);
+  // "Already exists" answers tell a caller an address has an account (accepted risk, see DEPLOY.md):
+  // a tight per-IP budget for them keeps that from being used to probe lists of addresses.
+  const takenLimit = rateLimit(ctx.auth.takenEmailLimit ?? TAKEN_EMAIL_LIMIT);
+  const taken = (req: express.Request, res: express.Response) =>
+    takenLimit(req, res, () => {
+      res.status(409).json({ error: "An account with this email already exists" });
+    });
 
   router.post("/register", rateLimit(ctx.auth.registerLimit), async (req, res) => {
     const body = registerBody.safeParse(req.body);
     if (!body.success) return validationError(res, body.error);
     const { email, password, displayName } = body.data;
     if (ctx.repos.users.findByEmail(email)) {
-      res.status(409).json({ error: "An account with this email already exists" });
+      taken(req, res);
       return;
     }
     const passwordHash = await hashPassword(password, ctx.auth.bcryptRounds);
@@ -53,7 +63,7 @@ export function authRouter(ctx: AppContext): Router {
     } catch (err) {
       // Lost a race with a concurrent registration for the same email.
       if (!isUniqueViolation(err)) throw err;
-      res.status(409).json({ error: "An account with this email already exists" });
+      taken(req, res);
       return;
     }
     startSession(ctx, req, res, user);

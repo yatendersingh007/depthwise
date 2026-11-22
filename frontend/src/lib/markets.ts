@@ -538,20 +538,39 @@ export const snapshotLabel = (asOf: number) => `Snapshot ${utcClock(asOf)}`;
  */
 const INDEX_LIKE = new Set(["SPX", "SPX500", "NDX", "NAS100", "DJI", "DJIA", "US30", "RUT", "VIX", "SPY", "QQQ", "IWM", "NIFTY", "SENSEX"]);
 
-/** Whether a pair's base asset shares its name with a stock index or fund (so it needs a token label). */
+/**
+ * Listed stocks and ETFs that crypto venues wrap as tokenised or leveraged products (NVDAB, TSLAB,
+ * TQQQB, SOXLB, MSTRB...). At least every US company and fund in the World markets widget list
+ * (features/markets-data/widgets.ts), plus the leveraged ETFs and crypto-linked stocks venues list.
+ * Matched in wrapped form only: a bare name (DIA, COIN, META) can be a real, unrelated crypto token.
+ */
+const LISTED_EQUITY = new Set([
+  // The widget's US list.
+  "SPY", "QQQ", "DIA", "IWM", "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AMD", "PLTR",
+  // Leveraged and inverse ETFs.
+  "TQQQ", "SQQQ", "SOXL", "SOXS", "SPXL", "SPXS", "UPRO", "TSLL", "NVDL", "MSTU", "CONL",
+  // Crypto-linked and other widely wrapped stocks.
+  "MSTR", "COIN", "HOOD", "CRCL", "GOOG", "NFLX", "AVGO", "ORCL", "INTC", "BABA", "ARKK", "GME", "AMC",
+]);
+
+/**
+ * Whether a pair's base asset shares its name with a stock index, fund or listed stock (so it
+ * needs a token label).
+ */
 export function isIndexLikeTicker(id: string): boolean {
   // Only a crypto venue reuses index names for tokens; NSE:NIFTY on a stock venue is the index itself.
   if (assetClassOf(id) !== "crypto") return false;
   const base = baseOf(id).toUpperCase();
 
   if (INDEX_LIKE.has(base)) return true;
-  // Tokenised wrappers: a leading X (XSPY) or a trailing B (SPYB, QQQB) around an index or fund name.
-  const core = base.replace(/^X(?=[A-Z]{3})/, "").replace(/(?<=[A-Z]{3})B$/, "");
-  return core !== base && INDEX_LIKE.has(core);
+  // Tokenised wrappers: a leading X (XSPY), or a trailing B (SPYB, NVDAB) or X (TSLAX), around an
+  // index, fund or stock name.
+  const core = base.replace(/^X(?=[A-Z]{3})/, "").replace(/(?<=[A-Z]{3})[BX]$/, "");
+  return core !== base && (INDEX_LIKE.has(core) || LISTED_EQUITY.has(core));
 }
 
 /** Tooltip for the token label on index-like tickers. */
-export const INDEX_LIKE_NOTE = "Crypto token. Not the stock index or fund with a similar name.";
+export const INDEX_LIKE_NOTE = "Crypto token. Not the listed stock, index or fund with a similar name.";
 
 // ---- Price step ----------------------------------------------------------------------
 

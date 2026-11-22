@@ -1,3 +1,4 @@
+import { exchangeInfo, parseSymbol } from "../markets";
 import type { Assumption } from "./assumptions";
 import type { EquityPoint, OpenTrade, Trade } from "./engine";
 import { monthlyReturns, type Metrics, type MonthlyRow, type TradeStats } from "./metrics";
@@ -38,7 +39,37 @@ export interface ReportSnapshot {
   open: OpenTrade[];
   /** Closed trades in the run, to say when the list was cut. */
   totalTrades: number;
+  /**
+   * The market-data credits of the venues the backtest read, frozen when it was shared, so the
+   * report keeps crediting them even after the venue list changes. Older reports have none; the
+   * page then derives them from `symbols`.
+   */
+  sources?: SnapshotSource[];
 }
+
+/** One market-data credit on a shared report. */
+export interface SnapshotSource {
+  /** Venue id, e.g. "binance". */
+  id: string;
+  /** The credit line, e.g. "Binance public market data". */
+  text: string;
+  /** Link for the credit (http/https only); "" for none. */
+  url: string;
+}
+
+/** The credits for a report's symbols, from the venue list this client knows. */
+export function sourcesForSymbols(symbols: readonly string[]): SnapshotSource[] {
+  const seen = new Map<string, SnapshotSource>();
+  for (const s of symbols) {
+    if (!s) continue;
+    const venue = exchangeInfo(parseSymbol(s).exchange);
+    if (!seen.has(venue.id)) seen.set(venue.id, { id: venue.id, text: venue.attribution.text, url: safeUrl(venue.attribution.url) });
+  }
+  return [...seen.values()];
+}
+
+/** An http(s) link, or "" (a stored report is untrusted: no javascript: or data: links). */
+const safeUrl = (v: unknown): string => (typeof v === "string" && /^https?:\/\/[^\s]+$/i.test(v) ? v.slice(0, 300) : "");
 
 export interface SnapshotInput {
   title: string;
@@ -96,6 +127,7 @@ export function buildSnapshot(i: SnapshotInput): { snapshot: ReportSnapshot; jso
     monthly: monthlyReturns([...i.equity], i.capital),
     open: i.open.map(roundTrade),
     totalTrades: i.trades.length,
+    sources: sourcesForSymbols(i.symbols),
   };
   let keep = Math.min(i.trades.length, MAX_TRADES);
   for (;;) {
@@ -241,8 +273,20 @@ export function parseSnapshot(raw: unknown): ReportSnapshot | null {
       .map((t) => parseTrade(t, true))
       .filter((t): t is OpenTrade => t !== null),
     totalTrades: isNum(raw.totalTrades) ? raw.totalTrades : list(raw.trades).length,
+    ...(Array.isArray(raw.sources) ? { sources: parseSources(raw.sources) } : {}),
   };
 }
+
+function parseSources(raw: unknown[]): SnapshotSource[] {
+  return raw
+    .filter(isObj)
+    .map((s) => ({ id: str(s.id, 40) ?? "", text: str(s.text, 120) ?? "", url: safeUrl(s.url) }))
+    .filter((s) => s.id && s.text)
+    .slice(0, 8);
+}
+
+/** The credits a shared report shows: the frozen ones, else those of its symbols (older reports). */
+export const reportSources = (r: Pick<ReportSnapshot, "symbols" | "sources">): SnapshotSource[] => (r.sources?.length ? r.sources : sourcesForSymbols(r.symbols));
 
 /** [time, value] pairs back to equity points. */
 export const pairsToPoints = (pairs: readonly [number, number][]): EquityPoint[] => pairs.map(([time, value]) => ({ time, value }));

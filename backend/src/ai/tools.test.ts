@@ -91,6 +91,37 @@ describe("executeTool", () => {
     expect(json(none.content).available).toBe(false);
   });
 
+  it("get_funding_oi stamps Binance as the source and uses the perp's real funding interval", async () => {
+    const hourly = fakeMarket({ fundingOi: async () => ({ pair: "ETHUSDT", intervalHours: 4, markPrice: 10, indexPrice: 10, fundingRate: 0.0001, nextFundingTime: 0, openInterest: 1 }) });
+    const ok = json((await executeTool("get_funding_oi", { symbol: "BINANCE:ETHUSDT.P" }, { market: { ...hourly, feed: (s) => ({ source: s.startsWith("BINANCE:") ? "binance" : "other", feed: "live", delaySec: 0, asOf: 0 }) } })).content);
+    expect(ok.binanceSymbol).toBe("BINANCE:ETHUSDT.P");
+    expect(ok.data.source).toBe("binance");
+    expect(ok.fundingIntervalHours).toBe(4);
+    expect(ok.fundingRateAnnualizedPct).toBeCloseTo(0.01 * 6 * 365, 6);
+    expect(ok.note).toMatch(/every 4h/);
+  });
+
+  it("get_funding_oi refuses markets on other venues instead of passing Binance numbers off as theirs", async () => {
+    let asked = false;
+    let checked = 0;
+    const market = fakeMarket({
+      fundingOi: async () => {
+        asked = true;
+        return null;
+      },
+    });
+    for (const symbol of ["OKX:ETHUSDT.P", "BYBIT:XUSDT.P"]) {
+      const out = await executeTool("get_funding_oi", { symbol }, { market });
+      if (out.isError) continue; // a venue this build does not know at all is refused by the schema
+      const body = json(out.content);
+      expect(body.available, symbol).toBe(false);
+      expect(body.reason).toMatch(/only available for Binance/);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(asked).toBe(false);
+  });
+
   it("run_backtest uses the shared engine and validates the spec", async () => {
     const out = await executeTool("run_backtest", { symbol: "BTCUSDT", interval: "1h", bars: 500, spec: SPEC }, deps);
     const body = json(out.content);

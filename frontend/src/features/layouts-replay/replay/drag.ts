@@ -29,3 +29,15 @@ export function clampDrag(o: DragOffset, b: DragBounds): DragOffset {
 
 /** Null (docked) when the offset is within SNAP px of the dock, else the offset. */
 export const snapDock = (o: DragOffset): DragOffset | null => (Math.abs(o.x) < SNAP && Math.abs(o.y) < SNAP ? null : o);
+
+/**
+ * A dragged bar after its cell resized (the dock opened, the grid changed): pulled back inside the
+ * cell, or docked again when the cell is now too short to hold it anywhere but its dock. Returns
+ * the same object when nothing changes, so callers can skip a re-render.
+ */
+export function reclampDrag(o: DragOffset | null, b: DragBounds): DragOffset | null {
+  if (!o) return null;
+  if (b.cellH < b.barH + DOCK_BOTTOM + EDGE || b.cellW < b.barW) return null;
+  const next = snapDock(clampDrag(o, b));
+  return next && next.x === o.x && next.y === o.y ? o : next;
+}

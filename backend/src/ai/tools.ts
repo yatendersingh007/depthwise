@@ -1,6 +1,7 @@
 import type { BetaTool } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { z } from "zod";
 import type { Candle } from "../binance/rest.js";
+import { isWidgetOnly, parseMarketRef } from "../exchanges/symbols.js";
 import type { MarketData } from "./marketData.js";
 import { runBacktest } from "./quant/backtest.js";
 import { atr, bollinger, ema, macd, rsi, sma, stochRsi, vwap, type Series } from "./quant/indicators.js";
@@ -266,25 +267,37 @@ const getOrderbookSummary = tool({
 const getFundingOi = tool({
   name: "get_funding_oi",
   description:
-    "Binance USDT-margined perpetual data for the pair: mark and index price, last funding rate, next funding time, and open interest. Returns available=false when the pair has no perpetual.",
+    "Binance USDT-margined perpetual data for the pair: mark and index price, last funding rate, funding interval, next funding time, and open interest. Binance markets only. Returns available=false when the pair has no Binance perpetual or the symbol is on another venue.",
   schema: z.object({ symbol: symbolSchema }),
   async run({ symbol }, { market }) {
+    // Funding and OI are read from Binance only: never answer for another venue's market under its name.
+    const ref = isWidgetOnly(symbol) ? null : parseMarketRef(symbol);
+    if (ref && ref.exchange !== "binance") {
+      return {
+        content: JSON.stringify({ symbol, available: false, reason: `Funding and open interest are only available for Binance markets here, not ${ref.exchange.toUpperCase()}` }),
+        summary: `No funding data for ${symbol}`,
+      };
+    }
     const f = await market.fundingOi(symbol);
-    if (!f) return { content: JSON.stringify({ symbol, available: false }), summary: `No ${symbol} perpetual` };
+    if (!f) return { content: JSON.stringify({ symbol, available: false, reason: "No Binance USDT-margined perpetual for this pair" }), summary: `No ${symbol} perpetual` };
+    const perDay = 24 / f.intervalHours;
     return {
       content: JSON.stringify({
         symbol,
         available: true,
-        data: dataStamp(market, symbol),
+        // The numbers are the Binance perpetual's, whatever market the chart shows.
+        binanceSymbol: `BINANCE:${f.pair}.P`,
+        data: dataStamp(market, `BINANCE:${f.pair}.P`),
         markPrice: r(f.markPrice),
         indexPrice: r(f.indexPrice),
         basisPct: pctChange(f.indexPrice, f.markPrice),
         fundingRatePct: r(f.fundingRate * 100),
-        fundingRateAnnualizedPct: r(f.fundingRate * 100 * 3 * 365),
+        fundingIntervalHours: f.intervalHours,
+        fundingRateAnnualizedPct: r(f.fundingRate * 100 * perDay * 365),
         nextFundingTime: new Date(f.nextFundingTime).toISOString(),
         openInterest: r(f.openInterest),
         openInterestNotional: r(f.openInterest * f.markPrice),
-        note: "Funding settles every 8h; annualized assumes the current rate persists",
+        note: `Funding settles every ${f.intervalHours}h on this perpetual; annualized assumes the current rate persists`,
       }),
       summary: `Read ${symbol} funding and open interest`,
     };

@@ -52,6 +52,9 @@ export function paneIndexAt(y: number, order: readonly string[], boxes: Boxes): 
   return best;
 }
 
+/** A pane header's top: 2 px into its pane, but never above `floor` (the OHLC legend's bottom). */
+export const paneHeadTop = (paneTop: number, floor: number) => Math.max(paneTop + 2, floor);
+
 /**
  * A slim header at the top of every indicator pane: a grip to drag the pane up or down (arrow keys
  * on the grip do the same), its indicators (double-click maximizes), and buttons to move the pane,
@@ -63,6 +66,8 @@ export default function PaneHeaders() {
   const modes = useCanvasModes();
   const locked = modes.locked.indicators;
   const [boxes, setBoxes] = useState<Boxes>({});
+  /** The highest a pane header may sit: under the OHLC legend. */
+  const [floor, setFloor] = useState(0);
   const [drag, setDrag] = useState<{ group: string; y: number; index: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const chart = cell?.chart;
@@ -83,6 +88,9 @@ export default function PaneHeaders() {
       next[s.group] = { top: Math.round(r.top - base.top), height: Math.round(r.height) };
     }
     setBoxes((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
+    // A maximized pane starts at the cell's top, where the OHLC legend floats: its header goes under the legend.
+    const legend = container.querySelector<HTMLElement>(":scope > .legend");
+    setFloor(legend ? legend.offsetTop + legend.offsetHeight + 4 : 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chart, container, slotKey]);
 
@@ -162,7 +170,7 @@ export default function PaneHeaders() {
             role="toolbar"
             aria-label={`${title} pane`}
             className={`ix-pane-head ${collapsed || squeezed ? "is-collapsed" : ""} ${dragging ? "is-dragged" : ""}`}
-            style={{ top: (dragging ? drag.y - 10 : box.top) + 2 }}
+            style={{ top: dragging ? drag.y - 8 : paneHeadTop(box.top, floor) }}
           >
             <button
               type="button"

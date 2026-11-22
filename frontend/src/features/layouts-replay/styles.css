@@ -455,10 +455,11 @@
 }
 
 /* Marks a rewound cell for as long as replayed prices show, apart from the controls. */
-/* Sits left of the price axis (CellOverlay sets --lr-axis-w) so it never overprints its labels. */
+/* Sits left of the price axis (CellOverlay sets --lr-axis-w) so it never overprints its labels,
+   and drops to its own row under the legends when they reach that far (--lr-badge-top, e.g. 2x2 grids). */
 .lr-rewind-badge {
   position: absolute;
-  top: 6px;
+  top: var(--lr-badge-top, 6px);
   right: calc(var(--lr-axis-w, 64px) + 6px);
   display: inline-flex;
   align-items: center;

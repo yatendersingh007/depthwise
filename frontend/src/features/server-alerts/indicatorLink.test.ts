@@ -41,6 +41,19 @@ describe("alert on an indicator", () => {
     expect(data.overlayTitle).toBe("New alert · BTCUSDT · 1H");
   });
 
+  it("won't turn an indicator applied to another's output (or another source) into a rule on the close", () => {
+    const emaOfRsi: IndicatorInstance = { ...inst("ema", { period: 20 }), input: { from: "rsi", output: "value" } };
+    expect(conditionForIndicator(emaOfRsi)).toBeNull();
+    expect(canAlertOnIndicator(emaOfRsi)).toBe(false);
+    expect(conditionForIndicator(inst("rsi", { period: 14, source: "hl2" }))).toBeNull();
+    expect(conditionForIndicator({ ...inst("rsi", { period: 14 }), input: { from: "obv", output: "value" } })).toBeNull();
+    const notify = vi.fn();
+    const openOverlay = vi.fn();
+    expect(openAlertForIndicator(emaOfRsi, { symbol: "BTCUSDT", interval: "1h", price: 1, openOverlay, notify })).toBe(false);
+    expect(openOverlay).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringMatching(/another indicator's output/) }));
+  });
+
   it("explains instead of opening for an indicator it can't watch", () => {
     const openOverlay = vi.fn();
     const notify = vi.fn();
@@ -72,6 +85,14 @@ describe("settings that differ from the chart", () => {
 
   it("counts a different price source as different", () => {
     expect(paramMismatch(rsi14, [inst("rsi", { period: 14, source: "hl2" })])).toBe("Chart RSI uses hl2 prices; alert rules use the close");
+  });
+
+  it("counts an indicator applied to another's output as different, whatever its period", () => {
+    const ema20 = { kind: "price_ma" as const, ma: "ema" as const, period: 20, op: "crosses_above" as const };
+    const emaOfRsi: IndicatorInstance = { ...inst("ema", { period: 20 }), input: { from: "rsi", output: "value" } };
+    expect(paramMismatch(ema20, [emaOfRsi])).toBe("Chart EMA is applied to another indicator's output; alert rules use the close");
+    expect(paramMismatch(ema20, [emaOfRsi, inst("ema", { period: 20 }, "plain")])).toBeNull();
+    expect(paramMismatch(ema20, [emaOfRsi, inst("ema", { period: 50 }, "plain")])).toBe("Chart EMA is 50; this rule uses 20");
   });
 
   it("needs both averages of a cross on the chart", () => {

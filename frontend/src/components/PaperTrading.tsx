@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import type { PaperTrading as Trading } from "@/hooks/usePaperTrading";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
-import { baseOf, pricePrecisionFor } from "@/lib/markets";
-import { DEFAULT_BALANCE, marketClosedReason, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
+import { baseOf, isWidgetOnly, pricePrecisionFor } from "@/lib/markets";
+import { accountCurrencyFor, defaultBalanceFor, marketClosedReason, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
 import { SegTabs, tabPanelProps } from "./shell/Tabs";
 
 interface Props {
@@ -32,6 +32,9 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
   const sum = summarize(account, prices);
   // Session markets only: crypto never closes, so this stays null for every venue served today.
   const closedNote = marketClosedReason(symbol, Date.now());
+  // A pair quoted in another currency (BTCUSDC, ETHBTC, BTCEUR) needs an account that settles in it.
+  const chartCurrency = accountCurrencyFor(symbol);
+  const otherCurrency = !isWidgetOnly(symbol) && chartCurrency !== account.currency;
 
 
   const [side, setSide] = useState<Side>("buy");
@@ -150,6 +153,22 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
         </div>
         <div className="ticket-note">{notional != null ? `≈ ${formatMoney(notional)} ${account.currency}` : `Available ${formatMoney(sum.available)} ${account.currency}`}</div>
         {closedNote && <div className="ticket-note">{closedNote}</div>}
+        {otherCurrency && (
+          <div className="ticket-note">
+            This paper account settles in {account.currency}; {symbol} is priced in {chartCurrency}.{" "}
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                const bal = defaultBalanceFor(chartCurrency);
+                if (window.confirm(`Start a fresh ${formatMoney(bal)} ${chartCurrency} paper account? Positions, orders and history of the ${account.currency} account are cleared.`))
+                  trading.reset(bal, chartCurrency);
+              }}
+            >
+              Switch to a {chartCurrency} account
+            </button>
+          </div>
+        )}
 
         <label className="check">
           <input
@@ -208,7 +227,8 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
             className="btn"
             title="Start over with a fresh paper account"
             onClick={() => {
-              if (window.confirm(`Reset the paper account to ${formatMoney(DEFAULT_BALANCE)} ${account.currency}? Positions, orders and history are cleared.`)) trading.reset(DEFAULT_BALANCE);
+              const bal = defaultBalanceFor(account.currency);
+              if (window.confirm(`Reset the paper account to ${formatMoney(bal)} ${account.currency}? Positions, orders and history are cleared.`)) trading.reset(bal);
             }}
           >
             Reset account

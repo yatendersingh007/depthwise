@@ -221,6 +221,8 @@ export class CoinalyzeProvider {
 
   /** Stored aggregate snapshots for a coin, oldest first. */
   history(base: string, fromMs: number, limit = 2000): AggregatePoint[] {
+    // Stored snapshots are still Coinalyze's data: the kill switch (and a missing key) turns them off too.
+    assertAvailable(COINALYZE);
     const sink = this.deps.snapshots;
     if (!sink) return [];
     return sink

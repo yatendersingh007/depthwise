@@ -32,6 +32,7 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())));
 afterEach(() => {
   delete process.env.DISABLED_SOURCES;
   delete process.env.CMC_API_KEY;
+  delete process.env.COINALYZE_API_KEY;
 });
 
 describe("/api/data", () => {
@@ -75,8 +76,22 @@ describe("/api/data", () => {
   });
 
   it("returns the aggregate history (empty without snapshots yet)", async () => {
+    process.env.COINALYZE_API_KEY = "k";
     const body = await (await fetch(`${base}/derivs/aggregate/history?base=BTC&days=7`)).json();
     expect(body).toMatchObject({ source: "coinalyze", base: "BTC", points: [] });
+  });
+
+  it("turns the stored aggregate history off with the source (kill switch, no key)", async () => {
+    process.env.COINALYZE_API_KEY = "k";
+    process.env.DISABLED_SOURCES = "coinalyze";
+    const off = await fetch(`${base}/derivs/aggregate/history?base=BTC&days=7`);
+    expect(off.status).toBe(503);
+    expect(await off.json()).toMatchObject({ code: "source_disabled", source: "coinalyze" });
+    delete process.env.DISABLED_SOURCES;
+    delete process.env.COINALYZE_API_KEY;
+    const noKey = await fetch(`${base}/derivs/aggregate/history?base=BTC&days=7`);
+    expect(noKey.status).toBe(503);
+    expect(await noKey.json()).toMatchObject({ code: "source_no_key" });
   });
 
   it("keeps the browser cache short for stale answers", () => {

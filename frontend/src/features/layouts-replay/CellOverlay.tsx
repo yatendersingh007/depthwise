@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { useChartInstance } from "@/lib/chartPluginHost";
 import { useWorkspace } from "@/lib/workspace";
 import RangeBar from "./chart/RangeBar";
@@ -8,8 +8,52 @@ import { FIcon } from "./icons";
 import { cellIndexOf } from "./layouts/cells";
 import LinkChip from "./layouts/LinkChip";
 import { gridCount } from "./layouts/model";
+import { badgeTop } from "./replay/badge";
 import ReplayControls from "./replay/ReplayControls";
 import { followerBadgeText, rewindBadgeText, rewindFollows, useReplay } from "./replay/store";
+
+/**
+ * Moves the Rewind badge onto its own row under the OHLC and indicator legends whenever its resting
+ * spot (top right, left of the price axis) would cover them, as in the cells of a 2x2 grid. It
+ * publishes --lr-badge-top on the badge; narrow cells dock the badge at the bottom and ignore it.
+ */
+function useBadgeClearOfLegend(cellRef: RefObject<HTMLDivElement | null>, shown: boolean) {
+  const badgeRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const cellEl = cellRef.current;
+    const wrap = cellEl?.parentElement;
+    if (!shown || !cellEl || !wrap) return;
+    const place = () => {
+      const badge = badgeRef.current;
+      if (!badge) return;
+      const c = cellEl.getBoundingClientRect();
+      const b = badge.getBoundingClientRect();
+      const obstacles = Array.from(wrap.querySelectorAll<HTMLElement>(":scope > .legend, :scope > .ix-legend")).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left - c.left, right: r.right - c.left, top: r.top - c.top, bottom: r.bottom - c.top };
+      });
+      const top = badgeTop({ left: b.left - c.left, right: b.right - c.left, height: b.height }, obstacles);
+      badge.style.setProperty("--lr-badge-top", `${top}px`);
+    };
+    const ro = new ResizeObserver(place);
+    const watch = () => {
+      ro.disconnect();
+      ro.observe(wrap);
+      if (badgeRef.current) ro.observe(badgeRef.current);
+      wrap.querySelectorAll(":scope > .legend, :scope > .ix-legend").forEach((el) => ro.observe(el));
+      place();
+    };
+    watch();
+    // The legends mount and unmount on their own (loading, indicators added or removed).
+    const mo = new MutationObserver(watch);
+    mo.observe(wrap, { childList: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [cellRef, shown]);
+  return badgeRef;
+}
 
 /** Per chart cell: the link chain (multi-chart grids), date ranges (focused chart) and Rewind controls. */
 export default function CellOverlay() {
@@ -38,6 +82,8 @@ export default function CellOverlay() {
     }
   }
 
+  const badgeRef = useBadgeClearOfLegend(ref, badge != null);
+
   return (
     <div ref={ref} className="lr-cell">
       {index != null && cell && (
@@ -46,6 +92,7 @@ export default function CellOverlay() {
           {/* Always on screen while replayed prices show, apart from the controls, so the cell is never taken for live. */}
           {badge && (
             <span
+              ref={badgeRef}
               className="badge badge-accent lr-rewind-badge num"
               style={axisW > 0 ? ({ "--lr-axis-w": `${axisW}px` } as CSSProperties) : undefined}
             >

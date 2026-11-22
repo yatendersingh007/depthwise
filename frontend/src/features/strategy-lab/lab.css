@@ -1284,6 +1284,13 @@
 .lab-shared-log {
   height: 560px;
 }
+/* The report's credits: the app footer's style, left-aligned under the cards. */
+.lab-shared .lab-shared-credits {
+  justify-content: flex-start;
+  margin-left: 0;
+  padding: 0 var(--s-1);
+  text-align: left;
+}
 .lab-shared .lab-assumptions {
   margin: var(--s-2) var(--s-3);
 }

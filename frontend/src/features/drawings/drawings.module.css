@@ -132,7 +132,11 @@
   background: var(--accent-soft);
 }
 
+/* Above the indicator pane headers (.ix-pane-heads, z 6) and the cell overlay (.lr-cell, z 7): on a
+   phone the bar sits over the bottom pane's header, and a tap on it must never reach the pane
+   buttons (maximize, remove) underneath. */
 .styleBar:global(.chart-hint) {
+  z-index: 8;
   flex-wrap: wrap;
   justify-content: center;
   row-gap: 6px;

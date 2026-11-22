@@ -23,7 +23,8 @@ export function createAuthMiddleware(ctx: AppContext) {
   const requireAuth: RequestHandler = (req, res, next) => {
     req.user = readSession(ctx, req)?.user;
     if (!req.user) {
-      res.status(401).json({ error: "Sign in required" });
+      // The code tells clients their session is gone (not a wrong password), so they sign out.
+      res.status(401).json({ error: "Sign in required", code: "auth_required" });
       return;
     }
     next();

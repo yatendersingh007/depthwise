@@ -26,8 +26,21 @@ const num = (inst: IndicatorInstance, key: string, fallback: number) => {
 const clampInt = (v: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(v)));
 const sourceOf = (inst: IndicatorInstance) => String(inst.params.source ?? "close");
 
+/**
+ * Why rules can't compute what this instance draws, or null when they can. Server rules compute on
+ * the candle close, so an indicator applied to another indicator's output ("Apply to output of…")
+ * or to another price source would become a different rule (an EMA of RSI turned into an EMA of
+ * the close).
+ */
+export function unwatchableReason(inst: IndicatorInstance): string | null {
+  if (inst.input) return "Alert rules compute on the close price, so they can't watch an indicator applied to another indicator's output.";
+  if (sourceOf(inst) !== "close") return `Alert rules compute on the close price; this indicator uses ${sourceOf(inst)} prices.`;
+  return null;
+}
+
 /** The rule an alert on this indicator starts with (its own parameters), or null when rules can't watch it. */
 export function conditionForIndicator(inst: IndicatorInstance): Condition | null {
+  if (unwatchableReason(inst)) return null;
   switch (inst.type) {
     case "rsi":
       return { kind: "rsi", period: clampInt(num(inst, "period", 14), 1, 200), op: "crosses_above", value: 70 };
@@ -88,7 +101,7 @@ export function openAlertForIndicator(inst: IndicatorInstance, target: Indicator
     target.notify?.({
       kind: "error",
       title: "Alerts can't watch this indicator yet",
-      body: "Alert rules cover price, % moves, RSI, moving averages, MACD and Bollinger bands.",
+      body: unwatchableReason(inst) ?? "Alert rules cover price, % moves, RSI, moving averages, MACD and Bollinger bands.",
     });
     return false;
   }
@@ -152,7 +165,8 @@ const NAME: Partial<Record<string, string>> = { rsi: "RSI", sma: "SMA", ema: "EM
 
 /** Whether a chart instance computes exactly what the rule computes. */
 function sameAs(inst: IndicatorInstance, c: Condition): boolean {
-  if (sourceOf(inst) !== "close") return false;
+  // Applied to another indicator's output, it computes something else whatever its period.
+  if (inst.input || sourceOf(inst) !== "close") return false;
   switch (c.kind) {
     case "rsi":
     case "price_ma":
@@ -178,17 +192,21 @@ export function paramMismatch(c: Condition, indicators: readonly IndicatorInstan
   if (same.length === 0) return null;
   const name = NAME[same[0].type] ?? same[0].type.toUpperCase();
 
+  const onPrice = (i: IndicatorInstance) => !i.input && sourceOf(i) === "close";
   if (c.kind === "ma_cross") {
     // Both averages must be on the chart, on the close.
-    const periods = same.filter((i) => sourceOf(i) === "close").map((i) => num(i, "period", NaN));
+    const periods = same.filter(onPrice).map((i) => num(i, "period", NaN));
     if (periods.includes(c.fast) && periods.includes(c.slow)) return null;
     const shown = [...new Set(same.map((i) => num(i, "period", NaN)))].sort((a, b) => a - b).join(", ");
     return `Chart ${name} ${same.length === 1 ? "is" : "lines are"} ${shown}; this rule compares ${ruleSettings(c)}`;
   }
 
   if (same.some((i) => sameAs(i, c))) return null;
-  const onClose = same.filter((i) => sourceOf(i) === "close");
-  if (onClose.length === 0) return `Chart ${name} uses ${sourceOf(same[0])} prices; alert rules use the close`;
+  const onClose = same.filter(onPrice);
+  if (onClose.length === 0) {
+    if (same[0].input) return `Chart ${name} is applied to another indicator's output; alert rules use the close`;
+    return `Chart ${name} uses ${sourceOf(same[0])} prices; alert rules use the close`;
+  }
   const shown = [...new Set(onClose.map((i) => settingsOf(i, c)))].join(" and ");
   return `Chart ${name} is ${shown}; this rule uses ${ruleSettings(c)}`;
 }

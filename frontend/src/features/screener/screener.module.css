@@ -615,6 +615,7 @@
 }
 .table .symCol {
   padding-left: 4px;
+  white-space: nowrap; /* the TOKEN badge stays on the row's one line (rows are a fixed height) */
 }
 .symCol b {
   font-weight: 700;

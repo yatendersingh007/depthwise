@@ -1,4 +1,5 @@
 import { barsBetween, calendarFor, rewindBars } from "./calendar";
+import { isSessionEndedResponse, reportSessionEnded } from "./sessionEnd";
 import { INTERVAL_SECONDS, type BookLevel, type Candle, type Interval, type MarketTrade, type SymbolInfo, type Ticker } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -40,6 +41,7 @@ export async function apiRequest<T>(path: string, { json, headers, ...init }: Ap
     body = text;
   }
   if (!res.ok) {
+    if (isSessionEndedResponse(res.status, body)) reportSessionEnded();
     const message =
       body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : `${res.status} ${text}`;
     throw new ApiError(res.status, message, body);

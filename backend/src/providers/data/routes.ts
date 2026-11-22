@@ -62,8 +62,20 @@ export function dataRouter(services: DataServices) {
     const base = baseOf(req, res);
     if (!base) return;
     const days = Math.min(Math.max(Math.floor(Number(req.query.days)) || 30, 1), 365);
+    const info = services.coinalyze.info;
+    let points;
+    try {
+      points = services.coinalyze.history(base, Date.now() - days * 86_400_000);
+    } catch (err) {
+      // Switched off (DISABLED_SOURCES) or no key: the stored history goes dark like the live panel.
+      if (err instanceof SourceUnavailableError) {
+        res.status(503).json({ error: err.message, code: err.code, source: info.id });
+        return;
+      }
+      throw err;
+    }
     res.setHeader("Cache-Control", "public, max-age=60");
-    res.json({ source: services.coinalyze.info.id, credit: services.coinalyze.info.credit, base, points: services.coinalyze.history(base, Date.now() - days * 86_400_000) });
+    res.json({ source: info.id, credit: info.credit, base, points });
   });
 
   r.get("/sentiment/fear-greed", (_req, res) => send(res, services.fearGreed.info, () => services.fearGreed.latest()));

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import MarketBadges from "@/components/MarketBadges";
 import { Icon } from "@/components/shell/Icon";
 import { visibleColumns } from "./columns";
 import { anchoredScrollTop, changedCells, rowWindow, scrollToReveal, type CellValues, type ColumnId, type Screen, type SortKey } from "./screens";
@@ -220,7 +221,8 @@ export function ScreenerTable({ rows, allRows, columnIds, sort, onSort, activeSy
                 </td>
                 <td className={styles.symCol}>
                   <b>{r.base}</b>
-                  <small className="muted">/USDT</small>
+                  <small className="muted">/USDT</small> {/* TOKEN on look-alikes of listed stocks and funds (NVDAB, SOXLB). */}
+                  <MarketBadges symbol={r.symbol} />
                 </td>
                 {columns.map((c) => {
                   const changed = c.sort != null && flash.cells.has(`${r.symbol}|${c.sort}`);

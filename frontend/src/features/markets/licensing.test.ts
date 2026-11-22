@@ -107,7 +107,13 @@ describe("index look-alike tickers", () => {
     for (const id of ["SPXUSDT", "SPYBUSDT", "QQQBUSDT", "XSPYUSDT", "OKX:SPYUSDT.P", "OKX:QQQUSDT.P", "NDXUSDT"]) expect(isIndexLikeTicker(id), id).toBe(true);
   });
 
+  it("flags tokenised stocks and leveraged ETFs (wrapped names)", () => {
+    for (const id of ["NVDABUSDT", "TSLABUSDT", "AAPLBUSDT", "MSTRBUSDT", "COINBUSDT", "SOXLBUSDT", "TQQQBUSDT", "SQQQBUSDT", "TSLAXUSDT", "BYBIT:NVDAXUSDT"])
+      expect(isIndexLikeTicker(id), id).toBe(true);
+  });
+
   it("leaves ordinary crypto pairs alone", () => {
-    for (const id of ["BTCUSDT", "XRPUSDT", "BNBUSDT", "SPELLUSDT", "QNTUSDT", "XVSUSDT", "SUSHIUSDT", "DIAUSDT"]) expect(isIndexLikeTicker(id), id).toBe(false);
+    for (const id of ["BTCUSDT", "XRPUSDT", "BNBUSDT", "SPELLUSDT", "QNTUSDT", "XVSUSDT", "SUSHIUSDT", "DIAUSDT", "COINUSDT", "METAUSDT", "IMXUSDT", "ARBUSDT", "CRVUSDT"])
+      expect(isIndexLikeTicker(id), id).toBe(false);
   });
 });

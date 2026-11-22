@@ -57,7 +57,7 @@ function Idle({ session }: { session: ReplaySession | null }) {
         )}
         {!session && (
           <div className="empty-state">
-            <p>Step through past bars and practise with a separate 10,000 USDT paper account. Indicators recompute on the replayed bars.</p>
+            <p>Step through past bars and practise with a separate paper account in the pair&apos;s quote currency (10,000 USDT on a USDT pair). Indicators recompute on the replayed bars.</p>
             <button className="btn primary" onClick={() => ws.grid && armReplay(ws.grid.focus, ws.symbol, ws.interval)} disabled={!ws.grid}>
               <FIcon name="replay" size={16} /> Start a rewind on {ws.symbol}
             </button>

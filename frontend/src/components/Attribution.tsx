@@ -82,6 +82,18 @@ export function SourceCredit({ id, credit, className }: { id: string; credit: { 
   );
 }
 
+/** The chart library's required notice (Apache 2.0 NOTICE text and link). */
+export function LibraryNotice() {
+  return (
+    <span>
+      TradingView Lightweight Charts™ Copyright (c) 2025 TradingView, Inc.{" "}
+      <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">
+        https://www.tradingview.com/
+      </a>
+    </span>
+  );
+}
+
 /**
  * Footer credits: the required TradingView Lightweight Charts™ notice (Apache 2.0 NOTICE text and
  * link; the chart also shows TradingView's logo link via `layout.attributionLogo`), one credit per
@@ -91,12 +103,7 @@ export default function Attribution() {
   const sources = useSources();
   return (
     <footer className="attribution">
-      <span>
-        TradingView Lightweight Charts™ Copyright (c) 2025 TradingView, Inc.{" "}
-        <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">
-          https://www.tradingview.com/
-        </a>
-      </span>
+      <LibraryNotice />
       <span className="sep" aria-hidden>
         ·
       </span>
