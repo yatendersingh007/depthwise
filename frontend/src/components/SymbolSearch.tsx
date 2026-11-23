@@ -53,9 +53,16 @@ function venueOf(id: string, venues: readonly ExchangeInfo[]): Venue {
  */
 const INDIA_VENUE = "dhan";
 
-/** Asset classes the offered venues list, in tab order (the India venue has its own tab). */
+/**
+ * Asset classes the offered venues list, in tab order (the India venue has its own tab). Funds join
+ * the stocks tab, named "US stocks" as in the Markets panel (Binance's TradFi share and fund
+ * perpetuals; Indian equities are under India).
+ */
 const classesOf = (venues: readonly ExchangeInfo[]) =>
-  ASSET_CLASSES.filter((c) => venues.some((v) => v.id !== INDIA_VENUE && v.assetClasses.includes(c.id)));
+  ASSET_CLASSES.filter((c) => c.id !== "etf" && venues.some((v) => v.id !== INDIA_VENUE && (v.assetClasses.includes(c.id) || (c.id === "stock" && v.assetClasses.includes("etf")))));
+const classLabel = (c: (typeof ASSET_CLASSES)[number]) => (c.id === "stock" ? "US stocks" : c.label);
+/** Whether a listing row belongs on a class tab (the stocks tab also lists funds). */
+const onTab = (rowClass: string, tab: AssetClass) => rowClass === tab || (tab === "stock" && rowClass === "etf");
 
 type IndiaListing = { status: "loading" | "ready"; rows: readonly IndiaSearchRow[] } | { status: "error"; rows: readonly IndiaSearchRow[]; error: string };
 
@@ -199,7 +206,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
   const symbols = useMemo(() => {
     const list = listing.status === "ready" ? listing.list : [];
     const primary = exchangeInfo(venue.exchange).assetClasses[0] ?? "crypto";
-    return list.filter((s) => (s.assetClass ?? primary) === venue.assetClass);
+    return list.filter((s) => onTab(s.assetClass ?? primary, venue.assetClass));
   }, [listing, venue]);
 
   const results = useMemo(() => {
@@ -293,7 +300,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                   className={`${styles.classTab} ${!india && venue.assetClass === c.id ? styles.classOn : ""}`}
                   onClick={() => pickClass(c.id)}
                 >
-                  {c.label}
+                  {classLabel(c)}
                 </button>
               ))}
               {indiaVenue && (

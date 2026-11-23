@@ -169,7 +169,42 @@ export const searchSymbols = (exchange: string, q: string, o: { assetClass?: str
  * joined by the literal comma the server splits on. A batch that mixes venues may come back without
  * the per-user broker symbols the caller has no feed for (`X-Broker-Refused`); see refusedInBatch in lib/indianData.
  */
-export const fetchTickers = (symbols: string[]) => get<Ticker[]>(`/api/tickers?symbols=${symbols.map(encodeURIComponent).join(",")}`);
+export const fetchTickers = (symbols: string[], signal?: AbortSignal) => get<Ticker[]>(`/api/tickers?symbols=${symbols.map(encodeURIComponent).join(",")}`, signal);
+
+/** Symbols per /api/tickers request (the server takes up to 500; this keeps URLs short). */
+export const TICKER_CHUNK = 300;
+
+/**
+ * Snapshots for any number of markets, in requests of TICKER_CHUNK symbols, one after another (the
+ * server batches Indian rows into shared Dhan quote calls). A chunk that fails fails the whole call.
+ */
+export async function fetchTickersChunked(symbols: readonly string[], signal?: AbortSignal): Promise<Ticker[]> {
+  const out: Ticker[] = [];
+  for (let i = 0; i < symbols.length; i += TICKER_CHUNK) out.push(...(await fetchTickers(symbols.slice(i, i + TICKER_CHUNK), signal)));
+  return out;
+}
+
+/** One row of a compact listing (GET /api/symbols?compact=1): what a market list shows per row. */
+export interface ListingRow {
+  symbol: string;
+  name: string;
+  assetClass: string;
+  /** Listing exchange of a multi-exchange venue (Dhan: NSE, BSE, MCX). */
+  listing?: string;
+  /** Futures: "YYYY-MM-DD". */
+  expiry?: string;
+}
+
+/**
+ * A venue's listing in compact rows, filtered on the server: asset classes (comma list), listing
+ * exchange, and futures only ("future") or none ("none"). Listings carry no prices, so they are
+ * cached by the browser for ten minutes.
+ */
+export const fetchListing = (exchange: string, o: { assetClass?: string; listing?: string; contract?: "future" | "none" } = {}, signal?: AbortSignal) =>
+  get<ListingRow[]>(
+    `/api/symbols?exchange=${encodeURIComponent(exchange)}&compact=1${o.assetClass ? `&assetClass=${encodeURIComponent(o.assetClass)}` : ""}${o.listing ? `&listing=${o.listing}` : ""}${o.contract ? `&contract=${o.contract}` : ""}`,
+    signal,
+  );
 
 export const fetchTrades = (symbol: string, limit = 60, signal?: AbortSignal) =>
   get<MarketTrade[]>(`/api/trades?symbol=${encodeURIComponent(symbol)}&limit=${limit}`, signal);

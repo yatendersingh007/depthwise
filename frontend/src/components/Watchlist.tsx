@@ -11,14 +11,15 @@ import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { accessOfError, INDIA_DEFAULTS, INDIA_UNAVAILABLE, isIndianSymbol, refusedInBatch } from "@/lib/indianData";
 import { useWorkspace } from "@/lib/workspace";
 import { baseOf, feedMetaOf, quoteOf, sessionFeedBadge, type FeedMeta } from "@/lib/markets";
-import { Icon } from "./shell/Icon";
 import MarketBadges from "./MarketBadges";
 
 interface Props {
-  symbols: string[];
+  symbols: readonly string[];
   active: string;
   onSelect: (s: string) => void;
   onRemove: (s: string) => void;
+  /** Search text from the Markets panel: only rows whose symbol contains it are shown. */
+  query?: string;
 }
 
 type Flash = "up" | "down" | undefined;
@@ -26,7 +27,7 @@ type Flash = "up" | "down" | undefined;
 /** Re-checks freshness this often so a stalled feed stops reading LIVE. */
 const FRESHNESS_TICK_MS = 15_000;
 
-export default function Watchlist({ symbols, active, onSelect, onRemove }: Props) {
+export default function Watchlist({ symbols, active, onSelect, onRemove, query = "" }: Props) {
   const ws = useWorkspace();
   const auth = useAuth();
   const india = useIndiaStatus();
@@ -102,34 +103,43 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
   const anyLive = all.some((s) => feeds[s] && sessionFeedBadge(s, feeds[s], Math.max(now, feeds[s].asOf)).tone === "live");
   const anyRefused = all.some((s) => refused.has(s) && !tickers[s]);
 
+  const q = query.trim().toUpperCase().replace(/\//g, "");
+  const matches = (s: string) => !q || s.toUpperCase().includes(q);
+  const mineShown = symbols.filter(matches);
+  const indiaShown = indiaGroup.filter(matches);
+
   const row = (s: string, group: "mine" | "india") => {
     const t = tickers[s];
-    const dir = t ? (t.changePct >= 0 ? "up" : "down") : "";
+    // A big batch of Indian rows may not know the previous close yet: the change is a dash, not 0%.
+    const known = t && !t.changePending && Number.isFinite(t.changePct);
+    const dir = known ? (t.changePct >= 0 ? "up" : "down") : "";
+    const indian = s.startsWith("DHAN:");
     const na = !t && refused.has(s);
     return (
       <div key={s} className={`wl-row ${s === active ? "active" : ""}`}>
+        {group === "mine" ? (
+          <button type="button" className="wl-remove wl-star on" title="Remove from watchlist" aria-label={`Remove ${s} from watchlist`} aria-pressed onClick={() => onRemove(s)}>
+            ★
+          </button>
+        ) : (
+          <button type="button" className="wl-remove wl-star" title="Add to my watchlist" aria-label={`Add ${s} to watchlist`} aria-pressed={false} onClick={() => ws.toggleWatch(s)}>
+            ☆
+          </button>
+        )}
         <button type="button" className="wl-main" aria-current={s === active ? "true" : undefined} onClick={() => onSelect(s)}>
           <span className="wl-sym" title={s}>
             {baseOf(s)}
             {/* Indian instruments are all in INR: the suffix would only crowd out names like BANKNIFTY. */}
-            {s.startsWith("DHAN:") ? null : <small>/{quoteOf(s)}</small>}
-            <MarketBadges symbol={s} compact feed={feeds[s]} now={Math.max(now, feeds[s]?.asOf ?? 0)} />
+            {indian ? null : <small>/{quoteOf(s)}</small>}
+            {/* Indian rows keep only their freshness (LIVE dot, CLOSED): a DHAN source badge would squeeze names like BANKNIFTY. */}
+            <MarketBadges symbol={s} compact feedOnly={indian} feed={feeds[s]} now={Math.max(now, feeds[s]?.asOf ?? 0)} />
           </span>
           <span className={`wl-price num ${flash[s] ? `flash-${flash[s]}` : ""}`} title={na ? INDIA_UNAVAILABLE : undefined}>
             {t ? formatPrice(t.price) : "—"}
             {na && <span className="sr-only">{INDIA_UNAVAILABLE}</span>}
           </span>
-          <span className={`wl-chg num ${dir}`}>{t ? `${t.changePct >= 0 ? "+" : ""}${t.changePct.toFixed(2)}%` : "—"}</span>
+          <span className={`wl-chg num ${dir}`}>{known ? `${t.changePct >= 0 ? "+" : ""}${t.changePct.toFixed(2)}%` : "—"}</span>
         </button>
-        {group === "mine" ? (
-          <button type="button" className="wl-remove" title="Remove" aria-label={`Remove ${s} from watchlist`} onClick={() => onRemove(s)}>
-            <Icon name="close" size={14} />
-          </button>
-        ) : (
-          <button type="button" className="wl-remove" title="Add to my watchlist" aria-label={`Add ${s} to watchlist`} onClick={() => ws.toggleWatch(s)}>
-            ☆
-          </button>
-        )}
       </div>
     );
   };
@@ -137,17 +147,19 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
   return (
     <div className="watchlist">
       <div className="wl-cols">
+        <span aria-hidden />
         <span>Symbol</span>
         <span>Last</span>
-        <span>24h %</span>
+        <span>Chg %</span>
       </div>
       <div className="wl-body">
-        {symbols.length === 0 && <div className="empty-state">Your watchlist is empty. Star a pair in symbol search (Ctrl+K) to add it.</div>}
-        {symbols.map((s) => row(s, "mine"))}
-        {indiaGroup.length > 0 && (
+        {symbols.length === 0 && <div className="empty-state">Your watchlist is empty. Star a market in any Markets tab, or in symbol search (Ctrl+K), to add it.</div>}
+        {symbols.length > 0 && q && mineShown.length === 0 && indiaShown.length === 0 && <div className="empty-state">No watchlist market matches “{query.trim()}”</div>}
+        {mineShown.map((s) => row(s, "mine"))}
+        {indiaShown.length > 0 && (
           <div role="group" aria-label="India">
             <div className="wl-group">India</div>
-            {indiaGroup.map((s) => row(s, "india"))}
+            {indiaShown.map((s) => row(s, "india"))}
           </div>
         )}
       </div>

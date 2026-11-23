@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import "@/features";
 import Toolbar from "@/components/Toolbar";
-import Watchlist from "@/components/Watchlist";
+import MarketsPanel from "@/components/markets/MarketsPanel";
 import AlertsPanel from "@/components/AlertsPanel";
 import OrderBook from "@/components/OrderBook";
 import Toasts from "@/components/Toasts";
@@ -119,7 +119,7 @@ export default function Home() {
   const [layout, setLayout] = useState<Layout>("1");
   const [active, setActive] = useState(0);
   const [watchlist, setWatchlist] = useState<string[]>(DEFAULT_WATCHLIST);
-  const [sideTab, setSideTab] = useState<SideTab>("watchlist");
+  const [sideTab, setSideTab] = useState<SideTab>("markets");
   const [bottom, setBottom] = useState<BottomPanel>(null);
   const [picked, setPicked] = useState<{ symbol: string; price: number } | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -166,7 +166,8 @@ export default function Home() {
           ? [...new Set(s.watchlist.filter((x): x is string => typeof x === "string").map((x) => toOfferedVenue(x)))]
           : DEFAULT_WATCHLIST,
       );
-      setSideTab(typeof s.sideTab === "string" ? s.sideTab : "watchlist");
+      // The Watchlist tab became the Markets panel (its first category is the watchlist).
+      setSideTab(typeof s.sideTab === "string" && s.sideTab !== "watchlist" ? s.sideTab : "markets");
       setBottom(typeof s.bottom === "string" ? s.bottom : s.bottom === undefined && s.testerOpen ? "strategy-lab" : null);
       return Math.max(0, Math.min(savedActive, LAYOUTS.find((l) => l.value === savedLayout)!.count - 1));
     };
@@ -266,6 +267,15 @@ export default function Home() {
     [updateChart, toasts.push],
   );
 
+  /** A market picked in the Markets panel: shown on the focused chart (on a phone, the chart comes forward). */
+  const selectFromMarkets = useCallback(
+    (s: string) => {
+      setFocusedSymbol(s);
+      if (window.matchMedia?.("(max-width: 640px)").matches) setMobilePane("chart");
+    },
+    [setFocusedSymbol],
+  );
+
   const toggleWatch = useCallback(
     (s: string) => setWatchlist((w) => (w.includes(s) ? w.filter((x) => x !== s) : [...w, s])),
     [],
@@ -288,15 +298,12 @@ export default function Home() {
 
   const sideItems: TabItem[] = [
     {
-      id: "watchlist",
-      title: "Watchlist",
+      id: "markets",
+      title: "Markets",
       icon: <Icon name="list" />,
-      badge: <span className="count">{watchlist.length}</span>,
-      // Watchlist and alerts stay mounted so prices keep streaming; the book only streams while shown.
+      // Markets and alerts stay mounted (scroll position, category); lists poll only while shown.
       keepMounted: true,
-      render: () => (
-        <Watchlist symbols={watchlist} active={symbol} onSelect={setFocusedSymbol} onRemove={(s) => setWatchlist((w) => w.filter((x) => x !== s))} />
-      ),
+      render: () => <MarketsPanel active={symbol} onSelect={selectFromMarkets} shown={sideSel === "markets"} />,
     },
     {
       id: "alerts",
@@ -341,7 +348,7 @@ export default function Home() {
     },
     ...fromRegistry(extraDockTabs),
   ];
-  const sideSel = sideItems.some((t) => t.id === sideTab) ? sideTab : "watchlist";
+  const sideSel = sideItems.some((t) => t.id === sideTab) ? sideTab : "markets";
   const dockSel = hydrated && dockItems.some((t) => t.id === bottom) ? bottom : null;
 
   const workspace = useMemo<Workspace>(

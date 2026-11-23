@@ -1,5 +1,5 @@
 import { BINANCE_REST, type Interval } from "../config.js";
-import { getJson as getUpstreamJson } from "../exchanges/http.js";
+import { cached, getJson as getUpstreamJson } from "../exchanges/http.js";
 
 export interface Candle {
   time: number; // unix seconds (open time)
@@ -180,8 +180,18 @@ export const toTicker = (t: Raw24h): Ticker => ({
   quoteVolume: +t.quoteVolume,
 });
 
+/** Above this many symbols one all-market call (weight 80, shared for 3 s) is cheaper than a listed one. */
+export const ALL_TICKERS_FROM = 20;
+
+/** Every spot market's 24h ticker, shared by all callers for 3 s (market lists poll whole categories). */
+const allTickers = cached(3000, async () => (await getJson<Raw24h[]>("/api/v3/ticker/24hr")).map(toTicker));
+
 export async function getTickers(symbols: string[]): Promise<Ticker[]> {
   if (symbols.length === 0) return [];
+  if (symbols.length > ALL_TICKERS_FROM) {
+    const want = new Set(symbols);
+    return (await allTickers()).filter((t) => want.has(t.symbol));
+  }
   const raw = await getJson<Raw24h[]>(
     `/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(symbols))}`,
   );

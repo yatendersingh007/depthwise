@@ -54,6 +54,11 @@ export interface Ticker {
   low: number;
   changePct: number;
   quoteVolume: number;
+  /**
+   * The server does not know the previous close yet (a big batch of Indian rows, filled in the
+   * background): `changePct` reads 0 but should be shown as unknown.
+   */
+  changePending?: boolean;
 }
 
 /** Seconds per bar, used to place drawings beyond the last candle (a month is approximated as 30 days). */
