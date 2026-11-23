@@ -1,5 +1,6 @@
 import { getCalendar, isOpen, sessionOn } from "../../calendar/calendar.js";
 import type { Interval } from "../../config.js";
+import type { Priority } from "../../providers/budget.js";
 import type { Candle, Depth, KlineQuery, Ticker } from "../../exchanges/types.js";
 import type { DhanInstrument } from "./instruments.js";
 import type { Segment } from "./packets.js";
@@ -104,9 +105,9 @@ function pick(bars: Candle[], q: KlineQuery): Candle[] {
   return q.startTime != null ? inRange.slice(0, q.limit) : inRange.slice(-q.limit);
 }
 
-async function daily(session: DhanSession, inst: DhanInstrument, from: string, toExclusive: string): Promise<Candle[]> {
+async function daily(session: DhanSession, inst: DhanInstrument, from: string, toExclusive: string, priority: Priority = "interactive"): Promise<Candle[]> {
   if (from >= toExclusive) return [];
-  const res = await session.api<Columnar>("data", "POST", "/charts/historical", { ...instrumentBody(inst), fromDate: from, toDate: toExclusive });
+  const res = await session.api<Columnar>("data", "POST", "/charts/historical", { ...instrumentBody(inst), fromDate: from, toDate: toExclusive }, priority);
   return fromColumnar(res);
 }
 
@@ -189,7 +190,7 @@ async function fetchIntraday(session: DhanSession, inst: DhanInstrument, iv: { c
 
 // ---- Quotes ----
 
-interface QuoteRow {
+export interface QuoteRow {
   last_price?: number;
   last_trade_time?: string;
   average_price?: number;
@@ -289,7 +290,8 @@ export function quoteSessionDate(inst: DhanInstrument, q: { last_trade_time?: st
 }
 
 /** Previous closes per login, instrument and session date (one /charts/historical call per day each). */
-const prevCloses = new Map<string, { at: number; value: Promise<number | null> }>();
+const prevCloses = new Map<string, { at: number; value: Promise<number | null>; settled?: number | null }>();
+const prevKey = (session: DhanSession, inst: DhanInstrument, sessionDate: string) => `${session.fingerprint}|${inst.segment}:${inst.securityId}|${sessionDate}`;
 /** A failed read is tried again after this long, not on every ticker poll. */
 const PREV_RETRY_MS = 60_000;
 
@@ -299,15 +301,15 @@ const PREV_RETRY_MS = 60_000;
  * subscriptions cost one historical call per instrument per day (Dhan data API: 5/s). Null when
  * Dhan has no earlier bar or can't be reached.
  */
-export function previousClose(session: DhanSession, inst: DhanInstrument, sessionDate: string, now = Date.now()): Promise<number | null> {
-  const key = `${session.fingerprint}|${inst.segment}:${inst.securityId}|${sessionDate}`;
+export function previousClose(session: DhanSession, inst: DhanInstrument, sessionDate: string, now = Date.now(), priority: Priority = "interactive"): Promise<number | null> {
+  const key = prevKey(session, inst, sessionDate);
   const hit = prevCloses.get(key);
   if (hit && (now - hit.at < PREV_RETRY_MS || hit.value !== FAILED)) return hit.value;
   if (prevCloses.size > 5000) prevCloses.clear();
-  const entry = { at: now, value: FAILED as Promise<number | null> };
+  const entry: { at: number; value: Promise<number | null>; settled?: number | null } = { at: now, value: FAILED };
   const before = istMidnightMs(sessionDate) / 1000;
-  entry.value = daily(session, inst, addDays(sessionDate, -14), sessionDate).then(
-    (bars) => bars.filter((b) => b.time < before && b.close > 0).at(-1)?.close ?? null,
+  entry.value = daily(session, inst, addDays(sessionDate, -14), sessionDate, priority).then(
+    (bars) => (entry.settled = bars.filter((b) => b.time < before && b.close > 0).at(-1)?.close ?? null),
     () => {
       entry.value = FAILED;
       return null;
@@ -317,6 +319,15 @@ export function previousClose(session: DhanSession, inst: DhanInstrument, sessio
   return entry.value;
 }
 const FAILED: Promise<number | null> = Promise.resolve(null);
+
+/**
+ * The previous close if it is already known (no call is made): a number, null when Dhan had no
+ * earlier bar, undefined when it has not been read yet. Big ticker batches (a market list) use this
+ * instead of previousClose, so listing a hundred rows never costs a hundred history calls.
+ */
+export function knownPreviousClose(session: DhanSession, inst: DhanInstrument, sessionDate: string): number | null | undefined {
+  return prevCloses.get(prevKey(session, inst, sessionDate))?.settled;
+}
 
 /** Tests: forget cached previous closes. */
 export const clearPreviousCloses = () => prevCloses.clear();

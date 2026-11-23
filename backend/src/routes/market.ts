@@ -31,6 +31,9 @@ import { cachedKlines } from "../providers/candleCache.js";
  * shared cache ever holds one user's data. Without a feed of their own the caller gets 401
  * `auth_required` (signed out) or 403 `broker_not_connected` (exchanges/errors.ts BrokerAccessError).
  */
+/** Symbols one /api/tickers request may ask for (the URL stays well under Node's 16 kB header limit). */
+export const TICKERS_MAX = 500;
+
 export function marketRouter(ctx: AppContext) {
   const market = Router();
 
@@ -92,8 +95,13 @@ export function marketRouter(ctx: AppContext) {
   }
 
   // GET /api/symbols?quote=USDT[&exchange=bybit][&market=perp][&q=reli][&assetClass=stock][&limit=50]
+  //                  [&listing=NSE][&contract=future|none][&compact=1]
   // `q` searches symbol and name (symbol prefix matches first; at most `limit`, default 50, max 500),
   // for big listings such as Dhan's ~10k Indian instruments. Without `q` the whole listing comes back.
+  // `listing` keeps one exchange of a multi-exchange venue (Dhan: NSE, BSE, MCX); `contract=future`
+  // keeps dated futures and `contract=none` leaves them out. `compact=1` answers only what a market
+  // list needs per row ({symbol, name, assetClass, listing?, expiry?}): the ~3k NSE equities fit in
+  // ~150 kB and are cached by browsers and proxies for ten minutes (listings carry no prices).
   market.get("/symbols", async (req: Request, res: Response) => {
     const exchange = typeof req.query.exchange === "string" ? req.query.exchange.toLowerCase() : "binance";
     const mk = typeof req.query.market === "string" ? req.query.market.toLowerCase() : "spot";
@@ -106,10 +114,15 @@ export function marketRouter(ctx: AppContext) {
     try {
       const quote = typeof req.query.quote === "string" ? req.query.quote.toUpperCase() : undefined;
       const q = typeof req.query.q === "string" ? req.query.q.trim().toUpperCase().slice(0, 40) : "";
-      const assetClass = typeof req.query.assetClass === "string" ? req.query.assetClass : undefined;
+      const assetClasses = typeof req.query.assetClass === "string" ? new Set(req.query.assetClass.split(",")) : null;
+      const listing = typeof req.query.listing === "string" ? req.query.listing.toUpperCase() : undefined;
+      const contract = req.query.contract === "future" || req.query.contract === "none" ? req.query.contract : undefined;
+      const compact = req.query.compact === "1" || req.query.compact === "true";
       let list = await getAdapter(exchange, mk).symbols();
       if (quote) list = list.filter((s) => s.quoteAsset === quote);
-      if (assetClass) list = list.filter((s) => (s.assetClass ?? PROVIDERS[exchange].assetClasses[0]) === assetClass);
+      if (assetClasses) list = list.filter((s) => assetClasses.has(s.assetClass ?? PROVIDERS[exchange].assetClasses[0]));
+      if (listing) list = list.filter((s) => s.listing === listing);
+      if (contract) list = list.filter((s) => (s.contract === "future") === (contract === "future"));
       if (q) {
         const rank = (s: (typeof list)[number]) =>
           s.symbol === q ? 0 : s.symbol.startsWith(q) ? 1 : s.symbol.includes(q) ? 2 : s.name?.toUpperCase().includes(q) ? 3 : 4;
@@ -119,6 +132,19 @@ export function marketRouter(ctx: AppContext) {
           .sort((a, b) => a.r - b.r || a.s.symbol.length - b.s.symbol.length || a.s.symbol.localeCompare(b.s.symbol))
           .slice(0, clamp(req.query.limit, 50, 500))
           .map((x) => x.s);
+      }
+      if (compact) {
+        res.set("Cache-Control", "public, max-age=600");
+        res.json(
+          list.map((s) => ({
+            symbol: qualify({ exchange, market: mk, symbol: s.symbol }),
+            name: s.name ?? s.baseAsset,
+            assetClass: s.assetClass ?? PROVIDERS[exchange].assetClasses[0],
+            ...(s.listing ? { listing: s.listing } : {}),
+            ...(s.expiry ? { expiry: s.expiry } : {}),
+          })),
+        );
+        return;
       }
       res.json(
         list.map((s) => {
@@ -177,13 +203,15 @@ export function marketRouter(ctx: AppContext) {
     }
   });
 
-  // GET /api/tickers?symbols=BTCUSDT,BYBIT:ETHUSDT,OKX:SOLUSDT.P
+  // GET /api/tickers?symbols=BTCUSDT,BYBIT:ETHUSDT,OKX:SOLUSDT.P  (at most TICKERS_MAX symbols)
+  // Market lists ask for their visible rows in one request; Dhan rows of every request share one
+  // batched, cached quote call per <=1000 instruments (brokers/dhan/quotes.ts).
   market.get("/tickers", async (req: Request, res: Response) => {
     const refs = String(req.query.symbols ?? "")
       .split(",")
       .map((s) => refFrom(req, s.trim()))
       .filter((r): r is MarketRef => r != null && isVenueEnabled(r.exchange) && hasAdapter(r.exchange, r.market))
-      .slice(0, 100);
+      .slice(0, TICKERS_MAX);
     const plan = readSession(ctx, req)?.user.plan;
     const allowed = refs.filter((r) => entitled(plan, r.exchange, "tickers"));
     const groups = new Map<string, MarketRef[]>();

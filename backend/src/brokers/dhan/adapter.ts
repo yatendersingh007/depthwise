@@ -1,8 +1,10 @@
 import { UpstreamError } from "../../exchanges/http.js";
 import type { ExchangeAdapter, MarketSymbol, StreamTopic, Ticker } from "../../exchanges/types.js";
 import { topicOf } from "./feed.js";
-import { DHAN_INTERVALS, fetchKlines, fetchQuotes, isDhanInterval, previousClose, quoteDepth, quoteSessionDate, quoteTicker } from "./history.js";
+import { DHAN_INTERVALS, fetchKlines, fetchQuotes, isDhanInterval, knownPreviousClose, previousClose, quoteDepth, quoteSessionDate, quoteTicker } from "./history.js";
 import type { DhanInstrument } from "./instruments.js";
+import { PrevCloseFiller, QuoteBatcher } from "./quotes.js";
+import type { DhanSession } from "./session.js";
 import { dhanService } from "./service.js";
 
 /**
@@ -12,10 +14,32 @@ import { dhanService } from "./service.js";
  * fetched. The instrument list is reference data (no prices) and is the same for everyone.
  */
 
-const QUOTE_TTL_MS = 1000;
-const MAX_QUOTE_IDS = 1000;
-/** Recent quote answers per login and symbol set (Quote APIs allow 1 call/s per account). */
-const quoteMemo = new Map<string, { at: number; value: Promise<Map<DhanInstrument, unknown>> }>();
+/** Instruments one ticker request may ask for (a market list's visible rows, or a whole list's chunk). */
+export const MAX_TICKER_SYMBOLS = 1000;
+/**
+ * Requests for at most this many instruments read a missing previous close from Dhan's history
+ * (one call per instrument per day: the header quote, a watchlist). Bigger ones (a market list) use
+ * only previous closes already known and otherwise Dhan's own net change, so a list of a hundred
+ * rows never costs a hundred history calls against the 5/s data budget.
+ */
+export const PREV_CLOSE_FETCH_MAX = 20;
+
+/** One batcher and previous-close filler per Dhan login: every visitor of the public feed shares them. */
+const perLogin = new Map<string, { session: DhanSession; batcher: QuoteBatcher; filler: PrevCloseFiller }>();
+let fillGapMs: number | undefined;
+function forLogin(session: DhanSession) {
+  const have = perLogin.get(session.fingerprint);
+  if (have && have.session === session) return have;
+  const made = { session, batcher: new QuoteBatcher((list) => fetchQuotes(session, list)), filler: new PrevCloseFiller({ gapMs: fillGapMs, backoffMs: fillGapMs }) };
+  perLogin.set(session.fingerprint, made);
+  return made;
+}
+export const quoteBatcherFor = (session: DhanSession): QuoteBatcher => forLogin(session).batcher;
+/** Tests: the gap between background previous-close reads (default 1 s). */
+export const setPrevCloseFillGap = (ms: number | undefined) => {
+  fillGapMs = ms;
+  perLogin.clear();
+};
 
 let symbolsFor: { list: DhanInstrument[]; out: MarketSymbol[] } | null = null;
 
@@ -26,6 +50,8 @@ const toMarketSymbol = (i: DhanInstrument): MarketSymbol => ({
   exchange: "dhan",
   market: "spot",
   native: `${i.segment}:${i.securityId}`,
+  listing: i.exchange,
+  ...(i.expiry ? { contract: "future" as const, expiry: i.expiry } : {}),
   ...(i.tickSize ? { tickSize: i.tickSize } : {}),
   assetClass: i.assetClass,
   currency: "INR",
@@ -58,25 +84,25 @@ export const dhanAdapter: ExchangeAdapter = {
   async tickers(symbols, ctx) {
     const svc = dhanService();
     const feed = svc.resolve(ctx?.userId);
-    const insts = (await Promise.all(symbols.map((s) => svc.instruments.get(s)))).filter((i): i is DhanInstrument => !!i).slice(0, MAX_QUOTE_IDS);
+    const insts = (await Promise.all(symbols.map((s) => svc.instruments.get(s)))).filter((i): i is DhanInstrument => !!i).slice(0, MAX_TICKER_SYMBOLS);
     if (!insts.length) return [];
-    const key = `${feed.session.fingerprint}|${insts.map((i) => i.symbol).sort().join(",")}`;
     const now = Date.now();
-    let hit = quoteMemo.get(key);
-    if (!hit || now - hit.at > QUOTE_TTL_MS) {
-      if (quoteMemo.size > 200) for (const [k, v] of quoteMemo) if (now - v.at > QUOTE_TTL_MS) quoteMemo.delete(k);
-      hit = { at: now, value: fetchQuotes(feed.session, insts) };
-      quoteMemo.set(key, hit);
-      hit.value.catch(() => quoteMemo.delete(key));
-    }
-    const quotes = (await hit.value) as Awaited<ReturnType<typeof fetchQuotes>>;
+    const login = forLogin(feed.session);
+    const quotes = await login.batcher.get(insts);
+    const fetchPrev = insts.length <= PREV_CLOSE_FETCH_MAX;
     // The change is measured from the previous session's close (cached per instrument per day).
     const rows = await Promise.all(
       insts.map(async (i) => {
         const q = quotes.get(i);
         if (!q) return null;
-        const prev = await previousClose(feed.session, i, quoteSessionDate(i, q, now), now);
-        return quoteTicker(i.symbol, q, prev);
+        const date = quoteSessionDate(i, q, now);
+        if (fetchPrev) return quoteTicker(i.symbol, q, await previousClose(feed.session, i, date, now));
+        const known = knownPreviousClose(feed.session, i, date);
+        const t = quoteTicker(i.symbol, q, known ?? null);
+        if (known !== undefined) return t;
+        // Not read yet: queued for the background filler; until then Dhan's own net change, if any.
+        login.filler.want(`${i.segment}:${i.securityId}|${date}`, () => previousClose(feed.session, i, date, Date.now(), "background"));
+        return q.net_change ? t : { ...t, changePending: true };
       }),
     );
     return rows.filter((t): t is Ticker => t !== null);

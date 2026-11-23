@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { BrokerAccessError } from "../../exchanges/errors.js";
 import { UpstreamError } from "../../exchanges/http.js";
-import { BudgetExhaustedError, RateBudget } from "../../providers/budget.js";
+import { BudgetExhaustedError, RateBudget, type Priority } from "../../providers/budget.js";
 import { DhanApiError, DhanLoginError, dhanApi, fetchProfile, generateAccessToken, type DhanFetch, type DhanProfile } from "./client.js";
 import { safeMessage } from "./redact.js";
 import { parseIstLocal } from "./time.js";
@@ -176,9 +176,9 @@ export class DhanSession {
    * One REST call. `kind` picks the budget and pacing (Data APIs 5/s, Quote APIs 1/s). A call
    * refused for a bad token signs in again and is retried once (TOTP mode).
    */
-  async api<T>(kind: "data" | "quote", method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  async api<T>(kind: "data" | "quote", method: "GET" | "POST", path: string, body?: unknown, priority: Priority = "interactive"): Promise<T> {
     const budget = kind === "quote" ? this.quoteBudget : this.dataBudget;
-    budget.take(1, "interactive");
+    budget.take(1, priority);
     await (kind === "quote" ? this.quotePace : this.dataPace).wait();
     for (let attempt = 0; ; attempt++) {
       const token = await this.token();

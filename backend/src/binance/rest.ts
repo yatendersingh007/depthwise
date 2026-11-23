@@ -32,6 +32,11 @@ export interface Ticker {
   low: number;
   changePct: number;
   quoteVolume: number;
+  /**
+   * The previous close the change is measured from is not known yet (a big Dhan batch, filled in the
+   * background): `changePct` is 0 and should be shown as unknown, not as unchanged.
+   */
+  changePending?: boolean;
 }
 
 export const getJson = <T>(path: string): Promise<T> => getUpstreamJson<T>("Binance", `${BINANCE_REST}${path}`);

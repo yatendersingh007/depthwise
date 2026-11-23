@@ -135,6 +135,12 @@ export interface MarketSymbol extends SymbolInfo {
   calendarId?: CalendarId;
   /** Human name for search ("Reliance Industries", "Nifty 50"), when the venue gives one. */
   name?: string;
+  /** The exchange it is listed on, for venues that route several (Dhan: NSE, BSE, MCX). */
+  listing?: string;
+  /** "future" for a dated futures contract; absent for spot instruments and perpetuals. */
+  contract?: "future";
+  /** Futures only: expiry date, "YYYY-MM-DD". */
+  expiry?: string;
 }
 
 export interface KlineQuery {
