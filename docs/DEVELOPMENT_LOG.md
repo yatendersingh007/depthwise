@@ -343,3 +343,27 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 - 17 new frontend tests in `lib/indianData.test.ts`: id round-trip and encoding, interval gating, refusal mapping, search rows, status parsing, and the paper, alert, live and AI gates. 1003 frontend tests pass.
 - New e2e `e2e/india.spec.ts`: stubs the Dhan endpoints in the browser and checks India search, the not-available state, the disabled 4H, the paper-trading refusal, no retry loop and Sign in. It is typechecked but was not run here (RAM).
 - `npm run typecheck` and `npm run build -w frontend` pass.
+
+## Cut D logo and a real glass theme, dark and light (2026-11-23, `feat/glass-theme`)
+
+**Owner request:** replace the logo with "Cut D" (a solid D with a price line carved through it; bold, simple, strong at small sizes), make the whole theme genuinely glassy, and design the light theme properly alongside the dark one.
+
+**Logo (Cut D):**
+- Geometry in `components/shell/brandGeometry.ts`: the draft D, centred in the box and slightly fuller (better at 16 px), filled #8B5CF6 → #22D3EE. The price line is a mask (true negative space), width 10, or 13 at 32 px and below. Checked at 16 px on white, ink and grey.
+- `BrandMark.tsx`: inline SVG, gradient and mask ids from `useId` (the mark appears several times per page). The line-draw hover is gone; the mark lifts slightly and its glow brightens instead.
+- `drawBrandMark` (chart image export footer) fills the D on an offscreen canvas and carves the line with a `destination-out` stroke, so the cut stays transparent.
+- New masters and renders in `public/brand/` (bare mark, small cut, ink-tile icons; PNG 16–512 for both), favicon `app/icon.svg` (bare, small cut), full-bleed `apple-icon.png`, manifest colours, regenerated 1200×630 share images from `share-image-source.html`, and a rewritten brand README (colours, clear space, don'ts, dark and light usage). No "Strata" references remain.
+
+**Theme:**
+- Backdrop: ink/pale gradient on `<html>` plus three large blurred, static colour fields (violet, cyan, muted indigo). No animation in any mode.
+- Glass tiers as tokens: panel (`--glass-1`, 28 px blur), raised card (`--glass-raised`, no blur), floating (`--glass-2`, 40 px blur, the most frosted), chart plate (`--glass-chart`), inputs/chips (`--fill-sunken`). Light top-edge ring, faint inner glow, layered shadows. Blur stays on panel-level surfaces only.
+- `.glass` keeps its frost on `::after`, because an element with `backdrop-filter` becomes its descendants' backdrop root: menus opening out of the top bar or sidebar could otherwise not frost the chart behind them. The modal scrim's blur moved to a pseudo-element for the same reason.
+- Accent moved from pink→orange to the brand violet→cyan (tuned per theme for contrast); the solid accent is violet so it never reads as "up". Focus ring: cyan in dark, violet in light.
+- Chart: Lightweight Charts now draws on a transparent plot (`--chart-plot`, new `ChartPalette.plot`) over the near-opaque glass plate. `--chart-bg` stays opaque for chips, label backs and exports; canvas-drawn cards use a new `--chart-card` instead of the translucent `--glass-2`. Grid, crosshair, axis text and candles retuned per theme.
+- Light theme: frosted white over a pale tinted backdrop, stronger navy-tinted edges and shadows, darker text-safe semantics. Every text token was checked (script) at ≥ 4.5:1 on each tier composited over the brightest point of each colour field, in both themes; dark `--down` became #ff6b7e to pass on raised pills over the violet field.
+- `prefers-reduced-transparency`: opaque tiers, no blur, no colour fields. `prefers-reduced-motion` unchanged.
+- Fixes: symbol-search rows (long commodity names plus badges) now keep symbol and name on one line with an ellipsis and badges at full size; the "Other markets" rows no longer wrap; the TradingView widget frame got a hairline; market/data cards use the raised tier; the shared Strategy Lab report page shows the backdrop.
+
+**Tests:** `e2e/qa.spec.ts` "+ Indicators snap" now finds candle pixels with `--chart-up`/`--chart-down` (what the canvas draws) rather than the text-safe `--up`/`--down`, which now differ in the dark theme too. Other e2e selectors are class/role based and unchanged; the suite was not run here (RAM). Frontend and backend vitest pass (1760), `npm run typecheck` passes, `npm run build -w frontend` passes.
+
+**Screenshots:** `qa-shots/glass/` (`d-*` desktop 1440×900, `p-*` phone 390×844, each `-dark`/`-light`; `brand-*` for the logo assets).
