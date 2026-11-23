@@ -19,10 +19,13 @@ import TopBarMore from "@/components/shell/TopBarMore";
 import { useAlerts } from "@/hooks/useAlerts";
 import { usePaperTrading } from "@/hooks/usePaperTrading";
 import { useToasts } from "@/hooks/useToasts";
-import { useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
+import { onStreamAccess, useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
+import { useIndiaAccessSync, useIndiaVersion } from "@/hooks/useIndiaData";
+import { accessOfError, INDIA_UNAVAILABLE, isIndianSymbol, refusedInBatch } from "@/lib/indianData";
+import { useVenues } from "@/lib/useVenues";
 import { fetchTickers } from "@/lib/api";
 import { formatPct, formatPrice } from "@/lib/format";
-import { feedMetaOf, toOfferedVenue, type FeedMeta } from "@/lib/markets";
+import { fallbackInterval, feedMetaOf, toOfferedVenue, type FeedMeta } from "@/lib/markets";
 import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
 import type { OrderLine } from "@/lib/drawings";
@@ -123,6 +126,8 @@ export default function Home() {
   const [ticker, setTicker] = useState<Ticker | null>(null);
   /** Freshness of the header quote (LIVE / DELAYED…), timed from when this browser received it. */
   const [quoteFeed, setQuoteFeed] = useState<{ symbol: string; meta: FeedMeta } | null>(null);
+  /** The focused Indian market the server won't serve this visitor: the quote shows a dash, not a skeleton. */
+  const [quoteRefused, setQuoteRefused] = useState<string | null>(null);
   const [chartHandle, setChartHandle] = useState<ChartHandle | null>(null);
   const [overlay, setOverlay] = useState<{ id: string; data: unknown } | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>("chart");
@@ -137,6 +142,9 @@ export default function Home() {
   const unseenFirings = useUnseen();
   const rewind = useReplay();
   const canvasModes = useCanvasModes();
+  const venues = useVenues();
+  useIndiaAccessSync();
+  const indiaVersion = useIndiaVersion();
 
   const count = LAYOUTS.find((l) => l.value === layout)!.count;
   const focus = Math.min(active, count - 1);
@@ -176,30 +184,54 @@ export default function Home() {
     });
   }, []);
 
+  // A venue that doesn't serve a chart's interval (Dhan has no 4h): move that chart to the closest one it does.
+  useEffect(() => {
+    setCharts((cs) => {
+      let changed = false;
+      const next = cs.map((c) => {
+        const iv = fallbackInterval(c.symbol, c.interval);
+        if (iv === c.interval) return c;
+        changed = true;
+        return { ...c, interval: iv };
+      });
+      return changed ? next : cs;
+    });
+  }, [charts, venues]);
+
   useEffect(() => {
     if (hydrated) saveJson(STORAGE_KEY, { charts, layout, active, watchlist, sideTab, bottom });
   }, [hydrated, charts, layout, active, watchlist, sideTab, bottom]);
 
   // Header quote for the focused chart: REST snapshot, then live mini-ticker.
+  const quoteRetry = isIndianSymbol(symbol) ? indiaVersion : 0;
   useEffect(() => {
     setTicker(null);
     setQuoteFeed(null);
+    setQuoteRefused(null);
     document.title = `${symbol} · Depthwise`;
     let cancelled = false;
     fetchTickers([symbol])
-      .then(([t]) => {
-        if (cancelled || !t) return;
+      .then((list) => {
+        if (cancelled) return;
+        if (refusedInBatch([symbol], list).length) setQuoteRefused(symbol);
+        const t = list[0];
+        if (!t) return;
         setTicker((cur) => cur ?? t);
         const meta = feedMetaOf(t);
         if (meta) setQuoteFeed((cur) => cur ?? { symbol: t.symbol, meta: { ...meta, asOf: Date.now() } });
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!cancelled && accessOfError(err)) setQuoteRefused(symbol);
+      });
     return () => {
       cancelled = true;
     };
-  }, [symbol]);
+    // A refused Indian quote is asked for again only when who is asking changes.
+  }, [symbol, quoteRetry]);
+  useEffect(() => onStreamAccess("ticker", symbol, () => setQuoteRefused(symbol)), [symbol]);
   useTickerStream([symbol], (t, meta) => {
     setTicker(t);
+    setQuoteRefused(null);
     if (meta) setQuoteFeed({ symbol: t.symbol, meta: { ...meta, asOf: Date.now() } });
   });
 
@@ -399,6 +431,10 @@ export default function Home() {
                   <span className={`badge ${quote.changePct >= 0 ? "badge-up" : "badge-down"}`}>{formatPct(quote.changePct)}</span>
                   <FeedBadge symbol={symbol} feed={quoteFeed?.symbol === symbol ? quoteFeed.meta : null} />
                 </>
+              ) : quoteRefused === symbol ? (
+                <span className="quote-price num quote-na" title={INDIA_UNAVAILABLE}>
+                  —<span className="sr-only">{INDIA_UNAVAILABLE}</span>
+                </span>
               ) : (
                 <span className="skeleton skeleton-text quote-skeleton" />
               )}

@@ -5,7 +5,8 @@ import { fetchDepth, fetchTrades } from "@/lib/api";
 import { compact, formatClock, formatPrice, formatQty, precisionFor } from "@/lib/format";
 import type { BookLevel, MarketTrade } from "@/lib/types";
 import { useDepthStream, useTradeStream } from "@/hooks/useMarketSocket";
-import { baseOf, quoteOf } from "@/lib/markets";
+import { baseOf, isChartsOnly, quoteOf } from "@/lib/markets";
+import { accessOfError, INDIA_UNAVAILABLE } from "@/lib/indianData";
 import { roveKeys, rovingStop } from "@/lib/a11y";
 
 interface Props {
@@ -31,6 +32,8 @@ function withTotals(levels: BookLevel[]): Row[] {
 }
 
 export default function OrderBook({ symbol, onPickPrice }: Props) {
+  // Indian (charts-only) markets have a book but no trade tape: the trades section is left out.
+  const noTape = isChartsOnly(symbol);
   const [book, setBook] = useState<{ symbol: string; bids: BookLevel[]; asks: BookLevel[] } | null>(null);
   const [trades, setTrades] = useState<{ symbol: string; list: MarketTrade[] }>({ symbol, list: [] });
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +56,8 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
     setError(null);
     fetchDepth(symbol, 20, ctrl.signal)
       .then((d) => setBook((cur) => (cur?.symbol === symbol ? cur : { symbol, ...d })))
-      .catch((e) => !ctrl.signal.aborted && setError(String(e.message ?? e)));
+      .catch((e) => !ctrl.signal.aborted && setError(accessOfError(e) ? INDIA_UNAVAILABLE : String(e.message ?? e)));
+    if (noTape) return () => ctrl.abort();
     fetchTrades(symbol, MAX_TRADES, ctrl.signal)
       .then((list) =>
         setTrades((cur) => {
@@ -64,10 +68,10 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
       )
       .catch(() => {});
     return () => ctrl.abort();
-  }, [symbol]);
+  }, [symbol, noTape]);
 
   useDepthStream(symbol, (bids, asks) => setBook({ symbol, bids, asks }));
-  useTradeStream(symbol, (batch) =>
+  useTradeStream(noTape ? "" : symbol, (batch) =>
     setTrades((cur) => ({ symbol, list: [...[...batch].reverse(), ...(cur.symbol === symbol ? cur.list : [])].slice(0, MAX_TRADES) })),
   );
 
@@ -118,7 +122,9 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
         <span>Amount ({base})</span>
         <span>Total</span>
       </div>
-      {error && !current && <div className="empty-state">Couldn&apos;t load the order book: {error}</div>}
+      {error && !current && (
+        <div className="empty-state">{error === INDIA_UNAVAILABLE ? INDIA_UNAVAILABLE : <>Couldn&apos;t load the order book: {error}</>}</div>
+      )}
       {!error && !current && <div className="empty-state">Loading order book…</div>}
       <div className="ob-asks" ref={sideRef} role="group" aria-label="Asks. Arrow keys move through the book, Enter uses the price in the order ticket" onKeyDown={bookKeys}>
         {askRows.map((r) => level(r, "ask"))}
@@ -135,6 +141,8 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
         {bids.map((r) => level(r, "bid"))}
       </div>
 
+      {!noTape && (
+        <>
       <div className="ob-section">Recent trades</div>
       <div className="ob-head">
         <span>Price ({quote})</span>
@@ -161,6 +169,8 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
         ))}
         {tradeList.length === 0 && <div className="empty-state">Waiting for trades…</div>}
       </div>
+        </>
+      )}
     </div>
   );
 }

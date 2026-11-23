@@ -1,5 +1,6 @@
 "use client";
 
+import { isChartsOnly } from "@/lib/markets";
 import { useEffect, useRef, useState } from "react";
 import type { MouseEventParams, Time } from "lightweight-charts";
 import { cellFor, cellRewound } from "@/features/drawings/cell";
@@ -97,6 +98,8 @@ export default function PriceScaleBell() {
   }, [focusWithin, hover]);
 
   if (!inst || !chart || !series) return null;
+  // Indian (charts-only) markets take no alerts.
+  if (isChartsOnly(inst.symbol)) return null;
   if (tool !== "cursor" || cellRewound(replay, chart.chartElement(), inst.symbol)) return null;
 
   const bars = inst.candles();

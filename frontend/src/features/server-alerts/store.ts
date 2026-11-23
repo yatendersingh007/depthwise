@@ -1,5 +1,6 @@
 "use client";
 
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import { useSyncExternalStore } from "react";
 import { ApiError } from "@/lib/api";
 import * as api from "./api";
@@ -102,6 +103,8 @@ function putAlert(alert: ServerAlert) {
 
 /** These throw ApiError/TypeError for the caller to show; the cache is updated on success. */
 export async function createServerAlert(input: AlertInput) {
+  // The server refuses Indian (charts-only) markets too; say so without a round trip.
+  if (isChartsOnly(input.symbol)) throw new Error(CHARTS_ONLY_NOTE);
   const alert = await api.createAlert(input);
   putAlert(alert);
   return alert;

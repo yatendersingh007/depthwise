@@ -3,7 +3,7 @@
 import { useState } from "react";
 import MarketBadges from "@/components/MarketBadges";
 import { formatPrice, formatQty } from "@/lib/format";
-import { exchangeLabel, getVenues, qualify, splitPair, type ExchangeId, type MarketType } from "@/lib/markets";
+import { CHARTS_ONLY_NOTE, exchangeLabel, getVenues, isChartsOnly, qualify, splitPair, type ExchangeId, type MarketType } from "@/lib/markets";
 
 /** Venues the server serves (from /api/markets/exchanges); cross-venue aggregates compare crypto venues only. */
 const cryptoVenues = () => getVenues().filter((e) => e.assetClasses.includes("crypto"));
@@ -18,6 +18,21 @@ const LADDER = 10;
 
 /** One asset across every enabled venue: 24h volume by venue and the merged order book. Development builds only (see index.tsx). */
 export default function VenuesPanel() {
+  const ws = useWorkspace();
+  // Indian (charts-only) markets never feed cross-venue aggregates.
+  if (isChartsOnly(ws.symbol)) {
+    return (
+      <div className={styles.panel}>
+        <p className={styles.note} role="note" data-testid="venues-charts-only">
+          {CHARTS_ONLY_NOTE}. Cross-venue volume and the merged book compare crypto venues only.
+        </p>
+      </div>
+    );
+  }
+  return <Venues />;
+}
+
+function Venues() {
   const ws = useWorkspace();
   const { base, quote } = splitPair(ws.symbol);
   const [market, setMarket] = useState<MarketType>("spot");

@@ -5,6 +5,7 @@ import { ALERT_KEY, shortcutLabel } from "@/features/drawings/tools";
 import { SHORTCUTS_OVERLAY_ID } from "@/features/drawings/shortcuts";
 import { useReplay } from "@/features/layouts-replay/replay/store";
 import { formatPrice } from "@/lib/format";
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
 import { rewindBlocksAlerts } from "./describe";
 
@@ -34,7 +35,9 @@ export default function QuickAdd({
 }) {
   const ws = useWorkspace();
   const replay = useReplay();
-  const blocked = rewindBlocksAlerts(replay);
+  // Indian (charts-only) markets take no alerts; Rewind blocks new ones while it is on.
+  const indian = isChartsOnly(symbol);
+  const blocked = rewindBlocksAlerts(replay) || indian;
   const noteId = useId();
   const [text, setText] = useState("");
   useEffect(() => setText(""), [symbol]);
@@ -72,7 +75,7 @@ export default function QuickAdd({
           disabled={blocked}
           onChange={(e) => setText(e.target.value)}
         />
-        <button type="submit" className="btn primary" disabled={!valid}>
+        <button type="submit" className="btn primary" disabled={!valid} title={indian ? CHARTS_ONLY_NOTE : undefined}>
           Add
         </button>
       </div>
@@ -92,7 +95,9 @@ export default function QuickAdd({
       </div>
       {blocked ? (
         <p id={noteId} className="alert-tip" role="status">
-          New alerts are off while Rewind is on, because alerts are checked against live prices. Exit Rewind to add one; existing alerts keep running.
+          {indian
+            ? `${CHARTS_ONLY_NOTE}: alerts watch crypto markets only.`
+            : "New alerts are off while Rewind is on, because alerts are checked against live prices. Exit Rewind to add one; existing alerts keep running."}
         </p>
       ) : (
         <p className="alert-tip">

@@ -110,12 +110,12 @@ export const putMode = (mode: Environment, confirm?: string) =>
 
 export const fetchAccount = () => apiRequest<{ canTrade: boolean; balances: Balance[]; updateTime: number }>(`${BASE}/account`);
 
-export const fetchRules = (symbol: string) => apiRequest<SymbolRules>(`${BASE}/rules?symbol=${symbol}`);
+export const fetchRules = (symbol: string) => apiRequest<SymbolRules>(`${BASE}/rules?symbol=${encodeURIComponent(symbol)}`);
 
 export const fetchOpenOrders = async () => (await apiRequest<{ orders: ExecOrder[] }>(`${BASE}/orders/open`)).orders;
 
 export const fetchHistory = async (symbol: string, limit = 100) =>
-  (await apiRequest<{ orders: ExecOrder[] }>(`${BASE}/orders/history?symbol=${symbol}&limit=${limit}`)).orders;
+  (await apiRequest<{ orders: ExecOrder[] }>(`${BASE}/orders/history?symbol=${encodeURIComponent(symbol)}&limit=${limit}`)).orders;
 
 export const placeOrder = (body: PlaceOrder) => apiRequest<OrderResult>(`${BASE}/orders`, { method: "POST", json: body });
 

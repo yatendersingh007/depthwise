@@ -1,5 +1,6 @@
 "use client";
 
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { useWorkspace } from "@/lib/workspace";
@@ -73,8 +74,10 @@ export default function OrderflowMenu() {
   }, [open, close]);
 
   // Status only while the menu is open, so a closed menu holds no stream.
-  const heatmap = useFeed(heatmapFeeds, open && s.heatmap ? ws.symbol : null);
-  const trades = useFeed(footprintFeeds, open && (s.footprint !== "off" || s.bubbles) ? ws.symbol : null);
+  // Indian (charts-only) markets have no order-flow data: the menu says so instead.
+  const indian = isChartsOnly(ws.symbol);
+  const heatmap = useFeed(heatmapFeeds, open && !indian && s.heatmap ? ws.symbol : null);
+  const trades = useFeed(footprintFeeds, open && !indian && (s.footprint !== "off" || s.bubbles) ? ws.symbol : null);
   const active = [s.heatmap, s.footprint !== "off", s.cvd, s.bubbles].filter(Boolean).length;
 
   return (
@@ -92,7 +95,15 @@ export default function OrderflowMenu() {
         {active > 0 && <span className="count accent">{active}</span>}
         <Icon name={open ? "chevronUp" : "chevronDown"} size={14} />
       </button>
-      {open && (
+      {open && indian && (
+        <div className="dropdown of-menu" id={panelId} role="group" aria-label={`Order flow for ${ws.symbol}`}>
+          <div className="search-section of-section">Chart layers · {ws.symbol}</div>
+          <p className="of-hint" role="note" data-testid="orderflow-charts-only">
+            {CHARTS_ONLY_NOTE}. Order flow needs a trade tape, which Indian markets here don&apos;t have.
+          </p>
+        </div>
+      )}
+      {open && !indian && (
         <div className="dropdown of-menu" id={panelId} role="group" aria-label={`Order flow for ${ws.symbol}`}>
           <div className="search-section of-section">Chart layers · {ws.symbol}</div>
 

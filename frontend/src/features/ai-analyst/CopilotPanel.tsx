@@ -8,6 +8,7 @@ import { formatPct, formatTime } from "@/lib/format";
 import { instanceLabels } from "@/lib/indicatorModel";
 import { loadJson, saveJson } from "@/lib/storage";
 import { intervalLabel } from "@/lib/types";
+import { isChartsOnly } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
 import { contextIndicators, onByokChange } from "./api";
 import { answeredByLine } from "./byok";
@@ -110,7 +111,9 @@ export default function AnalystPanel() {
   const outOfCredits = credits != null && credits.remaining <= 0;
   // With their own Anthropic key saved, a user keeps asking after the plan's credits run out.
   const ownKeyAnswers = Boolean(byok?.present) && (byok?.alwaysUse || outOfCredits);
-  const blocked = outOfCredits && !byok?.present;
+  // Indian (charts-only) markets are never sent to the analyst.
+  const indian = isChartsOnly(symbol);
+  const blocked = (outOfCredits && !byok?.present) || indian;
   const ownProvider = byok?.provider || "AI provider";
   const canSend = ready && !streaming && !blocked;
 
@@ -380,7 +383,12 @@ export default function AnalystPanel() {
               </span>
             </div>
           )}
-          {signedIn && blocked && credits && (
+          {indian && (
+            <div className={styles.notice} role="status" data-testid="ai-charts-only">
+              Not available for Indian market data. Ask AI works on the crypto markets; switch the chart to one to ask about it.
+            </div>
+          )}
+          {signedIn && blocked && !indian && credits && (
             <div className={styles.notice} role="status">
               {byok?.available ? (
                 <>

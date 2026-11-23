@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { fetchSymbols } from "@/lib/api";
+import { fetchSymbols, searchSymbols } from "@/lib/api";
+import { INDIA_FILTERS, INDIA_POPULAR, searchRowOf, type IndiaSearchRow } from "@/lib/indianData";
 import {
   ASSET_CLASSES,
   exchangeInfo,
@@ -46,8 +47,21 @@ function venueOf(id: string, venues: readonly ExchangeInfo[]): Venue {
   return { exchange: v.id, market: v.markets.includes(market) ? market : (v.markets[0] ?? "spot"), assetClass: v.assetClasses[0] ?? "crypto" };
 }
 
-/** Asset classes the offered venues list, in tab order. */
-const classesOf = (venues: readonly ExchangeInfo[]) => ASSET_CLASSES.filter((c) => venues.some((v) => v.assetClasses.includes(c.id)));
+/**
+ * The venue behind the "India" tab (NSE, BSE and MCX through Dhan). Its ~10k-instrument listing is
+ * searched on the server (GET /api/symbols?q=) instead of downloaded, and it gets its own tab rather
+ * than joining the Stocks/Indices tabs, whose venues are downloaded whole.
+ */
+const INDIA_VENUE = "dhan";
+
+/** Asset classes the offered venues list, in tab order (the India venue has its own tab). */
+const classesOf = (venues: readonly ExchangeInfo[]) =>
+  ASSET_CLASSES.filter((c) => venues.some((v) => v.id !== INDIA_VENUE && v.assetClasses.includes(c.id)));
+
+type IndiaListing = { status: "loading" | "ready"; rows: readonly IndiaSearchRow[] } | { status: "error"; rows: readonly IndiaSearchRow[]; error: string };
+
+/** Popular Indian markets matching a type filter ("" for all). */
+const popularFor = (cls: string) => INDIA_POPULAR.filter((r) => !cls || searchRowOf({ symbol: r.symbol, assetClass: cls }).kind === r.kind);
 
 type Listing = { status: "loading" } | { status: "ready"; list: SymbolInfo[] } | { status: "error"; error: string };
 
@@ -78,6 +92,11 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [venue, setVenue] = useState<Venue>(() => venueOf(symbol, venues));
+  /** The India tab is open (server-side search of the Dhan listing). */
+  const [india, setIndia] = useState(false);
+  const [indiaClass, setIndiaClass] = useState("");
+  const [indiaListing, setIndiaListing] = useState<IndiaListing>({ status: "ready", rows: INDIA_POPULAR });
+  const indiaVenue = venues.find((v) => v.id === INDIA_VENUE);
   const [listing, setListing] = useState<Listing>({ status: "loading" });
   const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -91,28 +110,59 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
   const venuesRef = useRef(venues);
   venuesRef.current = venues;
   const openSearch = () => {
-    setVenue(venueOf(symbolRef.current, venuesRef.current));
+    const onIndia = parseSymbol(symbolRef.current).exchange === INDIA_VENUE && venuesRef.current.some((v) => v.id === INDIA_VENUE);
+    setIndia(onIndia);
+    setVenue(venueOf(onIndia ? "BTCUSDT" : symbolRef.current, venuesRef.current.filter((v) => v.id !== INDIA_VENUE)));
     setOpen(true);
   };
 
   const pickVenue = (next: Venue) => {
+    setIndia(false);
     setVenue(next);
     inputRef.current?.focus();
   };
 
   const classes = classesOf(venues);
   /** Venues listing the selected asset class, and the market types the selected venue serves. */
-  const classVenues = venues.filter((v) => v.assetClasses.includes(venue.assetClass));
+  const classVenues = venues.filter((v) => v.id !== INDIA_VENUE && v.assetClasses.includes(venue.assetClass));
   const selected = venues.find((v) => v.id === venue.exchange);
   const marketTypes = MARKET_TYPES.filter((m) => selected?.markets.includes(m.id) ?? true);
 
   const pickClass = (assetClass: AssetClass) => {
-    const v = venues.find((e) => e.id === venue.exchange && e.assetClasses.includes(assetClass)) ?? venues.find((e) => e.assetClasses.includes(assetClass));
+    const listed = venues.filter((e) => e.id !== INDIA_VENUE);
+    const v = listed.find((e) => e.id === venue.exchange && e.assetClasses.includes(assetClass)) ?? listed.find((e) => e.assetClasses.includes(assetClass));
     if (v) pickVenue({ exchange: v.id, market: v.markets.includes(venue.market) ? venue.market : (v.markets[0] ?? "spot"), assetClass });
   };
 
+  // India tab: popular markets before typing, then a debounced server-side search.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !india) return;
+    const q = query.trim();
+    if (!q) {
+      setIndiaListing({ status: "ready", rows: popularFor(indiaClass) });
+      return;
+    }
+    const ctrl = new AbortController();
+    setIndiaListing((cur) => ({ status: "loading", rows: cur.rows }));
+    const timer = setTimeout(() => {
+      searchSymbols(INDIA_VENUE, q, { assetClass: indiaClass || undefined, limit: 50, signal: ctrl.signal })
+        .then((list) => {
+          // Rows carry each instrument's tick size, currency and clock: keep them for the chart.
+          rememberInstruments(list.map((r) => ({ ...r, id: r.symbol, tickSize: r.tickSize ?? null }) as Partial<Instrument>));
+          setIndiaListing({ status: "ready", rows: list.map(searchRowOf) });
+        })
+        .catch((e: Error) => {
+          if (!ctrl.signal.aborted) setIndiaListing({ status: "error", rows: [], error: e.message });
+        });
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [open, india, query, indiaClass]);
+
+  useEffect(() => {
+    if (!open || india) return;
     let live = true;
     setListing({ status: "loading" });
     loadSymbols(venue)
@@ -121,7 +171,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
     return () => {
       live = false;
     };
-  }, [open, venue]);
+  }, [open, venue, india]);
 
   useEffect(() => {
     if (!open) return;
@@ -164,16 +214,19 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
     return [...starts, ...contains].slice(0, 50);
   }, [query, symbols, venue]);
 
-  useEffect(() => setActive(0), [query, venue]);
+  useEffect(() => setActive(0), [query, venue, india, indiaClass]);
 
   const listboxId = useId();
   const optionId = (i: number) => `${listboxId}-opt-${i}`;
-  const showOptions = listing.status !== "error" && results.length > 0;
+  /** What the keyboard moves through: the India rows on that tab, the venue's listing otherwise. */
+  const options: readonly { symbol: string }[] = india ? indiaListing.rows : results;
+  const showOptions = india ? options.length > 0 : listing.status !== "error" && results.length > 0;
   useEffect(() => {
     if (open) document.getElementById(`${listboxId}-opt-${active}`)?.scrollIntoView({ block: "nearest" });
   }, [active, open, listboxId]);
+  const shownStatus = india ? indiaListing.status : listing.status;
   const announcement =
-    listing.status === "error" ? "" : listing.status === "loading" && results.length === 0 ? "Loading symbols" : `${results.length} result${results.length === 1 ? "" : "s"}`;
+    shownStatus === "error" ? "" : shownStatus === "loading" && options.length === 0 ? "Loading symbols" : `${options.length} result${options.length === 1 ? "" : "s"}`;
 
   const choose = (s: string) => {
     onSelect(s);
@@ -189,7 +242,8 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
         <SearchIcon />
         <span>
           {shown.base}
-          {shown.quote}
+          {/* An Indian market is named on its own (NIFTY, not NIFTYINR). */}
+          {parseSymbol(symbol).exchange === INDIA_VENUE ? "" : shown.quote}
         </span>
         <MarketBadges symbol={symbol} />
       </button>
@@ -198,13 +252,13 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
           <input
             ref={inputRef}
             className="search-input"
-            placeholder={venue.assetClass === "crypto" ? "Search e.g. BTC, ETH…" : "Search symbols…"}
+            placeholder={india ? "Search e.g. NIFTY, RELIANCE…" : venue.assetClass === "crypto" ? "Search e.g. BTC, ETH…" : "Search symbols…"}
             aria-label="Search symbols"
             role="combobox"
             aria-autocomplete="list"
             aria-expanded={showOptions}
             aria-controls={listboxId}
-            aria-activedescendant={showOptions && results[active] ? optionId(active) : undefined}
+            aria-activedescendant={showOptions && options[active] ? optionId(active) : undefined}
             autoComplete="off"
             spellCheck={false}
             value={query}
@@ -212,33 +266,65 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setActive((a) => Math.min(a + 1, results.length - 1));
+                setActive((a) => Math.min(a + 1, options.length - 1));
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setActive((a) => Math.max(a - 1, 0));
-              } else if (e.key === "Enter" && results[active]) {
-                choose(results[active].symbol);
+              } else if (e.key === "Enter" && options[active]) {
+                choose(options[active].symbol);
               } else if (e.key === "Escape") {
                 setOpen(false);
               }
             }}
           />
           {/* Asset-class tabs come from what the server serves; a single class needs no tabs. */}
-          {classes.length > 1 && (
+          {(classes.length > 1 || indiaVenue) && (
             <div className={styles.classes} role="group" aria-label="Asset class">
               {classes.map((c) => (
                 <button
                   key={c.id}
-                  aria-pressed={venue.assetClass === c.id}
-                  className={`${styles.classTab} ${venue.assetClass === c.id ? styles.classOn : ""}`}
+                  aria-pressed={!india && venue.assetClass === c.id}
+                  className={`${styles.classTab} ${!india && venue.assetClass === c.id ? styles.classOn : ""}`}
                   onClick={() => pickClass(c.id)}
                 >
                   {c.label}
                 </button>
               ))}
+              {indiaVenue && (
+                <button
+                  aria-pressed={india}
+                  className={`${styles.classTab} ${india ? styles.classOn : ""}`}
+                  title="NSE, BSE and MCX: indices, stocks, ETFs and futures"
+                  onClick={() => {
+                    setIndia(true);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  India
+                </button>
+              )}
             </div>
           )}
-          <div className={styles.venues}>
+          {india && (
+            <div className={styles.venues}>
+              <div className="seg" role="group" aria-label="Instrument type">
+                {INDIA_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    className={indiaClass === f.id ? "on" : ""}
+                    aria-pressed={indiaClass === f.id}
+                    onClick={() => {
+                      setIndiaClass(f.id);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className={styles.venues} hidden={india}>
             {/* One licensed venue in production builds: an exchange picker with one choice is noise. */}
             {classVenues.length > 1 && (
               <div className="seg" role="group" aria-label="Exchange">
@@ -269,6 +355,20 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
             {announcement}
           </span>
           <div className="search-results">
+            {india ? (
+              <IndiaResults
+                listing={indiaListing}
+                query={query}
+                active={active}
+                optionId={optionId}
+                listboxId={listboxId}
+                watchlist={watchlist}
+                setActive={setActive}
+                choose={choose}
+                onToggleWatch={onToggleWatch}
+              />
+            ) : (
+            <>
             {!query && listing.status !== "error" && <div className="search-section">Popular</div>}
             {listing.status === "loading" &&
               results.length === 0 &&
@@ -313,6 +413,8 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                 );
               })}
             </div>
+            </>
+            )}
             {extras.map((x) => (
               <x.component key={x.id} query={query} close={() => setOpen(false)} />
             ))}
@@ -320,6 +422,79 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
         </div>
       )}
     </div>
+  );
+}
+
+/** The India tab's rows: symbol and name, then listing exchange and type badges. */
+function IndiaResults(p: {
+  listing: IndiaListing;
+  query: string;
+  active: number;
+  optionId: (i: number) => string;
+  listboxId: string;
+  watchlist: string[];
+  setActive: (i: number) => void;
+  choose: (s: string) => void;
+  onToggleWatch: (s: string) => void;
+}) {
+  const { listing, query } = p;
+  const rows = listing.rows;
+  return (
+    <>
+      {!query && <div className="search-section">Popular in India</div>}
+      {listing.status === "error" && <div className="search-empty">Couldn&apos;t search Indian markets: {listing.error}</div>}
+      {listing.status === "loading" && rows.length === 0 && (
+        <div className="search-row" aria-hidden>
+          <span className="skeleton skeleton-text" style={{ width: 160 }} />
+        </div>
+      )}
+      {listing.status === "ready" && rows.length === 0 && <div className="search-empty">{query ? "No Indian market matches" : "Type a name or symbol"}</div>}
+      <div
+        role="listbox"
+        id={p.listboxId}
+        aria-label={query ? "Matching Indian markets" : "Popular Indian markets"}
+        hidden={rows.length === 0}
+        aria-busy={listing.status === "loading" || undefined}
+      >
+        {rows.map((r, i) => {
+          const watched = p.watchlist.includes(r.symbol);
+          const code = r.symbol.replace(/^DHAN:/, "");
+          return (
+            <div
+              key={r.symbol}
+              id={p.optionId(i)}
+              role="option"
+              aria-selected={i === p.active}
+              aria-label={`${code}, ${r.name}, ${r.listing} ${r.kind}`}
+              className={`search-row ${styles.indiaRow} ${i === p.active ? "active" : ""}`}
+              onMouseEnter={() => p.setActive(i)}
+              onClick={() => p.choose(r.symbol)}
+            >
+              <span className={styles.indiaText}>
+                <span className="search-base">{code}</span>
+                <small className={styles.indiaName}>{r.name}</small>
+              </span>
+              <span className={styles.indiaBadges}>
+                <span className="badge">{r.listing}</span>
+                <span className="badge">{r.kind}</span>
+              </span>
+              <button
+                className={`star ${watched ? "on" : ""}`}
+                title={watched ? "Remove from watchlist" : "Add to watchlist"}
+                aria-label={`${watched ? "Remove" : "Add"} ${r.symbol} ${watched ? "from" : "to"} watchlist`}
+                aria-pressed={watched}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  p.onToggleWatch(r.symbol);
+                }}
+              >
+                {watched ? "★" : "☆"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </>
   );
 }
 

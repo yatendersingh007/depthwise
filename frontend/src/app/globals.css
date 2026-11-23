@@ -924,6 +924,11 @@ input[type="checkbox"] {
 .quote-skeleton {
   width: 110px;
 }
+/* An Indian quote the server won't serve this visitor: a dash in the skeleton's footprint (no shift). */
+.quote-na {
+  min-width: 110px;
+  color: var(--text-3);
+}
 .status {
   position: relative;
   flex: none;
@@ -1003,6 +1008,13 @@ input[type="checkbox"] {
 .tf:hover {
   background: var(--fill-hover);
   color: var(--text);
+}
+/* A timeframe the chart's venue has no bars for (e.g. 4H on Indian markets): kept in place, greyed. */
+.tf:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  background: none;
+  color: var(--text-3);
 }
 .tf.active {
   color: var(--text);
@@ -2828,4 +2840,68 @@ input[type="checkbox"] {
   .status-open::after {
     animation: none !important;
   }
+}
+
+/* Indian market data the server won't serve this visitor (components/IndiaUnavailable.tsx). */
+.chart-overlay.india-unavailable {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.chart-overlay.india-unavailable::before {
+  display: none;
+}
+.india-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: min(360px, calc(100% - 32px));
+  padding: 18px 20px;
+  text-align: center;
+  border-radius: var(--r-md, 12px);
+  background: var(--glass-tint), var(--glass-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-2);
+}
+.india-card p {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.india-card b {
+  color: var(--text);
+  font-weight: 600;
+}
+.india-card small {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.india-flag {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Watchlist: the "India" group header and the note for Indian rows the server won't serve. */
+.wl-group {
+  padding: 10px 12px 4px;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.wl-na {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }

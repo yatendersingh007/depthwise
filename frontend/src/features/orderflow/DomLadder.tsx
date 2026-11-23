@@ -1,5 +1,6 @@
 "use client";
 
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useDepthStream, useTradeStream } from "@/hooks/useMarketSocket";
 import { fetchDepth } from "@/lib/api";
@@ -22,6 +23,19 @@ type Traded = Map<number, { bought: number; sold: number }>;
  * rows; PageUp/PageDown or the wheel scroll the ladder; C re-centres it.
  */
 export default function DomLadder() {
+  const ws = useWorkspace();
+  // Indian (charts-only) markets: no trade tape, so no DOM (the order book tab still shows the book).
+  if (isChartsOnly(ws.symbol)) {
+    return (
+      <div className="empty-state" role="note" data-testid="dom-charts-only">
+        {CHARTS_ONLY_NOTE}. The DOM ladder needs a trade tape; the Order book tab shows the Indian book.
+      </div>
+    );
+  }
+  return <Ladder />;
+}
+
+function Ladder() {
   const ws = useWorkspace();
   const symbol = ws.symbol;
   const [book, setBook] = useState<{ symbol: string; bids: BookLevel[]; asks: BookLevel[] } | null>(null);

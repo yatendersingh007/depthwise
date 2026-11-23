@@ -1,5 +1,6 @@
 "use client";
 
+import { isChartsOnly } from "@/lib/markets";
 import { useChartInstance } from "@/lib/chartPluginHost";
 import { footprintFeeds, heatmapFeeds } from "./feeds";
 import { useOrderflowSettings } from "./settings";
@@ -29,7 +30,8 @@ function Chip({ label, status, onRetry }: { label: string; status: LayerStatus; 
 export default function OrderflowStatus() {
   const cell = useChartInstance();
   const s = useOrderflowSettings();
-  const symbol = cell?.active ? cell.symbol : null;
+  // Indian (charts-only) markets: no order-flow layers, so nothing to report.
+  const symbol = cell?.active && !isChartsOnly(cell.symbol) ? cell.symbol : null;
   const heatmap = useFeed(heatmapFeeds, s.heatmap ? symbol : null);
   const trades = useFeed(footprintFeeds, s.footprint !== "off" || s.bubbles ? symbol : null);
   if (!symbol) return null;

@@ -46,3 +46,30 @@
   color: var(--text);
   background: var(--accent-soft);
 }
+
+/* India tab rows: symbol over name, then listing and type badges. */
+.indiaRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.indiaText {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.indiaName {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.indiaBadges {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}

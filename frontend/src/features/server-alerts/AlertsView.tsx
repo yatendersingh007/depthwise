@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { formatDateTime, formatPrice } from "@/lib/format";
-import { baseOf, quoteOf } from "@/lib/markets";
+import { baseOf, CHARTS_ONLY_NOTE, isChartsOnly, quoteOf } from "@/lib/markets";
 import { loadJson, saveJson } from "@/lib/storage";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -173,8 +173,8 @@ export default function AlertsView({ p, signedIn }: { p: ManagerProps; signedIn:
           type="button"
           className="btn small primary"
           onClick={openEditor}
-          disabled={signedIn && full}
-          title={signedIn && full ? "Your plan's limit is reached: pause or delete an alert" : undefined}
+          disabled={(signedIn && full) || isChartsOnly(p.symbol)}
+          title={isChartsOnly(p.symbol) ? CHARTS_ONLY_NOTE : signedIn && full ? "Your plan's limit is reached: pause or delete an alert" : undefined}
         >
           <AlertIcon name="plus" size={14} /> New alert
         </button>

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { PaperTrading as Trading } from "@/hooks/usePaperTrading";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
-import { baseOf, isWidgetOnly, pricePrecisionFor } from "@/lib/markets";
+import { baseOf, CHARTS_ONLY_NOTE, isChartsOnly, isWidgetOnly, pricePrecisionFor } from "@/lib/markets";
 import { accountCurrencyFor, defaultBalanceFor, marketClosedReason, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
 import { SegTabs, tabPanelProps } from "./shell/Tabs";
 
@@ -34,7 +34,9 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
   const closedNote = marketClosedReason(symbol, Date.now());
   // A pair quoted in another currency (BTCUSDC, ETHBTC, BTCEUR) needs an account that settles in it.
   const chartCurrency = accountCurrencyFor(symbol);
-  const otherCurrency = !isWidgetOnly(symbol) && chartCurrency !== account.currency;
+  // Indian (charts-only) markets: no paper orders at all (licensed for the chart only).
+  const chartsOnly = isChartsOnly(symbol);
+  const otherCurrency = !chartsOnly && !isWidgetOnly(symbol) && chartCurrency !== account.currency;
 
 
   const [side, setSide] = useState<Side>("buy");
@@ -112,6 +114,16 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
 
   return (
     <section className="trading" aria-label="Paper trading">
+      {chartsOnly ? (
+        <div className="ticket" data-testid="paper-charts-only">
+          <div className="ticket-head">
+            <b>{symbol}</b>
+          </div>
+          <div className="ticket-note" role="note">
+            {CHARTS_ONLY_NOTE}. Paper trading runs on the crypto markets; Indian charts are for viewing only.
+          </div>
+        </div>
+      ) : (
       <form className="ticket" onSubmit={submit}>
         <div className="ticket-head">
           <b>{symbol}</b>
@@ -201,6 +213,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
         {error && <div className="ticket-error" role="alert">{error}</div>}
         <p className="tester-desc">Simulated orders on live Binance prices: 1x margin, {account.feePct}% commission, no slippage on limits.</p>
       </form>
+      )}
 
       <div className="tester-results">
         <div className="account">

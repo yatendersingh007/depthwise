@@ -12,6 +12,8 @@ import {
   type ScaleMode,
 } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
+import { exchangeLabel, parseSymbol, supportsInterval } from "@/lib/markets";
+import { useVenues } from "@/lib/useVenues";
 import { resolveKeymap } from "@/features/drawings/shortcuts";
 import { useDrawings } from "@/features/drawings/store";
 import { shortcutLabel } from "@/features/drawings/tools";
@@ -91,7 +93,7 @@ export default function Toolbar(p: Props) {
     <div className="toolbar">
       <SymbolSearch symbol={p.symbol} watchlist={p.watchlist} onSelect={p.onSymbol} onToggleWatch={p.onToggleWatch} />
       <div className="divider" />
-      <IntervalPicker value={p.interval} onChange={p.onInterval} />
+      <IntervalPicker symbol={p.symbol} value={p.interval} onChange={p.onInterval} />
       <div className="divider" />
       <ChartTypeMenu value={p.chartType} onChange={p.onChartType} />
       <div className="scale-modes" role="group" aria-label="Price scale">
@@ -136,12 +138,25 @@ export default function Toolbar(p: Props) {
 
 const GROUPS = ["Minutes", "Hours", "Days"] as const;
 
-function IntervalPicker({ value, onChange }: { value: Interval; onChange: (i: Interval) => void }) {
+/** Why a timeframe button is disabled: the chart's venue has no bars at that interval (e.g. Dhan has no 4H). */
+const unservedTitle = (symbol: string) => `${exchangeLabel(parseSymbol(symbol).exchange)} has no bars at this timeframe`;
+
+function IntervalPicker({ symbol, value, onChange }: { symbol: string; value: Interval; onChange: (i: Interval) => void }) {
   const { open, ref, onBlur, trigger, menu, closeAndRefocus } = useMenu();
+  // Re-render when the server's venue list (with each venue's intervals) arrives.
+  useVenues();
+  const served = (i: Interval) => supportsInterval(symbol, i);
   return (
     <div className="timeframes" ref={ref} onBlur={onBlur} role="group" aria-label="Timeframe">
       {TIMEFRAMES.filter((tf) => tf.favorite || tf.value === value).map((tf) => (
-        <button key={tf.value} className={`tf ${value === tf.value ? "active" : ""}`} aria-pressed={value === tf.value} onClick={() => onChange(tf.value)}>
+        <button
+          key={tf.value}
+          className={`tf ${value === tf.value ? "active" : ""}`}
+          aria-pressed={value === tf.value}
+          disabled={!served(tf.value)}
+          title={served(tf.value) ? undefined : unservedTitle(symbol)}
+          onClick={() => onChange(tf.value)}
+        >
           {tf.label}
         </button>
       ))}
@@ -161,6 +176,9 @@ function IntervalPicker({ value, onChange }: { value: Interval; onChange: (i: In
                     aria-checked={tf.value === value}
                     tabIndex={-1}
                     className={`tf ${tf.value === value ? "active" : ""}`}
+                    disabled={!served(tf.value)}
+                    aria-disabled={!served(tf.value) || undefined}
+                    title={served(tf.value) ? undefined : unservedTitle(symbol)}
                     onClick={() => {
                       onChange(tf.value);
                       closeAndRefocus();

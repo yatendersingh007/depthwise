@@ -3,7 +3,7 @@ import type { Interval } from "@/lib/types";
 import { directionFor } from "./level";
 import type { LocalAlert } from "./local";
 import type { AlertInput } from "./types";
-import { isWidgetOnly, WIDGET_ONLY_NOTE } from "@/lib/markets";
+import { CHARTS_ONLY_NOTE, isChartsOnly, isWidgetOnly, WIDGET_ONLY_NOTE } from "@/lib/markets";
 
 /**
  * How a new price alert is created, kept free of React so it can be tested: the hook in
@@ -98,6 +98,8 @@ export function priceAlertInput(symbol: string, price: number, direction: "above
 export async function addPriceAlert(deps: AddAlertDeps, symbol: string, price: number, refPrice: number, opts: AddAlertOptions = {}): Promise<AddedTo> {
   // Alerts run on our own feeds only; a widget-only symbol has none (data-lic-11).
   if (isWidgetOnly(symbol)) throw new Error(WIDGET_ONLY_NOTE);
+  // Indian market data (Dhan) is licensed for charts only: neither the server nor this device watches it.
+  if (isChartsOnly(symbol)) throw new Error(CHARTS_ONLY_NOTE);
   const direction = opts.direction ?? directionFor(price, await liveRefPrice(deps.livePrice, symbol, refPrice));
   const keepLocal = () => deps.saveLocal({ id: deps.newId(), symbol, price, direction, createdAt: deps.now(), ...(opts.interval ? { interval: opts.interval } : {}) });
   if (!deps.signedIn) {

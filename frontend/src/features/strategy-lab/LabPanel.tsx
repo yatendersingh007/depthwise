@@ -1,5 +1,6 @@
 "use client";
 
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/shell/Icon";
 import { TabPanels, TabStrip, type TabItem } from "@/components/shell/Tabs";
@@ -374,6 +375,9 @@ function RunActions({ label, onCompare }: { label: string; onCompare: () => void
   };
   const spec = prefs.mode === "rules" ? prefs.spec : null;
   const sides = spec ? entrySides(spec) : [];
+  // Indian (charts-only) data: backtests run here in the browser on the viewer's own charts, but a
+  // run on it is never published (share link) or turned into a server alert.
+  const indian = context.symbols.some(isChartsOnly);
   const alert = (side: "long" | "short") => {
     if (!spec) return;
     const symbol = context.symbols[0];
@@ -401,7 +405,11 @@ function RunActions({ label, onCompare }: { label: string; onCompare: () => void
           Compare with A
         </button>
       )}
-      {spec ? (
+      {indian ? (
+        <button type="button" className="btn small" disabled title={CHARTS_ONLY_NOTE}>
+          Set alert on entry rule
+        </button>
+      ) : spec ? (
         sides.map((side) => (
           <button key={side} type="button" className="btn small" onClick={() => alert(side)} title="Open a server alert that watches this entry rule live">
             {sides.length > 1 ? `Alert on ${side} entry` : "Set alert on entry rule"}
@@ -412,7 +420,13 @@ function RunActions({ label, onCompare }: { label: string; onCompare: () => void
           Set alert on entry rule
         </button>
       )}
-      <ShareButton title={label} kind={prefs.mode} description={spec?.description} output={value} context={context} />
+      {indian ? (
+        <button type="button" className="btn small" disabled title={CHARTS_ONLY_NOTE} data-testid="lab-share-charts-only">
+          Share link
+        </button>
+      ) : (
+        <ShareButton title={label} kind={prefs.mode} description={spec?.description} output={value} context={context} />
+      )}
     </div>
   );
 }

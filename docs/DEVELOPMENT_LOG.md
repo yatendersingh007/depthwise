@@ -312,3 +312,34 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
   - No secret appeared in any output.
 
 **Tests:** 58 new (TOTP vectors, packet layouts and frame splitting, CSV filtering, symbols, sessions, redaction, feed and bars, history paging, REST and stream isolation, owner, per-user and public resolution, 401/403, re-login on 807, refusals by AI and alerts). 751 backend tests pass.
+
+## Dhan: frontend, and owner-only access (2026-11-23, `feat/dhan`)
+
+**Owner decision (mid-build):** no user connects a Dhan account of their own. Indian data comes only through the server's env login: for the confirmed emails in `DHAN_OWNER_EMAILS`, or for everyone once `DHAN_PUBLIC_FEED_LICENSED=true` (default stays off; not set in any `.env`).
+
+**Backend changes:**
+- `PUT` and `DELETE /api/brokers/dhan` are gone (404). `GET /api/brokers/dhan/status` stays, with `mode` now `"owner" | "public" | null` and no `canSave`/`saved`.
+- `service.ts` resolves only the public feed, the owner login, or a refusal (401 `auth_required` signed out, 403 `broker_not_connected` with "Indian market data isn't available for this account"). `repo.ts` was removed. Migration 047 drops `broker_dhan`, so no user's PIN, TOTP secret or token stays stored. Each owner user still gets their own upstream socket.
+- Tests: the per-user save, token, delete and rate-limit tests were replaced by a 404 check and a dropped-table check. The isolation, owner, public-switch, 807 re-login and per-user-socket tests now run on two owner emails. 747 backend tests pass.
+
+**Frontend:**
+- **Venues:** `ExchangeInfo` gained `chartsOnly` and `intervals`, read from `/api/markets/exchanges`. A built-in Dhan entry (`BROKER_VENUES`) lets `DHAN:` ids parse, avoid being taken as widget-only, and be gated from the first paint. It is never offered before the server lists it. `isChartsOnly`, `CHARTS_ONLY_NOTE` ("Not available for Indian market data"), `intervalsFor`, `supportsInterval` and `fallbackInterval` all live in `lib/markets.ts`.
+- **Ids:** klines, tickers, trades, depth, order-flow and execution URLs now URL-encode symbols, so `DHAN:M&M` keeps its `&`. Layouts, the watchlist and cloud sync store ids as JSON and needed no change. The only URL symbol state is the alert-notification deep link (`?symbol=`), which stays plain `[A-Z0-9]`; alerts never take DHAN symbols.
+- **Search:** an "India" tab appears when the server lists Dhan. It shows six popular markets, then a debounced server search (`/api/symbols?exchange=dhan&q=`) with All/Indices/Stocks/ETFs/Commodities filters. Rows show symbol, name, listing (NSE/BSE/MCX/NSE IX) and type (Index/Stock/ETF/Commodity/Future). Dhan stays out of the downloaded-listing tabs.
+- **Chart:** Dhan bars stream like crypto. Tick size, IST axis and XNSE sessions come from the existing instrument code. A refusal (REST or socket) shows one quiet in-chart state, "Indian market data isn't available right now", with Sign in only when signed out. It clears the previous market's candles and legend and does not retry. The socket reconnects on sign-in or sign-out, and refused Indian data is fetched once more. Unsupported timeframes are disabled in the picker; a chart on one moves to the closest served interval (4H to 1H).
+- **Watchlist and header quote:** a refused row or quote shows a dash with the same message, and refused symbols in a mixed ticker batch are detected. An "India" group (NIFTY, BANKNIFTY, SENSEX, GIFTNIFTY, INDIAVIX, RELIANCE) appears only when the status says `connected`.
+- **Charts-only gates:**
+  - paper trading (`placeOrder`, ticket replaced by a note) and live trading (`submitOrder`, `loadRules`, LivePanel note)
+  - alerts (`addPriceAlert`, `createServerAlert`, QuickAdd, New alert, editor, price-scale bell, rail alert tool)
+  - Ask AI (send refused, composer blocked with a note)
+  - order flow (layers, CVD, status chips, menu note, DOM note) and the trades section of the order book
+  - derivatives and cross-venue panels (note instead of polling) and Pulse (falls back to BTC)
+  - Strategy Lab: share link and alert-from-rule disabled
+- **Strategy Lab:** backtests stay allowed, since they run in the browser on `/api/klines` for the viewer's own feed and nothing leaves the client.
+- **Screener:** needs no gate, because it lists Binance rows only.
+- **No Settings section:** the connect form was never shipped, and the read-only status is not shown.
+
+**Tests:**
+- 17 new frontend tests in `lib/indianData.test.ts`: id round-trip and encoding, interval gating, refusal mapping, search rows, status parsing, and the paper, alert, live and AI gates. 1003 frontend tests pass.
+- New e2e `e2e/india.spec.ts`: stubs the Dhan endpoints in the browser and checks India search, the not-available state, the disabled 4H, the paper-trading refusal, no retry loop and Sign in. It is typechecked but was not run here (RAM).
+- `npm run typecheck` and `npm run build -w frontend` pass.

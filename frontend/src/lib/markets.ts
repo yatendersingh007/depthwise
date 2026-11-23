@@ -1,6 +1,7 @@
 import { API_URL } from "./api";
 import { calendarFor, type CalendarId } from "./calendar";
 import { precisionFor } from "./format";
+import { INTERVAL_SECONDS, TIMEFRAMES, type Interval } from "./types";
 
 /**
  * Market ids. A symbol string is the venue-qualified id the backend uses:
@@ -60,6 +61,14 @@ export interface ExchangeInfo {
   delaySec: number;
   /** The feed is the signed-in user's own (e.g. their broker login). */
   perUser: boolean;
+  /**
+   * Its data may be shown only on the requester's own charts, watchlists and order book (a broker
+   * feed licensed to one account holder): no paper trading, live trading, alerts, AI analyst,
+   * screener, order flow, trade tape or cross-venue aggregates.
+   */
+  chartsOnly: boolean;
+  /** Bar intervals the venue serves; null when it serves every one in TIMEFRAMES. */
+  intervals: readonly Interval[] | null;
 }
 
 const cryptoVenue = (id: string, label: string, commercialUse: boolean, attribution: ExchangeInfo["attribution"]): ExchangeInfo => ({
@@ -76,6 +85,8 @@ const cryptoVenue = (id: string, label: string, commercialUse: boolean, attribut
   feed: "live",
   delaySec: 0,
   perUser: false,
+  chartsOnly: false,
+  intervals: null,
 });
 
 /**
@@ -91,6 +102,34 @@ export const ALL_EXCHANGES: readonly ExchangeInfo[] = [
 ];
 
 const truthy = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";
+
+/** Dhan's bar intervals (backend/src/brokers/dhan/history.ts DHAN_INTERVALS). */
+export const DHAN_INTERVALS: readonly Interval[] = ["1m", "5m", "15m", "1h", "1d", "1w", "1M"];
+
+/**
+ * Broker venues the client can name before the server's list arrives, so their ids parse, are not
+ * mistaken for widget-only symbols and are gated as charts-only from the first paint. They are never
+ * offered (search, fallback list) until the server lists them. Mirrors backend DHAN_PROVIDER.
+ */
+export const BROKER_VENUES: readonly ExchangeInfo[] = [
+  {
+    id: "dhan",
+    label: "Dhan",
+    short: "DHAN",
+    commercialUse: true,
+    attribution: { text: "NSE, BSE and MCX data through your Dhan account", url: "https://dhanhq.co/docs/v2/" },
+    assetClasses: ["index", "stock", "etf", "commodity"],
+    markets: ["spot"],
+    timezone: "Asia/Kolkata",
+    calendarId: "XNSE",
+    defaultQuote: "INR",
+    feed: "live",
+    delaySec: 0,
+    perUser: true,
+    chartsOnly: true,
+    intervals: DHAN_INTERVALS,
+  },
+];
 
 /** Development builds only: also offer the non-commercial venues (Bybit, OKX). Off by default. */
 export const NONCOMMERCIAL_VENUES_ENABLED = truthy(process.env.NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES);
@@ -120,7 +159,9 @@ export interface ExchangeRow {
     calendarId?: string;
     defaultQuote?: string;
     perUser?: boolean;
+    chartsOnly?: boolean;
   };
+  intervals?: string[];
 }
 
 const FEED_IDS: readonly Feed[] = ["live", "delayed", "eod", "daily_ref", "closed"];
@@ -138,7 +179,7 @@ export function venuesFromRows(rows: unknown): ExchangeInfo[] {
       if (!prev.markets.includes(raw.market)) out.set(id, { ...prev, markets: [...prev.markets, raw.market] });
       continue;
     }
-    const base = ALL_EXCHANGES.find((e) => e.id === id);
+    const base = ALL_EXCHANGES.find((e) => e.id === id) ?? BROKER_VENUES.find((e) => e.id === id);
     const p = raw.provider ?? {};
     const classes = (p.assetClasses ?? []).filter(isAssetClass);
     out.set(id, {
@@ -155,9 +196,18 @@ export function venuesFromRows(rows: unknown): ExchangeInfo[] {
       feed: FEED_IDS.includes(raw.feed as Feed) ? (raw.feed as Feed) : "live",
       delaySec: typeof raw.delaySec === "number" ? raw.delaySec : 0,
       perUser: p.perUser === true,
+      chartsOnly: p.chartsOnly ?? base?.chartsOnly ?? false,
+      intervals: intervalList(raw.intervals) ?? base?.intervals ?? null,
     });
   }
   return [...out.values()];
+}
+
+/** The known intervals of a row, in TIMEFRAMES order; null when the row lists none. */
+function intervalList(raw: unknown): Interval[] | null {
+  if (!Array.isArray(raw)) return null;
+  const list = TIMEFRAMES.map((t) => t.value).filter((v) => raw.includes(v));
+  return list.length ? list : null;
 }
 
 let venues: readonly ExchangeInfo[] = EXCHANGES;
@@ -203,7 +253,8 @@ export function loadVenues(fetchImpl: typeof fetch = fetch): Promise<readonly Ex
 
 /** Every venue the client can name: the server's list plus the built-ins (so old ids still parse). */
 function knownVenues(): readonly ExchangeInfo[] {
-  return venues === EXCHANGES ? ALL_EXCHANGES : [...venues, ...ALL_EXCHANGES.filter((b) => !venues.some((v) => v.id === b.id))];
+  const builtIn = [...ALL_EXCHANGES, ...BROKER_VENUES];
+  return venues === EXCHANGES ? builtIn : [...venues, ...builtIn.filter((b) => !venues.some((v) => v.id === b.id))];
 }
 
 /** The known venue a prefix ("BINANCE", "nse") names, by prefix or id. */
@@ -231,6 +282,8 @@ export function exchangeInfo(id: ExchangeId): ExchangeInfo {
     feed: "live",
     delaySec: 0,
     perUser: false,
+    chartsOnly: false,
+    intervals: null,
   };
 }
 
@@ -280,6 +333,46 @@ export function isWidgetOnly(id: string): boolean {
 
 /** Why a widget-only symbol is refused. */
 export const WIDGET_ONLY_NOTE = "This symbol is shown through a third-party widget only, so paper trading and alerts are not available for it.";
+
+/**
+ * True for a market on a charts-only venue (a broker feed licensed to the account holder, e.g.
+ * DHAN:NIFTY): it may be charted and watched, but paper trading, live trading, alerts, the AI
+ * analyst, the screener, order flow, the trade tape and cross-venue aggregates refuse it.
+ * Mirrors the backend's assertServerUsable (backend/src/exchanges/symbols.ts).
+ */
+export function isChartsOnly(id: string): boolean {
+  if (!id || isWidgetOnly(id)) return false;
+  const m = /^([A-Za-z][A-Za-z0-9_]*):/.exec(id.trim());
+  return !!m && venueByPrefix(m[1])?.chartsOnly === true;
+}
+
+/** Why a charts-only market is refused (tooltips, disabled buttons, refusals). */
+export const CHARTS_ONLY_NOTE = "Not available for Indian market data";
+
+/** The bar intervals a market's venue serves (every TIMEFRAMES value for most venues). */
+export function intervalsFor(id: string): readonly Interval[] {
+  const venue = knownVenues().find((e) => e.id === parseSymbol(id).exchange);
+  return venue?.intervals ?? TIMEFRAMES.map((t) => t.value);
+}
+
+export const supportsInterval = (id: string, interval: Interval): boolean => intervalsFor(id).includes(interval);
+
+/**
+ * The interval to chart `id` at when its venue does not serve `interval`: the served one closest in
+ * bar length (on a log scale, ties to the shorter), e.g. 4h becomes 1h on Dhan. Unchanged when served.
+ */
+export function fallbackInterval(id: string, interval: Interval): Interval {
+  const list = intervalsFor(id);
+  if (list.includes(interval) || list.length === 0) return interval;
+  const want = Math.log(INTERVAL_SECONDS[interval]);
+  let best = list[0];
+  for (const iv of list) {
+    const d = Math.abs(Math.log(INTERVAL_SECONDS[iv]) - want);
+    const bestD = Math.abs(Math.log(INTERVAL_SECONDS[best]) - want);
+    if (d < bestD - 1e-9 || (Math.abs(d - bestD) <= 1e-9 && INTERVAL_SECONDS[iv] < INTERVAL_SECONDS[best])) best = iv;
+  }
+  return best;
+}
 
 export function qualify(ref: MarketRef): string {
   if (ref.exchange === "binance" && ref.market === "spot") return ref.symbol;

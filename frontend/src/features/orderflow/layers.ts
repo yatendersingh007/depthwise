@@ -1,4 +1,5 @@
 import type { ChartPlugin, ChartPluginContext } from "@/lib/registry";
+import { isChartsOnly } from "@/lib/markets";
 import { INTERVAL_SECONDS } from "@/lib/types";
 import { BubblesPrimitive } from "./BubblesPrimitive";
 import { footprintFeeds, heatmapFeeds, type FootprintFeed, type HeatmapFeed } from "./feeds";
@@ -54,7 +55,8 @@ function layerPlugin<F extends FeedLike, P extends CanvasPrimitive>(spec: LayerS
 
       const sync = () => {
         const s = getSettings();
-        const on = spec.enabled(s);
+        // Indian (charts-only) markets have no trade tape or order-flow feed.
+        const on = spec.enabled(s) && !isChartsOnly(ctx.symbol);
         if (on !== attached) {
           if (on) ctx.mainSeries.attachPrimitive(prim);
           else ctx.mainSeries.detachPrimitive(prim);

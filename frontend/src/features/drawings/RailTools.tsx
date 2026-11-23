@@ -1,5 +1,6 @@
 "use client";
 
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import {
   useCallback,
   useEffect,
@@ -88,7 +89,10 @@ export default function RailTools() {
   const ws = useWorkspace();
   const [open, setOpen] = useState<OpenMenu>(null);
   // The bell stays off on a rewound chart: its prices are history, alerts run on the live feed.
-  const alertOff = rewindOwnsCell(useReplay(), ws.grid?.focus ?? 0, ws.symbol);
+  const rewound = rewindOwnsCell(useReplay(), ws.grid?.focus ?? 0, ws.symbol);
+  // Indian (charts-only) markets take no alerts.
+  const indian = isChartsOnly(ws.symbol);
+  const alertOff = rewound || indian;
   const openOverlay = ws.openOverlay;
   const openRef = useRef(openOverlay);
   openRef.current = openOverlay;
@@ -105,7 +109,7 @@ export default function RailTools() {
       ))}
       <button
         className={`rail-btn ${tool === "alert" ? "active" : ""}`}
-        title={alertOff ? "Price alerts are off while this chart is rewound" : `Price alert: click a price level. Over the chart, ${shortcutLabel(ALERT_KEY)} starts one at the crosshair price`}
+        title={indian ? CHARTS_ONLY_NOTE : alertOff ? "Price alerts are off while this chart is rewound" : `Price alert: click a price level. Over the chart, ${shortcutLabel(ALERT_KEY)} starts one at the crosshair price`}
         aria-label="Price alert"
         aria-pressed={tool === "alert"}
         disabled={alertOff && tool !== "alert"}

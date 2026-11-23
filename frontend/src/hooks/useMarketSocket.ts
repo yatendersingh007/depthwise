@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { WS_URL } from "@/lib/api";
-import { feedMetaOf, type FeedMeta } from "@/lib/markets";
+import { accessOfFrame, type IndiaAccess } from "@/lib/indianData";
+import { feedMetaOf, parseSymbol, type FeedMeta } from "@/lib/markets";
 import type { BookLevel, Candle, Interval, MarketTrade, ServerMessage, Ticker } from "@/lib/types";
 
 type Status = "connecting" | "open" | "closed";
@@ -17,6 +18,8 @@ export interface FeatureSub {
 }
 type Sub = StreamSub | FeatureSub;
 type Listener = (msg: ServerMessage) => void;
+/** A stream (kline/ticker/depth) the server refused for lack of access to a per-user feed (Indian markets). */
+type AccessListener = (code: IndiaAccess) => void;
 
 /** A refused feature subscription, e.g. the server's order-flow capacity is full. */
 export interface ChannelError {
@@ -62,6 +65,8 @@ class MarketSocket {
   private listeners = new Map<string, { sub: Sub; fns: Set<Listener> }>();
   private statusListeners = new Set<() => void>();
   private retry = 1000;
+  /** Access refusals per stream key (`channel:symbol`, intervals ignored: a refusal covers them all). */
+  private accessListeners = new Map<string, Set<AccessListener>>();
   status: Status = "connecting";
 
   private setStatus(s: Status) {
@@ -86,6 +91,7 @@ class MarketSocket {
     };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data) as ServerMessage;
+      if (this.routeAccess(msg)) return;
       // Feature channels get their own refusals; stream listeners only ever see their message types.
       const err = featureError(msg);
       const key = err ? `${err.channel}:${err.symbol}` : messageKey(msg);
@@ -97,6 +103,48 @@ class MarketSocket {
       setTimeout(() => this.connect(), this.retry);
       this.retry = Math.min(this.retry * 2, 15_000);
     };
+  }
+
+  /** Hands stream refusals (error frames, a stopped per-user upstream) to their access listeners. */
+  private routeAccess(msg: unknown): boolean {
+    const m = msg as { type?: unknown; channel?: unknown; symbol?: unknown; exchange?: unknown };
+    if (m.type === "error" && typeof m.channel === "string" && STREAM_CHANNELS.has(m.channel) && typeof m.symbol === "string") {
+      const code = accessOfFrame(msg, m.symbol);
+      if (code) this.accessListeners.get(`${m.channel}:${m.symbol}`)?.forEach((fn) => fn(code));
+      return true;
+    }
+    if (m.type === "upstream" && typeof m.exchange === "string") {
+      for (const [key, fns] of this.accessListeners) {
+        const symbol = key.slice(key.indexOf(":") + 1);
+        if (parseSymbol(symbol).exchange !== m.exchange) continue;
+        const code = accessOfFrame(msg, symbol);
+        if (code) fns.forEach((fn) => fn(code));
+      }
+      return true;
+    }
+    return false;
+  }
+
+  onAccess(channel: string, symbol: string, fn: AccessListener) {
+    const key = `${channel}:${symbol}`;
+    let set = this.accessListeners.get(key);
+    if (!set) this.accessListeners.set(key, (set = new Set()));
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+      if (set.size === 0) this.accessListeners.delete(key);
+    };
+  }
+
+  /**
+   * Opens a fresh socket (after sign-in or sign-out): the server reads who is asking when the socket
+   * opens, so per-user feeds (Indian markets) need a new one. Subscriptions are sent again on open.
+   */
+  restart() {
+    const ws = this.ws;
+    if (!ws) return;
+    this.retry = 250;
+    ws.close();
   }
 
   private send(op: "sub" | "unsub", sub: Sub) {
@@ -137,6 +185,17 @@ export const subscribeStream = (sub: StreamSub, fn: Listener) => getSocket().sub
 export function subscribeChannel(sub: FeatureSub, onMessage: (msg: unknown) => void): () => void {
   return getSocket().subscribe(sub, onMessage);
 }
+
+/**
+ * Calls `fn` when the server refuses `channel` for `symbol` because the visitor has no access to its
+ * per-user feed (Indian markets: auth_required / broker_not_connected / broker_token_expired), or
+ * stops that feed. Returns an unsubscribe.
+ */
+export const onStreamAccess = (channel: "kline" | "ticker" | "depth", symbol: string, fn: (code: IndiaAccess) => void) =>
+  getSocket().onAccess(channel, symbol, fn);
+
+/** Reconnects the shared socket so the server sees the current sign-in (see MarketSocket.restart). */
+export const restartMarketSocket = () => socket?.restart();
 
 /** Calls `fn` whenever the shared socket (re)opens, e.g. to refetch what was missed. Returns an unsubscribe. */
 export function onSocketOpen(fn: () => void): () => void {
@@ -207,15 +266,14 @@ export function useDepthStream(symbol: string, onDepth: (bids: BookLevel[], asks
   );
 }
 
-/** Batches of new trades for one symbol, about 4 times a second. */
+/** Batches of new trades for one symbol, about 4 times a second. An empty symbol subscribes to nothing. */
 export function useTradeStream(symbol: string, onTrades: (trades: MarketTrade[]) => void) {
   const cb = useRef(onTrades);
   cb.current = onTrades;
-  useEffect(
-    () =>
-      getSocket().subscribe({ channel: "trades", symbol }, (msg) => {
-        if (msg.type === "trades") cb.current(msg.trades);
-      }),
-    [symbol],
-  );
+  useEffect(() => {
+    if (!symbol) return;
+    return getSocket().subscribe({ channel: "trades", symbol }, (msg) => {
+      if (msg.type === "trades") cb.current(msg.trades);
+    });
+  }, [symbol]);
 }

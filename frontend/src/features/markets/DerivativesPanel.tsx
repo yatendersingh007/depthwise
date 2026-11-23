@@ -1,5 +1,6 @@
 "use client";
 
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import { useState } from "react";
 import MarketBadges from "@/components/MarketBadges";
 import { formatPrice, formatQty } from "@/lib/format";
@@ -27,6 +28,21 @@ function fundingInterval(history: FundingPoint[] | null): number {
 }
 
 export default function DerivativesPanel() {
+  const ws = useWorkspace();
+  // Indian (charts-only) markets: no Binance perpetual stands behind them, and no aggregate may use them.
+  if (isChartsOnly(ws.symbol)) {
+    return (
+      <div className={styles.panel}>
+        <p className={styles.note} role="note" data-testid="derivs-charts-only">
+          {CHARTS_ONLY_NOTE}. Funding, open interest and cross-venue figures cover crypto perpetuals only.
+        </p>
+      </div>
+    );
+  }
+  return <Derivatives />;
+}
+
+function Derivatives() {
   const ws = useWorkspace();
   const perp = perpSymbolOf(ws.symbol);
   const venue = parseSymbol(ws.symbol);

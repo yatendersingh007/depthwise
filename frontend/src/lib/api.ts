@@ -62,7 +62,7 @@ export interface KlineOptions {
 }
 
 export function fetchKlines(symbol: string, interval: Interval, o: KlineOptions = {}) {
-  let q = `symbol=${symbol}&interval=${interval}&limit=${o.limit ?? 1000}`;
+  let q = `symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${o.limit ?? 1000}`;
   if (o.startTime != null) q += `&startTime=${Math.max(0, Math.floor(o.startTime * 1000))}`;
   if (o.endTime != null) q += `&endTime=${Math.max(0, Math.floor(o.endTime * 1000))}`;
   return get<Candle[]>(`/api/klines?${q}`, o.signal);
@@ -148,11 +148,31 @@ export async function fetchHistory(
 export const fetchSymbols = (quote: string | undefined, exchange = "binance", market = "spot") =>
   get<SymbolInfo[]>(`/api/symbols?${quote ? `quote=${encodeURIComponent(quote)}&` : ""}exchange=${encodeURIComponent(exchange)}&market=${market}`);
 
+/** One row of a server-side listing search (GET /api/symbols?q=): listing facts plus the venue's name for it. */
+export interface SymbolSearchRow extends SymbolInfo {
+  name?: string;
+  native?: string;
+}
 
-export const fetchTickers = (symbols: string[]) => get<Ticker[]>(`/api/tickers?symbols=${symbols.join(",")}`);
+/**
+ * Searches a venue's listing on the server (symbol prefix first, then name), for listings too big
+ * to download whole (Dhan's ~10k Indian instruments). Works signed out: listings carry no prices.
+ */
+export const searchSymbols = (exchange: string, q: string, o: { assetClass?: string; limit?: number; signal?: AbortSignal } = {}) =>
+  get<SymbolSearchRow[]>(
+    `/api/symbols?exchange=${encodeURIComponent(exchange)}&q=${encodeURIComponent(q)}&limit=${o.limit ?? 50}${o.assetClass ? `&assetClass=${encodeURIComponent(o.assetClass)}` : ""}`,
+    o.signal,
+  );
+
+/**
+ * Snapshots for a batch of markets. Each id is URL-encoded on its own ("DHAN:M&M" keeps its "&"),
+ * joined by the literal comma the server splits on. A batch that mixes venues may come back without
+ * the per-user broker symbols the caller has no feed for (`X-Broker-Refused`); see refusedInBatch in lib/indianData.
+ */
+export const fetchTickers = (symbols: string[]) => get<Ticker[]>(`/api/tickers?symbols=${symbols.map(encodeURIComponent).join(",")}`);
 
 export const fetchTrades = (symbol: string, limit = 60, signal?: AbortSignal) =>
-  get<MarketTrade[]>(`/api/trades?symbol=${symbol}&limit=${limit}`, signal);
+  get<MarketTrade[]>(`/api/trades?symbol=${encodeURIComponent(symbol)}&limit=${limit}`, signal);
 
 export const fetchDepth = (symbol: string, limit = 20, signal?: AbortSignal) =>
-  get<{ bids: BookLevel[]; asks: BookLevel[] }>(`/api/depth?symbol=${symbol}&limit=${limit}`, signal);
+  get<{ bids: BookLevel[]; asks: BookLevel[] }>(`/api/depth?symbol=${encodeURIComponent(symbol)}&limit=${limit}`, signal);

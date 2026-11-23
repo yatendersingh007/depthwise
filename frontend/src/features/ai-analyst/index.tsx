@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { registerChartOverlay, registerRailGroup, registerSidebarTab, registerTopBarAction } from "@/lib/registry";
 import { useWorkspace } from "@/lib/workspace";
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import AnalystPanel from "./CopilotPanel";
 import { Icon } from "@/components/shell/Icon";
 import { AI_PANEL_KEY, isPanelChord } from "./keys";
@@ -54,7 +55,7 @@ registerTopBarAction({
           open(AI_TAB_ID);
           requestComposerFocus();
         }}
-        title={`Open the AI analyst (${AI_PANEL_KEY.label})`}
+        title={isChartsOnly(ws.symbol) ? `${CHARTS_ONLY_NOTE} (${AI_PANEL_KEY.label})` : `Open the AI analyst (${AI_PANEL_KEY.label})`}
         aria-keyshortcuts={AI_PANEL_KEY.label}
       >
         <Icon name="analyst" size={15} />

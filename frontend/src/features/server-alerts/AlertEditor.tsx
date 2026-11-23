@@ -1,5 +1,6 @@
 "use client";
 
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { fetchTickers } from "@/lib/api";
@@ -155,7 +156,7 @@ export default function AlertEditor({ data, close }: OverlayProps) {
 
   const needsAccount = device && form.conditions.some((c) => c.kind !== "price") ? "Device alerts watch the price only. Sign in to run indicator rules on the server." : null;
   const problems = [
-    !SYMBOL_RE.test(form.symbol) && "Enter a symbol such as BTCUSDT",
+    isChartsOnly(form.symbol) ? CHARTS_ONLY_NOTE : !SYMBOL_RE.test(form.symbol) && "Enter a symbol such as BTCUSDT",
     ...form.conditions.map(conditionProblem),
     needsAccount,
     form.expiresAt != null && form.expiresAt <= Date.now() && "The expiry is in the past",

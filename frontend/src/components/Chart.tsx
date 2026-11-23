@@ -43,7 +43,10 @@ import {
   type PriceAlert,
   type ScaleMode,
 } from "@/lib/types";
-import { useKlineStream } from "@/hooks/useMarketSocket";
+import { onStreamAccess, useKlineStream } from "@/hooks/useMarketSocket";
+import { useIndiaVersion } from "@/hooks/useIndiaData";
+import { accessOfError, isIndianSymbol, type IndiaAccess } from "@/lib/indianData";
+import IndiaUnavailable from "./IndiaUnavailable";
 import { FeedBadge } from "@/components/MarketBadges";
 import { decimalsOf, pricePrecisionFor, timezoneOf, type FeedMeta } from "@/lib/markets";
 import { calendarIdFor, type CalendarId } from "@/lib/calendar";
@@ -219,6 +222,11 @@ export default function Chart(props: Props) {
 
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The server won't serve this Indian market to this visitor: a quiet state instead of an error, and no retries. */
+  const [access, setAccess] = useState<IndiaAccess | null>(null);
+  // Refused Indian data is asked for again only when who is asking changes (sign-in, sign-out).
+  const indiaVersion = useIndiaVersion();
+  const accessKey = isIndianSymbol(symbol) ? indiaVersion : 0;
   const [legend, setLegend] = useState<Legend | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
@@ -606,12 +614,14 @@ export default function Chart(props: Props) {
     setLoading(true);
     setLoadingOlder(false);
     setError(null);
+    setAccess(null);
     feed.resetHistory();
     olderRef.current = { loading: false, done: false };
     fetchKlines(symbol, interval, { limit: 1000, signal: ctrl.signal })
       .then((data) => {
         if (gen !== genRef.current) return;
         feed.setHistory(data);
+        setAccess(null);
         olderRef.current.done = data.length < 1000;
         setLoading(false);
         if (feed.overridden) return; // a plugin's candles stay on screen
@@ -627,11 +637,32 @@ export default function Chart(props: Props) {
         if (ctrl.signal.aborted) return;
         // While a plugin's candles show, the overlay stays hidden and the load is retried when they go.
         feed.historyFailed = true;
-        setError(String(err.message ?? err));
+        const refused = accessOfError(err);
+        if (refused) {
+          setAccess(refused);
+          // Nothing of the previous market stays under the quiet state (candles, legend, indicators).
+          if (!feed.overridden) {
+            applyData();
+            setLegend(null);
+            setDataVersion((v) => v + 1);
+          }
+        } else setError(String(err.message ?? err));
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [symbol, interval, historyReload]);
+  }, [symbol, interval, historyReload, accessKey]);
+
+  // The live stream refused too (or the server stopped the feed): show the quiet state if nothing is on screen.
+  useEffect(
+    () =>
+      onStreamAccess("kline", symbol, (code) => {
+        if (feed.history.length === 0) {
+          setAccess(code);
+          setLoading(false);
+        }
+      }),
+    [symbol, feed],
+  );
 
   // --- Older history, fetched as the view nears the first loaded bar ----------
   loadOlderRef.current = () => {
@@ -899,7 +930,8 @@ export default function Chart(props: Props) {
         </div>
       )}
       {loadingOlder && <div className="chart-older">Loading older bars…</div>}
-      {overlay?.kind === "loading" && <div className="chart-overlay">Loading {symbol}…</div>}
+      {overlay?.kind === "loading" && !access && <div className="chart-overlay">Loading {symbol}…</div>}
+      {access && !overridden && <IndiaUnavailable symbol={symbol} />}
       {overlay?.kind === "error" && (
         <div className="chart-overlay error" role="alert">
           Failed to load data: {error}

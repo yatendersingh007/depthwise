@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { ApiError, WS_URL } from "@/lib/api";
+import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import type { AuthStatus } from "@/hooks/useAuth";
 import * as api from "./api";
 import type { Balance, Environment, ExecOrder, ExecutionStatus, SymbolRules } from "./api";
@@ -140,7 +141,7 @@ export async function refreshAccount() {
 
 export async function loadRules(symbol: string): Promise<SymbolRules | null> {
   if (state.rules[symbol]) return state.rules[symbol];
-  if (!isConnected()) return null;
+  if (!isConnected() || isChartsOnly(symbol)) return null;
   try {
     const rules = await api.fetchRules(symbol);
     set({ rules: { ...state.rules, [symbol]: rules } });
@@ -197,6 +198,8 @@ export async function switchMode(mode: Environment, confirm?: string) {
 }
 
 export async function submitOrder(order: Omit<api.PlaceOrder, "clientOrderId" | "confirmLive">) {
+  // Indian market data (Dhan) is licensed for charts only: never routed to an exchange from here.
+  if (isChartsOnly(order.symbol)) throw new Error(CHARTS_ONLY_NOTE);
   const clientOrderId = api.newClientOrderId();
   const res = await withBusy(clientOrderId, () => api.placeOrder({ ...order, clientOrderId, confirmLive: currentMode() === "live" }));
   applyOrder(res.order);

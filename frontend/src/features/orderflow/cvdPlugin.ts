@@ -1,4 +1,5 @@
 import { BaselineSeries, type IPaneApi, type ISeriesApi, type Time, type UTCTimestamp } from "lightweight-charts";
+import { isChartsOnly } from "@/lib/markets";
 import type { ChartPlugin } from "@/lib/registry";
 import type { ChartPalette } from "@/lib/theme";
 import { fetchDelta } from "./api";
@@ -116,7 +117,8 @@ export const cvdPlugin: ChartPlugin = {
     };
 
     const sync = () => {
-      const on = getSettings().cvd;
+      // Indian (charts-only) markets have no trade tape to build CVD from.
+      const on = getSettings().cvd && !isChartsOnly(ctx.symbol);
       if (!on) {
         if (series) teardown();
         return;
