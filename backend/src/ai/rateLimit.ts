@@ -2,7 +2,9 @@ const SWEEP_AT = 5000;
 
 /**
  * In-memory sliding window keyed by any string (here a user id): at most `max` hits in any
- * `windowMs`. Per-process, like the auth limiter, which is enough for a single API instance.
+ * `windowMs`. Per-process, like the auth limiter: the deployment runs exactly one backend
+ * instance per database file (SQLite single writer; one Dhan login, see DEPLOY.md), so
+ * per-process budgets cannot be multiplied by replicas. If that changes, move to a shared store.
  */
 export function slidingWindow(windowMs: number, max: number) {
   const hits = new Map<string, number[]>();

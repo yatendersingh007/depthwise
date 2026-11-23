@@ -14,7 +14,11 @@ interface SecretOptions {
  */
 export function resolveJwtSecret({ envSecret, dataDir, isProd }: SecretOptions): string {
   if (envSecret) {
-    if (envSecret.length < 32) console.warn("[auth] JWT_SECRET is shorter than 32 characters; use a long random value.");
+    if (envSecret.length < 32) {
+      const message = "[auth] JWT_SECRET is shorter than 32 characters; use a long random value (openssl rand -base64 48).";
+      if (isProd) throw new Error(message);
+      console.warn(message);
+    }
     return envSecret;
   }
   if (isProd) throw new Error("JWT_SECRET must be set in production.");
