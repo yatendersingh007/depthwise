@@ -75,6 +75,8 @@ export class Upstream extends EventEmitter implements TopicSource {
   private refreshTimer: NodeJS.Timeout | null = null;
   /** The current socket is being closed on purpose to refresh its token. */
   private refreshing = false;
+  /** shutdown() was called: never connect again. */
+  private stopped = false;
   status: UpstreamStatus = { ok: true };
 
   constructor(private readonly protocol: UpstreamProtocol) {
@@ -130,8 +132,44 @@ export class Upstream extends EventEmitter implements TopicSource {
     if (changed) this.emit("status", status);
   }
 
+  /**
+   * Drops the current connection and connects again, re-subscribing every topic: at once when
+   * `immediate` (e.g. the venue said the token expired and url() will fetch a new one), otherwise
+   * after the usual backoff.
+   */
+  restart(immediate = false) {
+    const ws = this.ws;
+    if (!ws || this.stopped) return;
+    if (immediate) this.refreshing = true;
+    ws.close();
+  }
+
+  /**
+   * Stops this upstream for good (e.g. the user removed the login it signs in with): closes the
+   * socket, reports `error` to every subscriber as a blocked status and never reconnects.
+   */
+  shutdown(error: string) {
+    if (this.stopped) return;
+    this.stopped = true;
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    this.setStatus({ ok: false, blocked: true, error });
+    const ws = this.ws;
+    this.ws = null;
+    this.ready = false;
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = null;
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
+    ws?.terminate();
+  }
+
+  get isShutdown() {
+    return this.stopped;
+  }
+
   private ensureConnected() {
-    if (this.ws || this.connecting) return;
+    if (this.stopped || this.ws || this.connecting) return;
     const { url } = this.protocol;
     if (typeof url === "string") return this.open({ url });
     // Token-bearing feeds resolve their endpoint (and fresh token) before every attempt.
@@ -141,7 +179,7 @@ export class Upstream extends EventEmitter implements TopicSource {
       .then(
         (ep) => {
           this.connecting = false;
-          if (this.refs.size === 0 || this.ws) return;
+          if (this.refs.size === 0 || this.ws || this.stopped) return;
           this.open(typeof ep === "string" ? { url: ep } : ep);
         },
         (err: unknown) => {
@@ -155,7 +193,7 @@ export class Upstream extends EventEmitter implements TopicSource {
 
   /** Schedules the next connection attempt with exponential backoff (blocked regions wait longest). */
   private retryLater() {
-    if (this.refs.size === 0) return;
+    if (this.refs.size === 0 || this.stopped) return;
     console.warn(`[${this.name}] disconnected, retrying in ${this.reconnectDelay}ms`);
     setTimeout(() => this.ensureConnected(), this.reconnectDelay);
     // Region blocks won't heal quickly; back off to the max straight away.

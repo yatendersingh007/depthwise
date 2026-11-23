@@ -77,6 +77,8 @@ export function marketsRouter() {
             calendarId: p.calendarId,
             defaultQuote: p.defaultQuote,
             perUser: p.perUser ?? false,
+            // Charts and watchlists only: no paper trading, server alerts, screener, analyst or aggregates.
+            chartsOnly: p.chartsOnly ?? false,
           },
         };
       }),

@@ -5,6 +5,8 @@ import { aiRouter } from "./ai/routes.js";
 import { alertsRouter } from "./alerts/routes.js";
 import { authRouter } from "./auth/routes.js";
 import { billingRouter } from "./billing/routes.js";
+import { brokersRouter } from "./brokers/dhan/routes.js";
+import { DhanService, installDhanService } from "./brokers/dhan/service.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
 import { executionRouter } from "./execution/index.js";
@@ -55,6 +57,9 @@ export function createApp(ctx: AppContext) {
   app.use("/api/ai", aiRouter(ctx));
   app.use("/api/execution", executionRouter(ctx));
   app.use("/api/strategy", strategyRouter(ctx));
+  // Dhan (Indian markets through a user's own broker login): the adapter and hub use this service.
+  const dhan = installDhanService(new DhanService({ ...ctx.dhan, db: ctx.db }));
+  app.use("/api/brokers", brokersRouter(ctx, dhan));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   // Razorpay / Paddle checkout, webhooks (raw body, parsed per route) and subscription management.
   app.use("/api/billing", billingRouter(ctx));

@@ -144,3 +144,33 @@ export const disabledSources = (): Set<string> =>
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
   );
+
+// ---- Dhan (Indian market data from a broker login) ----
+
+/**
+ * Emails (comma-separated DHAN_OWNER_EMAILS) of the account holder whose own Dhan login is in
+ * DHAN_CLIENT_ID / DHAN_PIN / DHAN_TOTP_SECRET. Signed-in users with one of these (verified) emails
+ * chart through those env credentials. Read on every call so tests can toggle it.
+ */
+export const dhanOwnerEmails = (): Set<string> =>
+  new Set(
+    (process.env.DHAN_OWNER_EMAILS ?? "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+
+/** The owner's Dhan login from the environment, or null when any part is missing. */
+export function dhanOwnerCredentials(): { clientId: string; pin: string; totpSecret: string } | null {
+  const clientId = process.env.DHAN_CLIENT_ID?.trim();
+  const pin = process.env.DHAN_PIN?.trim();
+  const totpSecret = process.env.DHAN_TOTP_SECRET?.trim();
+  return clientId && pin && totpSecret ? { clientId, pin, totpSecret } : null;
+}
+
+/**
+ * DHAN_PUBLIC_FEED_LICENSED: the owner's Dhan feed is served to every visitor as a shared provider.
+ * Dhan licenses its data to the account holder for personal use, so this must stay off unless a
+ * vendor licence (e.g. from NSE) covering redistribution is on record. Read on every call.
+ */
+export const dhanPublicFeedLicensed = (): boolean => truthy(process.env.DHAN_PUBLIC_FEED_LICENSED);

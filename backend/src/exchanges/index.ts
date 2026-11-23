@@ -1,4 +1,5 @@
 import { disabledSources } from "../config.js";
+import { dhanAdapter } from "../brokers/dhan/adapter.js";
 import { binanceSpot } from "./binance.js";
 import { binanceFutures } from "./binanceFutures.js";
 import { bybitPerp, bybitSpot } from "./bybit.js";
@@ -22,7 +23,7 @@ export function registerAdapters(...list: ExchangeAdapter[]) {
   }
 }
 
-registerAdapters(binanceSpot, binanceFutures, bybitSpot, bybitPerp, okxSpot, okxPerp);
+registerAdapters(binanceSpot, binanceFutures, bybitSpot, bybitPerp, okxSpot, okxPerp, dhanAdapter);
 
 /** Every adapter this build knows, enabled or not, in provider order. Use enabledAdapters() to serve data. */
 export const allAdapters = (): ExchangeAdapter[] => {

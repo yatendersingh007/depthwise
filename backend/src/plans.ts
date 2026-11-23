@@ -101,8 +101,16 @@ export const PLANS: Record<PlanId, Plan> = {
 export const planFor = (plan: string): Plan => PLANS[isPlanId(plan) ? plan : "free"];
 export const limitsFor = (plan: string): PlanLimits => planFor(plan).limits;
 
+/**
+ * Sources each user reads through their own account (a broker login whose data is licensed to them,
+ * not resold by us): every plan may read what they offer, and they are not plan features.
+ */
+const OWN_ACCOUNT_SOURCES: Readonly<Record<string, readonly Capability[]>> = { dhan: ["candles", "tickers", "depth"] };
+
 /** Whether `plan` may read `capability` from `source` (anonymous visitors get the free plan). */
 export function entitled(plan: string | null | undefined, source: string, capability: Capability): boolean {
+  const own = OWN_ACCOUNT_SOURCES[source];
+  if (own) return own.includes(capability);
   const e = limitsFor(plan ?? "free").sources[source];
   return !!e && e.capabilities.includes(capability);
 }

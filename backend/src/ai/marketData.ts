@@ -4,7 +4,7 @@ import type { Interval } from "../config.js";
 import { fundingIntervalHours, openInterest, premiumIndex } from "../exchanges/binanceFutures.js";
 import { UpstreamError } from "../exchanges/http.js";
 import { feedStamp, getAdapter } from "../exchanges/index.js";
-import { assertOwnData, parseMarketRef } from "../exchanges/symbols.js";
+import { assertServerUsable, parseMarketRef } from "../exchanges/symbols.js";
 import type { FeedStamp, MarketRef } from "../exchanges/types.js";
 import { cachedKlines } from "../providers/candleCache.js";
 
@@ -49,7 +49,9 @@ export class UnknownMarketError extends Error {
 }
 
 function refOf(symbol: string): MarketRef {
-  assertOwnData(symbol);
+  // Widget-only symbols have no feed of ours; charts-only broker symbols (DHAN:) are licensed to
+  // the account holder's own charts and never reach the analyst.
+  assertServerUsable(symbol);
   const ref = parseMarketRef(symbol);
   if (!ref) throw new UnknownMarketError(symbol);
   return ref;

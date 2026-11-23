@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Candle } from "../binance/rest.js";
 import type { Interval } from "../config.js";
-import type { ExchangeAdapter, KlineQuery } from "../exchanges/types.js";
+import { PROVIDERS } from "../exchanges/registry.js";
+import type { ExchangeAdapter, KlineQuery, MarketContext } from "../exchanges/types.js";
 
 /**
  * SQLite candle cache (data plan section 6.4, migration 007_candles.sql).
@@ -65,11 +66,14 @@ export function barCloseMs(timeSec: number, interval: Interval): number {
 /** The tail fetch asks for at most this many bars; a cache older than that is refetched whole. */
 const MAX_TAIL = 1000;
 
-export type CacheOutcome = "hit" | "tail" | "miss";
+export type CacheOutcome = "hit" | "tail" | "miss" | "bypass";
 
 export interface CachedKlines {
   candles: Candle[];
-  /** hit = served from SQLite; tail = cache plus the venue's newest bars; miss = fetched from the venue. */
+  /**
+   * hit = served from SQLite; tail = cache plus the venue's newest bars; miss = fetched from the venue;
+   * bypass = fetched from the venue for one user (a per-user feed, never stored in the shared cache).
+   */
   cache: CacheOutcome;
   /** Every bar in the answer is closed and the same request will always get the same answer. */
   immutable: boolean;
@@ -287,15 +291,25 @@ export function candleStoreOf(db: DatabaseSync): CandleStore {
   return s;
 }
 
-/** An adapter's klines through the cache: what `/klines`, the alert engine and the AI tools all read. */
-export function cachedKlines(
+/**
+ * An adapter's klines through the cache: what `/klines`, the alert engine and the AI tools all read.
+ *
+ * A per-user provider (ProviderInfo.perUser, e.g. a user's own Dhan login) is never cached: the
+ * candles table is shared by every user, so its bars are fetched for `ctx.userId` alone each time
+ * and nothing is written. The same holds for intervals the adapter marks not cacheable.
+ */
+export async function cachedKlines(
   db: DatabaseSync,
-  adapter: Pick<ExchangeAdapter, "exchange" | "market" | "klines">,
+  adapter: Pick<ExchangeAdapter, "exchange" | "market" | "klines" | "cacheable">,
   symbol: string,
   interval: Interval,
   q: KlineQuery,
   now = Date.now(),
+  ctx?: MarketContext,
 ): Promise<CachedKlines> {
+  if (PROVIDERS[adapter.exchange]?.perUser === true || adapter.cacheable?.(interval) === false) {
+    return { candles: await adapter.klines(symbol, interval, q, ctx), cache: "bypass", immutable: false };
+  }
   const key = { source: `${adapter.exchange}:${adapter.market}`, symbol, interval };
-  return readKlines(candleStoreOf(db), key, q, (query) => adapter.klines(symbol, interval, query), now);
+  return readKlines(candleStoreOf(db), key, q, (query) => adapter.klines(symbol, interval, query, ctx), now);
 }

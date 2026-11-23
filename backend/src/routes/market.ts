@@ -5,9 +5,9 @@ import type { AppContext } from "../context.js";
 import { getCalendar } from "../calendar/calendar.js";
 import { openCacheSeconds } from "../calendar/index.js";
 import { feedStamp, getAdapter, hasAdapter, instrumentOf, isExchange, isVenueEnabled, PROVIDERS } from "../exchanges/index.js";
-import { sendUpstreamError } from "../exchanges/errors.js";
+import { BrokerAccessError, sendUpstreamError } from "../exchanges/errors.js";
 import { parseMarketRef, qualify, refKey } from "../exchanges/symbols.js";
-import { isMarket, type ExchangeId, type MarketRef } from "../exchanges/types.js";
+import { isMarket, type ExchangeId, type MarketContext, type MarketRef } from "../exchanges/types.js";
 import { entitled, type Capability } from "../plans.js";
 import { cachedKlines } from "../providers/candleCache.js";
 
@@ -25,6 +25,11 @@ import { cachedKlines } from "../providers/candleCache.js";
  * from it with `Cache-Control: public, max-age=86400, immutable`; open bars and tickers get a 2 s
  * max-age while their market trades, and up to an hour (never past the next open) while it is shut
  * (calendar/index.ts). Each endpoint also checks the caller's plan covers that data from that source.
+ *
+ * Per-user providers (ProviderInfo.perUser: a user's own Dhan login) get the signed-in user as
+ * MarketContext, bypass the shared candle cache and answer `Cache-Control: private, no-store`, so no
+ * shared cache ever holds one user's data. Without a feed of their own the caller gets 401
+ * `auth_required` (signed out) or 403 `broker_not_connected` (exchanges/errors.ts BrokerAccessError).
  */
 export function marketRouter(ctx: AppContext) {
   const market = Router();
@@ -46,6 +51,13 @@ export function marketRouter(ctx: AppContext) {
   const clamp = (v: unknown, def: number, max: number) => Math.min(Math.max(Number(v) || def, 1), max);
 
   const refFrom = (req: Request, raw: unknown = req.query.symbol): MarketRef | null => parseMarketRef(raw, req.query.exchange, req.query.market);
+
+  /** Whether `exchange` serves each user from their own login (read per request: a licence switch can flip it). */
+  const personal = (exchange: ExchangeId) => PROVIDERS[exchange]?.perUser === true;
+
+  /** The requester, for per-user providers only (other venues never see who is asking). */
+  const who = (req: Request, exchange: ExchangeId): MarketContext | undefined => (personal(exchange) ? { userId: readSession(ctx, req)?.user.id } : undefined);
+  const PRIVATE = "private, no-store";
 
   /** Answers 400 for a venue that is switched off on this server. */
   function venueDisabled(res: Response, exchange: ExchangeId) {
@@ -79,7 +91,9 @@ export function marketRouter(ctx: AppContext) {
     res.set({ "X-Data-Source": s.source, "X-Data-Feed": s.feed, "X-Data-Delay": String(s.delaySec), "X-Data-As-Of": String(s.asOf) });
   }
 
-  // GET /api/symbols?quote=USDT[&exchange=bybit][&market=perp]
+  // GET /api/symbols?quote=USDT[&exchange=bybit][&market=perp][&q=reli][&assetClass=stock][&limit=50]
+  // `q` searches symbol and name (symbol prefix matches first; at most `limit`, default 50, max 500),
+  // for big listings such as Dhan's ~10k Indian instruments. Without `q` the whole listing comes back.
   market.get("/symbols", async (req: Request, res: Response) => {
     const exchange = typeof req.query.exchange === "string" ? req.query.exchange.toLowerCase() : "binance";
     const mk = typeof req.query.market === "string" ? req.query.market.toLowerCase() : "spot";
@@ -91,9 +105,23 @@ export function marketRouter(ctx: AppContext) {
     if (!hasAdapter(exchange, mk)) return noMarket(res, { exchange, market: mk });
     try {
       const quote = typeof req.query.quote === "string" ? req.query.quote.toUpperCase() : undefined;
-      const all = await getAdapter(exchange, mk).symbols();
+      const q = typeof req.query.q === "string" ? req.query.q.trim().toUpperCase().slice(0, 40) : "";
+      const assetClass = typeof req.query.assetClass === "string" ? req.query.assetClass : undefined;
+      let list = await getAdapter(exchange, mk).symbols();
+      if (quote) list = list.filter((s) => s.quoteAsset === quote);
+      if (assetClass) list = list.filter((s) => (s.assetClass ?? PROVIDERS[exchange].assetClasses[0]) === assetClass);
+      if (q) {
+        const rank = (s: (typeof list)[number]) =>
+          s.symbol === q ? 0 : s.symbol.startsWith(q) ? 1 : s.symbol.includes(q) ? 2 : s.name?.toUpperCase().includes(q) ? 3 : 4;
+        list = list
+          .map((s) => ({ s, r: rank(s) }))
+          .filter((x) => x.r < 4)
+          .sort((a, b) => a.r - b.r || a.s.symbol.length - b.s.symbol.length || a.s.symbol.localeCompare(b.s.symbol))
+          .slice(0, clamp(req.query.limit, 50, 500))
+          .map((x) => x.s);
+      }
       res.json(
-        (quote ? all.filter((s) => s.quoteAsset === quote) : all).map((s) => {
+        list.map((s) => {
           const id = qualify({ exchange, market: mk, symbol: s.symbol });
           const i = instrumentOf(s, id);
           return { ...s, symbol: id, currency: i.currency, assetClass: i.assetClass, tickSize: i.tickSize, timezone: i.timezone, calendarId: i.calendarId };
@@ -137,14 +165,12 @@ export function marketRouter(ctx: AppContext) {
     }
     if (!allow(req, res, ref.exchange, "candles")) return;
     try {
-      const out = await cachedKlines(ctx.db, adapter, ref.symbol, interval, {
-        limit: clamp(req.query.limit, 500, 5000),
-        startTime: msParam(req.query.startTime),
-        endTime: msParam(req.query.endTime),
-      });
+      const q = { limit: clamp(req.query.limit, 500, 5000), startTime: msParam(req.query.startTime), endTime: msParam(req.query.endTime) };
+      const out = await cachedKlines(ctx.db, adapter, ref.symbol, interval, q, Date.now(), who(req, ref.exchange));
       stampHeaders(res, ref.exchange);
       res.set("X-Cache", out.cache);
-      res.set("Cache-Control", out.immutable ? "public, max-age=86400, immutable" : `public, max-age=${liveAge(ref.exchange)}`);
+      if (personal(ref.exchange)) res.set("Cache-Control", PRIVATE);
+      else res.set("Cache-Control", out.immutable ? "public, max-age=86400, immutable" : `public, max-age=${liveAge(ref.exchange)}`);
       res.json(out.candles);
     } catch (err) {
       sendUpstreamError(res, err);
@@ -165,18 +191,34 @@ export function marketRouter(ctx: AppContext) {
       const k = refKey(r.exchange, r.market);
       groups.set(k, [...(groups.get(k) ?? []), r]);
     }
+    /** Set when a per-user provider refused the caller (no feed of their own): its symbols are left out. */
+    const refusals: BrokerAccessError[] = [];
     try {
       const lists = await Promise.all(
         [...groups.values()].map(async (group) => {
           const { exchange, market: mk } = group[0];
-          const tickers = await getAdapter(exchange, mk).tickers(group.map((r) => r.symbol));
+          const tickers = await getAdapter(exchange, mk)
+            .tickers(
+              group.map((r) => r.symbol),
+              who(req, exchange),
+            )
+            .catch((err: unknown) => {
+              if (!(err instanceof BrokerAccessError)) throw err;
+              refusals.push(err);
+              return [];
+            });
           const stamp = feedStamp(exchange);
           return tickers.map((t) => ({ ...t, symbol: qualify({ exchange, market: mk, symbol: t.symbol }), ...stamp }));
         }),
       );
+      const all = [...groups.values()];
+      // Every symbol asked for needs a feed the caller doesn't have: say so (401/403) rather than [].
+      if (refusals.length && all.every((g) => personal(g[0].exchange))) return sendUpstreamError(res, refusals[0]);
+      if (refusals.length) res.set("X-Broker-Refused", refusals[0].code);
       // The shortest-lived market in the batch decides (2 s whenever any of them trades).
-      const ages = [...groups.values()].map((g) => liveAge(g[0].exchange));
-      res.set("Cache-Control", `public, max-age=${ages.length ? Math.min(...ages) : 2}`);
+      const ages = all.map((g) => liveAge(g[0].exchange));
+      if (all.some((g) => personal(g[0].exchange))) res.set("Cache-Control", PRIVATE);
+      else res.set("Cache-Control", `public, max-age=${ages.length ? Math.min(...ages) : 2}`);
       res.json(lists.flat());
     } catch (err) {
       sendUpstreamError(res, err);
@@ -188,8 +230,9 @@ export function marketRouter(ctx: AppContext) {
     const ref = requireRef(req, res);
     if (!ref || !allow(req, res, ref.exchange, "trades")) return;
     try {
-      const trades = await getAdapter(ref.exchange, ref.market).trades(ref.symbol, clamp(req.query.limit, 50, 500));
+      const trades = await getAdapter(ref.exchange, ref.market).trades(ref.symbol, clamp(req.query.limit, 50, 500), who(req, ref.exchange));
       stampHeaders(res, ref.exchange);
+      if (personal(ref.exchange)) res.set("Cache-Control", PRIVATE);
       res.json(trades);
     } catch (err) {
       sendUpstreamError(res, err);
@@ -202,7 +245,8 @@ export function marketRouter(ctx: AppContext) {
     if (!ref || !allow(req, res, ref.exchange, "depth")) return;
     const limit = [5, 10, 20, 50, 100].find((n) => n >= clamp(req.query.limit, 20, 100)) ?? 20;
     try {
-      const d = await getAdapter(ref.exchange, ref.market).depth(ref.symbol, limit);
+      const d = await getAdapter(ref.exchange, ref.market).depth(ref.symbol, limit, who(req, ref.exchange));
+      if (personal(ref.exchange)) res.set("Cache-Control", PRIVATE);
       res.json({ bids: d.bids.slice(0, limit), asks: d.asks.slice(0, limit), ...feedStamp(ref.exchange) });
     } catch (err) {
       sendUpstreamError(res, err);

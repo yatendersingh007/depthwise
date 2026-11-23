@@ -84,3 +84,33 @@ export class WidgetOnlyError extends Error {
 export function assertOwnData(symbol: string): void {
   if (isWidgetOnly(symbol)) throw new WidgetOnlyError(symbol);
 }
+
+// ---- Charts-only symbols (broker feeds licensed to one account holder) ----
+
+/**
+ * True for a symbol whose provider is `chartsOnly` (DHAN:NIFTY): its data comes from a user's own
+ * broker login, licensed to that account holder for personal use, so it may be drawn on their own
+ * charts but never fed to paper trading, server alerts, the screener, the AI analyst or aggregates.
+ */
+export function isChartsOnly(raw: string): boolean {
+  const m = /^([A-Za-z][A-Za-z0-9_]*):/.exec(raw.trim());
+  const id = m ? providerId(m[1]) : null;
+  return id !== null && PROVIDERS[id]?.chartsOnly === true;
+}
+
+export class ChartsOnlyError extends Error {
+  readonly code = "charts_only";
+  constructor(readonly symbol: string) {
+    super(`${symbol} comes from your own broker login and can only be shown on your charts; it is not available for this`);
+    this.name = "ChartsOnlyError";
+  }
+}
+
+/**
+ * Throws for a symbol server-side features may not read: widget-only symbols (WidgetOnlyError) and
+ * charts-only broker symbols (ChartsOnlyError).
+ */
+export function assertServerUsable(symbol: string): void {
+  assertOwnData(symbol);
+  if (isChartsOnly(symbol)) throw new ChartsOnlyError(symbol);
+}

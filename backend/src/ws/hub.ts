@@ -1,6 +1,7 @@
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { binanceStream } from "../binance/stream.js";
+import { BrokerAccessError } from "../exchanges/errors.js";
 import { feedStamp, getAdapter, isSourceEnabled, isVenueEnabled, PROVIDERS } from "../exchanges/index.js";
 import { isKnownSymbol } from "../exchanges/known.js";
 import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.js";
@@ -531,7 +532,9 @@ export function attachHub(server: Server, opts: HubOptions) {
           }
           resolved.set(id, r.key);
         } catch (err) {
-          send(ws, errorFrame("subscription_failed", err instanceof Error ? err.message : "Subscription failed", where));
+          // A per-user broker feed the socket can't use says why (connect your account, sign in, token expired).
+          const code = err instanceof BrokerAccessError ? err.code : "subscription_failed";
+          send(ws, errorFrame(code, err instanceof Error ? err.message : "Subscription failed", where));
         }
       });
     });

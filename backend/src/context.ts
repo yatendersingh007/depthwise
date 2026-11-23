@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BillingSettings } from "./billing/config.js";
+import type { DhanServiceDeps } from "./brokers/dhan/service.js";
 import type { Repos } from "./db/repos/index.js";
 import type { TestOutbox } from "./mail/testOutbox.js";
 import type { Mailer } from "./mail/types.js";
@@ -65,6 +66,8 @@ export interface AppContext {
   http?: HttpSettings;
   /** End-to-end runs only (NODE_ENV=test): keeps sent mail and mounts GET /api/test/mail. */
   testOutbox?: TestOutbox;
+  /** Options of the Dhan service createApp builds on `db` (brokers/dhan/service.ts); tests inject fakes here. */
+  dhan?: Omit<DhanServiceDeps, "db">;
 }
 
 export const DEFAULT_HTTP_SETTINGS: HttpSettings = {

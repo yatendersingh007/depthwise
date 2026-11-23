@@ -281,3 +281,34 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 - The Coinalyze key.
 - A GitHub remote and the first CI run.
 
+## Dhan: Indian market data through the user's own broker login (2026-11-23, `feat/dhan`, backend)
+
+**Decision (owner-approved):** Dhan licenses its market data to the account holder for personal use. So:
+- **Owner mode:** the server's env login (`DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET`) serves the signed-in users whose *confirmed* email is in `DHAN_OWNER_EMAILS`.
+- **Connect your own:** any signed-in user saves their own login (client ID + PIN + TOTP secret, or a pasted 24 h token). It is encrypted with the shared secretBox (AAD = user, mode, client ID; migration 046) and serves only them.
+- **Licence switch:** `DHAN_PUBLIC_FEED_LICENSED=true` (off by default) serves the owner's feed to everyone as a shared provider. It is only for a future NSE vendor licence.
+- DHAN symbols are charts-only: paper trading, server alerts, the screener, the AI analyst and aggregates refuse them.
+
+**Built (`backend/src/brokers/dhan/`):**
+- Provider `dhan`, prefix `DHAN:`. The `NSE:`/`BSE:` prefixes stay unregistered, so TradingView widget symbols stay widget-only. `perUser` is a live getter that follows the licence switch. A new `chartsOnly` provider flag drives `assertServerUsable()` in `exchanges/symbols.ts`.
+- `ExchangeAdapter` methods take an optional `MarketContext { userId }`. `cachedKlines` bypasses the shared SQLite cache for per-user providers (`X-Cache: bypass`), and per-user REST answers are `Cache-Control: private, no-store`. Entitlements: `plans.ts` treats Dhan as an own-account source (candles, tickers, depth on every plan) without listing it as a plan feature.
+- Sign-in: RFC 6238 TOTP on node:crypto. One token per login, reused until 30 min before expiry or a 401/807/808/809. At most one login in flight and at most one per 2 minutes, with backoff after failures. The owner's token is kept encrypted in `$DATA_DIR/dhan-owner-token.json` and users' tokens in `broker_dhan.token_enc`, so restarts don't sign in again.
+- Redaction (`redact.ts`): fetch errors are never passed on; bodies and status messages are scrubbed of PIN, TOTP code and secret, tokens, JWTs and Dhan URL queries. A test captures the console while sign-in fails.
+- Instruments: the ~40 MB detailed scrip master is stream-filtered to about 10.6k instruments (226 indices, NSE EQ/BE and BSE equities, ETFs, the next 3 expiries of index and stock futures and of MCX commodity futures). It is cached daily in `$DATA_DIR/dhan-instruments.json`. Ticks are in paise except for indices.
+- Candles: daily from `/charts/historical`; 1m/5m/15m/1h from `/charts/intraday` in windows of at most 90 days; weeks and months rolled up from days at 00:00 IST. The 1M interval is not cached (the cache's UTC month arithmetic would close an IST month early).
+- Live feed: the binary v2 feed on the existing `Upstream` (new `restart()`/`shutdown()`). One socket per app user, with quote mode for tickers and bars and full mode for books, at most 100 instruments per message. Bars are built from quote packets using server receive time and day-volume deltas, merged with the last REST bar; nothing is sent until that seed answers. 807 drops the token so the reconnect signs in again. DELETE shuts the user's socket down; a new save reconnects it in place.
+- Routes: `GET /api/brokers/dhan/status`, `PUT /api/brokers/dhan` (live-checked, 5 per 10 min), `DELETE /api/brokers/dhan`. `/api/symbols` gained `q`, `assetClass` and `limit` for searching the Indian listing. Hub error frames carry `broker_not_connected` / `broker_token_expired`.
+- Calendars unchanged: NSE → XNSE, BSE → XBOM. MCX and GIFT NIFTY are on 24x7, since no calendar models MCX's 09:00-23:30/23:55 or GIFT NIFTY's 06:30-02:45 sessions without touching the shared calendar file. Indian instruments carry `timezone: Asia/Kolkata`.
+
+**Seen live (owner login, 23 Nov 2026):**
+- Dhan refuses a new token within 2 minutes of the last one ("Token can be generated once every 2 minutes"), hence the 125 s login gap and the persisted owner token.
+- The NSE index 5m intraday answer for 23 Nov carried a stray 19:55 IST bar; intraday bars outside the XNSE/XBOM session are dropped, and live intraday bars don't move outside it.
+- RELIANCE 1m intraday ends at 15:14 each day (360 bars from 09:15); Dhan's data, left as is.
+- `/charts/historical` had no bar for the current day at 21:45 IST (it arrives after the end-of-day run). The latest daily, weekly and monthly reads add today's bar from a quote once the instrument has traded today; weekend quotes, which still show Friday's OHLC, add nothing.
+- GIFT NIFTY updates rarely on the feed: one packet in 25 s in quote mode and one in ticker mode, while MCX CRUDEOIL sent 135 quotes in the same window.
+- Smoke run through the adapter (the second run reused the persisted owner token, with no login):
+  - Bars: NIFTY 1d 300 (ending today), 1w 60, 1M 24, 5m 500, 1h 200; RELIANCE 1m 400; GIFTNIFTY 15m 100; CRUDEOIL-DEC26-FUT 1d 20.
+  - Quotes, the book and the profile (`dataPlan: Active`) came back fine.
+  - No secret appeared in any output.
+
+**Tests:** 58 new (TOTP vectors, packet layouts and frame splitting, CSV filtering, symbols, sessions, redaction, feed and bars, history paging, REST and stream isolation, owner, per-user and public resolution, 401/403, re-login on 807, refusals by AI and alerts). 751 backend tests pass.

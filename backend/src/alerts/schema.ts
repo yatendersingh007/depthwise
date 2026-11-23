@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CRYPTO_PAIR_RE as SYMBOL_RE, INTERVALS } from "../config.js";
-import { isWidgetOnly } from "../exchanges/symbols.js";
+import { isChartsOnly, isWidgetOnly } from "../exchanges/symbols.js";
 
 /**
  * Alert definitions as stored and exchanged with the frontend (mirrored in
@@ -89,6 +89,8 @@ export const alertInputSchema = z.object({
   symbol: z.string().superRefine((v, ctx) => {
     // Alerts run on our own live feeds only; a widget-only symbol has none (data-lic-11).
     if (isWidgetOnly(v)) ctx.addIssue({ code: "custom", message: "Alerts are not available for symbols shown only in third-party widgets" });
+    // A broker feed (DHAN:) is licensed to the account holder's own charts; the server never watches it.
+    else if (isChartsOnly(v)) ctx.addIssue({ code: "custom", message: "Server alerts are not available for Indian market data from your own broker login" });
     else if (!SYMBOL_RE.test(v)) ctx.addIssue({ code: "custom", message: "Invalid symbol" });
   }),
   interval: z.enum(INTERVALS),

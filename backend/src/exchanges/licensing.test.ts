@@ -12,9 +12,10 @@ afterEach(() => {
 });
 
 describe("venue licensing gate", () => {
+  // Dhan is each user's own broker login (licensed to them, served per user), so it is on by default.
   it("serves only commercially licensed venues by default", () => {
     delete process.env[FLAG];
-    expect(enabledExchanges()).toEqual(["binance"]);
+    expect(enabledExchanges()).toEqual(["binance", "dhan"]);
     expect(isVenueEnabled("bybit")).toBe(false);
     expect(isVenueEnabled("okx")).toBe(false);
     expect(() => getAdapter("bybit", "spot")).toThrow(VenueDisabledError);
@@ -24,9 +25,9 @@ describe("venue licensing gate", () => {
 
   it("turns Bybit and OKX on only with the development flag", () => {
     process.env[FLAG] = "1";
-    expect(enabledExchanges()).toEqual(["binance", "bybit", "okx"]);
+    expect(enabledExchanges()).toEqual(["binance", "bybit", "okx", "dhan"]);
     process.env[FLAG] = "false";
-    expect(enabledExchanges()).toEqual(["binance"]);
+    expect(enabledExchanges()).toEqual(["binance", "dhan"]);
   });
 
   it("gives every venue an attribution and a freshness stamp", () => {
@@ -40,7 +41,7 @@ describe("venue licensing gate", () => {
 });
 
 describe("market routes with the gate off", () => {
-  it("lists only Binance on /exchanges, each with an attribution object", async () => {
+  it("lists only Binance (and the per-user Dhan feed) on /exchanges, each with an attribution object", async () => {
     delete process.env[FLAG];
     const app = await startTestApp();
     try {
@@ -48,7 +49,7 @@ describe("market routes with the gate off", () => {
       expect(res.status).toBe(200);
       const list = res.body as { exchange: string; market: string; attribution: { text: string; url: string }; feed: string }[];
       expect(list.length).toBeGreaterThan(0);
-      expect(new Set(list.map((v) => v.exchange))).toEqual(new Set(["binance"]));
+      expect(new Set(list.map((v) => v.exchange))).toEqual(new Set(["binance", "dhan"]));
       for (const v of list) {
         expect(v.attribution).toEqual({ text: expect.any(String), url: expect.stringMatching(/^https:\/\//) });
         expect(v.feed).toBe("live");
@@ -100,7 +101,7 @@ describe("market routes with the gate off", () => {
       // Route exists: a missing base is a validation error, answered before any upstream call.
       expect((await on.client().get("/api/markets/aggregate/volume")).status).toBe(400);
       const res = await on.client().get("/api/markets/exchanges");
-      expect(new Set((res.body as { exchange: string }[]).map((v) => v.exchange))).toEqual(new Set(["binance", "bybit", "okx"]));
+      expect(new Set((res.body as { exchange: string }[]).map((v) => v.exchange))).toEqual(new Set(["binance", "bybit", "okx", "dhan"]));
     } finally {
       await on.close();
     }

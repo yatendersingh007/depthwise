@@ -82,6 +82,12 @@ export interface ProviderInfo {
    * relayed to anyone else: hub keys for it carry the user id (ws/hub.ts).
    */
   perUser?: boolean;
+  /**
+   * Its data may be shown only on the requester's own charts, watchlists and order book (a broker
+   * feed licensed to one account holder). Paper trading, server alerts, the screener, the AI analyst
+   * and cross-venue aggregates refuse its symbols (exchanges/symbols.ts assertServerUsable).
+   */
+  chartsOnly?: boolean;
 }
 
 /**
@@ -127,6 +133,8 @@ export interface MarketSymbol extends SymbolInfo {
   currency?: string;
   timezone?: string;
   calendarId?: CalendarId;
+  /** Human name for search ("Reliance Industries", "Nifty 50"), when the venue gives one. */
+  name?: string;
 }
 
 export interface KlineQuery {
@@ -204,6 +212,12 @@ export interface TopicContext {
   userId?: string;
 }
 
+/**
+ * Who is asking for REST data. Per-user providers (ProviderInfo.perUser) read `userId` to use that
+ * user's own login; every other adapter ignores it.
+ */
+export type MarketContext = TopicContext;
+
 /** REST + streams of one venue and market, all normalized to the shapes above. */
 export interface ExchangeAdapter {
   exchange: ExchangeId;
@@ -211,13 +225,19 @@ export interface ExchangeAdapter {
   /** e.g. "Bybit Perp". */
   label: string;
   intervals: readonly Interval[];
-  klines(symbol: string, interval: Interval, q: KlineQuery): Promise<Candle[]>;
-  symbols(): Promise<MarketSymbol[]>;
-  tickers(symbols: string[]): Promise<Ticker[]>;
+  klines(symbol: string, interval: Interval, q: KlineQuery, ctx?: MarketContext): Promise<Candle[]>;
+  /** The venue's listing. Reference data only (no prices), the same for every caller. */
+  symbols(ctx?: MarketContext): Promise<MarketSymbol[]>;
+  tickers(symbols: string[], ctx?: MarketContext): Promise<Ticker[]>;
   /** Base-asset quantities, best price first. */
-  depth(symbol: string, limit: number): Promise<Depth>;
+  depth(symbol: string, limit: number, ctx?: MarketContext): Promise<Depth>;
   /** Oldest first. */
-  trades(symbol: string, limit: number): Promise<Trade[]>;
+  trades(symbol: string, limit: number, ctx?: MarketContext): Promise<Trade[]>;
+  /**
+   * False for intervals whose bars must not go through the shared SQLite candle cache (e.g. months
+   * that open at local midnight, which the cache's UTC month arithmetic would close too early).
+   */
+  cacheable?(interval: Interval): boolean;
   /**
    * The upstream topic for a channel, or null when the venue has no such stream. Per-user providers
    * read `ctx.userId` and return a topic on that user's own upstream, marked `perUser`.

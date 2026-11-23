@@ -1,4 +1,5 @@
 import { disabledSources, noncommercialVenuesEnabled } from "../config.js";
+import { DHAN_PROVIDER, livePerUser } from "../brokers/dhan/provider.js";
 import type { CalendarId } from "../calendar/calendar.js";
 import type { AssetClass, ExchangeId, Instrument, MarketSymbol, ProviderInfo } from "./types.js";
 
@@ -73,6 +74,8 @@ export function registerProvider(info: ProviderInfo): ProviderInfo {
 }
 
 for (const p of BUILTIN) registerProvider(p);
+// Dhan (NSE, BSE, MCX through a user's own broker login): per-user unless the licence switch is on.
+livePerUser(registerProvider(DHAN_PROVIDER));
 
 /** Test helper: removes a provider registered by a test. Built-ins cannot be removed. */
 export function unregisterProvider(id: ExchangeId) {
