@@ -9,7 +9,10 @@ export type ThemeName = "dark" | "light";
  * source of truth; canvases simply cannot read CSS variables themselves.
  */
 export interface ChartPalette {
+  /** Opaque chart surface: chips, label backs, image exports. */
   bg: string;
+  /** The plot's own background (`--chart-plot`): transparent, so the cell's glass shows through. */
+  plot: string;
   text: string;
   grid: string;
   border: string;
@@ -27,7 +30,7 @@ export interface ChartPalette {
   muted: string;
   /** Text drawn on top of a colored chip (order-line labels, measure boxes). */
   onColor: string;
-  /** Card surface and edge for canvas-drawn cards (the trade planner): `--glass-2`, `--border-strong`. */
+  /** Card surface and edge for canvas-drawn cards (the trade planner): `--chart-card`, `--border-strong`. */
   card: string;
   cardBorder: string;
   /** The data palette `--data-1..8` (drawing colors, Fib levels), in token order. */
@@ -44,6 +47,7 @@ export const DATA_COLORS = 8;
 
 const TOKENS: Record<ColorKey, string> = {
   bg: "--chart-bg",
+  plot: "--chart-plot",
   text: "--chart-text",
   grid: "--chart-grid",
   border: "--chart-border",
@@ -60,13 +64,14 @@ const TOKENS: Record<ColorKey, string> = {
   alert: "--warn",
   muted: "--text-3",
   onColor: "--on-color",
-  card: "--glass-2",
+  card: "--chart-card",
   cardBorder: "--border-strong",
 };
 
 /** Used before the stylesheet is readable (never on screen in practice). */
 const FALLBACK: ChartPalette = {
-  bg: "#0a0e18",
+  bg: "#0b0c18",
+  plot: "rgba(0,0,0,0)",
   text: "#8d96ad",
   grid: "#141a29",
   border: "#1e2638",
@@ -83,7 +88,7 @@ const FALLBACK: ChartPalette = {
   alert: "#f7b955",
   muted: "#5d6884",
   onColor: "#ffffff",
-  card: "rgba(19,25,41,0.95)",
+  card: "rgba(17,19,37,0.96)",
   cardBorder: "rgba(255,255,255,0.14)",
   data: ["#3b9eff", "#2dd4bf", "#f5b942", "#b07cff", "#f472b6", "#a3e635", "#fb923c", "#8b93a7"],
   fontFamily: "ui-sans-serif, system-ui, sans-serif",

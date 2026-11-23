@@ -171,6 +171,8 @@
   padding: 4px 10px;
   border-radius: var(--r-pill);
   background: var(--glass-tint), var(--glass-2);
+  -webkit-backdrop-filter: var(--glass-filter-float);
+  backdrop-filter: var(--glass-filter-float);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-1);
   font-size: var(--fs-xs);

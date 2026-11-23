@@ -637,8 +637,8 @@
   padding: 3px;
   border-radius: var(--r-pill);
   background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: blur(var(--blur-1));
-  backdrop-filter: blur(var(--blur-1));
+  -webkit-backdrop-filter: var(--glass-filter-float);
+  backdrop-filter: var(--glass-filter-float);
   border: 1px solid var(--border-strong);
   box-shadow: var(--highlight), var(--shadow-2);
   pointer-events: auto;

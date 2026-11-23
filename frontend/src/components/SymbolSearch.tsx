@@ -401,12 +401,13 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                     onMouseEnter={() => setActive(i)}
                     onClick={() => choose(s.symbol)}
                   >
-                    <span className="search-base">{s.baseAsset}</span>
-                    <span className="search-quote">
-                      /{s.quoteAsset}
+                    {/* One line: symbol and name shrink with an ellipsis; the badges keep their size. */}
+                    <span className="search-sym" title={s.name ? `${s.baseAsset}/${s.quoteAsset} · ${s.name}` : undefined}>
+                      <span className="search-base">{s.baseAsset}</span>
+                      <span className="search-quote">/{s.quoteAsset}</span>
                       {s.name ? <span className="search-name"> · {s.name}</span> : null}
-                      <MarketBadges symbol={s.symbol} />
                     </span>
+                    <MarketBadges symbol={s.symbol} />
                     <button
                       className={`star ${watched ? "on" : ""}`}
                       title={watched ? "Remove from watchlist" : "Add to watchlist"}

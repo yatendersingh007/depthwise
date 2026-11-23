@@ -429,8 +429,8 @@
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   background: color-mix(in srgb, var(--chart-bg) 78%, transparent);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: var(--glass-filter-soft);
+  -webkit-backdrop-filter: var(--glass-filter-soft);
   transition:
     background-color var(--dur-1) var(--ease-out),
     border-color var(--dur-1) var(--ease-out);
@@ -828,8 +828,8 @@
   border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--chart-bg) 78%, transparent);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: var(--glass-filter-soft);
+  -webkit-backdrop-filter: var(--glass-filter-soft);
   pointer-events: auto;
   font-size: var(--fs-xs);
   transition:

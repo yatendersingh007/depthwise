@@ -18,7 +18,8 @@
   padding: var(--s-3);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  background: var(--glass-tint), var(--fill-sunken);
+  /* Tier 2: a raised glass card inside the panel (no blur of its own). */
+  background: var(--glass-tint), var(--glass-raised);
   box-shadow: var(--highlight);
   min-width: 0;
 }
@@ -370,7 +371,11 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  /* Opaque plate under the vendor frame (it is not glass-aware), framed by a hairline outside it. */
   background: var(--chart-bg);
+  box-shadow:
+    0 0 0 1px var(--border-strong),
+    var(--shadow-1);
 }
 
 .widgetFrame iframe {
@@ -433,6 +438,8 @@
   padding: var(--s-3) var(--s-4) var(--s-4);
   border-radius: var(--r-xl);
   background: var(--glass-tint), var(--glass-2);
+  -webkit-backdrop-filter: var(--glass-filter-float);
+  backdrop-filter: var(--glass-filter-float);
   box-shadow: var(--highlight), var(--shadow-2);
   overflow: hidden;
   animation: world-in var(--dur-3) var(--ease-out);
@@ -609,7 +616,14 @@
   background: var(--fill-hover);
 }
 
+/* One line per row: the title never wraps, the hint ellipsizes, the tag keeps its size. */
+.searchExtra b {
+  flex: none;
+  white-space: nowrap;
+}
+
 .searchExtra span {
+  min-width: 0;
   color: var(--text-3);
   font-size: var(--fs-xs);
   white-space: nowrap;

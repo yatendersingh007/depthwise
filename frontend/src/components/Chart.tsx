@@ -61,7 +61,8 @@ function themeOptions(): DeepPartial<ChartOptions> {
   const C = chartPalette();
   return {
     layout: {
-      background: { type: ColorType.Solid, color: C.bg },
+      // Transparent plot: the cell's glass (.chart-cell, --glass-chart) is the chart's backdrop.
+      background: { type: ColorType.Solid, color: C.plot },
       textColor: C.text,
       fontFamily: C.fontFamily,
       panes: { separatorColor: C.border, separatorHoverColor: C.separatorHover },

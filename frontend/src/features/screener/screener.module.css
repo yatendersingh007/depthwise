@@ -742,6 +742,8 @@
   min-height: 0;
   border-radius: var(--r-xl);
   background: var(--glass-tint), var(--glass-2);
+  -webkit-backdrop-filter: var(--glass-filter-float);
+  backdrop-filter: var(--glass-filter-float);
   box-shadow: var(--highlight), var(--shadow-2);
   overflow: hidden;
   animation: full-in var(--dur-3) var(--ease-out);

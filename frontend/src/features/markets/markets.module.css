@@ -50,7 +50,8 @@
   padding: var(--s-3);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  background: var(--glass-tint), var(--fill-sunken);
+  /* Tier 2: a raised glass card inside the panel (no blur of its own). */
+  background: var(--glass-tint), var(--glass-raised);
   box-shadow: var(--highlight);
 }
 
