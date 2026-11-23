@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { fetchListing, fetchSymbols, fetchTickersChunked, type ListingRow } from "@/lib/api";
+import { ApiError, fetchListing, fetchSymbols, fetchTickersChunked, type ListingRow } from "@/lib/api";
 import { accessOfError, isIndianSymbol } from "@/lib/indianData";
 import {
   BINANCE_COMMODITY_PRIORITY,
@@ -110,7 +110,11 @@ export function loadCategory(cat: CategoryId, variant: string, india: boolean): 
   }
 }
 
-export type ListState = { status: "loading" } | { status: "ready"; rows: ListRow[] } | { status: "error"; error: string };
+export type ListState =
+  | { status: "loading" }
+  | { status: "ready"; rows: ListRow[] }
+  /** `httpStatus` is the API's status when there was one, so the panel can name a region block. */
+  | { status: "error"; error: string; httpStatus: number | null };
 
 /** A category's rows; `attempt` retries after a failure. */
 export function useCategoryRows(cat: CategoryId, variant: string, india: boolean, attempt: number): ListState {
@@ -121,7 +125,7 @@ export function useCategoryRows(cat: CategoryId, variant: string, india: boolean
     setState({ status: "loading" });
     loadCategory(cat, variant, india)
       .then((rows) => live && setState({ status: "ready", rows }))
-      .catch((e: Error) => live && setState({ status: "error", error: e.message }));
+      .catch((e: Error) => live && setState({ status: "error", error: e.message, httpStatus: e instanceof ApiError ? e.status : null }));
     return () => {
       live = false;
     };

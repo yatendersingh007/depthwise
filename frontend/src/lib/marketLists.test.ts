@@ -8,8 +8,10 @@ import {
   expiryLabel,
   nextSort,
   prioritized,
+  regionUnavailable,
   searchRows,
   underlyingOf,
+  US_PERP_REGION_BLOCKED,
   windowOf,
   type ListRow,
   type RowQuote,
@@ -124,5 +126,20 @@ describe("windowing", () => {
     // The list shrank (a search) while scrolled far down: still a valid slice ending at its last row.
     expect(windowOf(10, 40, 4000, 400, 8)).toEqual({ start: 1, end: 10 });
     expect(windowOf(0, 40, 0, 400)).toEqual({ start: 0, end: 0 });
+  });
+});
+
+describe("region blocks", () => {
+  it("names the US stocks tab when the venue refuses this server's region", () => {
+    expect(regionUnavailable("us", 451)).toBe(US_PERP_REGION_BLOCKED);
+    expect(regionUnavailable("us", 403)).toBe(US_PERP_REGION_BLOCKED);
+  });
+
+  it("keeps the plain failure line for other lists, other statuses and no status", () => {
+    expect(regionUnavailable("crypto", 451)).toBeNull();
+    expect(regionUnavailable("commodities", 403)).toBeNull();
+    expect(regionUnavailable("us", 500)).toBeNull();
+    expect(regionUnavailable("us", null)).toBeNull();
+    expect(regionUnavailable("us", undefined)).toBeNull();
   });
 });

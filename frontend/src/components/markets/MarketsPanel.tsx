@@ -12,6 +12,7 @@ import {
   changeText,
   isCategoryId,
   nextSort,
+  regionUnavailable,
   searchRows,
   windowOf,
   type CategoryId,
@@ -301,7 +302,12 @@ function MarketList({ cat, label, variant, india, query, chip, sort, onSort, act
               <span className="skeleton skeleton-text" style={{ width: 56 }} />
             </div>
           ))}
-        {state.status === "error" && (
+        {state.status === "error" && regionUnavailable(cat, state.httpStatus) !== null && (
+          <div className="empty-state" role="status">
+            {regionUnavailable(cat, state.httpStatus)}
+          </div>
+        )}
+        {state.status === "error" && regionUnavailable(cat, state.httpStatus) == null && (
           <div className="empty-state">
             Couldn&apos;t load {label.split(":")[0].toLowerCase()}: {state.error}
             <button type="button" className="btn small" onClick={() => setAttempt((a) => a + 1)}>

@@ -241,3 +241,14 @@ export function windowOf(count: number, rowHeight: number, scrollTop: number, vi
   const visible = Math.ceil(Math.max(viewport, rowHeight) / rowHeight) + 1;
   return { start: Math.max(0, first - overscan), end: Math.min(count, first + visible + overscan) };
 }
+
+/** US stock perpetuals come from Binance USD-M futures, which refuse some server regions (451, or 403 off a blocked CDN). */
+export const US_PERP_REGION_BLOCKED = "US stock perpetuals aren't available from this server's region";
+
+/**
+ * What a list shows instead of an error when the venue refuses this server's region: the US stocks
+ * tab is the only list served by Binance futures, so the rest keep the plain failure line.
+ */
+export function regionUnavailable(cat: CategoryId, httpStatus: number | null | undefined): string | null {
+  return cat === "us" && (httpStatus === 451 || httpStatus === 403) ? US_PERP_REGION_BLOCKED : null;
+}
