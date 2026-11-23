@@ -40,6 +40,18 @@ export async function chartBox(page: Page, i = 0) {
   return box;
 }
 
+/**
+ * Lets a chart cell publish its geometry hook (frontend/src/lib/chartTestApi.ts) in a production
+ * build: the app marks itself as an e2e run through `data-e2e="1"` on <html>. Call before opening.
+ */
+export async function enableChartTestHooks(page: Page) {
+  await page.addInitScript(() => {
+    const mark = () => document.documentElement?.setAttribute("data-e2e", "1");
+    mark();
+    document.addEventListener("DOMContentLoaded", mark);
+  });
+}
+
 export interface OutboxMessage {
   to: string;
   subject: string;

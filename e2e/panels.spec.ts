@@ -1,5 +1,62 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { legend, openApp, openDockTab, openSidebarTab } from "./helpers";
+
+/**
+ * US stock perpetuals are served by Binance futures (fapi.binance.com), which refuses GitHub's
+ * US-hosted runners with HTTP 451, so the US stocks tab lists nothing there. Answer the panel's
+ * listing and ticker calls in the browser from this fixed tape: the panel test then needs no live
+ * venue and no region-dependent backend route.
+ */
+const US_EQUITIES: readonly (readonly [code: string, name: string])[] = [
+  ["NVDA", "NVIDIA"], ["TSLA", "Tesla"], ["AAPL", "Apple"], ["MSFT", "Microsoft"], ["AMZN", "Amazon"],
+  ["GOOGL", "Alphabet"], ["META", "Meta"], ["SPY", "SPDR S&P 500"], ["QQQ", "Invesco QQQ"], ["AMD", "AMD"],
+  ["PLTR", "Palantir"], ["COIN", "Coinbase"], ["MSTR", "MicroStrategy"], ["AVGO", "Broadcom"], ["NFLX", "Netflix"],
+  ["ORCL", "Oracle"], ["CRM", "Salesforce"], ["ADBE", "Adobe"], ["INTC", "Intel"], ["MU", "Micron"],
+  ["QCOM", "Qualcomm"], ["TXN", "Texas Instruments"], ["AMAT", "Applied Materials"], ["LRCX", "Lam Research"], ["KO", "Coca-Cola"],
+  ["PEP", "PepsiCo"], ["MCD", "McDonald's"], ["NKE", "Nike"], ["DIS", "Disney"], ["JPM", "JPMorgan"],
+  ["BAC", "Bank of America"], ["WFC", "Wells Fargo"], ["GS", "Goldman Sachs"], ["MS", "Morgan Stanley"], ["V", "Visa"],
+  ["MA", "Mastercard"], ["PYPL", "PayPal"], ["SHOP", "Shopify"], ["UBER", "Uber"], ["ABNB", "Airbnb"],
+  ["BA", "Boeing"], ["CAT", "Caterpillar"], ["GE", "GE Aerospace"], ["XOM", "Exxon Mobil"], ["CVX", "Chevron"],
+  ["PFE", "Pfizer"], ["MRK", "Merck"], ["LLY", "Eli Lilly"], ["UNH", "UnitedHealth"], ["TMO", "Thermo Fisher"],
+  ["ABBV", "AbbVie"], ["WMT", "Walmart"], ["COST", "Costco"], ["TGT", "Target"], ["HD", "Home Depot"],
+  ["LOW", "Lowe's"], ["SBUX", "Starbucks"], ["JNJ", "Johnson & Johnson"], ["ADP", "ADP"],
+];
+
+const US_STOCK_SYMBOLS = US_EQUITIES.map(([code, name]) => ({
+  symbol: `BINANCE:${code}USDT.P`,
+  baseAsset: code,
+  quoteAsset: "USDT",
+  name: `${name} perpetual`,
+  assetClass: code === "SPY" || code === "QQQ" ? "etf" : "stock",
+  currency: "USD",
+  tickSize: 0.01,
+  timezone: "America/New_York",
+  calendarId: "24x7",
+}));
+
+const US_STOCK_TICKERS = US_EQUITIES.map(([code], i) => ({
+  symbol: `BINANCE:${code}USDT.P`,
+  price: 40 + i * 3.25,
+  open: 40 + i * 3.25,
+  high: 41 + i * 3.25,
+  low: 39 + i * 3.25,
+  changePct: ((i % 9) - 4) / 10,
+  quoteVolume: 9_000_000 - i * 100_000,
+}));
+
+/** Serve the US perpetual listing (and its tickers) from the fixed tape above. Call before opening. */
+async function mockUsStockPerpetuals(page: Page) {
+  await page.route("**/api/symbols?*", (route) => {
+    const p = new URL(route.request().url()).searchParams;
+    const wholeTape = p.get("market") === "perp" && p.get("quote") === "USDT" && !p.get("q") && !p.get("compact");
+    return wholeTape ? route.fulfill({ json: US_STOCK_SYMBOLS }) : route.fallback();
+  });
+  await page.route("**/api/tickers?*", (route) => {
+    const wanted = new Set((new URL(route.request().url()).searchParams.get("symbols") ?? "").split(","));
+    const rows = US_STOCK_TICKERS.filter((t) => wanted.has(t.symbol));
+    return rows.length ? route.fulfill({ json: rows }) : route.fallback();
+  });
+}
 
 test.describe("panels", () => {
   test.beforeEach(async ({ page }) => {
@@ -74,6 +131,7 @@ test.describe("panels", () => {
   });
 
   test("the Markets panel browses US stock perpetuals, sorts, stars and opens a row", async ({ page }) => {
+    await mockUsStockPerpetuals(page);
     await openSidebarTab(page, /^Markets/);
     const panel = page.locator("#side-panel-markets");
     const cats = panel.getByRole("tablist", { name: "Market categories" });

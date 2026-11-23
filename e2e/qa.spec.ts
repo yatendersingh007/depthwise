@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { SHOTS_DIR, cell, chartBox, legend, legendFeedBadge, openApp, shot } from "./helpers";
+import { SHOTS_DIR, cell, chartBox, enableChartTestHooks, legend, legendFeedBadge, openApp, shot } from "./helpers";
 
 /**
  * The checks that were manual until V6: each one asserts what it can and saves a screenshot to
@@ -183,6 +183,7 @@ test.describe("V5 manual checks", () => {
   });
 
   test("+ Indicators snap puts a level on the moving average", async ({ page }) => {
+    await enableChartTestHooks(page);
     await openApp(page);
     // Canvas controls: hard snap plus indicator lines.
     await page.getByRole("group", { name: "Drawing tools" }).getByRole("button", { name: /^Canvas controls/ }).click();
@@ -193,78 +194,54 @@ test.describe("V5 manual checks", () => {
     await expect(plus).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
 
-    // Find the SMA 20 line's pixel row a third of the way across the price pane.
-    const swatch = await cell(page)
-      .getByRole("listitem")
-      .filter({ has: page.getByRole("button", { name: "SMA 20", exact: true }) })
-      .locator(".ix-legend-values > span")
-      .first()
-      .evaluate((el) => getComputedStyle(el).color);
-    expect(swatch, "SMA 20 legend colour").toBeTruthy();
+    // Where SMA 20 sits, from the chart's own price scale (lib/chartTestApi.ts): no canvas pixels,
+    // so antialiasing, DPR and theme cannot move the answer. Walk across the pane for a bar where
+    // the average is 12 px clear of every snap target: hard snap takes the nearest one, so a candle
+    // or another line right next to the average would (correctly) win.
     const box = await chartBox(page);
-    // Pick a column where no candle pixel sits within 12 px of the SMA: hard snap goes to the
-    // nearest target, so a candle open/close right next to the average would (correctly) win.
-    const found = await page.evaluate(
-      ({ width, color }) => {
-        const rgb = (s: string) => {
-          s = s.trim();
-          if (s.startsWith("#")) return [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
-          return s.match(/\d+/g)!.slice(0, 3).map(Number);
-        };
-        const near = (d: Uint8ClampedArray, i: number, [r, g, b]: number[], tol: number) =>
-          d[i + 3] >= 200 && Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < tol;
-        const sma = rgb(color);
-        const root = getComputedStyle(document.documentElement);
-        const candles = [rgb(root.getPropertyValue("--up")), rgb(root.getPropertyValue("--down"))];
-        const td = document.querySelector<HTMLElement>('[data-cell="0"] .chart table tr td:nth-child(2)');
-        const canvases = [...(td?.querySelectorAll("canvas") ?? [])];
-        const ratio = canvases[0].width / canvases[0].getBoundingClientRect().width;
-        for (let f = 0.2; f <= 0.8; f += 0.01) {
-          const xCss = Math.round(width * f);
-          const x = Math.round(xCss * ratio);
-          let best = -1;
-          let bestD = Infinity;
-          const candleRows: number[] = [];
-          for (const c of canvases) {
-            const d = c.getContext("2d")!.getImageData(x, 0, 1, c.height).data;
-            for (let y = 0; y < c.height; y++) {
-              const i = y * 4;
-              if (d[i + 3] < 200) continue;
-              const dist = Math.abs(d[i] - sma[0]) + Math.abs(d[i + 1] - sma[1]) + Math.abs(d[i + 2] - sma[2]);
-              if (dist < bestD) {
-                bestD = dist;
-                best = y;
-              }
-              if (candles.some((col) => near(d, i, col, 60))) candleRows.push(y);
-            }
-          }
-          if (bestD >= 60) continue;
-          if (candleRows.some((y) => Math.abs(y - best) / ratio < 12)) continue;
-          return { xCss, yCss: best / ratio };
-        }
-        return null;
-      },
-      { width: box.width, color: swatch! },
-    );
-    expect(found, "SMA 20 line found clear of candles on the canvas").not.toBeNull();
-    const { xCss, yCss } = found!;
-
-    // The SMA value at that bar, from the legend while the crosshair is there.
-    await page.mouse.move(box.x + xCss, box.y + yCss!);
-    const sma = Number(
-      (
-        await cell(page)
-          .getByRole("listitem")
-          .filter({ has: page.getByRole("button", { name: "SMA 20", exact: true }) })
-          .innerText()
-      )
-        .match(/[\d,]+\.\d+/)![0]
-        .replace(/,/g, ""),
-    );
+    const legendValue = async () => {
+      const text = await cell(page)
+        .getByRole("listitem")
+        .filter({ has: page.getByRole("button", { name: "SMA 20", exact: true }) })
+        .innerText();
+      const m = text.match(/[\d,]+\.\d+/);
+      return m ? Number(m[0].replace(/,/g, "")) : null;
+    };
+    let hit: { xCss: number; yCss: number; sma: number } | null = null;
+    for (let f = 0.3; f <= 0.85 && !hit; f += 0.02) {
+      const xCss = Math.round(box.width * f);
+      await page.mouse.move(box.x + xCss, box.y + Math.round(box.height * 0.5));
+      await expect.poll(legendValue).not.toBeNull();
+      const sma = await legendValue();
+      if (sma == null) continue;
+      const yCss = await page.evaluate(
+        ({ x, sma, height }) => {
+          type Probe = {
+            priceToY(p: number): number | null;
+            barAt(x: number): { open: number; high: number; low: number; close: number } | null;
+            levelsAt(x: number): number[];
+          };
+          const api = (window as unknown as { __depthwiseTest?: { cells?: Record<number, Probe> } }).__depthwiseTest?.cells?.[0];
+          if (!api) return null;
+          const y = api.priceToY(sma);
+          const bar = api.barAt(x);
+          if (y == null || !bar) return null;
+          if (y < 40 || y > height - 40) return null;
+          const rows = [bar.open, bar.high, bar.low, bar.close, ...api.levelsAt(x)]
+            .map((p) => api.priceToY(p))
+            .filter((r): r is number => r != null && Math.abs(r - y) > 0.5);
+          return rows.every((r) => Math.abs(r - y) >= 12) ? y : null;
+        },
+        { x: xCss, sma, height: box.height },
+      );
+      if (yCss != null) hit = { xCss, yCss, sma };
+    }
+    expect(hit, "a bar whose SMA 20 line is clear of every snap target").not.toBeNull();
+    const { xCss, yCss, sma } = hit!;
 
     // A horizontal line placed 4 px off the line lands exactly on the average.
     await page.keyboard.press("h");
-    await page.mouse.click(box.x + xCss, box.y + yCss! + 4);
+    await page.mouse.click(box.x + xCss, box.y + yCss + 4);
     await expect.poll(() => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("tradeview:drawings") ?? "{}")).flat().length)).toBeGreaterThan(0);
     const price = await page.evaluate(() => {
       const all = Object.values(JSON.parse(localStorage.getItem("tradeview:drawings") ?? "{}")).flat() as { type: string; points: { price: number }[] }[];

@@ -54,6 +54,8 @@ import { exchangeTickLabel, exchangeTimeLabel } from "@/lib/calendarFormat";
 import { useInstrument } from "@/lib/useVenues";
 import { ChartOverlays, useChartPluginHost, type ChartCellState, type PaneSlot } from "@/lib/chartPluginHost";
 import { chartPalette, useTheme } from "@/lib/theme";
+import { registerChartTestApi } from "@/lib/chartTestApi";
+import { xToLogical } from "@/features/drawings/coords";
 import { useChartHost } from "@/lib/workspace";
 
 /** Theme-dependent colors and fonts of the chart canvas. */
@@ -589,6 +591,24 @@ export default function Chart(props: Props) {
     applyData();
     setSeriesVersion((v) => v + 1);
   }, [chartType]);
+
+  // e2e only (lib/chartTestApi.ts): real price→row geometry, so specs need not read canvas pixels.
+  useEffect(
+    () =>
+      registerChartTestApi(containerRef.current, {
+        priceToY: (price) => mainRef.current?.priceToCoordinate(price) ?? null,
+        barAt: (x) => {
+          const logical = chartRef.current ? xToLogical(chartRef.current, x) : null;
+          const c = logical == null ? undefined : shown()[Math.round(logical)];
+          return c ? { open: c.open, high: c.high, low: c.low, close: c.close } : null;
+        },
+        levelsAt: (x) => {
+          const logical = chartRef.current ? xToLogical(chartRef.current, x) : null;
+          return logical == null ? [] : priceLevelsAt(plotsRef.current, Math.round(logical));
+        },
+      }),
+    [],
+  );
 
   // --- Theme: recolor the canvas in place -------------------------------------
   useEffect(() => {
