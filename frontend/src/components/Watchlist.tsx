@@ -109,9 +109,10 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
     return (
       <div key={s} className={`wl-row ${s === active ? "active" : ""}`}>
         <button type="button" className="wl-main" aria-current={s === active ? "true" : undefined} onClick={() => onSelect(s)}>
-          <span className="wl-sym">
+          <span className="wl-sym" title={s}>
             {baseOf(s)}
-            <small>/{quoteOf(s)}</small>
+            {/* Indian instruments are all in INR: the suffix would only crowd out names like BANKNIFTY. */}
+            {s.startsWith("DHAN:") ? null : <small>/{quoteOf(s)}</small>}
             <MarketBadges symbol={s} compact feed={feeds[s]} now={Math.max(now, feeds[s]?.asOf ?? 0)} />
           </span>
           <span className={`wl-price num ${flash[s] ? `flash-${flash[s]}` : ""}`} title={na ? INDIA_UNAVAILABLE : undefined}>
