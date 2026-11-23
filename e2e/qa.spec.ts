@@ -202,34 +202,52 @@ test.describe("V5 manual checks", () => {
       .evaluate((el) => getComputedStyle(el).color);
     expect(swatch, "SMA 20 legend colour").toBeTruthy();
     const box = await chartBox(page);
-    const xCss = Math.round(box.width * 0.33);
-    const yCss = await page.evaluate(
-      ({ xCss, color }) => {
-        const [r, g, b] = color.match(/\d+/g)!.map(Number);
+    // Pick a column where no candle pixel sits within 12 px of the SMA: hard snap goes to the
+    // nearest target, so a candle open/close right next to the average would (correctly) win.
+    const found = await page.evaluate(
+      ({ width, color }) => {
+        const rgb = (s: string) => {
+          s = s.trim();
+          if (s.startsWith("#")) return [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
+          return s.match(/\d+/g)!.slice(0, 3).map(Number);
+        };
+        const near = (d: Uint8ClampedArray, i: number, [r, g, b]: number[], tol: number) =>
+          d[i + 3] >= 200 && Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < tol;
+        const sma = rgb(color);
+        const root = getComputedStyle(document.documentElement);
+        const candles = [rgb(root.getPropertyValue("--up")), rgb(root.getPropertyValue("--down"))];
         const td = document.querySelector<HTMLElement>('[data-cell="0"] .chart table tr td:nth-child(2)');
         const canvases = [...(td?.querySelectorAll("canvas") ?? [])];
-        const c0 = canvases[0];
-        const ratio = c0.width / c0.getBoundingClientRect().width;
-        const x = Math.round(xCss * ratio);
-        let best = -1;
-        let bestD = Infinity;
-        for (const c of canvases) {
-          const d = c.getContext("2d")!.getImageData(x, 0, 1, c.height).data;
-          for (let y = 0; y < c.height; y++) {
-            const i = y * 4;
-            if (d[i + 3] < 200) continue;
-            const dist = Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b);
-            if (dist < bestD) {
-              bestD = dist;
-              best = y;
+        const ratio = canvases[0].width / canvases[0].getBoundingClientRect().width;
+        for (let f = 0.2; f <= 0.8; f += 0.01) {
+          const xCss = Math.round(width * f);
+          const x = Math.round(xCss * ratio);
+          let best = -1;
+          let bestD = Infinity;
+          const candleRows: number[] = [];
+          for (const c of canvases) {
+            const d = c.getContext("2d")!.getImageData(x, 0, 1, c.height).data;
+            for (let y = 0; y < c.height; y++) {
+              const i = y * 4;
+              if (d[i + 3] < 200) continue;
+              const dist = Math.abs(d[i] - sma[0]) + Math.abs(d[i + 1] - sma[1]) + Math.abs(d[i + 2] - sma[2]);
+              if (dist < bestD) {
+                bestD = dist;
+                best = y;
+              }
+              if (candles.some((col) => near(d, i, col, 60))) candleRows.push(y);
             }
           }
+          if (bestD >= 60) continue;
+          if (candleRows.some((y) => Math.abs(y - best) / ratio < 12)) continue;
+          return { xCss, yCss: best / ratio };
         }
-        return bestD < 60 ? best / ratio : null;
+        return null;
       },
-      { xCss, color: swatch! },
+      { width: box.width, color: swatch! },
     );
-    expect(yCss, "SMA 20 line found on the canvas").not.toBeNull();
+    expect(found, "SMA 20 line found clear of candles on the canvas").not.toBeNull();
+    const { xCss, yCss } = found!;
 
     // The SMA value at that bar, from the legend while the crosshair is there.
     await page.mouse.move(box.x + xCss, box.y + yCss!);
