@@ -2832,6 +2832,16 @@ progress {
     border-radius: var(--r-pill);
     overflow-x: auto;
     overflow-y: hidden;
+    /* Static here (its tool sheets must escape the scroller), so .glass's absolutely positioned
+       frost and edge layers would size to the page and overhang the screen by 1 px each side,
+       widening the phone's layout viewport. Paint the glass on the rail itself instead. */
+    background: var(--glass-tint), var(--glass-1);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+  }
+  .rail.glass::before,
+  .rail.glass::after {
+    display: none;
   }
   .rail > .brand {
     display: none;
