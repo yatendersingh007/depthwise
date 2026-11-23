@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { INTERVALS, SYMBOL_RE } from "../config.js";
-import { isChartsOnly, isWidgetOnly, parseMarketRef } from "../exchanges/symbols.js";
+import { isChartsOnly, isUnservedSymbol, parseMarketRef } from "../exchanges/symbols.js";
 
 /**
  * Shapes the AI analyst exchanges with the model and the browser. The frontend mirrors
@@ -14,8 +14,8 @@ export const symbolSchema = z
     z
       .string()
       .regex(SYMBOL_RE, "Symbol must look like BTCUSDT")
-      // Any market id a venue we serve accepts (OKX:ETHUSDT.P too); widget-only ids pass here and are refused with their own reason.
-      .refine((s) => isWidgetOnly(s) || parseMarketRef(s) !== null, "Symbol must be a market this server has data for, e.g. BTCUSDT")
+      // Any market id a venue we serve accepts (OKX:ETHUSDT.P too); unserved ids pass here and are refused with their own reason.
+      .refine((s) => isUnservedSymbol(s) || parseMarketRef(s) !== null, "Symbol must be a market this server has data for, e.g. BTCUSDT")
       // Broker feeds (DHAN:) are licensed to the account holder's own charts only.
       .refine((s) => !isChartsOnly(s), "Indian market data from your own broker login is for your charts only; the AI analyst can't read it"),
   );

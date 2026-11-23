@@ -14,24 +14,8 @@ import { WORLD_BANK, WorldBankProvider } from "../worldbank/index.js";
 import { snapshotStore } from "../candleCache.js";
 import { availability, type DataSourceInfo, type ProviderDeps } from "./source.js";
 
-/**
- * TradingView's free embeddable widgets (data-step-W). Nothing is fetched by this server: the
- * browser loads TradingView's script, which shows TradingView's own licensed (delayed) data in its
- * own branded frame. Listed here so DISABLED_SOURCES=tradingview turns the widget view off too.
- */
-export const TRADINGVIEW_WIDGETS: DataSourceInfo = {
-  id: "tradingview",
-  label: "TradingView widgets",
-  credit: { text: "Delayed · Data by TradingView", url: "https://www.tradingview.com/" },
-  feed: "delayed",
-  delaySec: 15 * 60,
-  ttlMs: 0,
-  budget: { name: "TradingView widgets", limits: {} },
-  use: "Embedded charts for Indian (NSE/BSE) and US/global markets and the economic calendar",
-};
-
 /** Every Tier 0 data source, in display order. */
-export const DATA_SOURCES: readonly DataSourceInfo[] = [CMC, COINALYZE, FEAR_GREED, GDELT, MYFXBOOK, FRANKFURTER, METALS, TREASURY, FRED, EIA, WORLD_BANK, SEC, TRADINGVIEW_WIDGETS];
+export const DATA_SOURCES: readonly DataSourceInfo[] = [CMC, COINALYZE, FEAR_GREED, GDELT, MYFXBOOK, FRANKFURTER, METALS, TREASURY, FRED, EIA, WORLD_BANK, SEC];
 
 export interface SourceStatus {
   id: string;

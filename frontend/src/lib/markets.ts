@@ -108,7 +108,7 @@ export const DHAN_INTERVALS: readonly Interval[] = ["1m", "5m", "15m", "1h", "1d
 
 /**
  * Broker venues the client can name before the server's list arrives, so their ids parse, are not
- * mistaken for widget-only symbols and are gated as charts-only from the first paint. They are never
+ * mistaken for unserved symbols and are gated as charts-only from the first paint. They are never
  * offered (search, fallback list) until the server lists them. Mirrors backend DHAN_PROVIDER.
  */
 export const BROKER_VENUES: readonly ExchangeInfo[] = [
@@ -322,17 +322,17 @@ export function tryParseSymbol(id: string): MarketRef | null {
 
 /**
  * True for a symbol we have no feed of our own for: an "EXCHANGE:" prefix that is not one of our
- * venues (e.g. "NSE:NIFTY", "NASDAQ:AAPL"). Such symbols may only ever appear inside third-party
- * widgets, never in paper trading, alerts or the AI analyst (data-lic-11). Mirrors the backend's
- * isWidgetOnly (backend/src/exchanges/symbols.ts).
+ * venues (e.g. "NSE:NIFTY", "NASDAQ:AAPL"; Indian markets are "DHAN:", US equities Binance's
+ * "BINANCE:NVDAUSDT.P"). Paper trading, alerts and the AI analyst refuse such ids (data-lic-11).
+ * Mirrors the backend's isUnservedSymbol (backend/src/exchanges/symbols.ts).
  */
-export function isWidgetOnly(id: string): boolean {
+export function isUnservedSymbol(id: string): boolean {
   const m = /^([A-Za-z][A-Za-z0-9_]*):/.exec(id.trim());
   return !!m && !venueByPrefix(m[1]);
 }
 
-/** Why a widget-only symbol is refused. */
-export const WIDGET_ONLY_NOTE = "This symbol is shown through a third-party widget only, so paper trading and alerts are not available for it.";
+/** Why an unserved symbol is refused. */
+export const UNSERVED_NOTE = "This market has no data feed on this server, so paper trading and alerts are not available for it.";
 
 /**
  * True for a market on a charts-only venue (a broker feed licensed to the account holder, e.g.
@@ -341,7 +341,7 @@ export const WIDGET_ONLY_NOTE = "This symbol is shown through a third-party widg
  * Mirrors the backend's assertServerUsable (backend/src/exchanges/symbols.ts).
  */
 export function isChartsOnly(id: string): boolean {
-  if (!id || isWidgetOnly(id)) return false;
+  if (!id || isUnservedSymbol(id)) return false;
   const m = /^([A-Za-z][A-Za-z0-9_]*):/.exec(id.trim());
   return !!m && venueByPrefix(m[1])?.chartsOnly === true;
 }
@@ -451,7 +451,7 @@ export function venuesOf(ids: Iterable<string>, offered: readonly ExchangeInfo[]
  * ones are returned unchanged.
  */
 export function toOfferedVenue(id: string, offered: readonly ExchangeInfo[] = getVenues()): string {
-  if (isWidgetOnly(id)) return id;
+  if (isUnservedSymbol(id)) return id;
   const ref = parseSymbol(id);
   if (offered.some((e) => e.id === ref.exchange) || !QUALIFIED.test(id.trim().toUpperCase())) return id;
   if (!ALL_EXCHANGES.some((e) => e.id === ref.exchange)) return id;
@@ -669,12 +669,12 @@ const INDEX_LIKE = new Set(["SPX", "SPX500", "NDX", "NAS100", "DJI", "DJIA", "US
 
 /**
  * Listed stocks and ETFs that crypto venues wrap as tokenised or leveraged products (NVDAB, TSLAB,
- * TQQQB, SOXLB, MSTRB...). At least every US company and fund in the World markets widget list
- * (features/markets-data/widgets.ts), plus the leveraged ETFs and crypto-linked stocks venues list.
+ * TQQQB, SOXLB, MSTRB...): the largest US companies and funds, plus the leveraged ETFs and
+ * crypto-linked stocks venues list.
  * Matched in wrapped form only: a bare name (DIA, COIN, META) can be a real, unrelated crypto token.
  */
 const LISTED_EQUITY = new Set([
-  // The widget's US list.
+  // Large US companies and funds.
   "SPY", "QQQ", "DIA", "IWM", "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AMD", "PLTR",
   // Leveraged and inverse ETFs.
   "TQQQ", "SQQQ", "SOXL", "SOXS", "SPXL", "SPXS", "UPRO", "TSLL", "NVDL", "MSTU", "CONL",

@@ -102,7 +102,7 @@ describe("SecProvider", () => {
     await expect(p.fundamentals("SPY")).rejects.toBeInstanceOf(UnknownTickerError);
   });
 
-  it("only fetches the US stocks the widget view offers, so nobody can walk EDGAR through us", async () => {
+  it("only fetches the listed US companies, so nobody can walk EDGAR through us", async () => {
     process.env.SEC_USER_AGENT = "x y@example.com";
     const f = routes();
     const p = new SecProvider({ fetch: f.fetch, budget: freshBudgets() });

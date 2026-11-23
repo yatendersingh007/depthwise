@@ -11,7 +11,7 @@ describe("paper accounts in the pair's own currency", () => {
     expect(accountCurrencyFor("BTCUSDC")).toBe("USDC");
     expect(accountCurrencyFor("ETHBTC")).toBe("BTC");
     expect(accountCurrencyFor("BTCFDUSD")).toBe("FDUSD");
-    expect(accountCurrencyFor("NSE:RELIANCE")).toBe("USDT"); // widget-only: never traded, default kept
+    expect(accountCurrencyFor("NSE:RELIANCE")).toBe("USDT"); // unserved: never traded, default kept
   });
 
   it("starts crypto-quoted accounts with a sensible balance", () => {

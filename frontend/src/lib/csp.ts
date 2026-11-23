@@ -1,18 +1,8 @@
 /**
  * The page Content-Security-Policy (used by next.config.ts), kept here as plain functions so a unit
- * test can check it. Third-party code is limited to TradingView's free widgets (data-step-W) and the
- * two payment checkouts (Razorpay, Paddle Billing); nothing else outside our own origin and API
- * may load.
+ * test can check it. Third-party code is limited to the two payment checkouts (Razorpay, Paddle
+ * Billing); nothing else outside our own origin and API may load. No third-party market widgets.
  */
-
-/**
- * Exactly what TradingView's embed scripts need: the loader scripts (a path source, since the
- * origin is a shared bucket and only /external-embedding/ is used) and the frames they open.
- */
-export const WIDGET_ORIGINS = {
-  script: ["https://s3.tradingview.com/external-embedding/"],
-  frame: ["https://s.tradingview.com", "https://www.tradingview-widget.com"],
-} as const;
 
 /**
  * Exactly what the payment checkouts need (features/account-ui/checkout.ts). Their scripts load
@@ -48,13 +38,13 @@ export function pageDirectives({ isDev, apiUrl, wsUrl }: PageCspOptions): Direct
   return {
     "default-src": ["'self'"],
     // Next's App Router streams inline bootstrap scripts; React's dev tooling needs eval.
-    "script-src": ["'self'", "'unsafe-inline'", ...(isDev ? ["'unsafe-eval'"] : []), ...WIDGET_ORIGINS.script, ...PAYMENT_ORIGINS.script],
+    "script-src": ["'self'", "'unsafe-inline'", ...(isDev ? ["'unsafe-eval'"] : []), ...PAYMENT_ORIGINS.script],
     "style-src": ["'self'", "'unsafe-inline'"],
     "img-src": ["'self'", "blob:", "data:"],
     "font-src": ["'self'", "data:"],
     "connect-src": ["'self'", originOf(apiUrl), originOf(wsUrl), ...PAYMENT_ORIGINS.connect, ...(isDev ? ["ws:"] : [])],
-    // Only the widgets' own frames (their data and branding stay inside them) and the checkout frames.
-    "frame-src": [...WIDGET_ORIGINS.frame, ...PAYMENT_ORIGINS.frame],
+    // Only the checkout frames.
+    "frame-src": [...PAYMENT_ORIGINS.frame],
     "worker-src": ["'self'", "blob:"],
     "object-src": ["'none'"],
     "base-uri": ["'self'"],

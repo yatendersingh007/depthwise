@@ -90,7 +90,7 @@ confirms the address it was sent to.
 
 ### Data provider keys
 
-The Pulse, Macro and Derivatives tabs and the World markets view read the Tier 0 data sources through
+The Pulse, Macro and Derivatives tabs read the Tier 0 data sources through
 `/api/data`. Keyless sources run out of the box; a keyed source stays off (its panel is hidden, and
 `GET /api/data/sources` says which variable it `needs`) until its variable is set. Every source is called
 by the server only, once per cache period whatever the number of users, inside its own request budget.
@@ -109,7 +109,6 @@ by the server only, once per cache period whatever the number of users, inside i
 | U.S. EIA Open Data v2 (`eia`) | `EIA_API_KEY` (free at eia.gov/opendata) | unpublished throttle; we allow 30/min and 500/day | 3 h | "Source: U.S. Energy Information Administration" with the data date |
 | World Bank Indicators API v2 (`worldbank`) | none | no published limit; we allow 6/min and 100/day (3 calls per refresh) | 24 h (annual data) | "World Bank, World Development Indicators (CC BY 4.0)" with a link; no World Bank logo, no implied endorsement |
 | SEC EDGAR (`sec`) | `SEC_USER_AGENT`, e.g. `Depthwise ops@example.com` (the SEC requires app name + contact) | 10 req/s | 12 h per company, 24 h ticker list | "Source: SEC EDGAR filings" (never the SEC seal) |
-| TradingView widgets (`tradingview`) | none | loaded by the browser from TradingView | n/a | "Delayed · Data by TradingView"; widget scripts and branding unmodified |
 
 - `COINALYZE_RECORD` (default `BTC,ETH`, `off` to disable) lists the coins whose cross-venue aggregate the
   server snapshots every 15 minutes into `market_snapshots`, to build history beyond what Coinalyze and
@@ -117,16 +116,16 @@ by the server only, once per cache period whatever the number of users, inside i
 - When a source fails, the API keeps serving its last good value (from memory, or the newest stored
   snapshot after a restart) marked `stale`, and waits before calling the source again. The panels say
   "Source unavailable. Showing data from hh:mm, retrying".
-- `DISABLED_SOURCES` takes the ids above, e.g. `DISABLED_SOURCES=cmc,tradingview` if a licence is withdrawn.
-- **Licensing guardrails (data plan section 5).** Indian and US stock data appears only inside TradingView's
-  widgets; we never scrape NSE, Yahoo Finance or Forex Factory, never relay a personal broker feed, and
-  paper trading, alerts and the Analyst refuse widget-only symbols (`NSE:`, `BSE:`, `NASDAQ:` …). Keep the
+- `DISABLED_SOURCES` takes the ids above, e.g. `DISABLED_SOURCES=cmc,gdelt` if a licence is withdrawn.
+- **Licensing guardrails (data plan section 5).** Indian data comes only from Dhan (`DHAN:`, public only with
+  `DHAN_PUBLIC_FEED_LICENSED`) and US equities only as Binance TradFi perpetuals (`BINANCE:NVDAUSDT.P`, same
+  terms as Binance crypto); there are no third-party widgets. We never scrape NSE, Yahoo Finance or Forex
+  Factory, and paper trading, alerts and the Analyst refuse ids on venues we do not serve (`NSE:`,
+  `NASDAQ:` …) and Indian (charts-only) ids. Keep the
   CMC Basic terms in view before monetising (data plan section 3: "partly verified" commercial rights).
-- **Content-Security-Policy.** The frontend's policy (`frontend/src/lib/csp.ts`) allows TradingView's widget
-  loader script from `https://s3.tradingview.com` and its frames from `https://s.tradingview.com` and
-  `https://www.tradingview-widget.com`, the payment checkouts (see "Payments" below), and nothing else
-  outside the site and the API. A reverse proxy that sets its own CSP must keep those origins, or the World
-  markets view shows its "could not load" state and checkout cannot open.
+- **Content-Security-Policy.** The frontend's policy (`frontend/src/lib/csp.ts`) allows the payment
+  checkouts (see "Payments" below) and nothing else outside the site and the API. A reverse proxy that sets
+  its own CSP must keep those origins, or checkout cannot open.
 
 ### Payments (Razorpay and Paddle Billing)
 

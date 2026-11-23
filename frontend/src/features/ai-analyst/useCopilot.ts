@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
-import { isChartsOnly, isWidgetOnly } from "@/lib/markets";
+import { isChartsOnly, isUnservedSymbol } from "@/lib/markets";
 import { loadJson, saveJson } from "@/lib/storage";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import type { Interval } from "@/lib/types";
@@ -18,11 +18,11 @@ const KEEP_MESSAGES = 40;
 const HISTORY_TURNS = 20;
 const MAX_CONTENT = 8000;
 
-/** Why a question about a widget-only symbol (Indian or US markets shown through widgets) is not sent. */
+/** Why a question about an unserved symbol (a venue prefix this server has no feed for) is not sent. */
 /** Indian market data (Dhan) is licensed for the chart only: never sent to the AI analyst. */
 export const AI_CHARTS_ONLY_NOTE = "Not available for Indian market data: the AI analyst can't read Indian charts.";
 
-export const AI_WIDGET_ONLY_NOTE = "This symbol is shown through a third-party widget only, so the AI analyst has no data of ours to read for it.";
+export const AI_UNSERVED_NOTE = "This market has no data feed on this server, so the AI analyst has nothing to read for it.";
 
 export interface ToolActivity {
   id: string;
@@ -250,9 +250,9 @@ export function useCopilot(symbol: string, interval: Interval) {
     async (prompt: string, range: RangeSelection | null, extras: SendExtras = {}): Promise<boolean> => {
       const text = prompt.trim();
       if (!text || abortRef.current) return false;
-      // data-lic-11: a widget-only symbol has no feed of ours; never send it for analysis.
-      if (isWidgetOnly(symbol) || isChartsOnly(symbol)) {
-        const error = isChartsOnly(symbol) ? AI_CHARTS_ONLY_NOTE : AI_WIDGET_ONLY_NOTE;
+      // data-lic-11: an unserved symbol has no feed of ours; never send it for analysis.
+      if (isUnservedSymbol(symbol) || isChartsOnly(symbol)) {
+        const error = isChartsOnly(symbol) ? AI_CHARTS_ONLY_NOTE : AI_UNSERVED_NOTE;
         setMessages((list) => [...list, { id: uid(), role: "user", content: text.slice(0, MAX_CONTENT) }, { id: uid(), role: "assistant", content: "", error }]);
         return true;
       }

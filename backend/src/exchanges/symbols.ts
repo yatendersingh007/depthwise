@@ -59,30 +59,30 @@ export function splitSymbol(symbol: string): { base: string; quote: string } | n
   return null;
 }
 
-// ---- Widget-only symbols (data-t0-turnoff / data-lic-11) ----
+// ---- Unserved symbols (data-lic-11) ----
 
 /**
  * True for a symbol whose data this server has no feed for: a prefix that names no registered
- * provider, e.g. "NSE:NIFTY" or "NASDAQ:AAPL". Such symbols may appear only inside third-party
- * widgets (delayed, branded, licensed by the widget vendor), never in paper trading, alerts or the
- * AI analyst, which would otherwise present a value we may not redistribute as if it were ours.
+ * provider, e.g. "NSE:NIFTY" or "NASDAQ:AAPL" (Indian markets are "DHAN:", US equities are
+ * Binance's "BINANCE:NVDAUSDT.P"). Paper trading, alerts and the AI analyst refuse such ids instead
+ * of guessing another venue's data for them.
  */
-export function isWidgetOnly(raw: string): boolean {
+export function isUnservedSymbol(raw: string): boolean {
   const m = /^([A-Za-z][A-Za-z0-9_]*):/.exec(raw.trim());
   return !!m && providerId(m[1]) === null;
 }
 
-export class WidgetOnlyError extends Error {
-  readonly code = "widget_only";
+export class UnservedSymbolError extends Error {
+  readonly code = "unserved_symbol";
   constructor(readonly symbol: string) {
-    super(`${symbol} is shown through a third-party widget only; its data is not available for this`);
-    this.name = "WidgetOnlyError";
+    super(`${symbol} is not a market this server has data for`);
+    this.name = "UnservedSymbolError";
   }
 }
 
-/** Throws WidgetOnlyError for a widget-only symbol. */
+/** Throws UnservedSymbolError for an unserved symbol. */
 export function assertOwnData(symbol: string): void {
-  if (isWidgetOnly(symbol)) throw new WidgetOnlyError(symbol);
+  if (isUnservedSymbol(symbol)) throw new UnservedSymbolError(symbol);
 }
 
 // ---- Charts-only symbols (broker feeds licensed to one account holder) ----
@@ -107,7 +107,7 @@ export class ChartsOnlyError extends Error {
 }
 
 /**
- * Throws for a symbol server-side features may not read: widget-only symbols (WidgetOnlyError) and
+ * Throws for a symbol server-side features may not read: unserved symbols (UnservedSymbolError) and
  * charts-only broker symbols (ChartsOnlyError).
  */
 export function assertServerUsable(symbol: string): void {

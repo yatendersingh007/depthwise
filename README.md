@@ -41,12 +41,13 @@ npm run dev
   its source's credit line right under it and a freshness badge; a source that is down keeps showing its
   last value with a "showing data from hh:mm, retrying" line. Keyless sources are on by default; keyed ones
   appear once their key is set on the server.
-- **World markets (widget view):** Indian stocks and the Sensex on their BSE listings (the large banks,
-  Reliance, Infosys, TCS…; the free widgets refuse NSE ids, so NSE links open the BSE listing), US funds and
-  large caps, world indices and an economic calendar, shown inside
-  TradingView's free widgets (delayed, their branding untouched), plus SEC EDGAR fundamentals and latest
-  filings for US companies. Open it from the **World** top-bar button or from symbol search ("Other
-  markets"). These symbols never load on our chart, and paper trading, alerts and the Analyst refuse them.
+- **Markets panel:** one browser for everything the platform serves, in the right sidebar (the
+  **Markets** section on phones): ★ Watchlist, Crypto (Binance spot or perpetuals), Indices (NSE/BSE via
+  Dhan), India stocks (every NSE or BSE equity and ETF), US stocks & ETFs (Binance TradFi perpetuals),
+  Commodities (Binance gold, silver, oil perpetuals and MCX futures) and F&O (NSE/BSE index and stock
+  futures). Each tab has search, sortable Name / Last / Change columns, All / Gainers / Losers chips and a
+  star per row; long lists are windowed and only the visible rows' prices are fetched. There are no
+  third-party market widgets and no delayed widget data anywhere in the app.
 - **Keyboard:** press `?` for the shortcuts sheet. It lists every chart key (drawing tools, Rewind, the
   indicator picker, the alert key, J go to, U view back, Ctrl+S save layout, Alt+Y / Alt+Q for the
   Analyst) and lets you rebind them. Chart keys act on the focused chart only, and
@@ -361,9 +362,8 @@ falling back to the newest row of `market_snapshots` after a restart. GDELT call
 spaced 5 s apart. Coinalyze aggregates, Fear & Greed, CMC, Treasury, FX, EIA and World Bank values are snapshotted into
 `market_snapshots`; a background recorder snapshots the coins in `COINALYZE_RECORD` every 15 minutes.
 `providers/data/routes.ts` serves them under `/api/data`. In the browser, `features/markets-data` renders
-the Pulse and Macro tabs, the cross-venue card and the World markets widget view; the page CSP
-(`frontend/src/lib/csp.ts`, used by `next.config.ts`) allows exactly TradingView's widget script and frame
-origins and nothing else outside our own origin and API.
+the Pulse and Macro tabs and the cross-venue card; the page CSP (`frontend/src/lib/csp.ts`, used by
+`next.config.ts`) allows the two payment checkouts and nothing else outside our own origin and API.
 Indicators are computed client-side: pure math in `frontend/src/lib/indicators/` (unit-tested), the
 library of definitions in `lib/indicatorCatalog.ts`, per-chart instances in `lib/indicatorModel.ts`, and
 series built by `lib/plots.ts`; the picker, legend, anchoring and volume profile are `src/features/indicators/`.
@@ -524,7 +524,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `ORDERFLOW_EVICT_AFTER_SEC` | `120` (at capacity, how long a symbol must be idle before another may displace it) |
 | `SCREENER_WEIGHT_PER_MIN` | `900` Binance request weight per minute for the screener refresher (minimum 200) |
 | `WS_REQUIRE_AUTH` | unset; `1` refuses WebSocket connections without a signed-in session (charts then need an account) |
-| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s. Also takes the data-panel ids `cmc`, `coinalyze`, `feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `worldbank`, `sec` and `tradingview` (the widget view) |
+| `DISABLED_SOURCES` | unset; comma-separated sources to stop serving at once, e.g. `binance` (licence withdrawn). REST answers `venue_disabled` and live subscriptions are dropped within 30 s. Also takes the data-panel ids `cmc`, `coinalyze`, `feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `worldbank` and `sec` |
 | `CMC_API_KEY` | unset (crypto market overview hidden); CoinMarketCap Basic key |
 | `COINALYZE_API_KEY` / `COINALYZE_RECORD` | unset (cross-venue derivatives hidden) / `BTC,ETH` coins snapshotted every 15 min (`off` disables) |
 | `FRED_API_KEY` / `EIA_API_KEY` | unset (policy rates / crude hidden) |
@@ -647,5 +647,4 @@ Every data panel shows its source's credit line beside the values (`SourceCredit
 `components/Attribution.tsx`), and the footer lists the credit of every source on screen: CoinMarketCap,
 Coinalyze (with a link back), alternative.me, the GDELT Project, Frankfurter, the fawazahmed0 currency API
 (CC0), the U.S. Treasury, FRED (with its required "not endorsed or certified" notice), "Source: U.S. Energy
-Information Administration", "World Bank, World Development Indicators (CC BY 4.0)" and SEC EDGAR (no SEC seal). The World markets view embeds TradingView's
-widgets with their scripts and branding unmodified, captioned "Delayed · Data by TradingView".
+Information Administration", "World Bank, World Development Indicators (CC BY 4.0)" and SEC EDGAR (no SEC seal).

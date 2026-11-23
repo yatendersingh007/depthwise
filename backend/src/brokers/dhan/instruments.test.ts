@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PROVIDERS } from "../../exchanges/registry.js";
-import { isChartsOnly, isWidgetOnly, parseMarketRef, qualify } from "../../exchanges/symbols.js";
+import { isChartsOnly, isUnservedSymbol, parseMarketRef, qualify } from "../../exchanges/symbols.js";
 import { DhanInstruments, filterMaster, parseCsvLine } from "./instruments.js";
 
 const HEADER =
@@ -122,7 +122,7 @@ describe("Dhan instrument master", () => {
 });
 
 describe("DHAN symbols", () => {
-  it("parses DHAN: ids for every instrument type, keeping NSE:/BSE: widget-only", () => {
+  it("parses DHAN: ids for every instrument type, keeping NSE:/BSE: unserved", () => {
     expect(parseMarketRef("DHAN:NIFTY")).toEqual({ exchange: "dhan", market: "spot", symbol: "NIFTY" });
     expect(parseMarketRef("dhan:reliance.bse")).toEqual({ exchange: "dhan", market: "spot", symbol: "RELIANCE.BSE" });
     expect(parseMarketRef("DHAN:M&M")?.symbol).toBe("M&M");
@@ -132,11 +132,11 @@ describe("DHAN symbols", () => {
     expect(parseMarketRef("DHAN:NIFTY 50")).toBeNull();
     expect(parseMarketRef("DHAN:RELIANCE.NYSE")).toBeNull();
     expect(qualify({ exchange: "dhan", market: "spot", symbol: "RELIANCE.BSE" })).toBe("DHAN:RELIANCE.BSE");
-    // The TradingView widget prefixes stay unregistered.
+    // Exchange prefixes of venues we do not serve stay unregistered.
     expect(parseMarketRef("NSE:NIFTY")).toBeNull();
-    expect(isWidgetOnly("NSE:NIFTY")).toBe(true);
-    expect(isWidgetOnly("BSE:SENSEX")).toBe(true);
-    expect(isWidgetOnly("DHAN:NIFTY")).toBe(false);
+    expect(isUnservedSymbol("NSE:NIFTY")).toBe(true);
+    expect(isUnservedSymbol("BSE:SENSEX")).toBe(true);
+    expect(isUnservedSymbol("DHAN:NIFTY")).toBe(false);
   });
 
   it("marks DHAN: symbols charts-only and the provider per-user, in INR on the NSE clock", () => {

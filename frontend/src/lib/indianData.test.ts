@@ -26,7 +26,7 @@ import {
   fallbackInterval,
   intervalsFor,
   isChartsOnly,
-  isWidgetOnly,
+  isUnservedSymbol,
   parseSymbol,
   qualify,
   setVenues,
@@ -56,7 +56,7 @@ describe("Indian symbol ids round-trip", () => {
       expect(ref!.exchange).toBe("dhan");
       expect(ref!.market).toBe("spot");
       expect(qualify(ref!)).toBe(id);
-      expect(isWidgetOnly(id), id).toBe(false);
+      expect(isUnservedSymbol(id), id).toBe(false);
       expect(isIndianSymbol(id)).toBe(true);
     }
     expect(parseSymbol("DHAN:M&M").symbol).toBe("M&M");
@@ -72,9 +72,9 @@ describe("Indian symbol ids round-trip", () => {
     for (const id of IDS) expect(toOfferedVenue(id)).toBe(id);
   });
 
-  it("keeps NSE:/BSE: prefixes widget-only (TradingView widgets), never Dhan", () => {
-    expect(isWidgetOnly("NSE:NIFTY")).toBe(true);
-    expect(isWidgetOnly("BSE:SENSEX")).toBe(true);
+  it("keeps bare NSE:/BSE: prefixes unserved, never Dhan", () => {
+    expect(isUnservedSymbol("NSE:NIFTY")).toBe(true);
+    expect(isUnservedSymbol("BSE:SENSEX")).toBe(true);
     expect(isChartsOnly("NSE:NIFTY")).toBe(false);
     expect(parseSymbol("NSE:RELIANCE").exchange).toBe("nse");
   });

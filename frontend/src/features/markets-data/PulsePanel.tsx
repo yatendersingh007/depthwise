@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { formatPrice } from "@/lib/format";
-import { baseOf, isChartsOnly, isWidgetOnly } from "@/lib/markets";
+import { baseOf, isChartsOnly, isUnservedSymbol } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
 import { Sparkline } from "@/features/markets/MiniCharts";
 import { useNow } from "@/features/markets/useNow";
@@ -21,8 +21,8 @@ import styles from "./markets-data.module.css";
 export default function PulsePanel() {
   const ws = useWorkspace();
   const sources = useDataSources();
-  // Widget-only and Indian (charts-only) markets are never sent to a data provider: show BTC instead.
-  const coin = isWidgetOnly(ws.symbol) || isChartsOnly(ws.symbol) ? "BTC" : baseOf(ws.symbol).toUpperCase();
+  // Unserved and Indian (charts-only) markets are never sent to a data provider: show BTC instead.
+  const coin = isUnservedSymbol(ws.symbol) || isChartsOnly(ws.symbol) ? "BTC" : baseOf(ws.symbol).toUpperCase();
   const shown = (id: string) => sourceShown(sources, id);
   const none = sources.status === "ready" && !["cmc", "feargreed", "gdelt", "myfxbook"].some(shown);
 

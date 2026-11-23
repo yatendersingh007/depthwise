@@ -17,7 +17,7 @@ const nextConfig: NextConfig = {
   ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
   headers() {
     return [
-      // Policy and the TradingView widget allowance live in src/lib/csp.ts (tested in csp.test.ts).
+      // The policy (and the payment checkouts it allows) lives in src/lib/csp.ts (tested in csp.test.ts).
       { source: "/:path*", headers: [{ key: "Content-Security-Policy", value: pagePolicy({ isDev, apiUrl, wsUrl }) }] },
       // Listed last so it replaces the page policy on these paths.
       { source: "/_next/static/:path*", headers: [{ key: "Content-Security-Policy", value: workerPolicy() }] },

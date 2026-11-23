@@ -1,11 +1,9 @@
 "use client";
 
-import { useWorkspace } from "@/lib/workspace";
 import { api, sourceShown, useDataSources, type FxBoard, type MetalsBoard, type SeriesBoard, type SeriesValue, type WorldBankBoard, type YieldBoard } from "./api";
 import { DataCard, ValueRow } from "./DataCard";
 import { annualCell, changeText, dayLabel, direction, newestYear, refValue } from "./format";
 import { useEnvelope } from "./useEnvelope";
-import { WORLD_OVERLAY, type WorldOverlayData } from "./widgets";
 import styles from "./markets-data.module.css";
 
 /**
@@ -17,7 +15,6 @@ import styles from "./markets-data.module.css";
  * their keys are set on the server.
  */
 export default function MacroPanel() {
-  const ws = useWorkspace();
   const sources = useDataSources();
   const shown = (id: string) => sourceShown(sources, id);
   const none = sources.status === "ready" && !["frankfurter", "metals", "treasury", "fred", "eia", "worldbank"].some(shown);
@@ -32,11 +29,6 @@ export default function MacroPanel() {
       {shown("eia") && <SeriesCard title="Crude oil (USD per barrel)" id="eia" load={api.energy} rows={(d: SeriesBoard) => d.series} />}
       {shown("worldbank") && <WorldCard />}
       {none && <div className="empty-state">No macro data sources are enabled on this server.</div>}
-      {shown("tradingview") && (
-        <button className={`btn small ${styles.more}`} onClick={() => ws.openOverlay(WORLD_OVERLAY, { market: "calendar" } satisfies WorldOverlayData)}>
-          Open the economic calendar
-        </button>
-      )}
     </div>
   );
 }

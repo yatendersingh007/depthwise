@@ -73,28 +73,7 @@ test.describe("panels", () => {
     if (count > 0) await expect(table.getByRole("row", { name: /^Trade \d+/ }).first()).toBeVisible();
   });
 
-  test("an Indian symbol opens in the widget view, with paper trading off", async ({ page }) => {
-    await page.locator(".topbar").getByRole("button", { name: "BTCUSDT", exact: true }).click();
-    const search = page.getByRole("dialog", { name: "Symbol search" });
-    await search.getByRole("combobox", { name: "Search symbols" }).fill("RELIANCE");
-    await search.getByRole("button", { name: /RELIANCE.*Reliance Industries/ }).click();
-
-    const world = page.getByRole("dialog", { name: "World markets" });
-    await expect(world).toBeVisible();
-    await expect(world.getByRole("tab", { name: "India" })).toHaveAttribute("aria-selected", "true");
-    await expect(world.getByRole("button", { name: /RELIANCE/ })).toHaveAttribute("aria-pressed", "true");
-    await expect(world).toContainText("Paper trading, alerts and the AI analyst are not available for these markets.");
-    // Nothing in the widget view places orders.
-    await expect(world.getByRole("button", { name: /^(Buy|Sell|Place)/ })).toHaveCount(0);
-    await world.getByRole("button", { name: "Close" }).click();
-    await expect(world).toBeHidden();
-
-    // The NSE symbol never became a chart (or paper trading) symbol.
-    await expect(legend(page).locator(".legend-sym")).toHaveText(/^BTCUSDT/);
-    await openDockTab(page, "Paper Trading");
-    await expect(page.locator("#dock-panel-trading")).not.toContainText("RELIANCE");
-
-    // A link that names an NSE symbol is not loaded on our chart either.
+  test("a link naming a venue we do not serve (NSE:) never becomes a chart symbol", async ({ page }) => {
     await page.goto("/?symbol=NSE:RELIANCE");
     await expect(legend(page)).toBeVisible({ timeout: 90_000 });
     await expect(legend(page).locator(".legend-sym")).not.toHaveText(/NSE|RELIANCE/);

@@ -15,7 +15,7 @@ import { calendarFor, isOpen, nextSession } from "./calendar";
 import { exchangeClock } from "./calendarFormat";
 import type { OrderLine } from "./drawings";
 import { formatPrice, formatQty, formatSignedMoney } from "./format";
-import { baseOf, CHARTS_ONLY_NOTE, currencyOf, isChartsOnly, isWidgetOnly, WIDGET_ONLY_NOTE } from "./markets";
+import { baseOf, CHARTS_ONLY_NOTE, currencyOf, isChartsOnly, isUnservedSymbol, UNSERVED_NOTE } from "./markets";
 
 export type Side = "buy" | "sell";
 export type OrderType = "market" | "limit" | "stop";
@@ -114,7 +114,7 @@ export function defaultBalanceFor(currency: string, base = DEFAULT_BALANCE): num
 }
 
 /** The currency a paper account must settle in to trade `symbol` (its quote), or the default. */
-export const accountCurrencyFor = (symbol: string): string => (symbol && !isWidgetOnly(symbol) && !isChartsOnly(symbol) && currencyOf(symbol)) || DEFAULT_CURRENCY;
+export const accountCurrencyFor = (symbol: string): string => (symbol && !isUnservedSymbol(symbol) && !isChartsOnly(symbol) && currencyOf(symbol)) || DEFAULT_CURRENCY;
 
 export const newAccount = (balance = DEFAULT_BALANCE, feePct = 0.1, currency = DEFAULT_CURRENCY): PaperAccount => ({
   currency,
@@ -247,7 +247,7 @@ function fillEvent(f: PaperFill, currency: string): PaperEvent {
  */
 export function placeOrder(acc: PaperAccount, req: OrderRequest, last: number | undefined, now: number): Result {
   const reject = (error: string): Result => ({ account: acc, events: [], error });
-  if (isWidgetOnly(req.symbol)) return reject(WIDGET_ONLY_NOTE);
+  if (isUnservedSymbol(req.symbol)) return reject(UNSERVED_NOTE);
   // Indian market data (Dhan) is licensed for charts only: no paper orders on it.
   if (isChartsOnly(req.symbol)) return reject(CHARTS_ONLY_NOTE);
   const priced = currencyOf(req.symbol);

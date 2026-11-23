@@ -173,42 +173,6 @@ export interface WorldBankBoard {
   countries: { code: string; label: string; cells: WbCell[] }[];
 }
 
-export interface FactValue {
-  value: number;
-  end: string;
-  fiscalYear: number | null;
-  fiscalPeriod: string | null;
-  form: string;
-  filed: string;
-}
-
-export interface Metric {
-  id: string;
-  label: string;
-  unit: "USD" | "USD/share" | "shares";
-  annual: FactValue | null;
-  latest: FactValue | null;
-}
-
-export interface Filing {
-  form: string;
-  filed: string;
-  reportDate: string | null;
-  description: string | null;
-  url: string;
-}
-
-export interface Fundamentals {
-  ticker: string;
-  cik: string;
-  name: string;
-  industry: string | null;
-  fiscalYearEnd: string | null;
-  metrics: Metric[];
-  filings: Filing[];
-  url: string;
-}
-
 const get = <T>(path: string, signal?: AbortSignal) => apiRequest<T>(`/api/data${path}`, { signal });
 const enc = encodeURIComponent;
 
@@ -228,7 +192,6 @@ export const api = {
   rates: (signal?: AbortSignal) => get<Envelope<SeriesBoard>>("/macro/rates", signal),
   energy: (signal?: AbortSignal) => get<Envelope<SeriesBoard>>("/macro/energy", signal),
   world: (signal?: AbortSignal) => get<Envelope<WorldBankBoard>>("/macro/world", signal),
-  fundamentals: (ticker: string, signal?: AbortSignal) => get<Envelope<Fundamentals>>(`/fundamentals/${enc(ticker)}`, signal),
 };
 
 /** True for the answer a switched-off or key-less source gives (the panel is hidden, not an error). */
@@ -284,18 +247,12 @@ export function useDataSources(attempt = 0): SourcesState {
 }
 
 /**
- * Sources whose content is a third party's embed (their script runs in our page). The operator's
- * switch for these must fail closed: without the server's answer, nothing of theirs loads.
- */
-export const EMBED_SOURCES: ReadonlySet<string> = new Set(["tradingview"]);
-
-/**
  * Whether a source's panel shows: hidden while the list loads and when the server says the source is
- * off. When the list itself failed, our own panels show (the backend refuses a switched-off source
- * itself, so the panel shows that error), but third-party embeds stay off.
+ * off. When the list itself failed, the panels show (the backend refuses a switched-off source
+ * itself, so the panel shows that error).
  */
 export function sourceShown(state: SourcesState, id: string): boolean {
   if (state.status === "loading") return false;
-  if (state.status === "error") return !EMBED_SOURCES.has(id);
+  if (state.status === "error") return true;
   return state.list.find((s) => s.id === id)?.enabled ?? false;
 }

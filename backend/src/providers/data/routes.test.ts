@@ -45,7 +45,7 @@ describe("/api/data", () => {
     expect(list.find((s) => s.id === "gdelt")).toMatchObject({ enabled: false, reason: "disabled" });
     expect(list.find((s) => s.id === "coinalyze")).toMatchObject({ enabled: false, reason: "no_key", needs: "COINALYZE_API_KEY" });
     expect(list.find((s) => s.id === "frankfurter")).toMatchObject({ enabled: true });
-    expect(list.find((s) => s.id === "tradingview")).toMatchObject({ enabled: true, credit: { text: "Delayed · Data by TradingView" } });
+    expect(list.find((s) => s.id === "tradingview")).toBeUndefined();
     expect(list.every((s) => s.credit.text && s.credit.url.startsWith("https://"))).toBe(true);
     expect(JSON.stringify(list)).not.toContain("secret-cmc");
   });

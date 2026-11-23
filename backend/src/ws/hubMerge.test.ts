@@ -129,9 +129,9 @@ describe("hub merge", () => {
     expect(calls.length).toBe(spotCalls);
   });
 
-  it("refuses widget-only symbols in the AI market data", async () => {
+  it("refuses unserved symbols in the AI market data", async () => {
     const { marketDataFor } = await import("../ai/marketData.js");
-    await expect(marketDataFor().klines("NSE:NIFTY", "1d", { limit: 5 })).rejects.toMatchObject({ code: "widget_only" });
+    await expect(marketDataFor().klines("NSE:NIFTY", "1d", { limit: 5 })).rejects.toMatchObject({ code: "unserved_symbol" });
   });
 });
 

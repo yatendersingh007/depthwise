@@ -1,31 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
 import { addPriceAlert, type AddAlertDeps } from "@/features/server-alerts/addAlert";
-import { feedBadge, isWidgetOnly, WIDGET_ONLY_NOTE } from "./markets";
+import { feedBadge, isUnservedSymbol, UNSERVED_NOTE } from "./markets";
 import { newAccount, placeOrder } from "./paper";
 
-// data-t0-turnoff / data-lic-11: symbols that only third-party widgets show must never reach
+// data-lic-11: symbols on a venue this server has no feed for must never reach
 // paper trading or alerts, which would present data we may not redistribute as if it were ours.
 
-describe("isWidgetOnly", () => {
+describe("isUnservedSymbol", () => {
   it("flags prefixes that are not our venues", () => {
-    expect(isWidgetOnly("NSE:NIFTY")).toBe(true);
-    expect(isWidgetOnly("NASDAQ:AAPL")).toBe(true);
-    expect(isWidgetOnly("FX_IDC:USDINR")).toBe(true);
-    expect(isWidgetOnly("BTCUSDT")).toBe(false);
-    expect(isWidgetOnly("BYBIT:BTCUSDT")).toBe(false);
-    expect(isWidgetOnly("okx:ethusdt.p")).toBe(false);
+    expect(isUnservedSymbol("NSE:NIFTY")).toBe(true);
+    expect(isUnservedSymbol("NASDAQ:AAPL")).toBe(true);
+    expect(isUnservedSymbol("FX_IDC:USDINR")).toBe(true);
+    expect(isUnservedSymbol("BTCUSDT")).toBe(false);
+    expect(isUnservedSymbol("BYBIT:BTCUSDT")).toBe(false);
+    expect(isUnservedSymbol("okx:ethusdt.p")).toBe(false);
   });
 });
 
 describe("guards", () => {
-  it("paper trading refuses a widget-only symbol before anything else", () => {
+  it("paper trading refuses an unserved symbol before anything else", () => {
     const acc = newAccount(10_000, 0);
     const r = placeOrder(acc, { symbol: "NSE:RELIANCE", side: "buy", type: "market", qty: 1 }, 100, 1);
-    expect(r.error).toBe(WIDGET_ONLY_NOTE);
+    expect(r.error).toBe(UNSERVED_NOTE);
     expect(r.account).toBe(acc);
   });
 
-  it("alerts refuse a widget-only symbol without saving anything", async () => {
+  it("alerts refuse an unserved symbol without saving anything", async () => {
     const saveLocal = vi.fn();
     const createServer = vi.fn();
     const d: AddAlertDeps = {
@@ -37,7 +37,7 @@ describe("guards", () => {
       newId: () => "x",
       now: () => 1,
     };
-    await expect(addPriceAlert(d, "NASDAQ:AAPL", 200, 190)).rejects.toThrow(WIDGET_ONLY_NOTE);
+    await expect(addPriceAlert(d, "NASDAQ:AAPL", 200, 190)).rejects.toThrow(UNSERVED_NOTE);
     expect(saveLocal).not.toHaveBeenCalled();
     expect(createServer).not.toHaveBeenCalled();
   });

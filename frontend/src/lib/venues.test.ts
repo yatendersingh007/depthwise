@@ -5,7 +5,7 @@ import {
   decimalsOf,
   EXCHANGES,
   getVenues,
-  isWidgetOnly,
+  isUnservedSymbol,
   loadInstrument,
   loadVenues,
   parseSymbol,
@@ -72,7 +72,7 @@ describe("symbols without a silent Binance fallback (data-step-1b)", () => {
     expect(parseSymbol("NSE:RELIANCE")).toEqual({ exchange: "nse", market: "spot", symbol: "RELIANCE" });
     expect(tryParseSymbol("NSE:RELIANCE")).toBeNull();
     expect(tryParseSymbol("BYBIT:BTCUSDT.P")).toEqual({ exchange: "bybit", market: "perp", symbol: "BTCUSDT" });
-    expect(isWidgetOnly("NSE:RELIANCE")).toBe(true);
+    expect(isUnservedSymbol("NSE:RELIANCE")).toBe(true);
     // Not a crypto venue we know: never rewritten to Binance.
     expect(toOfferedVenue("NSE:RELIANCE")).toBe("NSE:RELIANCE");
     expect(toOfferedVenue("KRAKEN:XBTUSD")).toBe("KRAKEN:XBTUSD");
@@ -83,7 +83,7 @@ describe("symbols without a silent Binance fallback (data-step-1b)", () => {
     expect(parseSymbol("NSE:M&M")).toEqual({ exchange: "nsevendor", market: "spot", symbol: "M&M" });
     expect(parseSymbol("nse:bajaj-auto")).toEqual({ exchange: "nsevendor", market: "spot", symbol: "BAJAJ-AUTO" });
     expect(qualify({ exchange: "nsevendor", market: "spot", symbol: "M&M" })).toBe("NSE:M&M");
-    expect(isWidgetOnly("NSE:INFY")).toBe(false);
+    expect(isUnservedSymbol("NSE:INFY")).toBe(false);
     expect(splitPair("NSE:INFY")).toEqual({ base: "INFY", quote: "" });
     expect(currencyOf("NSE:INFY")).toBe("INR");
     expect(timezoneOf("NSE:INFY")).toBe("Asia/Kolkata");

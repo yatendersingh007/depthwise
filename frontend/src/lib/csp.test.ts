@@ -1,21 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { originOf, pagePolicy, parsePolicy, PAYMENT_ORIGINS, WIDGET_ORIGINS, workerPolicy } from "./csp";
-import { WIDGET_SCRIPT_BASE } from "@/features/markets-data/widgets";
+import { originOf, pagePolicy, parsePolicy, PAYMENT_ORIGINS, workerPolicy } from "./csp";
 import { PADDLE_JS, RAZORPAY_CHECKOUT_JS } from "@/features/account-ui/checkout";
 
 const prod = parsePolicy(pagePolicy({ isDev: false, apiUrl: "https://api.example.com", wsUrl: "wss://api.example.com/ws" }));
 const external = (sources: string[]) => sources.filter((s) => /^https?:|^wss?:/.test(s));
 
 describe("page CSP", () => {
-  it("allows exactly the widget loader and the two checkout scripts as third-party scripts", () => {
-    // A path source for the widgets: only the embed loaders, not the whole shared bucket.
-    expect(external(prod["script-src"])).toEqual([
-      "https://s3.tradingview.com/external-embedding/",
-      "https://checkout.razorpay.com",
-      "https://cdn.paddle.com",
-    ]);
+  it("allows exactly the two checkout scripts as third-party scripts (no market widgets)", () => {
+    expect(external(prod["script-src"])).toEqual(["https://checkout.razorpay.com", "https://cdn.paddle.com"]);
     expect(prod["script-src"]).not.toContain("'unsafe-eval'");
-    expect(WIDGET_SCRIPT_BASE.startsWith(WIDGET_ORIGINS.script[0])).toBe(true);
+    expect(Object.values(prod).flat().some((s) => s.includes("tradingview"))).toBe(false);
   });
 
   it("allows the checkout scripts the app actually loads", () => {
@@ -25,10 +19,8 @@ describe("page CSP", () => {
     expect(PADDLE_JS).toBe("https://cdn.paddle.com/paddle/v2/paddle.js");
   });
 
-  it("allows exactly the widget and checkout frames and nothing else to be framed", () => {
+  it("allows exactly the checkout frames and nothing else to be framed", () => {
     expect(prod["frame-src"]).toEqual([
-      "https://s.tradingview.com",
-      "https://www.tradingview-widget.com",
       "https://api.razorpay.com",
       "https://buy.paddle.com",
       "https://sandbox-buy.paddle.com",

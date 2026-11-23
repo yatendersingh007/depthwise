@@ -3,7 +3,7 @@ import { assertAvailable, budgetOf, envValue, fetchJson, num, SourceCache, type 
 
 /**
  * SEC EDGAR fundamentals (data-t0-sec, optional): headline figures from a US company's XBRL
- * filings plus its latest filings, for the US stocks shown in the widget view. Public data; the
+ * filings plus its latest filings, for a short list of large US companies. Public data; the
  * SEC asks for at most 10 requests a second and a User-Agent naming the app and a contact email,
  * so the source stays off until SEC_USER_AGENT is set. Cite the SEC; never use its seal.
  */
@@ -187,9 +187,8 @@ export class UnknownTickerError extends Error {
 }
 
 /**
- * The only tickers fundamentals are served for: the US stocks in the World markets view (mirror of
- * `secTicker` in frontend/src/features/markets-data/widgets.ts). Each uncached ticker costs two
- * large EDGAR downloads, so an open list would let one client spend the SEC's rate limit for us.
+ * The only tickers fundamentals are served for (a fixed list of large US companies). Each uncached
+ * ticker costs two large EDGAR downloads, so an open list would let one client spend the SEC's rate limit for us.
  */
 export const SEC_TICKERS: ReadonlySet<string> = new Set(["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AMD", "PLTR"]);
 
@@ -216,7 +215,7 @@ export class SecProvider {
     assertAvailable(SEC);
     const ticker = normalizeTicker(rawTicker);
     if (!ticker) throw new UnknownTickerError(rawTicker);
-    if (!SEC_TICKERS.has(ticker)) throw new UnknownTickerError(ticker, `Fundamentals are offered for the US stocks in the World markets view only, not ${ticker}.`);
+    if (!SEC_TICKERS.has(ticker)) throw new UnknownTickerError(ticker, `Fundamentals are offered for a short list of large US companies only, not ${ticker}.`);
     const index = await this.tickers.get("all", async () => ({ data: tickerIndex(await fetchJson<TickerFile>(SEC.label, TICKERS_URL, this.opts())) }));
     const company = index.data.get(ticker);
     if (!company) throw new UnknownTickerError(ticker);

@@ -49,7 +49,7 @@ export class UnknownMarketError extends Error {
 }
 
 function refOf(symbol: string): MarketRef {
-  // Widget-only symbols have no feed of ours; charts-only broker symbols (DHAN:) are licensed to
+  // Unserved symbols have no feed of ours; charts-only broker symbols (DHAN:) are licensed to
   // the account holder's own charts and never reach the analyst.
   assertServerUsable(symbol);
   const ref = parseMarketRef(symbol);
@@ -63,7 +63,7 @@ function refOf(symbol: string): MarketRef {
  * the SQLite candle cache when a database is given, the book through the adapter, funding and open
  * interest through the Binance USD-M adapter. Every call goes through exchanges/http.ts, so the AI
  * shares each venue's breaker and weight guard with the charts and never hammers a venue that is
- * throttling the server. Symbols shown only through a third-party widget are refused (they have no
+ * throttling the server. Symbols on a venue this server does not serve are refused (they have no
  * feed of ours to analyse).
  */
 export function marketDataFor(db?: DatabaseSync): MarketData {

@@ -57,7 +57,7 @@ describe("saved symbols on switched-off venues", () => {
     expect(toOfferedVenue("OKX:ETHUSDT.P")).toBe("BINANCE:ETHUSDT.P");
   });
 
-  it("leaves offered venues, widget-only and odd ids alone", () => {
+  it("leaves offered venues, unserved and odd ids alone", () => {
     expect(toOfferedVenue("BTCUSDT")).toBe("BTCUSDT");
     expect(toOfferedVenue("BINANCE:SOLUSDT.P")).toBe("BINANCE:SOLUSDT.P");
     expect(toOfferedVenue("BYBIT:BTCUSDT", exchangesFor(true))).toBe("BYBIT:BTCUSDT");

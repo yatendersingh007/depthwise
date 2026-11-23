@@ -1,7 +1,7 @@
 import type { BetaTool } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { z } from "zod";
 import type { Candle } from "../binance/rest.js";
-import { isWidgetOnly, parseMarketRef } from "../exchanges/symbols.js";
+import { isUnservedSymbol, parseMarketRef } from "../exchanges/symbols.js";
 import type { MarketData } from "./marketData.js";
 import { runBacktest } from "./quant/backtest.js";
 import { atr, bollinger, ema, macd, rsi, sma, stochRsi, vwap, type Series } from "./quant/indicators.js";
@@ -273,7 +273,7 @@ const getFundingOi = tool({
   schema: z.object({ symbol: symbolSchema }),
   async run({ symbol }, { market }) {
     // Funding and OI are read from Binance only: never answer for another venue's market under its name.
-    const ref = isWidgetOnly(symbol) ? null : parseMarketRef(symbol);
+    const ref = isUnservedSymbol(symbol) ? null : parseMarketRef(symbol);
     if (ref && ref.exchange !== "binance") {
       return {
         content: JSON.stringify({ symbol, available: false, reason: `Funding and open interest are only available for Binance markets here, not ${ref.exchange.toUpperCase()}` }),

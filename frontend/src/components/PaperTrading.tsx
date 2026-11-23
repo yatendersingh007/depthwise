@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { PaperTrading as Trading } from "@/hooks/usePaperTrading";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
-import { baseOf, CHARTS_ONLY_NOTE, isChartsOnly, isWidgetOnly, pricePrecisionFor } from "@/lib/markets";
+import { baseOf, CHARTS_ONLY_NOTE, isChartsOnly, isUnservedSymbol, pricePrecisionFor } from "@/lib/markets";
 import { accountCurrencyFor, defaultBalanceFor, marketClosedReason, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
 import { SegTabs, tabPanelProps } from "./shell/Tabs";
 
@@ -36,7 +36,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
   const chartCurrency = accountCurrencyFor(symbol);
   // Indian (charts-only) markets: no paper orders at all (licensed for the chart only).
   const chartsOnly = isChartsOnly(symbol);
-  const otherCurrency = !chartsOnly && !isWidgetOnly(symbol) && chartCurrency !== account.currency;
+  const otherCurrency = !chartsOnly && !isUnservedSymbol(symbol) && chartCurrency !== account.currency;
 
 
   const [side, setSide] = useState<Side>("buy");

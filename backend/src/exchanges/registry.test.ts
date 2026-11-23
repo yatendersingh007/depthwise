@@ -5,7 +5,7 @@ import { SYMBOL_RE } from "../config.js";
 import { startTestApp } from "../test/harness.js";
 import { sessionWindowEnd } from "./paging.js";
 import { instrumentOf, isExchange, isVenueEnabled, PROVIDERS, providerByPrefix, registerProvider, unregisterProvider } from "./registry.js";
-import { isWidgetOnly, parseMarketRef, qualify } from "./symbols.js";
+import { isUnservedSymbol, parseMarketRef, qualify } from "./symbols.js";
 import type { ProviderInfo } from "./types.js";
 
 vi.mock("../binance/rest.js", async (importOriginal) => {
@@ -51,8 +51,8 @@ describe("provider registry", () => {
 
   it("refuses unknown prefixes instead of falling back to Binance", () => {
     expect(parseMarketRef("NSE:RELIANCE")).toBeNull();
-    expect(isWidgetOnly("NSE:RELIANCE")).toBe(true);
-    expect(isWidgetOnly("BINANCE:BTCUSDT")).toBe(false);
+    expect(isUnservedSymbol("NSE:RELIANCE")).toBe(true);
+    expect(isUnservedSymbol("BINANCE:BTCUSDT")).toBe(false);
   });
 
   it("registers a provider whose symbols need the wider grammar, enabled only when its key is set", () => {
@@ -61,7 +61,7 @@ describe("provider registry", () => {
     expect(parseMarketRef("nse:bajaj-auto")).toEqual({ exchange: "nsetest", market: "spot", symbol: "BAJAJ-AUTO" });
     expect(parseMarketRef("NSE:BAD/SYMBOL")).toBeNull();
     expect(qualify({ exchange: "nsetest", market: "spot", symbol: "M&M" })).toBe("NSE:M&M");
-    expect(isWidgetOnly("NSE:RELIANCE")).toBe(false);
+    expect(isUnservedSymbol("NSE:RELIANCE")).toBe(false);
     // Crypto venues keep their strict pattern.
     expect(parseMarketRef("BINANCE:BTC-USDT")).toBeNull();
     expect(isVenueEnabled("nsetest")).toBe(false);
