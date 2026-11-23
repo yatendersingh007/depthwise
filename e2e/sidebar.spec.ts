@@ -20,7 +20,7 @@ test.describe("sidebar tabs", () => {
     await expect(menu).toBeVisible();
     const entries = menu.getByRole("menuitemradio");
     await expect(entries).toHaveCount(count);
-    await expect(entries.first()).toBeFocused(); // the selected tab (Watchlist)
+    await expect(entries.first()).toBeFocused(); // the selected tab (Markets)
     await expect(entries.first()).toHaveAttribute("aria-checked", "true");
     await shot(page, "sidebar-more-menu");
     await page.keyboard.press("End");

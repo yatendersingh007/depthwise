@@ -73,19 +73,21 @@ Rules:
 | `--on-color` | White for knobs/marks on saturated non-semantic fills (not for text on the accent gradient) |
 | `--on-accent` | Text and icons on `--accent-gradient`: dark ink in the dark theme, white in the light one; ≥ 4.5:1 at both stops |
 | `--on-up` / `--on-down` | Text on solid `--up` / `--down` fills (Buy/Sell buttons, side toggles); ≥ 4.5:1 |
-| `--brand-from` / `--brand-to` / `--brand-gradient` | The literal Cut D gradient (#8B5CF6 → #22D3EE). Brand only; `--brand-glow(-strong)` is the mark's drop shadow |
+| `--brand-from` / `--brand-to` / `--brand-gradient` | The literal Cut D gradient (#8B5CF6 → #22D3EE). Brand only. The mark has no glow or shadow |
 | `--accent-from` / `--accent-to` / `--accent-gradient` | The UI accent, tuned from the brand hues for contrast (dark #a184ff → #22d3ee, light #7c3aed → #0e7490). Use the gradient **sparingly**: primary button, active count badge, auth card corners |
 | `--accent` / `--accent-soft` / `--accent-glow` | Solid accent (violet) for active icons, links, focus border, active cell ring; soft fill (selection, active rail button); glow under gradient elements |
 | `--focus` | Focus ring: cyan in dark (#67e8f9), violet in light (#7c3aed) |
 | `--up` / `--down` (+ `-soft`, `-depth`) | Price direction, text-safe (≥ 4.5:1) on every tier in both themes (dark down is a lighter #ff6b7e for that reason). Never use the accent for price meaning |
 | `--danger` / `--ok` (+ `-soft`) | Form and status feedback. Distinct hues from `--up`/`--down` |
-| `--warn` / `--info` (+ `-soft`) | Alerts, notices; fills/info toasts |
+| `--warn` / `--info` (+ `-soft`) | `--warn` (amber) is for genuine warnings only (failed source, unsaved, triggered alert). Freshness chips (DELAYED, EOD, snapshot) are neutral (`--fill-hover` + `--text-2`); stars use `--accent`. `--info`: LIVE, info toasts |
 | `--link-1..5` | Chart link groups; always shown with the group number too |
 | `--chart-*` | Canvas colors read by `lib/theme.ts` (see §4). Keep these literal colors (no `var()`/`color-mix`) |
 
 Price direction is never conveyed by color alone: always pair with sign (`+1.2%`),
 arrow, or side label. Cyan appears only inside the accent gradient and the brand; the solid
-accent is violet, so it never reads as the green "up".
+accent is violet, so it never reads as the green "up". No orange on default screens: indicator
+defaults lead with blue, cyan, violet and pink (`lib/indicatorPalette.ts`; amber/gold stay last
+in the picker), and `--data-7` is magenta.
 
 ### Dark and light rules
 
@@ -129,7 +131,7 @@ accent is violet, so it never reads as the green "up".
 
 Animate only `transform`, `opacity`, colors. Never `transition: all`. Everything is
 neutralized under `prefers-reduced-motion: reduce`. The backdrop is static in every mode.
-Micro-animations in the shell: the brand mark lifts and its glow brightens on hover, theme icon
+Micro-animations in the shell: theme icon
 spins in, live-feed dot pulses, watchlist price flashes on tick, toasts spring in.
 
 ### Logo usage
@@ -141,7 +143,8 @@ spins in, live-feed dot pulses, watchlist price flashes on tick, toasts spring i
 - On canvases: `drawBrandMark()` from `components/shell/brandGeometry.ts` (chart image exports).
   The cut stays transparent (`destination-out`), never painted in a background colour.
 - The cut is negative space on every background; never fill it, recolour the gradient, or put
-  the bare mark on a tile in the UI. Clear space ≥ 25 % of the mark's height. Full rules, files
+  the bare mark on a tile, ring, glow or boxed-in divider in the UI (the rail has no divider right
+  under it). Clear space ≥ 25 % of the mark's height. Full rules, files
   and the favicon/app-icon/share-image sources: `public/brand/README.md`.
 
 ---
@@ -185,6 +188,7 @@ Use these class names; they are already themed.
 | Select | `.field select` (custom caret); label with `.field` row: `<label class="field">Label <select/></label>` |
 | Table | wrap in `.trades`; `th`/`td`, numeric columns `.num-col` |
 | Badge / count | `.badge` (+ `-up` `-down` `-warn` `-accent`); `.count` (+ `.accent`) |
+| Market list | `components/markets/MarketsPanel.tsx`: search, `role="tablist"` category tabs (underline, arrow keys), `.seg` variant toggle, All/Gainers/Losers chips, sort buttons in the header, windowed rows (fixed 40px, 48px on touch: star, code + name, last, change). Only the change column carries colour. Compact freshness: LIVE blue dot, CLOSED hollow dot, no source badge on Indian rows |
 | Toast | `useWorkspace().notify({ kind: "alert" \| "fill" \| "error", title, body })` |
 | Modal / sheet | register an overlay (§5) and `openOverlay(id)`; chrome is `.overlay-card` |
 | Dropdown / menu | container `position: relative`, popup `.dropdown` (+ `role="menu"`, rows `.menu-row`); close on outside press and Esc (see `useMenu` in `Toolbar.tsx`): trigger has `aria-haspopup="menu"`, open focuses the checked/first item, `lib/a11y.ts` `menuKeys` gives Up/Down/Home/End, Esc and selection return focus to the trigger |
@@ -246,7 +250,7 @@ All APIs are in `src/lib/registry.ts`. Every `register*` returns an unregister f
 Entries sort by `order` (default 100; built-ins come first). Ids must be unique.
 
 ```ts
-registerSidebarTab(tab: PanelTab): () => void   // right sidebar, after Watchlist/Alerts/Order book
+registerSidebarTab(tab: PanelTab): () => void   // right sidebar, after Markets/Alerts/Order book
 registerDockTab(tab: PanelTab): () => void      // bottom dock, after Strategy Lab/Paper Trading
 registerTopBarAction(a: TopBarAction): () => void
 registerRailGroup(g: RailGroup): () => void

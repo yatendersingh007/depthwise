@@ -367,3 +367,26 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 **Tests:** `e2e/qa.spec.ts` "+ Indicators snap" now finds candle pixels with `--chart-up`/`--chart-down` (what the canvas draws) rather than the text-safe `--up`/`--down`, which now differ in the dark theme too. Other e2e selectors are class/role based and unchanged; the suite was not run here (RAM). Frontend and backend vitest pass (1760), `npm run typecheck` passes, `npm run build -w frontend` passes.
 
 **Screenshots:** `qa-shots/glass/` (`d-*` desktop 1440×900, `p-*` phone 390×844, each `-dark`/`-light`; `brand-*` for the logo assets).
+
+## Markets browser, no TradingView widgets, colour and logo polish (2026-11-24, `feat/markets-browser`)
+
+**Owner feedback:** stocks showed only Reliance; the World/Watchlist split looked poor and the platform's markets couldn't be browsed; no delayed TradingView data or ticker strip; the logo looked boxed in; orange in several places. Keep the restored dark/light design, only cleaner.
+
+**Markets panel** (`components/markets/`, `lib/marketLists.ts`): the sidebar's Watchlist tab is now **Markets** (also the phone's Markets section). Categories: ★ Watchlist (unchanged storage, India group kept), Crypto (Binance spot USDT or USD-M perps), Indices (190 NSE/BSE indices), India (2,958 NSE or 6,054 BSE equities and ETFs), US stocks (233 Binance TradFi share and fund perps), Commodities (8 Binance perps + ~92 MCX futures), F&O (~461 NSE or ~655 BSE index and stock futures). Search per tab, All/Gainers/Losers chips, sortable Name / Last / Chg % headers, a star per row; rows are windowed (fixed height, ~30 rows in the DOM whatever the list size). Picking a row on a phone brings the chart forward. Default orders: by 24h volume for crypto and US, Nifty 50 first for India, index futures first for F&O, curated index order.
+
+**Prices for lists:**
+- Binance categories poll the whole list every 15 s while shown; spot batches over 20 symbols now share one all-market 24h call cached 3 s (perps already did).
+- Indian categories fetch only the visible rows every 5 s (and the whole list once a minute while a price/change sort or a Gainers/Losers chip needs it), in requests of 300 symbols; visible rows (max 40) also stream over the socket.
+- Backend: one `QuoteBatcher` per Dhan login (`brokers/dhan/quotes.ts`): rows younger than 4 s come from its cache, the rest queue into calls of ≤1000 instruments, one call at a time (the session paces quote calls ≥1.05 s apart). `/api/tickers` takes up to 500 symbols.
+- Batches over 20 Indian instruments no longer read a previous close per row. Known closes are used; the rest are read by a background filler (1 history call/s, background budget share, newest request first, ≤3000 queued) and the row says `changePending` (shown as a dash) until then. Dhan's `net_change` is 0 after the close, so it can't stand in at night.
+- `/api/symbols` gained `listing=NSE|BSE|MCX`, `contract=future|none`, comma lists of asset classes and `compact=1` (`{symbol,name,assetClass,listing?,expiry?}`, cached 10 min; NSE equities ≈ 270 kB).
+
+**US equities:** Binance USD-M `TRADIFI_PERPETUAL` contracts with underlying EQUITY / KR_EQUITY / HK_EQUITY / CN_EQUITY list as `stock` (a fixed set of funds as `etf`), named "NVIDIA perpetual" (≈90 names on file, the ticker otherwise); PREMARKET, FX and non-TRADING contracts stay out. The Binance provider's asset classes are crypto, commodity, stock, etf. Symbol search's Stocks and Funds tabs merged into one "US stocks" tab next to India.
+
+**Removed (TradingView):** the World top-bar button and overlay, ticker tape, market overview, economic calendar and advanced-chart widgets, the "Other markets · widget view" search rows and the search-extra registry slot, the `tradingview` data source, the CSP script/frame allowances, the frontend fundamentals card (it only sat beside the widget chart), their tests and the panels e2e widget test. The guard for ids on venues we don't serve stays, renamed `isUnservedSymbol` / `UnservedSymbolError` (`unserved_symbol`).
+
+**Colour and logo:** indicator defaults now SMA blue, EMA cyan, signal/%D pink, others cyan/pink instead of gold/amber (saved instance colours are untouched; amber/gold remain last in the picker). Data colour 7 and the paper sell line are magenta. DELAYED/EOD and snapshot chips are neutral; stars use the accent. The Cut D mark lost its glow and the rail's divider right under it; compact rows show CLOSED as a hollow dot and drop the DHAN badge so Indian names fit.
+
+**Tests:** new `backend/src/brokers/dhan/browse.test.ts` (listing filters, one quote call for 40 rows, background fill, cache sharing, batcher splitting/TTL/errors, filler order), `exchanges/tradfi.test.ts` extended, `frontend/src/lib/marketLists.test.ts`; CSP and data-source tests updated; new e2e "the Markets panel browses US stock perpetuals…" in `e2e/panels.spec.ts`.
+
+**Screenshots:** `qa-shots/markets/` — `v1-d-*` desktop 1440×900 and `v1-p-*` phone 390×844, each `-dark`/`-light`; `before-*` for the starting point.

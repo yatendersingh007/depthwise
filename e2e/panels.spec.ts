@@ -73,6 +73,36 @@ test.describe("panels", () => {
     if (count > 0) await expect(table.getByRole("row", { name: /^Trade \d+/ }).first()).toBeVisible();
   });
 
+  test("the Markets panel browses US stock perpetuals, sorts, stars and opens a row", async ({ page }) => {
+    await openSidebarTab(page, /^Markets/);
+    const panel = page.locator("#side-panel-markets");
+    const cats = panel.getByRole("tablist", { name: "Market categories" });
+    await cats.getByRole("tab", { name: "US stocks" }).click();
+    const list = panel.getByRole("list", { name: /US stocks/ });
+    const nvda = list.getByRole("listitem").filter({ hasText: /^.?NVDA/ });
+    await expect(nvda).toBeVisible({ timeout: 30_000 });
+    await expect(nvda).toContainText("NVIDIA perpetual");
+    // Long lists are windowed: far fewer rows in the DOM than the list holds.
+    const setSize = Number(await list.getByRole("listitem").first().getAttribute("aria-setsize"));
+    expect(setSize).toBeGreaterThan(50);
+    expect(await list.getByRole("listitem").count()).toBeLessThan(setSize);
+
+    // Search narrows the list; the header sorts it.
+    await panel.getByRole("searchbox").fill("nvda");
+    await expect(list.getByRole("listitem").first()).toContainText("NVDA");
+    await panel.getByRole("button", { name: /^Sort by name/ }).click();
+    await expect(panel.getByRole("button", { name: "Sort by name, ascending" })).toBeVisible();
+
+    // Star it, then find it in the watchlist; picking it puts it on the chart.
+    await nvda.getByRole("button", { name: "Add NVDA to watchlist" }).click();
+    await expect(nvda.getByRole("button", { name: "Remove NVDA from watchlist" })).toHaveAttribute("aria-pressed", "true");
+    await nvda.getByRole("button", { name: /^NVDA/ }).click();
+    await expect(legend(page).locator(".legend-sym")).toHaveText(/NVDA/, { timeout: 30_000 });
+    await panel.getByRole("searchbox").fill("");
+    await cats.getByRole("tab", { name: "Watchlist" }).click();
+    await expect(panel.locator(".wl-row").filter({ hasText: "NVDA" })).toBeVisible();
+  });
+
   test("a link naming a venue we do not serve (NSE:) never becomes a chart symbol", async ({ page }) => {
     await page.goto("/?symbol=NSE:RELIANCE");
     await expect(legend(page)).toBeVisible({ timeout: 90_000 });

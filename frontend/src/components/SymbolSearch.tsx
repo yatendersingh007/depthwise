@@ -19,6 +19,7 @@ import {
 } from "@/lib/markets";
 import type { SymbolInfo } from "@/lib/types";
 import { useVenues } from "@/lib/useVenues";
+import { US_PRIORITY } from "@/lib/marketLists";
 import MarketBadges from "./MarketBadges";
 import styles from "./SymbolSearch.module.css";
 
@@ -213,6 +214,11 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
     const q = query.trim().toUpperCase().replace("/", "");
     if (!q) {
       const info = exchangeInfo(venue.exchange);
+      if (venue.assetClass === "stock") {
+        // The best-known US names first (as the Markets panel orders them).
+        const rank = (s: SymbolInfo) => (US_PRIORITY.includes(s.baseAsset) ? US_PRIORITY.indexOf(s.baseAsset) : US_PRIORITY.length);
+        return [...symbols].sort((x, y) => rank(x) - rank(y)).slice(0, 8);
+      }
       if (venue.assetClass !== (info.assetClasses[0] ?? "crypto")) return symbols.slice(0, 8);
       // Non-crypto venues have no popular pairs of ours: show the start of their own listing.
       if (!info.assetClasses.includes("crypto") || !info.defaultQuote) return symbols.slice(0, 8);
@@ -353,7 +359,8 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                 ))}
               </div>
             )}
-            {marketTypes.length > 1 && (
+            {/* Spot / Perp only for a venue's own class: its secondary classes (US stocks, commodities) are perpetuals only. */}
+            {marketTypes.length > 1 && venue.assetClass === (selected?.assetClasses[0] ?? "crypto") && (
               <div className="seg" role="group" aria-label="Market">
                 {marketTypes.map((m) => (
                   <button key={m.id} className={venue.market === m.id ? "on" : ""} aria-pressed={venue.market === m.id} onClick={() => pickVenue({ ...venue, market: m.id })}>
