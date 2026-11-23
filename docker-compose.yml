@@ -17,6 +17,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (openssl rand -base64 48)}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:4000}
+      # Indian market data for every visitor (owner decision; DHAN_* secrets come from .env).
+      DHAN_PUBLIC_FEED_LICENSED: ${DHAN_PUBLIC_FEED_LICENSED:-true}
+      DHAN_OWNER_EMAILS: ${DHAN_OWNER_EMAILS:-yatendersingh007ys@gmail.com}
     ports:
       - "4000:4000"
     volumes:
