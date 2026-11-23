@@ -38,6 +38,8 @@ export interface SymbolInfo {
   /** Instrument facts the server adds to listings (see lib/markets.ts Instrument). */
   currency?: string;
   assetClass?: string;
+  /** Display name when the symbol alone doesn't say what it is (e.g. "Gold (XAU/USD) perpetual"). */
+  name?: string;
   tickSize?: number | null;
   timezone?: string;
   calendarId?: string;

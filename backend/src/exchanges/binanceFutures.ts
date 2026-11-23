@@ -56,13 +56,41 @@ async function klines(symbol: string, interval: Interval, q: KlineQuery): Promis
   return pages.flat().map(toCandle);
 }
 
-const symbols = cached(60 * 60_000, async (): Promise<MarketSymbol[]> => {
-  const info = await get<{
-    symbols: { symbol: string; baseAsset: string; quoteAsset: string; status: string; contractType: string; filters?: { filterType: string; tickSize?: string }[] }[];
-  }>("/fapi/v1/exchangeInfo");
-  return info.symbols
-    .filter((s) => s.status === "TRADING" && s.contractType === "PERPETUAL")
-    .map((s) => ({
+/**
+ * Display names of the commodity "TradFi" perpetuals Binance lists next to its crypto perpetuals
+ * (contractType TRADIFI_PERPETUAL, underlyingType COMMODITY). They track the spot commodity in USDT;
+ * names say "perpetual" so nobody reads them as an interbank spot quote. Commodities missing here
+ * still list, under their own symbol.
+ */
+export const TRADFI_COMMODITY_NAMES: Readonly<Record<string, string>> = {
+  XAUUSDT: "Gold (XAU/USD) perpetual",
+  XAGUSDT: "Silver (XAG/USD) perpetual",
+  XPTUSDT: "Platinum (XPT/USD) perpetual",
+  XPDUSDT: "Palladium (XPD/USD) perpetual",
+  COPPERUSDT: "Copper perpetual",
+  CLUSDT: "WTI crude oil perpetual",
+  BZUSDT: "Brent crude oil perpetual",
+  NATGASUSDT: "Natural gas perpetual",
+};
+
+interface RawFuturesSymbol {
+  symbol: string;
+  baseAsset: string;
+  quoteAsset: string;
+  status: string;
+  contractType: string;
+  underlyingType?: string;
+  filters?: { filterType: string; tickSize?: string }[];
+}
+
+/** Crypto perpetuals plus the commodity TradFi perpetuals (gold, silver, oil...); TradFi equities are left out. */
+export function listFuturesSymbols(raw: readonly RawFuturesSymbol[]): MarketSymbol[] {
+  const out: MarketSymbol[] = [];
+  for (const s of raw) {
+    if (s.status !== "TRADING") continue;
+    const commodity = s.contractType === "TRADIFI_PERPETUAL" && s.underlyingType === "COMMODITY";
+    if (s.contractType !== "PERPETUAL" && !commodity) continue;
+    out.push({
       symbol: s.symbol,
       baseAsset: s.baseAsset,
       quoteAsset: s.quoteAsset,
@@ -70,7 +98,15 @@ const symbols = cached(60 * 60_000, async (): Promise<MarketSymbol[]> => {
       market: "perp",
       native: s.symbol,
       tickSize: priceTick(s.filters),
-    }));
+      ...(commodity ? { assetClass: "commodity" as const, name: TRADFI_COMMODITY_NAMES[s.symbol] ?? `${s.baseAsset} perpetual` } : {}),
+    });
+  }
+  return out;
+}
+
+const symbols = cached(60 * 60_000, async (): Promise<MarketSymbol[]> => {
+  const info = await get<{ symbols: RawFuturesSymbol[] }>("/fapi/v1/exchangeInfo");
+  return listFuturesSymbols(info.symbols);
 });
 
 interface Raw24h {

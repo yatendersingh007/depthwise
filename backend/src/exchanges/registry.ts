@@ -37,6 +37,8 @@ const BUILTIN: readonly ProviderInfo[] = [
     exchange: "binance",
     label: "Binance",
     prefix: "BINANCE",
+    // Commodity TradFi perpetuals (gold, silver, oil...) list next to the crypto pairs (binanceFutures.ts).
+    assetClasses: ["crypto", "commodity"],
     attribution: { text: "Binance public market data", url: "https://developers.binance.com/docs/binance-spot-api-docs" },
     commercialUse: true,
     capabilities: ["candles", "tickers", "trades", "depth", "orderflow", "liquidations", "derivatives"],

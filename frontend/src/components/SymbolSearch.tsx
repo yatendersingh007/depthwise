@@ -131,7 +131,10 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
   const pickClass = (assetClass: AssetClass) => {
     const listed = venues.filter((e) => e.id !== INDIA_VENUE);
     const v = listed.find((e) => e.id === venue.exchange && e.assetClasses.includes(assetClass)) ?? listed.find((e) => e.assetClasses.includes(assetClass));
-    if (v) pickVenue({ exchange: v.id, market: v.markets.includes(venue.market) ? venue.market : (v.markets[0] ?? "spot"), assetClass });
+    if (!v) return;
+    // A secondary class of a crypto venue lives on its perpetuals (Binance's gold, silver, oil).
+    const market = assetClass !== v.assetClasses[0] && v.markets.includes("perp") ? "perp" : v.markets.includes(venue.market) ? venue.market : (v.markets[0] ?? "spot");
+    pickVenue({ exchange: v.id, market, assetClass });
   };
 
   // India tab: popular markets before typing, then a debounced server-side search.
@@ -195,12 +198,18 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const symbols = useMemo(() => (listing.status === "ready" ? listing.list : []), [listing]);
+  // A venue listing several classes (Binance: crypto plus commodity perpetuals) shows each on its own tab.
+  const symbols = useMemo(() => {
+    const list = listing.status === "ready" ? listing.list : [];
+    const primary = exchangeInfo(venue.exchange).assetClasses[0] ?? "crypto";
+    return list.filter((s) => (s.assetClass ?? primary) === venue.assetClass);
+  }, [listing, venue]);
 
   const results = useMemo(() => {
     const q = query.trim().toUpperCase().replace("/", "");
     if (!q) {
       const info = exchangeInfo(venue.exchange);
+      if (venue.assetClass !== (info.assetClasses[0] ?? "crypto")) return symbols.slice(0, 8);
       // Non-crypto venues have no popular pairs of ours: show the start of their own listing.
       if (!info.assetClasses.includes("crypto") || !info.defaultQuote) return symbols.slice(0, 8);
       const byId = new Map(symbols.map((s) => [s.symbol, s]));
@@ -210,7 +219,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
     }
     const pair = (s: SymbolInfo) => parseSymbol(s.symbol).symbol;
     const starts = symbols.filter((s) => s.baseAsset.startsWith(q) || pair(s).startsWith(q));
-    const contains = symbols.filter((s) => !starts.includes(s) && pair(s).includes(q));
+    const contains = symbols.filter((s) => !starts.includes(s) && (pair(s).includes(q) || !!s.name?.toUpperCase().includes(q)));
     return [...starts, ...contains].slice(0, 50);
   }, [query, symbols, venue]);
 
@@ -395,6 +404,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
                     <span className="search-base">{s.baseAsset}</span>
                     <span className="search-quote">
                       /{s.quoteAsset}
+                      {s.name ? <span className="search-name"> · {s.name}</span> : null}
                       <MarketBadges symbol={s.symbol} />
                     </span>
                     <button
