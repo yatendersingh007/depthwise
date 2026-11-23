@@ -2,49 +2,46 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Source of src/app/opengraph-image.png and twitter-image.png. Open at 1200×630 and screenshot. -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;800&display=swap">
 <style>
-  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #0B0F19; }
-  body { font-family: 'Plus Jakarta Sans', sans-serif; color: #EEF1F7; position: relative; }
-  .waves { position: absolute; right: -120px; top: -40px; width: 760px; height: 760px; opacity: 0.22; }
-  .content { position: absolute; left: 88px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 28px; width: 1000px; }
-  .lockup { display: flex; align-items: center; gap: 28px; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #06070F; }
+  body { font-family: 'Plus Jakarta Sans', sans-serif; color: #EEF0FA; position: relative; }
+  .field { position: absolute; border-radius: 50%; filter: blur(90px); }
+  .f1 { left: -180px; top: -260px; width: 820px; height: 680px; background: radial-gradient(closest-side, rgba(139, 92, 246, 0.55), transparent); }
+  .f2 { right: -220px; top: 60px; width: 760px; height: 760px; background: radial-gradient(closest-side, rgba(34, 211, 238, 0.34), transparent); }
+  .f3 { left: 300px; bottom: -380px; width: 820px; height: 600px; background: radial-gradient(closest-side, rgba(59, 76, 202, 0.4), transparent); }
+  .panel { position: absolute; left: 64px; top: 64px; right: 64px; bottom: 64px; border-radius: 36px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.07), rgba(255,255,255,0.015) 45%), rgba(15,17,33,0.42);
+    backdrop-filter: blur(30px) saturate(170%); border: 1px solid rgba(255,255,255,0.1);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16), 0 30px 80px rgba(0,0,0,0.45); }
+  .content { position: absolute; left: 120px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 28px; width: 960px; }
+  .lockup { display: flex; align-items: center; gap: 30px; }
+  .lockup svg { filter: drop-shadow(0 12px 30px rgba(139, 92, 246, 0.45)); }
   .name { font-size: 96px; font-weight: 800; letter-spacing: -0.035em; line-height: 1; }
-  .tag { max-width: 1000px; font-size: 36px; font-weight: 600; color: #C9CFDB; letter-spacing: -0.01em; line-height: 1.25; }
+  .tag { max-width: 900px; font-size: 36px; font-weight: 600; color: #C3C9DC; letter-spacing: -0.01em; line-height: 1.25; }
   .chips { display: flex; flex-wrap: wrap; gap: 12px; }
-  .chip { font-size: 21px; font-weight: 600; color: #EEF1F7; padding: 10px 18px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); }
+  .chip { font-size: 21px; font-weight: 600; color: #EEF0FA; padding: 10px 18px; border-radius: 999px;
+    background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14); box-shadow: inset 0 1px 0 rgba(255,255,255,0.1); }
 </style>
 </head>
 <body>
-  <svg class="waves" viewBox="0 0 100 100" aria-hidden="true">
-    <rect width="100" height="100" fill="#FCE3B4"/>
-    <path d="M0 0 H100 V87 C78 87 66 77 44 79 S12 82 0 82 Z" fill="#F9AE72"/>
-    <path d="M0 0 H100 V75 C78 75 66 65 44 67 S12 70 0 70 Z" fill="#F67E57"/>
-    <path d="M0 0 H100 V63 C78 63 66 53 44 55 S12 58 0 58 Z" fill="#E5486F"/>
-    <path d="M0 0 H100 V51 C78 51 66 41 44 43 S12 46 0 46 Z" fill="#A3349A"/>
-    <path d="M0 0 H100 V39 C78 39 66 29 44 31 S12 34 0 34 Z" fill="#5B2A86"/>
-    <path d="M0 0 H100 V27 C78 27 66 17 44 19 S12 22 0 22 Z" fill="#2E1A4F"/>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="dw-g" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8B5CF6"/><stop offset="1" stop-color="#22D3EE"/></linearGradient>
+      <mask id="dw-cut" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120">
+        <rect x="-10" y="-10" width="120" height="120" fill="#fff"/>
+        <path d="M-4 76 L29 53 L47 65 L94 25" fill="none" stroke="#000" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+      </mask>
+    </defs>
   </svg>
-  <svg style="position:absolute; right:0; top:0; width:700px; height:630px" viewBox="0 0 700 630" aria-hidden="true">
-    <defs><linearGradient id="fade" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#0B0F19"/><stop offset="0.55" stop-color="#0B0F19" stop-opacity="0.35"/><stop offset="1" stop-color="#0B0F19" stop-opacity="0"/></linearGradient></defs>
-    <rect width="700" height="630" fill="url(#fade)"/>
-  </svg>
+  <div class="field f1"></div>
+  <div class="field f2"></div>
+  <div class="field f3"></div>
+  <div class="panel"></div>
   <div class="content">
     <div class="lockup">
-      <svg width="132" height="132" viewBox="-8 -8 116 116" aria-hidden="true">
-        <defs><clipPath id="t"><rect width="100" height="100" rx="26"/></clipPath></defs>
-        <g clip-path="url(#t)">
-          <rect width="100" height="100" fill="#FCE3B4"/>
-          <path d="M0 0 H100 V87 C78 87 66 77 44 79 S12 82 0 82 Z" fill="#F9AE72"/>
-          <path d="M0 0 H100 V75 C78 75 66 65 44 67 S12 70 0 70 Z" fill="#F67E57"/>
-          <path d="M0 0 H100 V63 C78 63 66 53 44 55 S12 58 0 58 Z" fill="#E5486F"/>
-          <path d="M0 0 H100 V51 C78 51 66 41 44 43 S12 46 0 46 Z" fill="#A3349A"/>
-          <path d="M0 0 H100 V39 C78 39 66 29 44 31 S12 34 0 34 Z" fill="#5B2A86"/>
-          <path d="M0 0 H100 V27 C78 27 66 17 44 19 S12 22 0 22 Z" fill="#2E1A4F"/>
-        </g>
-        <rect x="0.75" y="0.75" width="98.5" height="98.5" rx="25.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="1.5"/>
-        <path d="M-4 96 C4 88 12 54 22 58 C30 62 30 76 38 66 C46 56 46 8 56 12 C64 16 62 36 72 36 C82 36 92 26 104 18" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round"/>
-      </svg>
+      <svg width="124" height="124" viewBox="0 0 100 100" aria-hidden="true"><path d="M21 8 H44 C73 8 90 27 90 50 C90 73 73 92 44 92 H21 Q11 92 11 82 V18 Q11 8 21 8 Z" fill="url(#dw-g)" mask="url(#dw-cut)"/></svg>
       <span class="name">Depthwise</span>
     </div>
     <div class="tag">Charts that show what sits beneath the price.</div>

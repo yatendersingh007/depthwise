@@ -46,7 +46,7 @@ export function withoutTransients<T>(take: () => T): T {
 /** Footer band under each chart, in CSS pixels: two text rows. */
 const FOOTER = 42;
 const GAP = 12;
-/** The logo tile at the left of each footer, spanning both text rows. */
+/** The Cut D mark at the left of each footer (small cut), spanning both text rows. */
 const MARK = 26;
 
 let monoFont: string | null = null;
@@ -100,7 +100,7 @@ export function composeShots(shots: readonly Shot[], nowMs = Date.now()): HTMLCa
     ctx.fillRect(b.x, top, b.width, 1);
     const row1 = top + 14;
     const row2 = top + 30;
-    // Logo tile, then the text columns start after it (charts narrower than ~200 px skip the tile).
+    // Logo mark, then the text columns start after it (charts narrower than ~200 px skip the mark).
     const withMark = b.width >= 200;
     if (withMark) drawBrandMark(ctx, b.x + GAP, top + (FOOTER - MARK) / 2, MARK);
     const inset = withMark ? MARK + 10 : 0;

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Depthwise">
+  <!-- Depthwise "Cut D", small-size cut (heavier line) for 16 to 32 px. -->
+  <defs>
+    <linearGradient id="dw-g" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8B5CF6"/><stop offset="1" stop-color="#22D3EE"/></linearGradient>
+    <mask id="dw-cut" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120">
+      <rect x="-10" y="-10" width="120" height="120" fill="#fff"/>
+      <path d="M-4 76 L29 53 L47 65 L94 25" fill="none" stroke="#000" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <path d="M21 8 H44 C73 8 90 27 90 50 C90 73 73 92 44 92 H21 Q11 92 11 82 V18 Q11 8 21 8 Z" fill="url(#dw-g)" mask="url(#dw-cut)"/>
+</svg>

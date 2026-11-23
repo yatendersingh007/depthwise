@@ -2,7 +2,7 @@
 export const THEME_KEY = "tradeview:theme";
 
 /** Browser-chrome color per theme; mirrors `--bg` in globals.css (used before the stylesheet is readable). */
-export const THEME_COLORS = { dark: "#070a12", light: "#eef1f7" } as const;
+export const THEME_COLORS = { dark: "#06070f", light: "#eceef7" } as const;
 
 /** Points every `<meta name="theme-color">` (Next emits one per color scheme) at `color`. */
 export function applyThemeColor(color: string) {

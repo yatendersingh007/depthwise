@@ -1,38 +1,50 @@
 /**
- * The "Strata" mark's small-size cut in a 100×100 box: one source for the inline BrandMark and for
- * canvas drawing (chart image exports). Masters and usage: public/brand/README.md.
+ * The "Cut D" mark in a 100×100 box: a solid D (violet → cyan) with a price line carved through it
+ * as negative space. One source for the inline BrandMark, canvas drawing (chart image exports) and,
+ * by hand, the masters in public/brand/ (see its README).
  */
-export const BRAND_BASE = "#FCD3A1";
 
-/** Bands painted in order over the base, each covering the tile from the top down to its wave. */
-export const BRAND_BANDS: readonly { d: string; fill: string }[] = [
-  { d: "M0 0 H100 V71 C78 71 66 61 44 63 S12 66 0 66 Z", fill: "#F67E57" },
-  { d: "M0 0 H100 V51 C78 51 66 41 44 43 S12 46 0 46 Z", fill: "#D93F7C" },
-  { d: "M0 0 H100 V31 C78 31 66 21 44 23 S12 26 0 26 Z", fill: "#4B2378" },
-];
+/** The D, centred in the box. */
+export const BRAND_D = "M21 8 H44 C73 8 90 27 90 50 C90 73 73 92 44 92 H21 Q11 92 11 82 V18 Q11 8 21 8 Z";
+/** The carved price line (runs past the D on both sides so the cut is open at each end). */
+export const BRAND_CUT = "M-4 76 L29 53 L47 65 L94 25";
+/** Cut width: the regular cut (33 px and up) and the heavier small-size cut (16 to 32 px). */
+export const BRAND_CUT_WIDTH = 10;
+export const BRAND_CUT_WIDTH_SMALL = 13;
+/** Below this size (in px) the heavier cut is used so the line still reads. */
+export const BRAND_SMALL_BELOW = 33;
+/** Gradient stops, top-left to bottom-right. */
+export const BRAND_FROM = "#8B5CF6";
+export const BRAND_TO = "#22D3EE";
 
-export const BRAND_LINE = "M8 84 C14 76 18 56 26 58 C34 60 32 74 40 66 C48 58 48 16 58 18 C66 20 64 38 74 38 C82 38 86 32 92 26";
-export const BRAND_LINE_WIDTH = 7;
-/** Corner radius as a share of the tile's side. */
-export const BRAND_RADIUS = 0.26;
+export const brandCutWidth = (sizePx: number) => (sizePx < BRAND_SMALL_BELOW ? BRAND_CUT_WIDTH_SMALL : BRAND_CUT_WIDTH);
 
-/** Draws the mark into a 2D canvas at (x, y), `size` px square. */
+/**
+ * Draws the mark into a 2D canvas at (x, y), `size` CSS px square. The line is carved with a
+ * `destination-out` stroke on an offscreen canvas, so it stays transparent (whatever is under
+ * the mark shows through) rather than being painted over in a background colour.
+ */
 export function drawBrandMark(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(size / 100, size / 100);
-  ctx.beginPath();
-  ctx.roundRect(0, 0, 100, 100, BRAND_RADIUS * 100);
-  ctx.clip();
-  ctx.fillStyle = BRAND_BASE;
-  ctx.fillRect(0, 0, 100, 100);
-  for (const band of BRAND_BANDS) {
-    ctx.fillStyle = band.fill;
-    ctx.fill(new Path2D(band.d));
-  }
-  ctx.strokeStyle = "#FFFFFF";
-  ctx.lineWidth = BRAND_LINE_WIDTH;
-  ctx.lineCap = "round";
-  ctx.stroke(new Path2D(BRAND_LINE));
-  ctx.restore();
+  // Device pixels per CSS pixel already applied to ctx (e.g. ctx.scale(dpr, dpr)).
+  const t = ctx.getTransform();
+  const scale = Math.max(1, Math.hypot(t.a, t.b));
+  const px = Math.max(1, Math.round(size * scale));
+  const off = document.createElement("canvas");
+  off.width = px;
+  off.height = px;
+  const o = off.getContext("2d");
+  if (!o) return;
+  o.scale(px / 100, px / 100);
+  const g = o.createLinearGradient(0, 0, 100, 100);
+  g.addColorStop(0, BRAND_FROM);
+  g.addColorStop(1, BRAND_TO);
+  o.fillStyle = g;
+  o.fill(new Path2D(BRAND_D));
+  o.globalCompositeOperation = "destination-out";
+  o.strokeStyle = "#000";
+  o.lineWidth = brandCutWidth(size);
+  o.lineCap = "round";
+  o.lineJoin = "round";
+  o.stroke(new Path2D(BRAND_CUT));
+  ctx.drawImage(off, x, y, size, size);
 }

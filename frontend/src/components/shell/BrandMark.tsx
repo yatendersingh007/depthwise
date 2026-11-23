@@ -1,21 +1,31 @@
-import { BRAND_BANDS, BRAND_BASE, BRAND_LINE, BRAND_LINE_WIDTH } from "./brandGeometry";
+import { useId } from "react";
+import { BRAND_CUT, BRAND_D, BRAND_FROM, BRAND_TO, brandCutWidth } from "./brandGeometry";
 
 /**
- * App mark ("Strata"): bands of liquidity from deep purple to cream, with a price line cutting
- * through. The tile's rounded corners come from .brand-mark (overflow hidden), so the SVG needs no
- * clip path or ids and can appear any number of times on a page. On hover the line redraws itself
- * (see .brand-line in globals.css). Shapes: brandGeometry.ts; masters: public/brand/.
+ * App mark ("Cut D"): a solid violet → cyan D with a price line carved through it. The cut is a
+ * real mask, so whatever sits behind the mark shows through the line. Ids come from useId: the
+ * mark can appear several times on a page. `size` (px) picks the heavier small-size cut at
+ * 32 px and under; the box itself is sized by .brand-mark. Shapes: brandGeometry.ts; masters: public/brand/.
  */
-export default function BrandMark({ withName = false }: { withName?: boolean }) {
+export default function BrandMark({ withName = false, size = 38 }: { withName?: boolean; size?: number }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const grad = `dw-g-${uid}`;
+  const mask = `dw-m-${uid}`;
   return (
     <span className="brand">
       <span className="brand-mark" aria-hidden>
-        <svg viewBox="0 0 100 100" width="100%" height="100%" preserveAspectRatio="xMidYMid slice">
-          <rect width="100" height="100" fill={BRAND_BASE} />
-          {BRAND_BANDS.map((b) => (
-            <path key={b.fill} d={b.d} fill={b.fill} />
-          ))}
-          <path className="brand-line" pathLength={1} d={BRAND_LINE} fill="none" stroke="#FFFFFF" strokeWidth={BRAND_LINE_WIDTH} strokeLinecap="round" />
+        <svg viewBox="0 0 100 100" width="100%" height="100%">
+          <defs>
+            <linearGradient id={grad} x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stopColor={BRAND_FROM} />
+              <stop offset="1" stopColor={BRAND_TO} />
+            </linearGradient>
+            <mask id={mask} maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120">
+              <rect x="-10" y="-10" width="120" height="120" fill="#fff" />
+              <path className="brand-cut" d={BRAND_CUT} fill="none" stroke="#000" strokeWidth={brandCutWidth(size)} strokeLinecap="round" strokeLinejoin="round" />
+            </mask>
+          </defs>
+          <path d={BRAND_D} fill={`url(#${grad})`} mask={`url(#${mask})`} />
         </svg>
       </span>
       {withName ? <span className="brand-name">Depthwise</span> : <span className="sr-only">Depthwise</span>}
