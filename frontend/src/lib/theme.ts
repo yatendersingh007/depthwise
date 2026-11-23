@@ -85,7 +85,7 @@ const FALLBACK: ChartPalette = {
   onColor: "#ffffff",
   card: "rgba(19,25,41,0.95)",
   cardBorder: "rgba(255,255,255,0.14)",
-  data: ["#3b9eff", "#2dd4bf", "#f5b942", "#b07cff", "#f472b6", "#a3e635", "#fb923c", "#8b93a7"],
+  data: ["#3b9eff", "#2dd4bf", "#f5b942", "#b07cff", "#f472b6", "#a3e635", "#e879f9", "#8b93a7"],
   fontFamily: "ui-sans-serif, system-ui, sans-serif",
   monoFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
 };

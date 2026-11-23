@@ -381,7 +381,7 @@ export function restoreAccount(raw: unknown): PaperAccount {
   };
 }
 
-export const LINE_COLORS = { position: "#3b9eff", sl: "#ef4444", tp: "#22c55e", buy: "#14b8a6", sell: "#f97316" };
+export const LINE_COLORS = { position: "#3b9eff", sl: "#ef4444", tp: "#22c55e", buy: "#14b8a6", sell: "#e879f9" };
 
 /** Chart lines for one symbol: its position (with live P&L), bracket levels and working orders. */
 export function chartLines(acc: PaperAccount, symbol: string, last: number | undefined): OrderLine[] {

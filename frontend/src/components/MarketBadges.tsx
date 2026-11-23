@@ -28,7 +28,7 @@ interface Props {
   feed?: FeedMeta | null;
   /** Clock for the freshness badge (pass a ticking value so a stalled feed flips from LIVE). */
   now?: number;
-  /** Dense rows (watchlist): a live feed shows as a small dot; anything not live keeps its text badge. */
+  /** Dense rows (watchlist): a live feed shows as a small dot, a closed market as a hollow one; delayed keeps its text badge. */
   compact?: boolean;
   /** Only the freshness badge (the header quote and chart legend already name the market). */
   feedOnly?: boolean;
@@ -61,7 +61,10 @@ export default function MarketBadges({ symbol, always = false, feed, now, compac
       {fresh && compact && fresh.tone === "live" && (
         <span className={styles.liveDot} title={fresh.title} role="img" aria-label={`Live. ${fresh.title}`} />
       )}
-      {fresh && !(compact && fresh.tone === "live") && (
+      {fresh && compact && fresh.tone === "closed" && (
+        <span className={styles.closedDot} title={fresh.title} role="img" aria-label={`Closed. ${fresh.title}`} data-tone="closed" />
+      )}
+      {fresh && !(compact && (fresh.tone === "live" || fresh.tone === "closed")) && (
         <span className={`badge ${styles.badge} ${styles.feed}`} data-tone={fresh.tone} title={fresh.title}>
           {fresh.text}
           <span className="sr-only">: {fresh.title}</span>

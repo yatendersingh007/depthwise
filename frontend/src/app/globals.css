@@ -44,7 +44,6 @@
   --accent-soft: rgba(161, 132, 255, 0.17);
   --accent-glow: 0 8px 24px rgba(124, 92, 246, 0.34);
   --focus: #67e8f9;
-  --brand-glow: rgba(139, 92, 246, 0.35);
 
   /* Semantics */
   --up: #2ecc8f;
@@ -70,7 +69,7 @@
   --data-4: #b07cff;
   --data-5: #f472b6;
   --data-6: #a3e635;
-  --data-7: #fb923c;
+  --data-7: #e879f9;
   --data-8: #8b93a7;
   /* Chart link groups (layouts): data-palette hues, never the up/down/accent colors */
   --link-1: var(--data-1);
@@ -159,7 +158,6 @@
   --accent-soft: rgba(124, 58, 237, 0.11);
   --accent-glow: 0 8px 22px rgba(124, 58, 237, 0.26);
   --focus: #7c3aed;
-  --brand-glow: rgba(124, 58, 237, 0.24);
   /* Text-safe (>= 4.5:1 on #fff and --bg); -soft, -depth and --chart-* keep the brighter hues */
   --up: #0a7d57;
   --down: #c62a40;
@@ -184,7 +182,7 @@
   --data-4: #8b5cf6;
   --data-5: #db2777;
   --data-6: #65a30d;
-  --data-7: #ea580c;
+  --data-7: #c026d3;
   --data-8: #6b7280;
   --chart-bg: #ffffff;
   --chart-text: #5c6374;
@@ -780,13 +778,16 @@ input[type="checkbox"] {
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
-/* "Cut D" mark: a bare violet-to-cyan D with a carved price line (BrandMark.tsx). */
+/* "Cut D" mark: a bare violet-to-cyan D with a carved price line (BrandMark.tsx). Bare everywhere:
+   no tile, ring, glow or background behind it (a soft glow read as a box around the mark). */
 .brand-mark {
   display: block;
   flex: none;
   width: 38px;
   height: 38px;
-  filter: drop-shadow(0 3px 8px var(--brand-glow));
+  background: none;
+  border: 0;
+  box-shadow: none;
 }
 .brand-mark > svg {
   display: block;
@@ -810,6 +811,11 @@ input[type="checkbox"] {
 }
 .rail > .brand {
   margin-bottom: var(--s-2);
+}
+/* No divider right under the mark: with the capsule's rounded top it closed the logo into a box. */
+.rail > .brand + .rail-group {
+  border-top: 0;
+  padding-top: 0;
 }
 .draw-bar,
 .rail-group {
@@ -1165,7 +1171,7 @@ input[type="checkbox"] {
 }
 .star:hover,
 .star.on {
-  color: var(--warn);
+  color: var(--accent);
 }
 .star:active {
   transform: scale(1.25);
@@ -1505,7 +1511,7 @@ input[type="checkbox"] {
 .wl-cols,
 .wl-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 74px 22px;
+  grid-template-columns: 24px minmax(0, 1.35fr) minmax(0, 1fr) 64px;
   align-items: center;
   gap: 6px;
   padding: 0 10px;
@@ -1519,7 +1525,7 @@ input[type="checkbox"] {
   letter-spacing: 0.08em;
   color: var(--text-3);
 }
-.wl-cols span:nth-child(n + 2) {
+.wl-cols span:nth-child(n + 3) {
   text-align: right;
 }
 .wl-body {
@@ -1538,7 +1544,7 @@ input[type="checkbox"] {
 /* The row's select action: a real button spanning every column but the remove button. */
 .wl-main {
   display: grid;
-  grid-column: 1 / -2;
+  grid-column: 2 / -1;
   grid-template-columns: subgrid;
   align-items: center;
   align-self: stretch;
@@ -1628,6 +1634,16 @@ input[type="checkbox"] {
 .wl-remove:hover {
   color: var(--down);
   background: var(--down-soft);
+}
+/* Watchlist stars: filled (accent) removes, hollow adds; always visible, like the Markets lists. */
+.wl-star {
+  opacity: 1;
+  font-size: 14px;
+}
+.wl-star.on,
+.wl-star:hover {
+  color: var(--accent);
+  background: none;
 }
 @media (hover: none) {
   .wl-remove {
@@ -2823,7 +2839,7 @@ input[type="checkbox"] {
   }
   .wl-cols,
   .wl-row {
-    grid-template-columns: 1fr 1fr 74px 32px;
+    grid-template-columns: 36px minmax(0, 1.35fr) minmax(0, 1fr) 64px;
   }
   .alert-row {
     grid-template-columns: 26px 1fr 32px;

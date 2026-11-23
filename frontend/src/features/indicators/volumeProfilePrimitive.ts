@@ -27,7 +27,7 @@ export interface ProfileStyle {
 export class VolumeProfilePrimitive implements ISeriesPrimitive<Time> {
   private param: SeriesAttachedParameter<Time> | null = null;
   private profile: VolumeProfile | null = null;
-  private style: ProfileStyle = { color: COLORS.gold, widthRatio: 0.3, labelText: COLORS.light };
+  private style: ProfileStyle = { color: COLORS.cyan, widthRatio: 0.3, labelText: COLORS.light };
   private readonly views: readonly IPrimitivePaneView[];
   private readonly axis: ISeriesPrimitiveAxisView;
 

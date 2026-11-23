@@ -278,7 +278,7 @@ export const COLOR_NAMES: Record<ColorToken, string> = {
   "data-4": "Violet",
   "data-5": "Pink",
   "data-6": "Lime",
-  "data-7": "Orange",
+  "data-7": "Magenta",
   "data-8": "Slate",
 };
 

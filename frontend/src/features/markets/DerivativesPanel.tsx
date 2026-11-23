@@ -70,7 +70,7 @@ function Derivatives() {
         </div>
         {fresh?.kind === "live" && <MarketBadges symbol={perp} feed={{ feed: "live", delaySec: 0, asOf: fresh.asOf }} now={Math.max(now, fresh.asOf)} />}
         {fresh?.kind === "snapshot" && (
-          <span className="badge badge-warn" title={`Not streaming. Values as of ${utcClock(fresh.asOf)}, refreshed every 15 seconds`}>
+          <span className="badge" title={`Not streaming. Values as of ${utcClock(fresh.asOf)}, refreshed every 15 seconds`}>
             {snapshotLabel(fresh.asOf)}
           </span>
         )}

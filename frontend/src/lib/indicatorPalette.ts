@@ -1,28 +1,31 @@
 /**
  * Data palette for indicator series (see DESIGN.md §4): mid-saturation colors
  * that read on both the dark and the light chart background. Canvas series
- * cannot use CSS variables, so these stay literal.
+ * cannot use CSS variables, so these stay literal. Defaults lead with the
+ * brand-harmonious blue, cyan, violet and pink; no indicator defaults to amber
+ * or orange (they stay in the picker for anyone who wants them). Colors users
+ * already picked are stored on their instances and never change with these.
  */
 export const COLORS = {
   blue: "#3b9eff",
+  cyan: "#22d3ee",
   teal: "#2dd4bf",
   lime: "#a3e635",
-  gold: "#f5b942",
-  amber: "#f59e0b",
   coral: "#f87171",
   pink: "#f472b6",
   magenta: "#e879f9",
   violet: "#b07cff",
   light: "#e5e7eb",
-  sma: "#f5b942",
-  ema: "#3b9eff",
+  // TradingView's default moving average is blue; the second default average is the brand cyan.
+  sma: "#3b9eff",
+  ema: "#22d3ee",
   bb: "#2dd4bf",
   vwap: "#e879f9",
   rsi: "#b07cff",
   stochK: "#3b9eff",
-  stochD: "#f59e0b",
+  stochD: "#f472b6",
   macd: "#3b9eff",
-  signal: "#f59e0b",
+  signal: "#f472b6",
   atr: "#f87171",
   up: "#22c55e",
   down: "#ef4444",
@@ -45,15 +48,17 @@ export const COLORS = {
 /** Colors offered in the per-indicator color picker. */
 export const INDICATOR_SWATCHES = [
   "#3b9eff",
+  "#22d3ee",
+  "#b07cff",
+  "#f472b6",
   "#2dd4bf",
+  "#e879f9",
   "#22c55e",
   "#a3e635",
-  "#f5b942",
-  "#f59e0b",
   "#f87171",
   "#f43f5e",
-  "#e879f9",
-  "#b07cff",
   "#8b93a7",
   "#e5e7eb",
+  "#f5b942",
+  "#f59e0b",
 ];

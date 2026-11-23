@@ -191,7 +191,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     description: "Moving average weighted by each bar's volume.",
     placement: "overlay",
     params: [length(20), sourceParam],
-    color: COLORS.amber,
+    color: COLORS.pink,
     compute: (input) => [
       {
         key: "ma",
@@ -238,7 +238,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     description: "Highest high and lowest low of the last N bars.",
     placement: "overlay",
     params: [length(20)],
-    color: COLORS.amber,
+    color: COLORS.pink,
     compute: ({ candles, params }) => band(ta.donchian(candles, n(params, "period")), "Basis"),
   },
   {
@@ -334,7 +334,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     description: "Trend strength (ADX) with +DI and −DI.",
     placement: "pane",
     params: [int("diPeriod", "DI length", 14), int("adxPeriod", "ADX smoothing", 14)],
-    color: COLORS.amber,
+    color: COLORS.pink,
     levels: [20],
     precision: 2,
     keywords: "dmi directional movement",
@@ -355,7 +355,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     description: "How many bars since the N-bar high and low, in percent.",
     placement: "pane",
     params: [length(14)],
-    color: COLORS.amber,
+    color: COLORS.pink,
     levels: [70, 30],
     precision: 2,
     compute: ({ candles, params }) => {
@@ -428,7 +428,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
         ],
       },
     ],
-    color: COLORS.gold,
+    color: COLORS.cyan,
     keywords: "support resistance camarilla fibonacci",
     compute: ({ candles, params, barSeconds }) => {
       const choice = s(params, "period") as ta.PivotPeriod;
@@ -454,7 +454,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     description: "Volume by price for the bars on screen, with POC and value area.",
     placement: "overlay",
     params: [int("rows", "Rows", 24, 6, 200), int("valueArea", "Value area %", 70, 10, 95), int("width", "Width %", 30, 10, 70)],
-    color: COLORS.gold,
+    color: COLORS.cyan,
     custom: "volumeProfile",
     keywords: "vpvr poc value area volume by price",
     compute: () => [],
@@ -581,7 +581,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     description: "Price change over N bars.",
     placement: "pane",
     params: [length(10), sourceParam],
-    color: COLORS.amber,
+    color: COLORS.pink,
     levels: [0],
     compute: (input) => [{ key: "mom", label: "MOM", values: ta.momentum(src(input), n(input.params, "period")) }],
   },
@@ -682,7 +682,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     description: "Volume bars in their own pane with a moving average.",
     placement: "pane",
     params: [length(20)],
-    color: COLORS.gold,
+    color: COLORS.cyan,
     precision: 0,
     keywords: "volume moving average",
     compute: ({ candles, params }) => {
@@ -757,7 +757,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
         ],
       },
     ],
-    color: COLORS.amber,
+    color: COLORS.pink,
     precision: 0,
     keywords: "delta order flow",
     compute: ({ candles, params }) => [{ key: "cvd", label: "CVD", values: ta.cumulativeVolumeDelta(candles, s(params, "reset") === "day") }],
