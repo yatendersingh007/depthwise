@@ -338,12 +338,11 @@ within 30 s.
 
 Indian markets come from Dhan (`backend/src/brokers/dhan/`, provider `dhan`, prefix `DHAN:`), a broker
 whose market data is licensed to the account holder for personal use. So the provider is per-user
-(`ProviderInfo.perUser`): each signed-in user charts through their own Dhan login, either the owner's env
-login (`DHAN_OWNER_EMAILS`, confirmed email only) or one they save in Settings (client ID + PIN + TOTP
-secret for automatic daily login, or a pasted 24 h token; encrypted with `KEY_ENCRYPTION_SECRET`,
-migration 046). REST calls take the requester as `MarketContext`, skip the shared candle cache and answer
+(`ProviderInfo.perUser`): the only login is the server's env login, and it serves the signed-in users
+whose confirmed email is in `DHAN_OWNER_EMAILS`. Users cannot connect Dhan accounts of their own (the
+per-user logins of migration 046 were dropped by migration 047). REST calls take the requester as `MarketContext`, skip the shared candle cache and answer
 `Cache-Control: private, no-store`; the hub keys each user's live feed by user id. Signed out answers
-401 `auth_required`, signed in without a login 403 `broker_not_connected`. `DHAN_PUBLIC_FEED_LICENSED`
+401 `auth_required`, any other signed-in user 403 `broker_not_connected`. `DHAN_PUBLIC_FEED_LICENSED`
 (off; only with a vendor licence) serves the owner's feed to everyone as a shared provider. DHAN symbols
 are `chartsOnly`: paper trading, server alerts, the screener, the AI analyst and aggregates refuse them.
 Pieces: `totp.ts` (RFC 6238 on node:crypto), `client.ts` (login, profile, data calls, all redacted by
@@ -352,7 +351,7 @@ per 2 minutes, re-login on 401/807-809, per-account pacing: data 5/s, quotes 1/s
 ~40 MB scrip master stream-filtered to ~10k instruments, cached daily in `$DATA_DIR/dhan-instruments.json`),
 `history.ts` (daily/intraday candles, weeks and months rolled up from days, quotes and books),
 `packets.ts` + `feed.ts` (the binary live feed, with bars built from quote packets), `service.ts` (who
-gets which feed), `routes.ts` (`/api/brokers/dhan`).
+gets which feed), `routes.ts` (`GET /api/brokers/dhan/status`).
 The Tier 0 data panels are one folder per source under `backend/src/providers/` (`cmc`, `coinalyze`,
 `feargreed`, `gdelt`, `frankfurter`, `metals`, `treasury`, `fred`, `eia`, `worldbank`, `sec`) and share
 `providers/data/`: `source.ts` describes each source (credit line, feed, cache TTL, budget, required env
@@ -391,10 +390,8 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/trades?symbol=BTCUSDT&limit=50` | Recent trades, oldest first |
 | `WS /ws` | `{op:"sub"\|"unsub", channel:"kline"\|"ticker"\|"depth"\|"trades", symbol, interval?, exchange?, market?}`; order flow (Binance spot): `channel:"heatmap"\|"footprint"`; Binance USD-M only: `channel:"mark"` (mark/index/funding, 1s) and `channel:"liquidations"` (`symbol` or `"ALL"`). rejected frames get `{type:"error", code, error}` (max 200 streams per connection by default). See `backend/src/ws/protocol.ts` |
 | `GET /api/markets/exchanges` | Enabled venues and markets with their intervals, `attribution { text, url }`, `feed` and `delaySec`; Dhan is always listed with `provider.perUser` (true unless the licensed public feed is on) |
-| Indian markets (`DHAN:`) | `DHAN:NIFTY`, `DHAN:BANKNIFTY`, `DHAN:SENSEX`, `DHAN:GIFTNIFTY`, `DHAN:INDIAVIX`, `DHAN:RELIANCE` (NSE), `DHAN:RELIANCE.BSE`, `DHAN:NIFTY-DEC26-FUT`, `DHAN:CRUDEOIL-DEC26-FUT`; intervals `1m 5m 15m 1h 1d 1w 1M`. Klines, tickers, depth and the `kline`/`ticker`/`depth` streams need the requester's own feed: 401 `auth_required` signed out, 403 `broker_not_connected` (`broker_token_expired` for an expired pasted token); socket errors carry the same codes |
-| `GET /api/brokers/dhan/status` | `{ connected, mode: "owner"\|"totp"\|"token"\|"public"\|null, clientId (masked), dataPlan, dataValidity, tokenValidity, tokenExpiresAt, publicFeed, canSave, saved, error, errorCode }` (signed out too) |
-| `PUT /api/brokers/dhan` | `{ mode: "totp", clientId, pin, totpSecret }` or `{ mode: "token", clientId, accessToken }`; checked live with Dhan, stored encrypted → status (400 `dhan_login_rejected` / `dhan_token_rejected` / `dhan_client_mismatch`, 409 `broker_owner`, 429 `rate_limited` / `dhan_login_throttled`, 502 `dhan_unreachable`, 503 `broker_unavailable`); 5 checks per user per 10 min |
-| `DELETE /api/brokers/dhan` | Forgets the saved login and stops its live feed → status (409 `broker_owner` for env logins) |
+| Indian markets (`DHAN:`) | `DHAN:NIFTY`, `DHAN:BANKNIFTY`, `DHAN:SENSEX`, `DHAN:GIFTNIFTY`, `DHAN:INDIAVIX`, `DHAN:RELIANCE` (NSE), `DHAN:RELIANCE.BSE`, `DHAN:NIFTY-DEC26-FUT`, `DHAN:CRUDEOIL-DEC26-FUT`; intervals `1m 5m 15m 1h 1d 1w 1M`. Klines, tickers, depth and the `kline`/`ticker`/`depth` streams need a feed: an owner email (`DHAN_OWNER_EMAILS`) or the licensed public feed; otherwise 401 `auth_required` signed out, 403 `broker_not_connected`; socket errors carry the same codes |
+| `GET /api/brokers/dhan/status` | `{ connected, mode: "owner"\|"public"\|null, clientId (masked; owners only), dataPlan, dataValidity, tokenValidity, tokenExpiresAt, publicFeed, error, errorCode }` (signed out too). There is no PUT or DELETE: users can't connect their own Dhan account |
 | `GET /api/markets/derivs/summary?symbol=BTCUSDT` | Binance USD-M mark/index price, funding (current + next time), open interest (+24h change), long/short ratios |
 | `GET /api/markets/derivs/funding?symbol=BTCUSDT&limit=100` | Settled funding rates, oldest first (`startTime`/`endTime` optional) |
 | `GET /api/markets/derivs/oi?symbol=BTCUSDT&period=1h&limit=200` | Open-interest history (`5m`…`1d`, last 30 days) |
@@ -540,7 +537,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@depthwise.invalid` |
 | `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users store their chat id in the Channels view |
 | `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `Depthwise Alerts <alerts@localhost>` |
-| `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys, users' own AI provider keys and Dhan logins (AES-256-GCM). Changing it makes stored keys unreadable |
+| `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys, users' own AI provider keys and the owner's cached Dhan token (AES-256-GCM). Changing it makes stored keys unreadable |
 | `DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET` | unset; the owner's own Dhan login (all three), used for `DHAN_OWNER_EMAILS` users. `DHAN_API_KEY` / `DHAN_API_SECRET` are read by nothing yet |
 | `DHAN_OWNER_EMAILS` | unset; comma-separated emails (confirmed only) that chart through the env Dhan login |
 | `DHAN_PUBLIC_FEED_LICENSED` | unset/off. `true` serves the owner's Dhan feed to every visitor: only with an exchange vendor licence on record |

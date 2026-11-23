@@ -9,11 +9,10 @@ import { openDatabase } from "../../db/index.js";
 import { createRepos } from "../../db/repos/index.js";
 import { PROVIDERS } from "../../exchanges/registry.js";
 import { assertServerUsable, ChartsOnlyError } from "../../exchanges/symbols.js";
-import { fakeDhan, FakeFeedSource, SECRET_A, SECRET_B, TEST_INSTRUMENTS } from "../../test/dhanFakes.js";
+import { fakeDhan, FakeFeedSource, SECRET_A, TEST_INSTRUMENTS } from "../../test/dhanFakes.js";
 import { quotePacket, disconnectPacket } from "../../test/dhanPackets.js";
-import { startTestApp, TEST_ORIGIN, type TestClient } from "../../test/harness.js";
+import { startTestApp, type TestClient } from "../../test/harness.js";
 import { attachHub } from "../../ws/hub.js";
-import { generateAccessToken } from "./client.js";
 import { DhanInstruments } from "./instruments.js";
 import { SEGMENTS } from "./packets.js";
 import { DhanService, dhanService, installDhanService } from "./service.js";
@@ -21,7 +20,6 @@ import { DhanService, dhanService, installDhanService } from "./service.js";
 const ENCRYPTION = "test-encryption-secret-test-encryption-secret";
 const OWNER = { id: "9000000009", pin: "111111", secret: "MFRGGZDFMZTWQ2LKMFRGGZDFMZTWQ2LK" };
 const ALICE = { id: "1000000001", pin: "123456", secret: SECRET_A };
-const BOB = { id: "2000000002", pin: "654321", secret: SECRET_B };
 
 const ENV_KEYS = ["DHAN_CLIENT_ID", "DHAN_PIN", "DHAN_TOTP_SECRET", "DHAN_OWNER_EMAILS", "DHAN_PUBLIC_FEED_LICENSED"] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -34,8 +32,6 @@ function restoreEnv() {
 
 const dhan = fakeDhan({
   [OWNER.id]: { pin: OWNER.pin, totpSecret: OWNER.secret, close: 300 },
-  [ALICE.id]: { pin: ALICE.pin, totpSecret: ALICE.secret, close: 100 },
-  [BOB.id]: { pin: BOB.pin, totpSecret: BOB.secret, close: 200 },
 });
 
 const instruments = () => {
@@ -53,17 +49,17 @@ const closes = (body: unknown) => (body as { close: number }[]).map((c) => c.clo
 describe("Dhan REST access, isolation and the licence switch", () => {
   let app: Awaited<ReturnType<typeof startTestApp>>;
   let alice: TestClient;
-  let bob: TestClient;
   let owner: TestClient;
+  let other: TestClient;
   let anon: TestClient;
 
   beforeAll(async () => {
     ownerEnv();
     app = await startTestApp(undefined, undefined, { dhan: { fetch: dhan.fetch, instruments: instruments(), encryptionSecret: ENCRYPTION, dataDir: null, paceMs: { data: 0, quote: 0 } } });
-    [alice, bob, owner, anon] = [app.client(), app.client(), app.client(), app.client()];
+    [alice, owner, other, anon] = [app.client(), app.client(), app.client(), app.client()];
     await alice.register("alice@example.com");
-    await bob.register("bob@example.com");
     await owner.register("owner@example.com");
+    await other.register("other@example.com");
   });
   afterAll(async () => {
     restoreEnv();
@@ -78,10 +74,22 @@ describe("Dhan REST access, isolation and the licence switch", () => {
     expect(out.status).toBe(401);
     expect(out.body).toMatchObject({ code: "auth_required", broker: "dhan" });
     for (const path of ["/api/klines?symbol=DHAN:NIFTY&interval=1d", "/api/tickers?symbols=DHAN:NIFTY,DHAN:RELIANCE", "/api/depth?symbol=DHAN:RELIANCE"]) {
-      const r = await bob.get(path);
+      const r = await alice.get(path);
       expect(r.status, path).toBe(403);
-      expect(r.body).toEqual({ code: "broker_not_connected", error: "Connect your Dhan account in Settings to see Indian market data", broker: "dhan" });
+      expect(r.body).toEqual({ code: "broker_not_connected", error: "Indian market data isn't available for this account", broker: "dhan" });
     }
+    expect((await alice.get("/api/brokers/dhan/status")).body).toEqual({
+      connected: false,
+      mode: null,
+      clientId: null,
+      dataPlan: null,
+      dataValidity: null,
+      tokenValidity: null,
+      tokenExpiresAt: null,
+      publicFeed: false,
+      error: null,
+      errorCode: null,
+    });
     // The listing is reference data (no prices): anyone may search it.
     const s = await anon.get("/api/symbols?exchange=dhan&q=reli");
     expect(s.status).toBe(200);
@@ -89,62 +97,43 @@ describe("Dhan REST access, isolation and the licence switch", () => {
     expect((await anon.get("/api/symbols?exchange=dhan&q=gift")).body[0]).toMatchObject({ symbol: "DHAN:GIFTNIFTY", assetClass: "index", calendarId: "24x7" });
   });
 
-  it("checks a login live before saving it, and never echoes the PIN", async () => {
-    const wrong = await alice.put("/api/brokers/dhan", { mode: "totp", clientId: ALICE.id, pin: "999999", totpSecret: ALICE.secret });
-    expect(wrong.status).toBe(400);
-    expect(wrong.body.code).toBe("dhan_login_rejected");
-    expect(JSON.stringify(wrong.body)).not.toContain("999999");
-    expect((await alice.put("/api/brokers/dhan", { mode: "totp", clientId: ALICE.id, pin: "12", totpSecret: ALICE.secret })).status).toBe(400);
-    expect((await alice.put("/api/brokers/dhan", { mode: "totp", clientId: ALICE.id, pin: ALICE.pin, totpSecret: "not base32!" })).status).toBe(400);
-    const ok = await alice.put("/api/brokers/dhan", { mode: "totp", clientId: ALICE.id, pin: ALICE.pin, totpSecret: ALICE.secret.toLowerCase() });
-    expect(ok.status).toBe(200);
-    expect(ok.body).toMatchObject({ connected: true, mode: "totp", clientId: "******0001", dataPlan: "Active", dataValidity: "2027-06-30 00:00:00.0", publicFeed: false, error: null });
-    const text = JSON.stringify(ok.body) + JSON.stringify(app.ctx.db.prepare("SELECT * FROM broker_dhan").all());
-    for (const s of [ALICE.pin, ALICE.secret]) expect(text).not.toContain(s);
+  it("has no way for a user to save or remove a Dhan login of their own", async () => {
+    const put = await alice.put("/api/brokers/dhan", { mode: "totp", clientId: ALICE.id, pin: ALICE.pin, totpSecret: ALICE.secret });
+    expect(put.status).toBe(404);
+    expect((await alice.del("/api/brokers/dhan")).status).toBe(404);
+    expect(JSON.stringify(put.body ?? "")).not.toContain(ALICE.pin);
+    // Migration 047 dropped the table the old per-user logins lived in.
+    expect(app.ctx.db.prepare("SELECT name FROM sqlite_master WHERE name = 'broker_dhan'").all()).toEqual([]);
+    expect((await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=1d")).status).toBe(403);
   });
 
-  it("serves each user only through their own login, never through the shared candle cache", async () => {
-    const a = await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3");
+  it("uses the env login for verified owner emails only, never through the shared candle cache", async () => {
+    // Registered but unconfirmed: anyone could have typed the owner's address.
+    expect((await owner.get("/api/brokers/dhan/status")).body).toMatchObject({ connected: false, mode: null });
+    expect((await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=1")).status).toBe(403);
+    app.ctx.db.prepare("UPDATE users SET email_verified_at = 1 WHERE email IN ('owner@example.com', 'other@example.com')").run();
+    expect((await owner.get("/api/brokers/dhan/status")).body).toMatchObject({ connected: true, mode: "owner", clientId: "******0009", dataPlan: "Active", dataValidity: "2027-06-30 00:00:00.0", publicFeed: false, error: null });
+
+    const a = await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3");
     expect(a.status).toBe(200);
-    expect(closes(a.body)).toEqual([100, 100, 100]);
+    expect(closes(a.body)).toEqual([300, 300, 300]);
     expect(a.headers.get("x-cache")).toBe("bypass");
     expect(a.headers.get("cache-control")).toBe("private, no-store");
     expect(app.ctx.db.prepare("SELECT count(*) AS n FROM candles WHERE source LIKE 'dhan%'").get()).toEqual({ n: 0 });
-    // Bob has no feed: Alice's request left nothing he could be served.
-    expect((await bob.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3")).status).toBe(403);
+    // The second owner email is served too; a non-owner still is not.
+    expect(closes((await other.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=1")).body)).toEqual([300]);
+    expect((await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=1")).status).toBe(403);
 
-    // Bob connects with a pasted token: his own account's data, not Alice's.
-    const t = await generateAccessToken(dhan.fetch, { clientId: BOB.id, pin: BOB.pin, totpSecret: BOB.secret });
-    const saved = await bob.put("/api/brokers/dhan", { mode: "token", clientId: BOB.id, accessToken: t.token });
-    expect(saved.body).toMatchObject({ connected: true, mode: "token", clientId: "******0002" });
-    expect(saved.body.tokenValidity).toBe("01/01/2099 09:00");
-    expect(closes((await bob.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3")).body)).toEqual([200, 200, 200]);
-    expect(closes((await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3")).body)).toEqual([100, 100, 100]);
-
-    // A token for Alice's account under Bob's client ID is refused.
-    expect((await bob.put("/api/brokers/dhan", { mode: "token", clientId: ALICE.id, accessToken: t.token })).body.code).toBe("dhan_token_rejected");
-
-    const tick = await alice.get("/api/tickers?symbols=DHAN:NIFTY,DHAN:RELIANCE");
+    const tick = await owner.get("/api/tickers?symbols=DHAN:NIFTY,DHAN:RELIANCE");
     expect(tick.body).toEqual([
-      expect.objectContaining({ symbol: "DHAN:NIFTY", price: 100, open: 95, high: 105, low: 94, changePct: 100 * (10 / 90), source: "dhan" }),
-      expect.objectContaining({ symbol: "DHAN:RELIANCE", price: 100 }),
+      expect.objectContaining({ symbol: "DHAN:NIFTY", price: 300, source: "dhan" }),
+      expect.objectContaining({ symbol: "DHAN:RELIANCE", price: 300 }),
     ]);
     expect(tick.headers.get("cache-control")).toBe("private, no-store");
-    const book = await bob.get("/api/depth?symbol=DHAN:RELIANCE");
-    expect(book.body).toMatchObject({ bids: [[199.95, 5]], asks: [[200.05, 7]], source: "dhan" });
+    expect((await owner.get("/api/depth?symbol=DHAN:RELIANCE")).body).toMatchObject({ source: "dhan" });
     // Intervals Dhan has no candles for are refused up front.
-    expect((await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=4h")).status).toBe(400);
-    expect(closes((await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=1m&limit=2")).body)).toEqual([100, 100]);
-  });
-
-  it("uses the env login for verified owner emails only, which can't be replaced or removed", async () => {
-    // Registered but unconfirmed: anyone could have typed the owner's address.
-    expect((await owner.get("/api/brokers/dhan/status")).body).toMatchObject({ connected: false, mode: null, canSave: true });
-    app.ctx.db.prepare("UPDATE users SET email_verified_at = 1 WHERE email = 'owner@example.com'").run();
-    expect((await owner.get("/api/brokers/dhan/status")).body).toMatchObject({ connected: true, mode: "owner", clientId: "******0009", dataPlan: "Active", canSave: false });
-    expect(closes((await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=1")).body)).toEqual([300]);
-    expect((await owner.put("/api/brokers/dhan", { mode: "totp", clientId: ALICE.id, pin: ALICE.pin, totpSecret: ALICE.secret })).status).toBe(409);
-    expect((await owner.del("/api/brokers/dhan")).body.code).toBe("broker_owner");
+    expect((await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=4h")).status).toBe(400);
+    expect(closes((await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=1m&limit=2")).body)).toEqual([300, 300]);
   });
 
   it("serves the owner's feed to everyone only with DHAN_PUBLIC_FEED_LICENSED", async () => {
@@ -157,13 +146,12 @@ describe("Dhan REST access, isolation and the licence switch", () => {
     expect(r.headers.get("x-cache")).not.toBe("bypass");
     expect(r.headers.get("cache-control")).toMatch(/^public/);
     expect((await anon.get("/api/brokers/dhan/status")).body).toMatchObject({ connected: true, mode: "public", publicFeed: true, clientId: null, dataPlan: null });
-    // Alice is on the shared feed too while it is public (her own login stays saved).
-    expect((await alice.get("/api/brokers/dhan/status")).body).toMatchObject({ mode: "public", saved: { mode: "totp", clientId: "******0001" } });
+    expect((await alice.get("/api/brokers/dhan/status")).body).toMatchObject({ connected: true, mode: "public", clientId: null });
     delete process.env.DHAN_PUBLIC_FEED_LICENSED;
     expect(PROVIDERS.dhan.perUser).toBe(true);
-    // The shared cache now holds owner bars; per-user reads still bypass it.
-    expect(closes((await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3")).body)).toEqual([100, 100, 100]);
-    expect((await bob.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3")).headers.get("x-cache")).toBe("bypass");
+    // Back to owners only; their reads bypass the shared cache again.
+    expect((await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3")).status).toBe(403);
+    expect((await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=1d&limit=3")).headers.get("x-cache")).toBe("bypass");
   });
 
   it("lists Dhan on /api/markets/exchanges with its per-user flag and intervals", async () => {
@@ -171,23 +159,6 @@ describe("Dhan REST access, isolation and the licence switch", () => {
     const d = list.find((v) => v.exchange === "dhan")!;
     expect(d.intervals).toEqual(["1m", "5m", "15m", "1h", "1d", "1w", "1M"]);
     expect(d.provider).toMatchObject({ prefix: "DHAN", perUser: true, chartsOnly: true, defaultQuote: "INR", timezone: "Asia/Kolkata", calendarId: "XNSE", assetClasses: ["index", "stock", "etf", "commodity"] });
-  });
-
-  it("drops a saved login on DELETE", async () => {
-    const r = await alice.del("/api/brokers/dhan");
-    expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ connected: false, saved: null });
-    expect((await alice.get("/api/klines?symbol=DHAN:NIFTY&interval=1d")).status).toBe(403);
-    expect(app.ctx.db.prepare("SELECT count(*) AS n FROM broker_dhan WHERE client_id = ?").get(ALICE.id)).toEqual({ n: 0 });
-  });
-
-  it("checks the Origin of state-changing requests and rate-limits live checks", async () => {
-    const r = await alice.request("PUT", "/api/brokers/dhan", { mode: "totp", clientId: ALICE.id, pin: ALICE.pin, totpSecret: ALICE.secret }, { origin: "https://evil.example" });
-    expect(r.status).toBe(403);
-    expect((await alice.request("DELETE", "/api/brokers/dhan", undefined, { origin: TEST_ORIGIN })).status).toBe(200);
-    let last = 0;
-    for (let i = 0; i < 6; i++) last = (await alice.put("/api/brokers/dhan", { mode: "totp", clientId: ALICE.id, pin: "000000", totpSecret: ALICE.secret })).status;
-    expect(last).toBe(429);
   });
 });
 
@@ -230,16 +201,12 @@ describe("Dhan live streams", () => {
   let t = Date.parse("2026-11-23T05:00:00Z");
   const users: Record<string, string> = {};
   // Its own fake Dhan on the test clock (TOTP codes follow it).
-  const live = fakeDhan(
-    {
-      [ALICE.id]: { pin: ALICE.pin, totpSecret: ALICE.secret, close: 100 },
-      [BOB.id]: { pin: BOB.pin, totpSecret: BOB.secret, close: 200 },
-    },
-    () => t,
-  );
+  const live = fakeDhan({ [OWNER.id]: { pin: OWNER.pin, totpSecret: OWNER.secret, close: 300 } }, () => t);
 
   beforeAll(async () => {
     restoreEnv();
+    // Alice and Bob are both owner emails: one server login, but a socket each.
+    Object.assign(process.env, { DHAN_CLIENT_ID: OWNER.id, DHAN_PIN: OWNER.pin, DHAN_TOTP_SECRET: OWNER.secret, DHAN_OWNER_EMAILS: "alice@example.com,bob@example.com" });
     svc = installDhanService(
       new DhanService({
         db,
@@ -257,9 +224,6 @@ describe("Dhan live streams", () => {
       }),
     );
     for (const name of ["alice", "bob", "carol"]) users[name] = repos.users.create({ email: `${name}@example.com`, displayName: name, passwordHash: "x", emailVerified: true }).id;
-    await svc.save(users.alice, { mode: "totp", clientId: ALICE.id, pin: ALICE.pin, totpSecret: ALICE.secret });
-    t += 130_000;
-    await svc.save(users.bob, { mode: "totp", clientId: BOB.id, pin: BOB.pin, totpSecret: BOB.secret });
     server = createServer();
     hub = attachHub(server, {
       maxSubscriptions: 10,
@@ -274,6 +238,7 @@ describe("Dhan live streams", () => {
   });
 
   afterAll(async () => {
+    restoreEnv();
     hub.close();
     svc.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -322,7 +287,7 @@ describe("Dhan live streams", () => {
     const c = await connect("carol");
     c.ws.send(sub("DHAN:NIFTY"));
     await until(() => c.frames.length > 0);
-    expect(c.frames[0]).toMatchObject({ type: "error", code: "broker_not_connected", error: "Connect your Dhan account in Settings to see Indian market data" });
+    expect(c.frames[0]).toMatchObject({ type: "error", code: "broker_not_connected", error: "Indian market data isn't available for this account" });
     const anon = await connect();
     anon.ws.send(sub("DHAN:NIFTY"));
     await until(() => anon.frames.length > 0);
@@ -334,7 +299,7 @@ describe("Dhan live streams", () => {
     const source = sourceOf(users.alice);
     const endpoint = source.protocol.url as () => Promise<{ url: string }>;
     const first = new URL((await endpoint()).url);
-    expect(first.searchParams.get("clientId")).toBe(ALICE.id);
+    expect(first.searchParams.get("clientId")).toBe(OWNER.id);
     expect(first.searchParams.get("authType")).toBe("2");
     const logins = live.state.logins;
     source.push(disconnectPacket(807));
@@ -343,14 +308,7 @@ describe("Dhan live streams", () => {
     const second = new URL((await endpoint()).url);
     expect(live.state.logins).toBe(logins + 1);
     expect(second.searchParams.get("token")).not.toBe(first.searchParams.get("token"));
-    expect(live.clientOf(second.searchParams.get("token")!)).toBe(ALICE.id);
+    expect(live.clientOf(second.searchParams.get("token")!)).toBe(OWNER.id);
     expect(feed.session.logins).toBeGreaterThan(0);
-  });
-
-  it("stops a user's upstream when they disconnect their account", async () => {
-    const source = sourceOf(users.bob);
-    await svc.remove(users.bob);
-    expect(source.stopped).toBe("Your Dhan account was disconnected");
-    expect(() => svc.resolve(users.bob)).toThrow("Connect your Dhan account");
   });
 });
