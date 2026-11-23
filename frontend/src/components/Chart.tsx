@@ -48,8 +48,8 @@ import { useIndiaVersion } from "@/hooks/useIndiaData";
 import { accessOfError, isIndianSymbol, type IndiaAccess } from "@/lib/indianData";
 import IndiaUnavailable from "./IndiaUnavailable";
 import { FeedBadge } from "@/components/MarketBadges";
-import { decimalsOf, pricePrecisionFor, timezoneOf, type FeedMeta } from "@/lib/markets";
-import { calendarIdFor, type CalendarId } from "@/lib/calendar";
+import { calendarIdOf, decimalsOf, pricePrecisionFor, timezoneOf, type FeedMeta } from "@/lib/markets";
+import type { CalendarId } from "@/lib/calendar";
 import { exchangeTickLabel, exchangeTimeLabel } from "@/lib/calendarFormat";
 import { useInstrument } from "@/lib/useVenues";
 import { ChartOverlays, useChartPluginHost, type ChartCellState, type PaneSlot } from "@/lib/chartPluginHost";
@@ -715,7 +715,7 @@ export default function Chart(props: Props) {
     const chart = chartRef.current;
     if (!chart) return;
     const candles = shown();
-    const plots = indicatorPlots(candles, drawnIndicators(indicators, indicatorsHidden), undefined, calendarIdFor(symbol));
+    const plots = indicatorPlots(candles, drawnIndicators(indicators, indicatorsHidden), undefined, calendarIdOf(symbol));
     const signature = plots.map(signatureOf).join(";") + `@${precisionRef.current}`;
     plotsRef.current = plots;
 
@@ -861,7 +861,7 @@ export default function Chart(props: Props) {
     }
     mainRef.current?.update(mainPoint(bar, type));
     volumeRef.current?.update(volumeBar(candle));
-    plotsRef.current = updatePlotsTail(list, drawnIndicators(live.current.indicators, getCanvasModes().hidden.indicators), plotSeries.current, calendarIdFor(live.current.symbol));
+    plotsRef.current = updatePlotsTail(list, drawnIndicators(live.current.indicators, getCanvasModes().hidden.indicators), plotSeries.current, calendarIdOf(live.current.symbol));
     if (!hoveringRef.current) setLegend(legendOf(candle));
     plugins.emitBar(candle);
   });

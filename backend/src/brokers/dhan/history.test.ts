@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { TEST_INSTRUMENTS } from "../../test/dhanFakes.js";
-import { fetchKlines, fromColumnar, inSession, resample } from "./history.js";
+import { clearPreviousCloses, fetchKlines, fromColumnar, inSession, lastSessionDate, previousClose, quoteSessionDate, quoteTicker, resample } from "./history.js";
 import type { DhanSession } from "./session.js";
 
 const IST = (s: string) => Date.parse(`${s}+05:30`) / 1000;
 const NIFTY = TEST_INSTRUMENTS[0];
 const GIFT = TEST_INSTRUMENTS[1];
+const RELIANCE = TEST_INSTRUMENTS[2];
 
 /** A session stand-in that records request bodies and answers from `answer`. */
 function fakeSession(answer: (path: string, body: Record<string, string>) => unknown) {
@@ -98,5 +99,63 @@ describe("Dhan history", () => {
       expect(c.body.fromDate).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
       expect(Date.parse(c.body.toDate.replace(" ", "T")) - Date.parse(c.body.fromDate.replace(" ", "T"))).toBeLessThanOrEqual(90 * 86_400_000);
     }
+  });
+});
+
+describe("Dhan day change (previous close)", () => {
+  // Seen live after the NSE close: ohlc.close is today's close (= last_price), not yesterday's.
+  const afterClose = { last_price: 1351, last_trade_time: "2026-11-23 15:29:59", volume: 10, ohlc: { open: 1370, high: 1380, low: 1345, close: 1351 } };
+
+  it("measures the change from the previous session's close, never from ohlc.close", () => {
+    expect(quoteTicker("RELIANCE", afterClose).changePct).toBe(0);
+    const t = quoteTicker("RELIANCE", afterClose, 1377.5);
+    expect(t.changePct).toBeCloseTo(((1351 - 1377.5) / 1377.5) * 100, 10);
+    expect(t).toMatchObject({ price: 1351, open: 1370, high: 1380, low: 1345 });
+    // Without a known previous close, a non-zero net_change stands in (price - net_change).
+    expect(quoteTicker("RELIANCE", { ...afterClose, net_change: -26.5 }).changePct).toBeCloseTo(((1351 - 1377.5) / 1377.5) * 100, 10);
+    // An insane net_change (previous close <= 0) is ignored.
+    expect(quoteTicker("RELIANCE", { ...afterClose, net_change: 5000 }).changePct).toBe(0);
+  });
+
+  it("reads the last daily bar strictly before the session date, once per instrument per day", async () => {
+    clearPreviousCloses();
+    const bars = { ...columns([IST("2026-11-19T00:00:00"), IST("2026-11-20T00:00:00"), IST("2026-11-23T00:00:00")]), close: [1360, 1377.5, 1351] };
+    const { session, calls } = fakeSession(() => bars);
+    const now = Date.parse("2026-11-23T16:00:00Z");
+    expect(await previousClose(session, RELIANCE, "2026-11-23", now)).toBe(1377.5);
+    expect(await previousClose(session, RELIANCE, "2026-11-23", now + 5000)).toBe(1377.5);
+    expect(calls).toEqual([{ path: "/charts/historical", body: { securityId: "2885", exchangeSegment: "NSE_EQ", instrument: "EQUITY", fromDate: "2026-11-09", toDate: "2026-11-23" } }]);
+    // A new session date is a new read.
+    expect(await previousClose(session, RELIANCE, "2026-11-24", now)).toBe(1351);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("retries a failed read only after a minute, not on every ticker poll", async () => {
+    clearPreviousCloses();
+    let fail = true;
+    const { session, calls } = fakeSession(() => {
+      if (fail) throw new Error("DH-904 rate limited");
+      return { ...columns([IST("2026-11-20T00:00:00")]), close: [1377.5] };
+    });
+    const now = Date.parse("2026-11-23T16:00:00Z");
+    expect(await previousClose(session, RELIANCE, "2026-11-23", now)).toBeNull();
+    fail = false;
+    expect(await previousClose(session, RELIANCE, "2026-11-23", now + 1000)).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect(await previousClose(session, RELIANCE, "2026-11-23", now + 61_000)).toBe(1377.5);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("picks the session a quote belongs to: its last trade's IST date, else the latest session by now", () => {
+    const monday2145 = Date.parse("2026-11-23T16:15:00Z");
+    expect(quoteSessionDate(RELIANCE, { last_trade_time: "2026-11-23 15:29:59" }, monday2145)).toBe("2026-11-23");
+    expect(quoteSessionDate(RELIANCE, { last_trade_time: "20/11/2026 15:29:59" }, monday2145)).toBe("2026-11-20");
+    // Sunday: the latest NSE session is Friday's.
+    expect(quoteSessionDate(NIFTY, {}, Date.parse("2026-11-22T06:00:00Z"))).toBe("2026-11-20");
+    // Monday before 09:15 IST: still Friday.
+    expect(lastSessionDate(NIFTY, Date.parse("2026-11-23T03:00:00Z"))).toBe("2026-11-20");
+    expect(lastSessionDate(NIFTY, Date.parse("2026-11-23T04:00:00Z"))).toBe("2026-11-23");
+    // 24x7 (GIFT NIFTY, MCX): today.
+    expect(lastSessionDate(GIFT, Date.parse("2026-11-22T06:00:00Z"))).toBe("2026-11-22");
   });
 });

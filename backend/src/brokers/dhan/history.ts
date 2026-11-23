@@ -203,10 +203,18 @@ type QuoteAnswer = { data?: Partial<Record<Segment, Record<string, QuoteRow>>> }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
 
-/** A Dhan quote as a Ticker (`symbol` = the DHAN symbol). Zero day fields count as missing. */
-export function quoteTicker(symbol: string, q: QuoteRow): Ticker {
+/**
+ * A Dhan quote as a Ticker (`symbol` = the DHAN symbol). Zero day fields count as missing.
+ *
+ * `prevClose` is the previous session's close (see previousClose). The quote's own `ohlc.close` is
+ * NOT that: after the close Dhan puts today's close there (equal to last_price), so the change
+ * read 0%. Without `prevClose`, a non-zero `net_change` (last_price minus the previous close) is
+ * used when it gives a positive price; otherwise the change is 0.
+ */
+export function quoteTicker(symbol: string, q: QuoteRow, prevClose: number | null = null): Ticker {
   const price = num(q.last_price);
-  const prev = num(q.ohlc?.close);
+  const net = num(q.net_change);
+  const prev = prevClose && prevClose > 0 ? prevClose : net !== 0 && price - net > 0 ? price - net : 0;
   const open = num(q.ohlc?.open) || price;
   return {
     symbol,
@@ -258,6 +266,60 @@ export async function todayBar(session: DhanSession, inst: DhanInstrument, now: 
   if (!traded) return null;
   return { time: istMidnightMs(today) / 1000, open, high: Math.max(num(q.ohlc?.high), price, open), low: Math.min(num(q.ohlc?.low) || price, price, open), close: price, volume: num(q.volume) };
 }
+
+/**
+ * The IST date of the latest session that has opened by `now`: today once its session opened,
+ * else the last trading day before (24x7 instruments: today).
+ */
+export function lastSessionDate(inst: DhanInstrument, now: number): string {
+  const today = istDate(now);
+  if (inst.calendarId === "24x7") return today;
+  const cal = getCalendar(inst.calendarId);
+  for (let d = 0, date = today; d < 15; d++, date = addDays(date, -1)) {
+    const s = sessionOn(cal, date);
+    if (s && now >= s.open) return date;
+  }
+  return today;
+}
+
+/** The session a quote belongs to: the IST date of its last trade, else the latest session by `now`. */
+export function quoteSessionDate(inst: DhanInstrument, q: { last_trade_time?: string } | undefined, now: number): string {
+  const ltt = parseIstLocal(q?.last_trade_time);
+  return Number.isFinite(ltt) && ltt <= now + DAY_MS ? istDate(ltt) : lastSessionDate(inst, now);
+}
+
+/** Previous closes per login, instrument and session date (one /charts/historical call per day each). */
+const prevCloses = new Map<string, { at: number; value: Promise<number | null> }>();
+/** A failed read is tried again after this long, not on every ticker poll. */
+const PREV_RETRY_MS = 60_000;
+
+/**
+ * The close of the last daily bar strictly before `sessionDate` ("YYYY-MM-DD", IST): the previous
+ * close a day's change is measured from. Cached per instrument and date, so ticker polls and feed
+ * subscriptions cost one historical call per instrument per day (Dhan data API: 5/s). Null when
+ * Dhan has no earlier bar or can't be reached.
+ */
+export function previousClose(session: DhanSession, inst: DhanInstrument, sessionDate: string, now = Date.now()): Promise<number | null> {
+  const key = `${session.fingerprint}|${inst.segment}:${inst.securityId}|${sessionDate}`;
+  const hit = prevCloses.get(key);
+  if (hit && (now - hit.at < PREV_RETRY_MS || hit.value !== FAILED)) return hit.value;
+  if (prevCloses.size > 5000) prevCloses.clear();
+  const entry = { at: now, value: FAILED as Promise<number | null> };
+  const before = istMidnightMs(sessionDate) / 1000;
+  entry.value = daily(session, inst, addDays(sessionDate, -14), sessionDate).then(
+    (bars) => bars.filter((b) => b.time < before && b.close > 0).at(-1)?.close ?? null,
+    () => {
+      entry.value = FAILED;
+      return null;
+    },
+  );
+  prevCloses.set(key, entry);
+  return entry.value;
+}
+const FAILED: Promise<number | null> = Promise.resolve(null);
+
+/** Tests: forget cached previous closes. */
+export const clearPreviousCloses = () => prevCloses.clear();
 
 /** The 5-level book of a quote (price > 0 levels only). */
 export function quoteDepth(q: QuoteRow): Depth {

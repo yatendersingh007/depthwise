@@ -1,5 +1,5 @@
 import { API_URL } from "./api";
-import { calendarFor, type CalendarId } from "./calendar";
+import { calendarFor, calendarIdFor, getCalendar, isOpen, type CalendarId } from "./calendar";
 import { precisionFor } from "./format";
 import { INTERVAL_SECONDS, TIMEFRAMES, type Interval } from "./types";
 
@@ -620,6 +620,40 @@ export function feedBadge(meta: FeedMeta, now: number): FeedBadge {
     case "closed":
       return { text: "CLOSED", tone: "closed", title: `Market closed. Last value ${at}` };
   }
+}
+
+/**
+ * The trading calendar of a market: its instrument's once loaded (GIFT NIFTY and MCX are 24x7, BSE
+ * is XBOM), else its venue's (XNSE for Dhan), else what the id's prefix says (lib/calendar).
+ */
+export function calendarIdOf(id: string): CalendarId {
+  const inst = instruments.get(id);
+  if (inst) return inst.calendarId;
+  const ref = parseSymbol(id);
+  if (ref.exchange === "dhan") {
+    // Before the instrument loads: GIFT NIFTY is 24x7; a future may be MCX (24x7) or NSE F&O, so it
+    // gets 24x7 too (never a false CLOSED) until its instrument says.
+    if (ref.symbol === "GIFTNIFTY" || /-FUT$/.test(ref.symbol)) return "24x7";
+    if (ref.symbol.endsWith(".BSE")) return "XBOM";
+  }
+  const venue = knownVenues().find((e) => e.id === ref.exchange);
+  return venue && venue.calendarId !== "24x7" ? venue.calendarId : calendarIdFor(id);
+}
+
+/**
+ * The freshness badge for a value of `symbol`: feedBadge, except that a "live" feed on a market with
+ * sessions (NSE, BSE...) reads CLOSED outside its session, since nothing trades then (indices keep
+ * ticking after 15:30 IST). 24x7 markets (crypto, GIFT NIFTY, MCX) are unchanged.
+ */
+export function sessionFeedBadge(symbol: string, meta: FeedMeta, now: number): FeedBadge {
+  if (meta.feed === "live") {
+    const cal = calendarIdOf(symbol);
+    if (cal !== "24x7" && !isOpen(getCalendar(cal), now)) {
+      const b = feedBadge({ ...meta, feed: "closed" }, now);
+      return { ...b, title: `Market closed (outside the ${cal} session). Last update ${utcClock(meta.asOf)}` };
+    }
+  }
+  return feedBadge(meta, now);
 }
 
 /** "Snapshot 14:05 UTC": the label for a polled value that is not streaming. */

@@ -9,7 +9,7 @@ import type { Candle, TopicSource } from "../../exchanges/types.js";
 import { createSecretBox, type SecretBox } from "../../security/secretBox.js";
 import { feedUrl, type DhanFetch, type DhanProfile } from "./client.js";
 import { createDhanFeed } from "./feed.js";
-import { fetchKlines, type DhanInterval } from "./history.js";
+import { fetchKlines, lastSessionDate, previousClose, type DhanInterval } from "./history.js";
 import { DhanInstruments, type DhanInstrument, type MasterFetch } from "./instruments.js";
 import { AUTH_DISCONNECTS } from "./packets.js";
 import { dhanPublicFeedActive } from "./provider.js";
@@ -204,6 +204,7 @@ export class DhanService {
         const bars = await fetchKlines(current().session, inst, interval, { limit: 2 }, this.now());
         return bars.at(-1) ?? null;
       },
+      prevClose: (inst) => previousClose(current().session, inst, lastSessionDate(inst, this.now()), this.now()),
       onDisconnect: (reason) => {
         // 807 token expired / 808-809 invalid: drop the token, so the reconnect signs in again.
         if (AUTH_DISCONNECTS.has(reason)) {

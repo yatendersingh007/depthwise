@@ -10,7 +10,7 @@ import { useIndiaStatus, useIndiaVersion } from "@/hooks/useIndiaData";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { accessOfError, INDIA_DEFAULTS, INDIA_UNAVAILABLE, isIndianSymbol, refusedInBatch } from "@/lib/indianData";
 import { useWorkspace } from "@/lib/workspace";
-import { baseOf, feedBadge, feedMetaOf, quoteOf, type FeedMeta } from "@/lib/markets";
+import { baseOf, feedMetaOf, quoteOf, sessionFeedBadge, type FeedMeta } from "@/lib/markets";
 import { Icon } from "./shell/Icon";
 import MarketBadges from "./MarketBadges";
 
@@ -99,7 +99,7 @@ export default function Watchlist({ symbols, active, onSelect, onRemove }: Props
   });
 
   // The live dot's meaning in plain view (its tooltip never shows on touch screens).
-  const anyLive = all.some((s) => feeds[s] && feedBadge(feeds[s], Math.max(now, feeds[s].asOf)).tone === "live");
+  const anyLive = all.some((s) => feeds[s] && sessionFeedBadge(s, feeds[s], Math.max(now, feeds[s].asOf)).tone === "live");
   const anyRefused = all.some((s) => refused.has(s) && !tickers[s]);
 
   const row = (s: string, group: "mine" | "india") => {

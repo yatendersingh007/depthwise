@@ -43,6 +43,7 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `<VENDOR>_API_KEY` | backend | Any provider registered with `requiresEnv` in the provider registry (`backend/src/exchanges/registry.ts`) is served only once its variable is set. The frontend lists venues from `/api/markets/exchanges`, so nothing else changes |
 | `BILLING_ENABLED` / `BILLING_SANDBOX` | backend | Leave unset (checkout off, sandbox on) until Binance's written OK (data-lic-14); see "Payments" |
 | `RAZORPAY_*` / `PADDLE_*` | backend | Payment provider keys, plan ids and webhook secrets (see "Payments"); the secrets go in your secret store |
+| `DHAN_CLIENT_ID` / `DHAN_PIN` / `DHAN_TOTP_SECRET` / `DHAN_OWNER_EMAILS` | backend | Indian market data through the owner's Dhan login (secrets in your secret store). **Only ONE server process may use a given Dhan login:** each login invalidates the previous token (Dhan answers 808 to the old one), so staging, CI, a local dev server or a second replica must never share the production `DHAN_*` credentials. Leave `DHAN_PUBLIC_FEED_LICENSED` off unless a vendor licence is on record |
 | `NEXT_PUBLIC_API_URL` | frontend (build time) | `https://api.example.com` |
 | `NEXT_PUBLIC_WS_URL` | frontend (build time) | Only if the socket lives elsewhere; defaults to `wss://<api>/ws` |
 
@@ -406,6 +407,10 @@ location /ws {
 Set `TRUST_PROXY=loopback` (or `1`) when the proxy runs on the same host.
 
 ## 4. Scaling notes
+
+- **Dhan is single-instance.** One Dhan login can hold one valid token, and a new login invalidates
+  the previous one. Run the Dhan feed on one backend process only; a second replica (or staging/CI)
+  with the same `DHAN_*` credentials would log the first one out over and over.
 
 - **One upstream connection per instance.** Each backend process keeps a single Binance WebSocket and
   ref-counts streams, so N browsers watching BTC cost one upstream subscription. Binance limits one

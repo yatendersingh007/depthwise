@@ -1,7 +1,7 @@
 import { UpstreamError } from "../../exchanges/http.js";
 import type { ExchangeAdapter, MarketSymbol, StreamTopic, Ticker } from "../../exchanges/types.js";
 import { topicOf } from "./feed.js";
-import { DHAN_INTERVALS, fetchKlines, fetchQuotes, isDhanInterval, quoteDepth, quoteTicker } from "./history.js";
+import { DHAN_INTERVALS, fetchKlines, fetchQuotes, isDhanInterval, previousClose, quoteDepth, quoteSessionDate, quoteTicker } from "./history.js";
 import type { DhanInstrument } from "./instruments.js";
 import { dhanService } from "./service.js";
 
@@ -70,12 +70,16 @@ export const dhanAdapter: ExchangeAdapter = {
       hit.value.catch(() => quoteMemo.delete(key));
     }
     const quotes = (await hit.value) as Awaited<ReturnType<typeof fetchQuotes>>;
-    const out: Ticker[] = [];
-    for (const i of insts) {
-      const q = quotes.get(i);
-      if (q) out.push(quoteTicker(i.symbol, q));
-    }
-    return out;
+    // The change is measured from the previous session's close (cached per instrument per day).
+    const rows = await Promise.all(
+      insts.map(async (i) => {
+        const q = quotes.get(i);
+        if (!q) return null;
+        const prev = await previousClose(feed.session, i, quoteSessionDate(i, q, now), now);
+        return quoteTicker(i.symbol, q, prev);
+      }),
+    );
+    return rows.filter((t): t is Ticker => t !== null);
   },
 
   async depth(symbol, _limit, ctx) {

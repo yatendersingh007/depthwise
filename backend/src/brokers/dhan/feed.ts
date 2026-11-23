@@ -147,6 +147,11 @@ export interface DhanFeedOptions {
   bySecurity: (segment: Segment, securityId: string) => DhanInstrument | undefined;
   /** The latest REST bar for a kline topic, to merge with live bars. */
   seed: (inst: DhanInstrument, interval: DhanInterval) => Promise<Candle | null>;
+  /**
+   * The previous session's close for an instrument, to seed its ticker's change: Dhan sends the
+   * prev-close packet (code 6) for some subscriptions (NSE_EQ) but not for indices in quote mode.
+   */
+  prevClose?: (inst: DhanInstrument) => Promise<number | null>;
   /** Dhan closed the feed with a reason (807 = token expired). */
   onDisconnect?: (reason: number) => void;
   now?: () => number;
@@ -208,6 +213,23 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
     return out;
   };
 
+  const newState = (): InstState => ({ ltp: 0, prevClose: 0, dayOpen: 0, dayHigh: 0, dayLow: 0, volume: 0, atp: 0, lastVolume: -1 });
+
+  /** Seeds an instrument's previous close (a code-6 packet, when Dhan sends one, wins). */
+  const seedPrevClose = (key: string, inst: DhanInstrument) => {
+    if (!opts.prevClose) return;
+    const gen = generation;
+    opts
+      .prevClose(inst)
+      .catch(() => null)
+      .then((prev) => {
+        if (gen !== generation || !prev || !(prev > 0) || !byInst.has(key)) return;
+        let s = states.get(key);
+        if (!s) states.set(key, (s = newState()));
+        if (s.prevClose === 0) s.prevClose = prev;
+      });
+  };
+
   const startSeed = (topic: string, inst: DhanInstrument, interval: DhanInterval, builder: BarBuilder) => {
     const gen = generation;
     opts
@@ -230,7 +252,10 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
       let set = byInst.get(key);
       if (subscribe) {
         topics.add(topic);
-        if (!set) byInst.set(key, (set = new Set()));
+        if (!set) {
+          byInst.set(key, (set = new Set()));
+          seedPrevClose(key, inst);
+        }
         set.add(topic);
         if (p.kind === "k" && p.interval && !builders.has(topic)) {
           const b = new BarBuilder(p.interval, anchorFor(inst));
@@ -282,7 +307,7 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
 
   function apply(p: Packet, key: string, inst: DhanInstrument, held: Set<string>): StreamMessage[] {
     let s = states.get(key);
-    if (!s) states.set(key, (s = { ltp: 0, prevClose: 0, dayOpen: 0, dayHigh: 0, dayLow: 0, volume: 0, atp: 0, lastVolume: -1 }));
+    if (!s) states.set(key, (s = newState()));
     let traded = false;
     let volumeDelta = 0;
     switch (p.kind) {

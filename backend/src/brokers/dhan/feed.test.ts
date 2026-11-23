@@ -9,7 +9,11 @@ import { SEGMENTS } from "./packets.js";
 /** 2026-11-23 10:00:20 IST. */
 const NOW = Date.parse("2026-11-23T04:30:20Z");
 
-function feed(list: DhanInstrument[] = TEST_INSTRUMENTS, seed: (i: DhanInstrument, iv: string) => Promise<Candle | null> = async () => null) {
+function feed(
+  list: DhanInstrument[] = TEST_INSTRUMENTS,
+  seed: (i: DhanInstrument, iv: string) => Promise<Candle | null> = async () => null,
+  prevClose?: (i: DhanInstrument) => Promise<number | null>,
+) {
   let t = NOW;
   const disconnects: number[] = [];
   const bySymbol = new Map(list.map((i) => [i.symbol, i]));
@@ -20,6 +24,7 @@ function feed(list: DhanInstrument[] = TEST_INSTRUMENTS, seed: (i: DhanInstrumen
     bySymbol: (s) => bySymbol.get(s),
     bySecurity: (seg, id) => bySec.get(`${seg}:${id}`),
     seed,
+    prevClose,
     onDisconnect: (r) => disconnects.push(r),
     now: () => t,
   });
@@ -114,5 +119,20 @@ describe("Dhan feed protocol", () => {
     expect(p.parseBinary!(tickerPacket(SEGMENTS.IDX_I, 13, 24000, 0))).toEqual([]);
     expect(p.subscribe(["t|NIFTY"], 2)).toHaveLength(1);
     expect(p.parseBinary!(tickerPacket(SEGMENTS.IDX_I, 13, 24000, 0))).toHaveLength(1);
+  });
+
+  it("seeds the previous close for instruments Dhan sends no prev-close packet for (indices in quote mode)", async () => {
+    const asked: string[] = [];
+    const { p } = feed(TEST_INSTRUMENTS, async () => null, async (i) => (asked.push(i.symbol), i.symbol === "NIFTY" ? 24000 : 1377.5));
+    p.subscribe(["t|NIFTY", "k|NIFTY|1d", "t|RELIANCE"], 1);
+    await settle();
+    // One read per instrument, however many topics it has.
+    expect(asked).toEqual(["NIFTY", "RELIANCE"]);
+    const [nifty] = p.parseBinary!(quotePacket(SEGMENTS.IDX_I, 13, { ltp: 24240 })) as Extract<StreamMessage, { type: "ticker" }>[];
+    expect(nifty.ticker.changePct).toBeCloseTo(1, 10);
+    // A prev-close packet from Dhan wins over the seed.
+    const msgs = p.parseBinary!(Buffer.concat([prevClosePacket(SEGMENTS.NSE_EQ, 2885, 1400), quotePacket(SEGMENTS.NSE_EQ, 2885, { ltp: 1351 })]));
+    const rel = msgs.find((m) => m.type === "ticker") as Extract<StreamMessage, { type: "ticker" }>;
+    expect(rel.ticker.changePct).toBeCloseTo(((1351 - 1400) / 1400) * 100, 10);
   });
 });

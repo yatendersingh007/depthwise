@@ -18,6 +18,9 @@ import {
   unavailableView,
 } from "./indianData";
 import {
+  calendarIdOf,
+  rememberInstruments,
+  sessionFeedBadge,
   CHARTS_ONLY_NOTE,
   exchangeInfo,
   fallbackInterval,
@@ -231,3 +234,37 @@ describe("charts-only gating", () => {
     expect(AI_CHARTS_ONLY_NOTE).toMatch(/^Not available for Indian market data/);
   });
 });
+
+describe("session-aware freshness badge", () => {
+  const live = (asOf: number) => ({ feed: "live" as const, delaySec: 0, asOf });
+  // Monday 23 Nov 2026: 11:00 IST (open) and 21:30 IST (after the NSE close).
+  const open = Date.parse("2026-11-23T05:30:00Z");
+  const night = Date.parse("2026-11-23T16:00:00Z");
+
+  it("reads CLOSED for a live NSE/BSE value outside the session, LIVE inside it", () => {
+    expect(sessionFeedBadge("DHAN:NIFTY", live(open), open)).toMatchObject({ text: "LIVE", tone: "live" });
+    expect(sessionFeedBadge("DHAN:NIFTY", live(night), night)).toMatchObject({ text: "CLOSED", tone: "closed" });
+    expect(sessionFeedBadge("DHAN:RELIANCE.BSE", live(night), night).text).toBe("CLOSED");
+    // Saturday noon IST.
+    const sat = Date.parse("2026-11-28T06:30:00Z");
+    expect(sessionFeedBadge("DHAN:RELIANCE", live(sat), sat).text).toBe("CLOSED");
+  });
+
+  it("leaves 24x7 markets (crypto, GIFT NIFTY, MCX) as they were", () => {
+    expect(sessionFeedBadge("BTCUSDT", live(night), night).text).toBe("LIVE");
+    expect(sessionFeedBadge("DHAN:GIFTNIFTY", live(night), night).text).toBe("LIVE");
+    expect(sessionFeedBadge("DHAN:CRUDEOIL-DEC26-FUT", live(night), night).text).toBe("LIVE");
+    // A delayed value keeps its own label.
+    expect(sessionFeedBadge("DHAN:NIFTY", { feed: "delayed", delaySec: 900, asOf: night }, night).text).toBe("DELAYED 15M");
+  });
+
+  it("follows the instrument's calendar once loaded", () => {
+    expect(calendarIdOf("DHAN:NIFTY-DEC26-FUT")).toBe("24x7");
+    rememberInstruments([{ id: "DHAN:NIFTY-DEC26-FUT", baseAsset: "NIFTY", quoteAsset: "INR", assetClass: "index", calendarId: "XNSE" }]);
+    expect(calendarIdOf("DHAN:NIFTY-DEC26-FUT")).toBe("XNSE");
+    expect(sessionFeedBadge("DHAN:NIFTY-DEC26-FUT", live(night), night).text).toBe("CLOSED");
+    expect(calendarIdOf("DHAN:NIFTY")).toBe("XNSE");
+    expect(calendarIdOf("BTCUSDT")).toBe("24x7");
+  });
+});
+

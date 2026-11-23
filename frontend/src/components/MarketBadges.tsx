@@ -1,7 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { exchangeInfo, feedBadge, INDEX_LIKE_NOTE, isIndexLikeTicker, parseSymbol, type FeedMeta } from "@/lib/markets";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { calendarIdOf, exchangeInfo, INDEX_LIKE_NOTE, isIndexLikeTicker, loadInstrument, parseSymbol, sessionFeedBadge, subscribeInstruments, type FeedMeta } from "@/lib/markets";
+
+/**
+ * The calendar a badge's market follows, re-read when its instrument loads. Indian markets load
+ * their instrument here (GIFT NIFTY and MCX are 24x7, the rest follow the NSE/BSE session).
+ */
+function useCalendarId(symbol: string) {
+  const indian = parseSymbol(symbol).exchange === "dhan";
+  useEffect(() => {
+    if (indian) void loadInstrument(symbol);
+  }, [symbol, indian]);
+  return useSyncExternalStore(
+    subscribeInstruments,
+    () => calendarIdOf(symbol),
+    () => calendarIdOf(symbol),
+  );
+}
 import styles from "./MarketBadges.module.css";
 
 interface Props {
@@ -28,7 +44,9 @@ export default function MarketBadges({ symbol, always = false, feed, now, compac
   const market = feedOnly ? "spot" : kind;
   const showExchange = !feedOnly && (always || exchange !== "binance" || kind !== "spot");
   const token = !feedOnly && isIndexLikeTicker(symbol);
-  const fresh = feed ? feedBadge(feed, now ?? feed.asOf) : null;
+  // Re-render when the instrument's calendar becomes known (a live feed outside its session reads CLOSED).
+  useCalendarId(symbol);
+  const fresh = feed ? sessionFeedBadge(symbol, feed, now ?? feed.asOf) : null;
   if (!showExchange && market === "spot" && !token && !fresh) return null;
   return (
     <span className={`${styles.badges} ${feedOnly ? styles.feedOnly : ""}`} data-feed-badge={feedOnly || undefined}>
