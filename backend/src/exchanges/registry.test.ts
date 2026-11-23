@@ -44,7 +44,7 @@ afterEach(() => {
 describe("provider registry", () => {
   it("has the built-in crypto venues as plain data", () => {
     expect(isExchange("binance")).toBe(true);
-    expect(PROVIDERS.binance).toMatchObject({ prefix: "BINANCE", assetClasses: ["crypto", "commodity"], calendarId: "24x7", timezone: "UTC", defaultQuote: "USDT" });
+    expect(PROVIDERS.binance).toMatchObject({ prefix: "BINANCE", assetClasses: ["crypto", "commodity", "stock", "etf"], calendarId: "24x7", timezone: "UTC", defaultQuote: "USDT" });
     expect(providerByPrefix("okx")?.exchange).toBe("okx");
     expect(() => unregisterProvider("binance")).toThrow();
   });
@@ -136,7 +136,7 @@ describe("instrument routes", () => {
 
       const venues = await app.client().get("/api/markets/exchanges");
       const binance = (venues.body as { exchange: string; provider: Record<string, unknown> }[]).find((v) => v.exchange === "binance")!;
-      expect(binance.provider).toMatchObject({ prefix: "BINANCE", assetClasses: ["crypto", "commodity"], defaultQuote: "USDT", timezone: "UTC", calendarId: "24x7", perUser: false });
+      expect(binance.provider).toMatchObject({ prefix: "BINANCE", assetClasses: ["crypto", "commodity", "stock", "etf"], defaultQuote: "USDT", timezone: "UTC", calendarId: "24x7", perUser: false });
     } finally {
       await app.close();
     }

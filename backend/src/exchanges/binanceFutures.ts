@@ -73,6 +73,40 @@ export const TRADFI_COMMODITY_NAMES: Readonly<Record<string, string>> = {
   NATGASUSDT: "Natural gas perpetual",
 };
 
+/**
+ * Funds among the TradFi equity perpetuals (an explicit list: Binance's listing does not say which
+ * underlyings are funds). They list as "etf"; every other equity contract lists as "stock".
+ */
+export const TRADFI_ETFS: ReadonlySet<string> = new Set([
+  "SPY", "QQQ", "IWM", "DIA", "SOXL", "SOXS", "TQQQ", "SQQQ", "GDX", "XLE", "SMH", "SOXX", "EWZ", "EWZS", "EWJ", "EWY", "EWT", "EIDO",
+  "UVXY", "TLT", "TMF", "TBT", "TZA", "XBI", "IGV", "URNM", "KORU", "BITO", "IBIT", "NVDL", "TSLL", "MSTU", "AMDL", "CRML", "KODEX200",
+]);
+
+/**
+ * Display names of the best-known TradFi equity perpetuals ("NVIDIA perpetual"). Contracts missing
+ * here list as "<ticker> perpetual". Names say "perpetual" so nobody reads them as an exchange
+ * listing of the share itself.
+ */
+export const TRADFI_EQUITY_NAMES: Readonly<Record<string, string>> = {
+  NVDA: "NVIDIA", AAPL: "Apple", MSFT: "Microsoft", AMZN: "Amazon", GOOGL: "Alphabet", META: "Meta Platforms", TSLA: "Tesla",
+  AVGO: "Broadcom", AMD: "AMD", INTC: "Intel", TSM: "TSMC", MU: "Micron", QCOM: "Qualcomm", ORCL: "Oracle", NFLX: "Netflix",
+  PLTR: "Palantir", COIN: "Coinbase", HOOD: "Robinhood", MSTR: "Strategy (MicroStrategy)", CRCL: "Circle", BABA: "Alibaba",
+  DIS: "Disney", UBER: "Uber", CSCO: "Cisco", HD: "Home Depot", WMT: "Walmart", JPM: "JPMorgan Chase", V: "Visa",
+  BRKB: "Berkshire Hathaway B", LLY: "Eli Lilly", NVO: "Novo Nordisk", ARM: "Arm Holdings", ASML: "ASML", IBM: "IBM",
+  DELL: "Dell", CRM: "Salesforce", ADBE: "Adobe", AMAT: "Applied Materials", CRWD: "CrowdStrike", COST: "Costco", EBAY: "eBay",
+  GME: "GameStop", AMC: "AMC Entertainment", SMCI: "Super Micro Computer", SONY: "Sony", PYPL: "PayPal", GS: "Goldman Sachs",
+  KO: "Coca-Cola", SHOP: "Shopify", SNOW: "Snowflake", RDDT: "Reddit", MRNA: "Moderna", PFE: "Pfizer", JNJ: "Johnson & Johnson",
+  XOM: "Exxon Mobil", MCD: "McDonald's", NKE: "Nike", BAC: "Bank of America", UNH: "UnitedHealth", ABBV: "AbbVie", MRK: "Merck",
+  PDD: "PDD Holdings", NIO: "NIO", RIVN: "Rivian", SOFI: "SoFi", MARA: "MARA Holdings", IONQ: "IonQ", APP: "AppLovin",
+  PANW: "Palo Alto Networks", NET: "Cloudflare", DDOG: "Datadog", MELI: "MercadoLibre", SAMSUNG: "Samsung Electronics",
+  SKHYNIX: "SK hynix", HYUNDAI: "Hyundai Motor", TENCENT: "Tencent", MEITUAN: "Meituan", BYD: "BYD",
+  SPY: "SPDR S&P 500 ETF", QQQ: "Invesco QQQ ETF", IWM: "iShares Russell 2000 ETF", SOXL: "Direxion Semiconductor Bull 3x",
+  SOXS: "Direxion Semiconductor Bear 3x", TQQQ: "ProShares UltraPro QQQ", SQQQ: "ProShares UltraPro Short QQQ",
+  GDX: "VanEck Gold Miners ETF", XLE: "Energy Select Sector SPDR", SMH: "VanEck Semiconductor ETF", SOXX: "iShares Semiconductor ETF",
+  EWZ: "iShares MSCI Brazil ETF", EWJ: "iShares MSCI Japan ETF", EWY: "iShares MSCI South Korea ETF", EWT: "iShares MSCI Taiwan ETF",
+  UVXY: "ProShares Ultra VIX Short-Term", IBIT: "iShares Bitcoin Trust", XBI: "SPDR S&P Biotech ETF",
+};
+
 interface RawFuturesSymbol {
   symbol: string;
   baseAsset: string;
@@ -83,13 +117,29 @@ interface RawFuturesSymbol {
   filters?: { filterType: string; tickSize?: string }[];
 }
 
-/** Crypto perpetuals plus the commodity TradFi perpetuals (gold, silver, oil...); TradFi equities are left out. */
+/** TradFi equity underlyings Binance lists (US, Korean, Hong Kong and Chinese shares and funds); PREMARKET (pre-IPO) is left out. */
+const EQUITY_UNDERLYINGS: ReadonlySet<string> = new Set(["EQUITY", "KR_EQUITY", "HK_EQUITY", "CN_EQUITY"]);
+
+/** The asset class and name a TradFi perpetual lists with, or null for one that is not listed (pre-IPO, FX). */
+export function tradfiListing(s: Pick<RawFuturesSymbol, "symbol" | "baseAsset" | "underlyingType">): { assetClass: "commodity" | "stock" | "etf"; name: string } | null {
+  if (s.underlyingType === "COMMODITY") return { assetClass: "commodity", name: TRADFI_COMMODITY_NAMES[s.symbol] ?? `${s.baseAsset} perpetual` };
+  if (!s.underlyingType || !EQUITY_UNDERLYINGS.has(s.underlyingType)) return null;
+  const known = TRADFI_EQUITY_NAMES[s.baseAsset];
+  return { assetClass: TRADFI_ETFS.has(s.baseAsset) ? "etf" : "stock", name: `${known ?? s.baseAsset} perpetual` };
+}
+
+/**
+ * Crypto perpetuals plus the TradFi perpetuals Binance lists beside them (contractType
+ * TRADIFI_PERPETUAL): commodities (gold, silver, oil...) and equities and funds (NVDA, AAPL, SPY,
+ * QQQ...), each with its asset class and a "perpetual" name. Pre-IPO contracts, the FX one and
+ * anything not TRADING (e.g. SETTLING) are left out.
+ */
 export function listFuturesSymbols(raw: readonly RawFuturesSymbol[]): MarketSymbol[] {
   const out: MarketSymbol[] = [];
   for (const s of raw) {
     if (s.status !== "TRADING") continue;
-    const commodity = s.contractType === "TRADIFI_PERPETUAL" && s.underlyingType === "COMMODITY";
-    if (s.contractType !== "PERPETUAL" && !commodity) continue;
+    const tradfi = s.contractType === "TRADIFI_PERPETUAL" ? tradfiListing(s) : null;
+    if (s.contractType !== "PERPETUAL" && !tradfi) continue;
     out.push({
       symbol: s.symbol,
       baseAsset: s.baseAsset,
@@ -98,7 +148,7 @@ export function listFuturesSymbols(raw: readonly RawFuturesSymbol[]): MarketSymb
       market: "perp",
       native: s.symbol,
       tickSize: priceTick(s.filters),
-      ...(commodity ? { assetClass: "commodity" as const, name: TRADFI_COMMODITY_NAMES[s.symbol] ?? `${s.baseAsset} perpetual` } : {}),
+      ...(tradfi ?? {}),
     });
   }
   return out;
