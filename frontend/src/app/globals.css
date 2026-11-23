@@ -7,51 +7,36 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Backdrop: deep ink plus three large static color fields (.aurora) for the glass to refract */
-  --bg: #06070f;
-  --bg-gradient: linear-gradient(160deg, #0b0a1c 0%, #06070f 46%, #04090f 100%);
-  --aurora-1: rgba(139, 92, 246, 0.42);
-  --aurora-2: rgba(34, 211, 238, 0.24);
-  --aurora-3: rgba(67, 83, 214, 0.3);
+  /* Canvas & atmosphere */
+  --bg: #070a12;
+  --aurora-1: rgba(139, 92, 246, 0.16);
+  --aurora-2: rgba(91, 110, 255, 0.2);
+  --aurora-3: rgba(34, 211, 238, 0.08);
 
-  /* Glass tiers (DESIGN.md section 1). Blur only on panel-level surfaces, never per row or cell. */
-  --glass-1: rgba(15, 17, 33, 0.6); /* tier 1, panels: rail, top bar, sidebar, dock */
-  --glass-raised: rgba(255, 255, 255, 0.05); /* tier 2, cards and raised tiles inside panels */
-  --glass-2: rgba(17, 19, 37, 0.86); /* tier 3, floating: menus, popovers, dialogs, toasts (most frosted) */
-  --glass-chart: rgba(8, 9, 19, 0.8); /* chart plot: calmer and more opaque than the chrome */
-  --surface-solid: #11132a; /* opaque stand-in: native <option>, dots' rings */
-  --glass-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 42%);
-  --glass-edge: rgba(255, 255, 255, 0.08);
-  --glass-edge-hi: rgba(255, 255, 255, 0.24);
-  --glass-filter: blur(var(--blur-2)) saturate(170%);
-  --glass-filter-float: blur(var(--blur-3)) saturate(180%);
-  --glass-filter-chart: blur(20px) saturate(140%);
-  --glass-filter-soft: blur(var(--blur-1)) saturate(150%);
-  --fill-hover: rgba(255, 255, 255, 0.06);
-  --fill-active: rgba(255, 255, 255, 0.09);
-  --fill-sunken: rgba(2, 3, 12, 0.42);
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 0 28px rgba(167, 139, 250, 0.04);
-  --scrim: rgba(4, 4, 14, 0.5);
+  /* Glass surfaces (chrome only; never behind candles) */
+  --glass-1: rgba(15, 20, 33, 0.62);
+  --glass-2: rgba(19, 25, 41, 0.95);
+  --glass-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 42%);
+  --fill-hover: rgba(255, 255, 255, 0.055);
+  --fill-active: rgba(255, 255, 255, 0.1);
+  --fill-sunken: rgba(3, 6, 13, 0.5);
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --scrim: rgba(3, 5, 10, 0.55);
 
   /* Text */
-  --text: #eef0fa;
-  --text-2: #abb2c9;
-  --text-3: #979fb8;
+  --text: #e9edf6;
+  --text-2: #a4acc1;
+  --text-3: #808aa6;
   --on-color: #ffffff;
-  /* Ink for text/icons on --accent-gradient (>= 4.5:1 at both stops, both themes) */
+  /* Ink for text/icons on --accent-gradient (>= 4.5:1 at both stops) */
   --on-accent: #0b0618;
   /* Ink for text on solid --up / --down fills (>= 4.5:1 in each theme) */
   --on-up: #04140d;
   --on-down: #1a0306;
 
-  /* Brand: the Cut D gradient (literal, also in brandGeometry.ts) and the UI accent built on it */
-  --brand-from: #8b5cf6;
-  --brand-to: #22d3ee;
-  --brand-gradient: linear-gradient(135deg, var(--brand-from), var(--brand-to));
-  --brand-glow: rgba(139, 92, 246, 0.35);
-  --brand-glow-strong: rgba(34, 211, 238, 0.4);
+  /* Brand accent: the Cut D logo violet to cyan, used sparingly */
   --accent-from: #a184ff;
   --accent-to: #22d3ee;
   --accent-gradient: linear-gradient(135deg, var(--accent-from) 0%, var(--accent-to) 100%);
@@ -59,18 +44,19 @@
   --accent-soft: rgba(161, 132, 255, 0.17);
   --accent-glow: 0 8px 24px rgba(124, 92, 246, 0.34);
   --focus: #67e8f9;
+  --brand-glow: rgba(139, 92, 246, 0.35);
 
   /* Semantics */
   --up: #2ecc8f;
-  --down: #ff6b7e;
-  --up-soft: rgba(46, 204, 143, 0.15);
-  --down-soft: rgba(246, 70, 93, 0.15);
+  --down: #f6465d;
+  --up-soft: rgba(46, 204, 143, 0.14);
+  --down-soft: rgba(246, 70, 93, 0.14);
   --up-depth: rgba(46, 204, 143, 0.12);
   --down-depth: rgba(246, 70, 93, 0.12);
   --warn: #f7b955;
   --warn-soft: rgba(247, 185, 85, 0.15);
-  --info: #6aa6ff;
-  --info-soft: rgba(91, 157, 255, 0.16);
+  --info: #5b9dff;
+  --info-soft: rgba(91, 157, 255, 0.15);
   /* Form/status feedback (errors, success). Separate from --up/--down, which mean price direction only. */
   --danger: #ff8a6b;
   --danger-soft: rgba(255, 138, 107, 0.14);
@@ -93,28 +79,25 @@
   --link-4: var(--data-5);
   --link-5: var(--data-8);
 
-  /* Chart canvas (read by lib/theme.ts; keep these literal colors). --chart-bg is opaque (chips,
-     exports); the plot draws on --chart-plot (transparent) over the .chart-cell glass. */
-  --chart-bg: #0b0c18;
-  --chart-plot: rgba(0, 0, 0, 0);
-  --chart-card: rgba(17, 19, 37, 0.96);
-  --chart-text: #a0a8be;
-  --chart-grid: #191d31;
-  --chart-border: #23273c;
-  --chart-separator-hover: #343a58;
-  --chart-crosshair: #77819f;
-  --chart-crosshair-label: #2e3452;
+  /* Chart canvas (read by lib/theme.ts; keep these literal colors) */
+  --chart-bg: #0a0e18;
+  --chart-text: #8d96ad;
+  --chart-grid: #121828;
+  --chart-border: #1d2537;
+  --chart-separator-hover: #2a3550;
+  --chart-crosshair: #56627e;
+  --chart-crosshair-label: #273149;
   --chart-up: #2ecc8f;
   --chart-down: #f6465d;
   --chart-up-vol: rgba(46, 204, 143, 0.3);
   --chart-down-vol: rgba(246, 70, 93, 0.3);
-  --chart-line: #6aa6ff;
-  --chart-area-top: rgba(106, 166, 255, 0.28);
-  --chart-area-bottom: rgba(106, 166, 255, 0.02);
+  --chart-line: #5b9dff;
+  --chart-area-top: rgba(91, 157, 255, 0.28);
+  --chart-area-bottom: rgba(91, 157, 255, 0.02);
 
-  /* Elevation: layered soft shadows */
-  --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.32);
-  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.35), 0 18px 40px rgba(0, 0, 0, 0.4), 0 40px 90px rgba(4, 2, 20, 0.45);
+  /* Elevation */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 30px rgba(0, 0, 0, 0.28);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.35), 0 24px 60px rgba(0, 0, 0, 0.5);
 
   /* Shape, space, blur, type, motion (theme independent) */
   --r-xs: 6px;
@@ -133,7 +116,7 @@
   --gap-shell: 10px;
   --blur-1: 14px;
   --blur-2: 28px;
-  --blur-3: 40px;
+  --glass-filter: blur(var(--blur-2)) saturate(170%);
   --font-sans-stack: var(--font-sans, "Plus Jakarta Sans"), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono-stack: var(--font-mono, "JetBrains Mono"), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --fs-2xs: 10px;
@@ -152,55 +135,48 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #eceef7;
-  --bg-gradient: linear-gradient(160deg, #f4f1fd 0%, #eceef7 48%, #e6f2f7 100%);
-  --aurora-1: rgba(139, 92, 246, 0.2);
-  --aurora-2: rgba(34, 211, 238, 0.22);
-  --aurora-3: rgba(96, 140, 250, 0.16);
-  --glass-1: rgba(255, 255, 255, 0.6);
-  --glass-raised: rgba(255, 255, 255, 0.66);
-  --glass-2: rgba(255, 255, 255, 0.88);
-  --glass-chart: rgba(255, 255, 255, 0.82);
-  --surface-solid: #f8f8fd;
+  --bg: #eef1f7;
+  --aurora-1: rgba(139, 92, 246, 0.12);
+  --aurora-2: rgba(99, 120, 255, 0.14);
+  --aurora-3: rgba(34, 211, 238, 0.12);
+  --glass-1: rgba(255, 255, 255, 0.66);
+  --glass-2: rgba(255, 255, 255, 0.97);
   --glass-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 45%);
-  --glass-edge: rgba(36, 34, 92, 0.11);
-  --glass-edge-hi: rgba(255, 255, 255, 0.95);
-  --fill-hover: rgba(36, 34, 92, 0.055);
-  --fill-active: rgba(255, 255, 255, 0.95);
-  --fill-sunken: rgba(36, 34, 92, 0.045);
-  --border: rgba(36, 34, 92, 0.11);
-  --border-strong: rgba(36, 34, 92, 0.2);
-  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 24px rgba(255, 255, 255, 0.35);
-  --scrim: rgba(28, 24, 66, 0.26);
-  --text: #10121f;
-  --text-2: #444a61;
-  --text-3: #545a71;
+  --fill-hover: rgba(18, 19, 22, 0.05);
+  --fill-active: #ffffff;
+  --fill-sunken: rgba(18, 19, 22, 0.05);
+  --border: rgba(18, 19, 22, 0.08);
+  --border-strong: rgba(18, 19, 22, 0.16);
+  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --scrim: rgba(18, 19, 22, 0.28);
+  --text: #121316;
+  --text-2: #4c5364;
+  --text-3: #626a79;
   --on-accent: #ffffff;
-  --brand-glow: rgba(124, 58, 237, 0.24);
-  --brand-glow-strong: rgba(8, 145, 178, 0.32);
   --accent-from: #7c3aed;
   --accent-to: #0e7490;
   --accent: #6423cf;
   --accent-soft: rgba(124, 58, 237, 0.11);
   --accent-glow: 0 8px 22px rgba(124, 58, 237, 0.26);
   --focus: #7c3aed;
-  /* Text-safe (>= 4.5:1 on white glass and --bg); -soft, -depth and --chart-* keep the brighter hues */
-  --up: #06704d;
-  --down: #b62238;
+  --brand-glow: rgba(124, 58, 237, 0.24);
+  /* Text-safe (>= 4.5:1 on #fff and --bg); -soft, -depth and --chart-* keep the brighter hues */
+  --up: #0a7d57;
+  --down: #c62a40;
   --on-up: #ffffff;
   --on-down: #ffffff;
-  --up-soft: rgba(14, 159, 110, 0.13);
-  --down-soft: rgba(224, 54, 77, 0.12);
+  --up-soft: rgba(14, 159, 110, 0.12);
+  --down-soft: rgba(224, 54, 77, 0.11);
   --up-depth: rgba(14, 159, 110, 0.1);
   --down-depth: rgba(224, 54, 77, 0.09);
-  --warn: #7f4e00;
-  --warn-soft: rgba(194, 124, 14, 0.14);
-  --info: #1d55c2;
+  --warn: #9a5f00;
+  --warn-soft: rgba(194, 124, 14, 0.13);
+  --info: #2f6fe0;
   --info-soft: rgba(47, 111, 224, 0.12);
-  --danger: #a8301a;
+  --danger: #b3361d;
   --danger-soft: rgba(179, 54, 29, 0.1);
-  --ok: #08656c;
-  --ok-soft: rgba(11, 122, 130, 0.11);
+  --ok: #0b7a82;
+  --ok-soft: rgba(11, 122, 130, 0.1);
   /* Data palette, darker steps that keep >= 3:1 on the white chart */
   --data-1: #2f6fe0;
   --data-2: #0f9488;
@@ -211,51 +187,21 @@
   --data-7: #ea580c;
   --data-8: #6b7280;
   --chart-bg: #ffffff;
-  --chart-plot: rgba(0, 0, 0, 0);
-  --chart-card: rgba(255, 255, 255, 0.97);
-  --chart-text: #535a6f;
-  --chart-grid: #e3e6ef;
-  --chart-border: #dcdfe9;
-  --chart-separator-hover: #c6cbd9;
-  --chart-crosshair: #737a90;
-  --chart-crosshair-label: #3d4358;
-  --chart-up: #0b9466;
+  --chart-text: #5c6374;
+  --chart-grid: #f0f2f6;
+  --chart-border: #e3e6ec;
+  --chart-separator-hover: #cfd4de;
+  --chart-crosshair: #9aa1b1;
+  --chart-crosshair-label: #4c5364;
+  --chart-up: #0e9f6e;
   --chart-down: #e0364d;
   --chart-up-vol: rgba(14, 159, 110, 0.28);
   --chart-down-vol: rgba(224, 54, 77, 0.26);
   --chart-line: #2f6fe0;
   --chart-area-top: rgba(47, 111, 224, 0.22);
   --chart-area-bottom: rgba(47, 111, 224, 0.02);
-  --shadow-1: 0 1px 2px rgba(30, 28, 80, 0.06), 0 8px 26px rgba(40, 36, 110, 0.09);
-  --shadow-2: 0 2px 8px rgba(30, 28, 80, 0.08), 0 18px 40px rgba(40, 36, 110, 0.14), 0 40px 80px rgba(40, 36, 110, 0.12);
-}
-
-/* Reduced transparency: every glass tier becomes an opaque surface; no blur, no color fields. */
-@media (prefers-reduced-transparency: reduce) {
-  :root,
-  :root[data-theme="dark"] {
-    --glass-1: #0e1022;
-    --glass-raised: #171a30;
-    --glass-2: #13152c;
-    --glass-chart: #0b0c18;
-  }
-  :root[data-theme="light"] {
-    --glass-1: #f6f6fb;
-    --glass-raised: #ffffff;
-    --glass-2: #ffffff;
-    --glass-chart: #ffffff;
-  }
-  :root,
-  :root[data-theme] {
-    --glass-filter: none;
-    --glass-filter-float: none;
-    --glass-filter-chart: none;
-    --glass-filter-soft: none;
-  }
-  .aurora,
-  .overlay-backdrop::before {
-    display: none;
-  }
+  --shadow-1: 0 1px 2px rgba(18, 19, 22, 0.04), 0 6px 22px rgba(18, 19, 22, 0.06);
+  --shadow-2: 0 2px 6px rgba(18, 19, 22, 0.06), 0 22px 50px rgba(18, 19, 22, 0.14);
 }
 
 /* ---------- Base ---------- */
@@ -295,7 +241,6 @@ textarea {
 }
 ::selection {
   background: var(--accent-soft);
-  color: var(--text);
 }
 * {
   scrollbar-width: thin;
@@ -358,75 +303,21 @@ kbd {
 }
 
 /* ---------- Glass ---------- */
-/* Tier 1 panel. The frost lives on ::after (behind the content, isolate keeps it inside the panel)
-   rather than on the panel itself: an element with backdrop-filter becomes the backdrop root of its
-   descendants, and menus opening out of the top bar or sidebar could then no longer frost the chart
-   behind them. The ::before ring is the light edge: bright along the top, fading down the sides. */
 .glass {
   position: relative;
-  isolation: isolate;
-  border: 1px solid var(--glass-edge);
-  box-shadow: var(--highlight), var(--shadow-1);
-}
-.glass::after {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--glass-tint), var(--glass-layer, var(--glass-1));
+  background: var(--glass-tint), var(--glass-1);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  pointer-events: none;
-}
-.glass::before,
-.glass-float::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  z-index: 1;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(180deg, var(--glass-edge-hi), transparent 38%);
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box exclude,
-    linear-gradient(#000 0 0);
-  pointer-events: none;
-}
-/* Tier 3 floating surface (menus, popovers, dialogs, toasts): the most frosted. */
-.glass-float {
-  position: relative;
-  background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: var(--glass-filter-float);
-  backdrop-filter: var(--glass-filter-float);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--highlight), var(--shadow-2);
-}
-/* Tier 2 raised card inside a panel: no blur of its own (the panel already blurs). */
-.glass-raised {
-  background: var(--glass-raised);
   border: 1px solid var(--border);
-  box-shadow: var(--highlight);
+  box-shadow: var(--highlight), var(--shadow-1);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass::after,
-  .glass-float {
-    background: var(--surface-solid);
+  .glass {
+    background: var(--glass-2);
   }
 }
 
-/* Backdrop: soft, static color fields the glass refracts (violet, cyan, a muted indigo). */
-html {
-  background: var(--bg-gradient), var(--bg);
-  background-attachment: fixed;
-}
-body {
-  background: transparent;
-}
+/* Aurora: soft color fields the glass refracts. Static under reduced motion. */
 .aurora {
   position: fixed;
   inset: 0;
@@ -436,29 +327,33 @@ body {
 }
 .aurora span {
   position: absolute;
+  width: 46vmax;
+  height: 46vmax;
   border-radius: 50%;
-  filter: blur(80px);
+  filter: blur(70px);
+  animation: aurora-drift 40s var(--ease-out) infinite alternate;
 }
 .aurora span:nth-child(1) {
-  top: -22vmax;
-  left: -14vmax;
-  width: 62vmax;
-  height: 52vmax;
-  background: radial-gradient(closest-side, var(--aurora-1), transparent);
+  top: -18vmax;
+  left: -10vmax;
+  background: radial-gradient(circle, var(--aurora-1), transparent 65%);
 }
 .aurora span:nth-child(2) {
-  top: 18vh;
-  right: -20vmax;
-  width: 58vmax;
-  height: 58vmax;
-  background: radial-gradient(closest-side, var(--aurora-2), transparent);
+  top: 10vmax;
+  right: -16vmax;
+  background: radial-gradient(circle, var(--aurora-2), transparent 65%);
+  animation-delay: -12s;
 }
 .aurora span:nth-child(3) {
-  bottom: -26vmax;
-  left: 18vw;
-  width: 64vmax;
-  height: 48vmax;
-  background: radial-gradient(closest-side, var(--aurora-3), transparent);
+  bottom: -22vmax;
+  left: 30vw;
+  background: radial-gradient(circle, var(--aurora-3), transparent 65%);
+  animation-delay: -24s;
+}
+@keyframes aurora-drift {
+  to {
+    transform: translate3d(4vmax, 3vmax, 0) scale(1.08);
+  }
 }
 
 /* ---------- Buttons ---------- */
@@ -668,13 +563,10 @@ body {
   background-repeat: no-repeat;
 }
 .field select option {
-  background: var(--surface-solid);
+  background: var(--glass-2);
   color: var(--text);
 }
-input[type="checkbox"],
-input[type="radio"],
-input[type="range"],
-progress {
+input[type="checkbox"] {
   accent-color: var(--accent);
   width: 15px;
   height: 15px;
@@ -888,28 +780,16 @@ progress {
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
-/* "Cut D" mark: a bare violet → cyan D with a carved price line (BrandMark.tsx). No tile in the
-   app: the cut is a real mask, so the glass behind shows through the line. */
+/* "Cut D" mark: a bare violet-to-cyan D with a carved price line (BrandMark.tsx). */
 .brand-mark {
   display: block;
   flex: none;
   width: 38px;
   height: 38px;
-  filter: drop-shadow(0 4px 10px var(--brand-glow));
-  transition:
-    transform var(--dur-2) var(--ease-spring),
-    filter var(--dur-2) var(--ease-out);
+  filter: drop-shadow(0 3px 8px var(--brand-glow));
 }
 .brand-mark > svg {
   display: block;
-}
-.brand:hover .brand-mark {
-  transform: translateY(-1px);
-  filter: drop-shadow(0 6px 14px var(--brand-glow-strong));
-}
-.brand-name {
-  font-weight: 800;
-  letter-spacing: -0.02em;
 }
 
 /* Capsule rail (left) */
@@ -1177,8 +1057,8 @@ progress {
   left: 0;
   z-index: 40;
   background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: var(--glass-filter-float);
-  backdrop-filter: var(--glass-filter-float);
+  -webkit-backdrop-filter: blur(var(--blur-1));
+  backdrop-filter: blur(var(--blur-1));
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--highlight), var(--shadow-2);
@@ -1192,7 +1072,7 @@ progress {
   }
 }
 .search-dropdown {
-  width: 380px;
+  width: 340px;
   max-width: calc(100vw - 24px);
   overflow: hidden;
 }
@@ -1245,7 +1125,6 @@ progress {
 .search-row.active {
   background: var(--fill-hover);
 }
-/* Symbol, quote and name on one line; the name ellipsizes first, the badges never wrap. */
 .search-sym {
   display: flex;
   align-items: baseline;
@@ -1363,19 +1242,16 @@ progress {
 .layout-8 {
   grid-template: repeat(2, minmax(0, 1fr)) / repeat(4, minmax(0, 1fr));
 }
-/* Chart cells: a calm, near-opaque glass plate (--glass-chart). The canvas draws on a transparent
-   plot (--chart-plot), so the plate is the chart's backdrop; candles never sit on busy glass. */
+/* Chart cells are solid: glass is for chrome, never behind candles. */
 .chart-cell {
   position: relative;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--glass-chart);
-  -webkit-backdrop-filter: var(--glass-filter-chart);
-  backdrop-filter: var(--glass-filter-chart);
-  border: 1px solid var(--glass-edge);
+  background: var(--chart-bg);
+  border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  box-shadow: var(--highlight), var(--shadow-1);
+  box-shadow: var(--shadow-1);
 }
 .chart-cell.active::after {
   content: "";
@@ -1383,9 +1259,7 @@ progress {
   inset: 0;
   z-index: 8;
   border-radius: inherit;
-  box-shadow:
-    inset 0 0 0 1.5px var(--accent),
-    inset 0 0 22px var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
   pointer-events: none;
 }
 .chart-wrap,
@@ -1405,8 +1279,8 @@ progress {
   padding: 2px 8px;
   border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--chart-bg) 78%, transparent);
-  backdrop-filter: var(--glass-filter-soft);
-  -webkit-backdrop-filter: var(--glass-filter-soft);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1476,8 +1350,6 @@ progress {
   position: absolute;
   z-index: 6;
   background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: var(--glass-filter-float);
-  backdrop-filter: var(--glass-filter-float);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-2);
   color: var(--text);
@@ -2468,8 +2340,8 @@ progress {
   max-width: 100%;
   padding: 12px 10px 12px 12px;
   background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: var(--glass-filter-float);
-  backdrop-filter: var(--glass-filter-float);
+  -webkit-backdrop-filter: blur(var(--blur-1));
+  backdrop-filter: blur(var(--blur-1));
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--highlight), var(--shadow-2);
@@ -2526,18 +2398,9 @@ progress {
   place-items: center;
   padding: var(--s-4);
   background: var(--scrim);
-  animation: fade-in var(--dur-2) var(--ease-out);
-}
-/* The scrim's blur sits on a pseudo-element (not the backdrop itself), so the card above it is not
-   cut off from the app it frosts (an element with backdrop-filter is its descendants' backdrop root). */
-.overlay-backdrop::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  pointer-events: none;
+  animation: fade-in var(--dur-2) var(--ease-out);
 }
 .overlay-sheet {
   /* A bounded row too: with an implicit auto row, the sheet's height:100% resolved
@@ -2555,9 +2418,6 @@ progress {
   max-height: min(86dvh, 820px);
   border-radius: var(--r-xl);
   background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: var(--glass-filter-float);
-  backdrop-filter: var(--glass-filter-float);
-  border: 1px solid var(--border-strong);
   box-shadow: var(--highlight), var(--shadow-2);
   animation: pop-in var(--dur-3) var(--ease-out);
 }
@@ -2781,8 +2641,8 @@ progress {
     gap: var(--s-2);
     padding: var(--s-2);
     background: var(--glass-tint), var(--glass-2);
-    -webkit-backdrop-filter: var(--glass-filter-float);
-    backdrop-filter: var(--glass-filter-float);
+    -webkit-backdrop-filter: blur(var(--blur-1));
+    backdrop-filter: blur(var(--blur-1));
     border: 1px solid var(--border-strong);
     border-radius: var(--r-lg);
     box-shadow: var(--highlight), var(--shadow-2);
@@ -2832,16 +2692,6 @@ progress {
     border-radius: var(--r-pill);
     overflow-x: auto;
     overflow-y: hidden;
-    /* Static here (its tool sheets must escape the scroller), so .glass's absolutely positioned
-       frost and edge layers would size to the page and overhang the screen by 1 px each side,
-       widening the phone's layout viewport. Paint the glass on the rail itself instead. */
-    background: var(--glass-tint), var(--glass-1);
-    -webkit-backdrop-filter: var(--glass-filter);
-    backdrop-filter: var(--glass-filter);
-  }
-  .rail.glass::before,
-  .rail.glass::after {
-    display: none;
   }
   .rail > .brand {
     display: none;
@@ -2929,9 +2779,7 @@ progress {
     gap: 4px;
     padding: 6px;
     border-radius: var(--r-capsule);
-    /* .glass panel, on the floating tier: it hovers over the content. */
-    --glass-layer: var(--glass-2);
-    box-shadow: var(--highlight), var(--shadow-2);
+    background: var(--glass-tint), var(--glass-2);
   }
   .mobile-nav-btn {
     display: flex;
@@ -3017,8 +2865,6 @@ progress {
   text-align: center;
   border-radius: var(--r-md, 12px);
   background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: var(--glass-filter-float);
-  backdrop-filter: var(--glass-filter-float);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-2);
 }

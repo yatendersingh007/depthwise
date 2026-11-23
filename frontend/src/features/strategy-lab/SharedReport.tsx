@@ -44,11 +44,6 @@ export default function SharedReport({ id }: { id: string }) {
 
   return (
     <main className="lab-shared" aria-busy={state.status === "loading"}>
-      <div className="aurora" aria-hidden>
-        <span />
-        <span />
-        <span />
-      </div>
       <header className="glass lab-shared-head">
         <a className="btn small" href="/">
           Open Depthwise

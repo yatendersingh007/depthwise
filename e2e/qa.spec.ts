@@ -215,8 +215,7 @@ test.describe("V5 manual checks", () => {
           d[i + 3] >= 200 && Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < tol;
         const sma = rgb(color);
         const root = getComputedStyle(document.documentElement);
-        // Candles are drawn in the canvas tokens (the text-safe --up/--down can differ from them).
-        const candles = [rgb(root.getPropertyValue("--chart-up")), rgb(root.getPropertyValue("--chart-down"))];
+        const candles = [rgb(root.getPropertyValue("--up")), rgb(root.getPropertyValue("--down"))];
         const td = document.querySelector<HTMLElement>('[data-cell="0"] .chart table tr td:nth-child(2)');
         const canvases = [...(td?.querySelectorAll("canvas") ?? [])];
         const ratio = canvases[0].width / canvases[0].getBoundingClientRect().width;

@@ -159,8 +159,6 @@
   padding: var(--s-2);
   border-radius: var(--r-sm);
   background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: var(--glass-filter-float);
-  backdrop-filter: var(--glass-filter-float);
   border: 1px solid var(--border);
   box-shadow: var(--highlight);
   animation: lab-in var(--dur-2) var(--ease-out);
@@ -722,8 +720,8 @@
   display: flex;
   padding: var(--gap-shell);
   background: var(--scrim);
-  -webkit-backdrop-filter: var(--glass-filter-soft);
-  backdrop-filter: var(--glass-filter-soft);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   animation: fade-in var(--dur-2) var(--ease-out);
 }
 .lab-overlay-card {
@@ -732,8 +730,6 @@
   overflow: hidden;
   border-radius: var(--r-xl);
   background: var(--glass-tint), var(--glass-2);
-  -webkit-backdrop-filter: var(--glass-filter-float);
-  backdrop-filter: var(--glass-filter-float);
   box-shadow: var(--highlight), var(--shadow-2);
   animation: pop-in var(--dur-3) var(--ease-out);
 }
