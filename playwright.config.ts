@@ -58,6 +58,13 @@ export default defineConfig({
         PUBLIC_API_URL: API_URL,
         DATA_DIR: dataDir,
         MAIL_PROVIDER: "console",
+        // e2e must never log into the owner's Dhan account: each login cancels the live server's token.
+        // Empty values beat backend/.env (--env-file does not override the process env) and count as unset.
+        DHAN_CLIENT_ID: "",
+        DHAN_PIN: "",
+        DHAN_TOTP_SECRET: "",
+        DHAN_API_KEY: "",
+        DHAN_API_SECRET: "",
       },
     },
     {
