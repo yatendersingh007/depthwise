@@ -16,9 +16,16 @@ import { followerBadgeText, rewindBadgeText, rewindFollows, useReplay } from "./
  * Moves the Rewind badge onto its own row under the OHLC and indicator legends whenever its resting
  * spot (top right, left of the price axis) would cover them, as in the cells of a 2x2 grid. It
  * publishes --lr-badge-top on the badge; narrow cells dock the badge at the bottom and ignore it.
+ *
+ * `layoutKey` changes whenever the badge itself moves or grows (its text, the price-axis width it
+ * sits beside). A ResizeObserver only reports that a frame later, and the badge widens leftwards
+ * under the legends when a follower's date arrives, so those changes re-dock synchronously in the
+ * same commit instead: no task, nor frame, ever sees the badge on a legend. Legends mounting and
+ * unmounting re-dock from the MutationObserver (a microtask), their resizes from the ResizeObserver.
  */
-function useBadgeClearOfLegend(cellRef: RefObject<HTMLDivElement | null>, shown: boolean) {
+function useBadgeClearOfLegend(cellRef: RefObject<HTMLDivElement | null>, shown: boolean, layoutKey: string) {
   const badgeRef = useRef<HTMLSpanElement>(null);
+  const placeRef = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const cellEl = cellRef.current;
     const wrap = cellEl?.parentElement;
@@ -35,6 +42,7 @@ function useBadgeClearOfLegend(cellRef: RefObject<HTMLDivElement | null>, shown:
       const top = badgeTop({ left: b.left - c.left, right: b.right - c.left, height: b.height }, obstacles);
       badge.style.setProperty("--lr-badge-top", `${top}px`);
     };
+    placeRef.current = place;
     const ro = new ResizeObserver(place);
     const watch = () => {
       ro.disconnect();
@@ -48,10 +56,15 @@ function useBadgeClearOfLegend(cellRef: RefObject<HTMLDivElement | null>, shown:
     const mo = new MutationObserver(watch);
     mo.observe(wrap, { childList: true });
     return () => {
+      placeRef.current = null;
       ro.disconnect();
       mo.disconnect();
     };
   }, [cellRef, shown]);
+  // After the effect above on a mount (it has set placeRef), and alone on every later text or axis change.
+  useLayoutEffect(() => {
+    placeRef.current?.();
+  }, [layoutKey]);
   return badgeRef;
 }
 
@@ -82,7 +95,7 @@ export default function CellOverlay() {
     }
   }
 
-  const badgeRef = useBadgeClearOfLegend(ref, badge != null);
+  const badgeRef = useBadgeClearOfLegend(ref, badge != null, `${badge ?? ""}|${axisW}`);
 
   return (
     <div ref={ref} className="lr-cell">

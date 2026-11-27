@@ -125,7 +125,47 @@ test.describe("V5 manual checks", () => {
     const controls = page.getByRole("region", { name: "Rewind controls" });
     await expect(controls).toBeVisible({ timeout: 30_000 });
     await expect(cell(page, 0).locator(".lr-rewind-badge")).toBeVisible();
-    await page.waitForTimeout(500);
+    // A linked cell's badge first renders without its date and widens leftwards when it arrives, and
+    // indicator legends stream in late: the app re-docks the badge for each. So "clear" has to hold, not
+    // be caught once: sample between frames (separate tasks, as a locator read is) until every badge's
+    // geometry has not changed for a full second, failing on the first sample where one covers a legend.
+    const covered = await page.evaluate(
+      () =>
+        new Promise<string | null>((resolve) => {
+          const sample = () => {
+            let sig = "";
+            for (const [ci, c] of [...document.querySelectorAll<HTMLElement>("[data-cell]")].entries()) {
+              const badge = c.querySelector<HTMLElement>(".lr-rewind-badge");
+              if (!badge) continue;
+              const b = badge.getBoundingClientRect();
+              sig += `${ci}:${[b.left, b.top, b.width, b.height].map(Math.round)};`;
+              for (const l of c.querySelectorAll<HTMLElement>(".chart-wrap > .legend, .chart-wrap > .ix-legend")) {
+                const r = l.getBoundingClientRect();
+                if (Math.min(b.right, r.right) - Math.max(b.left, r.left) > 0.5 && Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) > 0.5)
+                  return { sig, hit: `cell ${ci + 1}: badge [${[b.left, b.top, b.right, b.bottom].map(Math.round)}] covers .${l.className.split(" ")[0]} [${[r.left, r.top, r.right, r.bottom].map(Math.round)}]` };
+              }
+            }
+            return { sig, hit: null };
+          };
+          const t0 = performance.now();
+          let last = "";
+          let since = t0;
+          const tick = () => {
+            const { sig, hit } = sample();
+            const now = performance.now();
+            if (hit) return resolve(hit);
+            if (sig !== last) {
+              last = sig;
+              since = now;
+            }
+            if (now - since >= 1000) return resolve(null);
+            if (now - t0 > 10_000) return resolve("badge geometry never settled");
+            setTimeout(tick, 4);
+          };
+          tick();
+        }),
+    );
+    expect(covered, "Rewind badge settles clear of every legend").toBeNull();
     for (let i = 0; i < 4; i++) {
       const badge = cell(page, i).locator(".lr-rewind-badge");
       if (!(await badge.isVisible())) continue; // only linked cells follow along

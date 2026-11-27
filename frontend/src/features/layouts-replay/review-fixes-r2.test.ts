@@ -64,6 +64,27 @@ describe("Rewind badge placement", () => {
   it("ignores empty (hidden) boxes", () => {
     expect(badgeTop(badge, [{ left: 0, right: 0, top: 0, bottom: 0 }])).toBe(BADGE_TOP);
   });
+
+  // A follower's badge first renders without its date, then widens leftwards (right edge fixed beside
+  // the price axis) under the legend; CellOverlay re-runs badgeTop in the same commit as the text
+  // change, so the answer has to flip with the width and flip back when the badge narrows again.
+  it("re-docks when the badge grows leftwards under a legend, and rises again when it shrinks", () => {
+    const legend = { left: 6, right: 340, top: 8, bottom: 50 };
+    const right = 536;
+    const short = { left: right - 194, right, height: 19 }; // "Rewind · linked" (starts right of the legend)
+    const long = { left: right - 276, right, height: 19 }; // "... · 23 Nov 26, 19:00 UTC" (reaches into it)
+    expect(badgeTop(short, [legend])).toBe(BADGE_TOP);
+    expect(badgeTop(long, [legend])).toBe(54);
+    expect(badgeTop(short, [legend])).toBe(BADGE_TOP);
+  });
+
+  it("re-docks when the price axis widens and pushes the badge left", () => {
+    const legend = { left: 6, right: 413, top: 8, bottom: 50 };
+    // The badge sits `axisW + 6` left of a 600px-wide cell's right edge (styles.css `right: calc(var(--lr-axis-w) + 6px)`).
+    const at = (axisW: number) => ({ left: 600 - axisW - 6 - 100, right: 600 - axisW - 6, height: 19 });
+    expect(badgeTop(at(64), [legend])).toBe(BADGE_TOP); // x430-530, right of the legend's edge at 413
+    expect(badgeTop(at(120), [legend])).toBe(54); // x374-474 now reaches under it
+  });
 });
 
 describe("Rewind bar re-clamp on resize", () => {
