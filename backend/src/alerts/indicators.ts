@@ -82,3 +82,17 @@ export function bollinger(values: readonly number[], period: number, mult: numbe
   }
   return { middle, upper, lower };
 }
+
+/**
+ * The bands at the last value only, bit for bit what `bollinger` gives there, in one pass over the
+ * last `period` values instead of one per bar. Alerts read nothing but the latest bar.
+ */
+export function bollingerLast(values: readonly number[], period: number, mult: number): { upper: number; lower: number } | null {
+  const n = values.length;
+  if (period < 1 || n < period) return null;
+  const mean = sma(values, period)[n - 1]!;
+  let sq = 0;
+  for (let j = n - period; j < n; j++) sq += (values[j] - mean) ** 2;
+  const sd = Math.sqrt(sq / period);
+  return { upper: mean + mult * sd, lower: mean - mult * sd };
+}

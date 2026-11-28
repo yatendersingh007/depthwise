@@ -1,5 +1,5 @@
 import type { Candle } from "../binance/rest.js";
-import { bollinger, ema, macd, rsi, sma, type Series } from "./indicators.js";
+import { bollingerLast, ema, macd, rsi, sma, type Series } from "./indicators.js";
 import { isRangeOp, type Alert, type Condition, type RangeOp } from "./schema.js";
 
 /**
@@ -89,12 +89,13 @@ function lastTwo(s: Series): [number | null, number | null] {
 
 const NOT_READY: ConditionResult = { met: false, text: "" };
 
-export function evaluateCondition(c: Condition, { candles, prevPrice }: EvalInput): ConditionResult {
+/** `closesOf` lets the conditions of one alert share one copy of the closes. */
+export function evaluateCondition(c: Condition, { candles, prevPrice }: EvalInput, closesOf?: () => number[]): ConditionResult {
   const n = candles.length;
   if (n === 0) return NOT_READY;
   const bar = candles[n - 1];
   const price = bar.close;
-  const closes = () => candles.map((k) => k.close);
+  const closes = closesOf ?? (() => candles.map((k) => k.close));
 
   switch (c.kind) {
     case "price": {
@@ -146,10 +147,9 @@ export function evaluateCondition(c: Condition, { candles, prevPrice }: EvalInpu
       return { met, text: `MACD(${c.fast},${c.slow},${c.signal}) ${met ? OP_TEXT[c.op] : "vs"} signal` };
     }
     case "bb_touch": {
-      const b = bollinger(closes(), c.period, c.mult);
-      const upper = b.upper[n - 1];
-      const lower = b.lower[n - 1];
-      if (upper == null || lower == null) return NOT_READY;
+      const b = bollingerLast(closes(), c.period, c.mult);
+      if (!b) return NOT_READY;
+      const { upper, lower } = b;
       const hitUpper = c.band !== "lower" && bar.high >= upper;
       const hitLower = c.band !== "upper" && bar.low <= lower;
       const which = hitUpper ? `upper ${fmt(upper)}` : hitLower ? `lower ${fmt(lower)}` : c.band;
@@ -167,7 +167,9 @@ export interface Evaluation {
 
 /** All conditions must hold (AND). */
 export function evaluateAlert(conditions: readonly Condition[], input: EvalInput): Evaluation {
-  const results = conditions.map((c) => evaluateCondition(c, input));
+  let shared: number[] | undefined;
+  const closesOf = () => (shared ??= input.candles.map((k) => k.close));
+  const results = conditions.map((c) => evaluateCondition(c, input, closesOf));
   return {
     met: results.length > 0 && results.every((r) => r.met),
     price: input.candles.at(-1)?.close ?? 0,
