@@ -147,8 +147,8 @@ function VolumeBreakdown({ data, onOpen }: { data: AggregateVolume; onOpen: (id:
                 </td>
                 {v.quoteVolume > 0 ? (
                   <>
-                    <td>{v.price != null ? formatPrice(v.price) : "—"}</td>
-                    <td className={(v.changePct ?? 0) >= 0 ? "up" : "down"}>{v.changePct != null ? signedPct(v.changePct / 100) : "—"}</td>
+                    <td>{v.price != null ? formatPrice(v.price) : "--"}</td>
+                    <td className={(v.changePct ?? 0) >= 0 ? "up" : "down"}>{v.changePct != null ? signedPct(v.changePct / 100) : "--"}</td>
                     <td title={usd(v.quoteVolume)}>{(v.share * 100).toFixed(1)}%</td>
                   </>
                 ) : (

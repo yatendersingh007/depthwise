@@ -66,7 +66,7 @@ export function AlertCard({ data, state, onState }: { data: AlertProposal; state
       {data.note && <p className={styles.cardNote}>{data.note}</p>}
       <div className={styles.facts}>
         <Fact label="Last price" value={last === undefined ? "…" : last === null ? "Unavailable" : formatPrice(last)} />
-        <Fact label="Distance" value={distance == null ? "—" : formatPct(distance)} />
+        <Fact label="Distance" value={distance == null ? "--" : formatPct(distance)} />
       </div>
       {crossed && <p className={styles.warn}>Price is already {data.direction} this level, so the alert would fire right away.</p>}
       {state === "pending" && (
@@ -252,7 +252,7 @@ export function DrawingsCard({ data, state, onState }: { data: DrawingProposal; 
         {data.drawings.map((d, i) => (
           <div key={i} role="listitem" className={styles.fact}>
             <span>{d.label ? `${KIND_LABELS[d.kind]}: ${d.label}` : KIND_LABELS[d.kind]}</span>
-            <b className="num">{pricesOf(d).map((p) => formatPrice(p)).join(" – ")}</b>
+            <b className="num">{pricesOf(d).map((p) => formatPrice(p)).join(" to ")}</b>
           </div>
         ))}
       </div>

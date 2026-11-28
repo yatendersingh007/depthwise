@@ -249,7 +249,7 @@ export function quickLabel(field: NumericField, q: QuickPick): string {
   const meta = NUMERIC_FIELDS[field];
   const num = (v: number) => `${meta.signed && v > 0 ? "+" : ""}${plain(v)}`;
   const unit = !meta.unit ? "" : meta.unit === "%" || meta.unit === "×" ? meta.unit : ` ${meta.unit}`;
-  if ("value2" in q) return `${OP_LABEL[q.op]} ${num(q.value)}–${num(q.value2)}${unit}`;
+  if ("value2" in q) return `${OP_LABEL[q.op]} ${num(q.value)} and ${num(q.value2)}${unit}`;
   return `${OP_LABEL[q.op]} ${num(q.value)}${unit}`;
 }
 

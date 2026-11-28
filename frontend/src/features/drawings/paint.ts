@@ -317,7 +317,7 @@ export function plannerCard(
       { label: "Target", value: `${format(p.target)}  ${dist(f.reward)} (${pct(f.rewardPct)})${tickText(f.rewardTicks)} · ${signedMoney(f.rewardMoney)}`, tone: "up" },
       { label: "Stop", value: `${format(p.stop)}  ${dist(-f.risk)} (${pct(-f.riskPct)})${tickText(f.riskTicks)} · ${signedMoney(-f.riskMoney)}`, tone: "down" },
       { label: "Qty", value: `${formatQty(f.qty)}${basis}` },
-      { label: "R:R", value: f.rr == null ? "—" : f.rr.toFixed(2) },
+      { label: "R:R", value: f.rr == null ? "--" : f.rr.toFixed(2) },
       { label: "P&L", value: pnl },
       ...(fee > 0
         ? [{ label: "Fees" as const, value: `${fee}% per fill · ${formatMoney(f.feeAtTarget)} at target · ${formatMoney(f.feeAtStop)} at stop` }]

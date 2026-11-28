@@ -41,8 +41,8 @@ describe("number formatting", () => {
     expect(formatPct(-0.5)).toBe("-0.50%");
     expect(formatPct(0)).toBe("0.00%");
     expect(formatPct(2, false)).toBe("2.00%");
-    expect(formatPct(Infinity)).toBe("—");
-    expect(formatPct(NaN)).toBe("—");
+    expect(formatPct(Infinity)).toBe("--");
+    expect(formatPct(NaN)).toBe("--");
   });
 
   it("uses a real minus sign for negative signed money", () => {

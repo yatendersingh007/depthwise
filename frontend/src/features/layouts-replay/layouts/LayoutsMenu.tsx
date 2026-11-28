@@ -33,7 +33,7 @@ import { useLayoutsBridge } from "./useLayoutsBridge";
 const SEARCH_FROM = 5;
 const SORTS: readonly { id: LayoutSort; label: string }[] = [
   { id: "recent", label: "Recent" },
-  { id: "name", label: "A–Z" },
+  { id: "name", label: "A to Z" },
 ];
 
 /**

@@ -36,7 +36,7 @@ const defaultRange = (t: Tunable): ParamRange => {
 
 const fmtMetric = (m: Metrics, key: RankMetric) => {
   const v = m[key];
-  if (v == null || !Number.isFinite(v)) return v === Infinity ? "∞" : "—";
+  if (v == null || !Number.isFinite(v)) return v === Infinity ? "∞" : "--";
   return key.endsWith("Pct") || key === "winRate" ? formatPct(v, key !== "winRate" && key !== "maxDrawdownPct") : v.toFixed(2);
 };
 

@@ -127,7 +127,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
       <form className="ticket" onSubmit={submit}>
         <div className="ticket-head">
           <b>{symbol}</b>
-          <span className="muted">{last != null ? formatPrice(last) : "—"}</span>
+          <span className="muted">{last != null ? formatPrice(last) : "--"}</span>
         </div>
         <div className="seg sides" role="group" aria-label="Side">
           <button type="button" className={`buy ${side === "buy" ? "on" : ""}`} aria-pressed={side === "buy"} onClick={() => setSide("buy")}>
@@ -208,7 +208,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
         </label>
 
         <button type="submit" className={`btn place ${side}`}>
-          {side === "buy" ? "Buy" : "Sell"} {Number.isFinite(qtyN) && qtyN > 0 ? formatQty(qtyN) : ""} {base} {type === "market" ? "at market" : `${type} ${price || "—"}`}
+          {side === "buy" ? "Buy" : "Sell"} {Number.isFinite(qtyN) && qtyN > 0 ? formatQty(qtyN) : ""} {base} {type === "market" ? "at market" : `${type} ${price || "--"}`}
         </button>
         {error && <div className="ticket-error" role="alert">{error}</div>}
         <p className="tester-desc">Simulated orders on live Binance prices: 1x margin, {account.feePct}% commission, no slippage on limits.</p>
@@ -282,7 +282,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
                         <td className={p.qty > 0 ? "up" : "down"}>{p.qty > 0 ? "Long" : "Short"}</td>
                         <td className="num-col">{formatQty(Math.abs(p.qty))}</td>
                         <td className="num-col">{formatPrice(p.avgPrice)}</td>
-                        <td className="num-col">{px != null ? formatPrice(px) : "—"}</td>
+                        <td className="num-col">{px != null ? formatPrice(px) : "--"}</td>
                         <td className={`num-col ${pnl >= 0 ? "up" : "down"}`}>
                           {formatSignedMoney(pnl)} <small>{formatPct(pct)}</small>
                         </td>
@@ -334,7 +334,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
                       <td className="num-col">{formatQty(o.qty)}</td>
                       <td className="num-col">{formatPrice(o.price)}</td>
                       <td className="num-col">
-                        {o.tp != null ? formatPrice(o.tp) : "—"} / {o.sl != null ? formatPrice(o.sl) : "—"}
+                        {o.tp != null ? formatPrice(o.tp) : "--"} / {o.sl != null ? formatPrice(o.sl) : "--"}
                       </td>
                       <td>{formatTime(o.createdAt / 1000)}</td>
                       <td className="num-col">
@@ -374,7 +374,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
                       <td className="num-col">{formatQty(f.qty)}</td>
                       <td className="num-col">{formatPrice(f.price)}</td>
                       <td className="num-col">{formatMoney(f.fee)}</td>
-                      <td className={`num-col ${f.pnl > 0 ? "up" : f.pnl < 0 ? "down" : ""}`}>{f.pnl !== 0 ? formatSignedMoney(f.pnl) : "—"}</td>
+                      <td className={`num-col ${f.pnl > 0 ? "up" : f.pnl < 0 ? "down" : ""}`}>{f.pnl !== 0 ? formatSignedMoney(f.pnl) : "--"}</td>
                       <td>{REASONS[f.reason]}</td>
                     </tr>
                   ))}
@@ -416,7 +416,7 @@ function LevelInput({ value, label, onCommit }: { value: number | undefined; lab
       type="number"
       step="any"
       min="0"
-      placeholder="—"
+      placeholder="--"
       aria-label={label}
       value={text}
       onChange={(e) => setText(e.target.value)}

@@ -466,7 +466,7 @@ export const INDICATORS: readonly IndicatorDef[] = [
     name: "Relative Strength Index",
     short: "RSI",
     category: "oscillators",
-    description: "Wilder's momentum oscillator, 0–100.",
+    description: "Wilder's momentum oscillator, 0 to 100.",
     placement: "pane",
     params: [length(14, 2), sourceParam],
     color: COLORS.rsi,
