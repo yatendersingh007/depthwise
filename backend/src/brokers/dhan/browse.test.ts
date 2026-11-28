@@ -29,6 +29,8 @@ const stock = (n: number): DhanInstrument => ({
   calendarId: "XNSE",
 });
 const MANY = Array.from({ length: 60 }, (_, i) => stock(i));
+/** A list nobody else in this file touches, for the restart test. */
+const FRESH = Array.from({ length: 30 }, (_, i) => stock(200 + i));
 const EXTRA: DhanInstrument[] = [
   { symbol: "RELIANCE.BSE", segment: "BSE_EQ", securityId: "500325", instrument: "EQUITY", exchange: "BSE", name: "Reliance Industries", underlying: "RELIANCE", assetClass: "stock", tickSize: 0.05, lotSize: 1, calendarId: "XBOM" },
   { symbol: "NIFTYBEES", segment: "NSE_EQ", securityId: "10576", instrument: "EQUITY", exchange: "NSE", name: "Nippon Nifty BeES", underlying: "NIFTYBEES", assetClass: "etf", tickSize: 0.01, lotSize: 1, calendarId: "XNSE" },
@@ -46,8 +48,8 @@ describe("Browsing Indian markets", () => {
     setPrevCloseFillGap(0);
     Object.assign(process.env, { DHAN_CLIENT_ID: OWNER.id, DHAN_PIN: OWNER.pin, DHAN_TOTP_SECRET: OWNER.secret, DHAN_OWNER_EMAILS: "owner@example.com", DHAN_PUBLIC_FEED_LICENSED: "true" });
     const instruments = new DhanInstruments({ dataDir: null });
-    instruments.set([...TEST_INSTRUMENTS, ...EXTRA, ...MANY]);
-    app = await startTestApp(undefined, undefined, { dhan: { fetch: dhan.fetch, instruments, dataDir: null, paceMs: { data: 0, quote: 0 } } });
+    instruments.set([...TEST_INSTRUMENTS, ...EXTRA, ...MANY, ...FRESH]);
+    app = await startTestApp(undefined, undefined, { dhan: { fetch: dhan.fetch, instruments, dataDir: null, paceMs: { data: 0, quote: 0 }, prevCloseKeeper: false } });
     anon = app.client();
   });
   afterAll(async () => {
@@ -68,7 +70,7 @@ describe("Browsing Indian markets", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toBe("public, max-age=600");
     const rows = r.body as Record<string, unknown>[];
-    expect(rows).toHaveLength(2 + MANY.length);
+    expect(rows).toHaveLength(2 + MANY.length + FRESH.length);
     expect(rows[0]).toEqual({ symbol: "DHAN:RELIANCE", name: "Reliance Industries", assetClass: "stock", listing: "NSE" });
     expect(rows.find((x) => x.symbol === "DHAN:NIFTYBEES")).toMatchObject({ assetClass: "etf" });
     expect(rows.some((x) => String(x.symbol).includes("-FUT") || String(x.symbol).endsWith(".BSE"))).toBe(false);
@@ -105,6 +107,23 @@ describe("Browsing Indian markets", () => {
     expect(callsTo("/marketfeed/quote")).toHaveLength(1);
     expect(again.every((t) => t.changePending === undefined)).toBe(true);
   });
+
+  it("keeps the previous closes it read: after a restart the same list is filled at once, with no history call", async () => {
+    const ids = FRESH.map((i) => `DHAN:${i.symbol}`);
+    const url = `/api/tickers?symbols=${ids.map(encodeURIComponent).join(",")}`;
+    const first = (await anon.get(url)).body as { changePending?: boolean }[];
+    expect(first.every((t) => t.changePending)).toBe(true); // nothing known yet
+    await vi.waitFor(() => expect(callsTo("/charts/historical")).toHaveLength(FRESH.length), { timeout: 3000 });
+    // The server restarts: its in-memory closes and quote cache are gone, the database is not.
+    clearPreviousCloses();
+    dhan.calls.length = 0;
+    await new Promise((r) => setTimeout(r, 4100)); // the 4 s quote cache of the old process would not exist either
+    const again = (await anon.get(url)).body as { changePct: number; changePending?: boolean }[];
+    expect(again).toHaveLength(FRESH.length);
+    expect(again.every((t) => t.changePending === undefined)).toBe(true);
+    expect(callsTo("/charts/historical")).toHaveLength(0);
+    expect(callsTo("/marketfeed/quote")).toHaveLength(1);
+  }, 15_000);
 
   it("still reads the previous close for a small batch (header quote, watchlist)", async () => {
     const ids = MANY.slice(50, 50 + Math.min(3, PREV_CLOSE_FETCH_MAX)).map((i) => `DHAN:${i.symbol}`);
