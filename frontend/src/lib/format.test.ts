@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compact, decimalsOf, formatClock, formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "./format";
+import { compact, decimalsOf, formatClock, formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, orderButtonText, precisionFor } from "./format";
 
 describe("formatTime", () => {
   it("shows the UTC time with a UTC suffix, whatever the viewer's zone", () => {
@@ -106,5 +106,21 @@ describe("times follow the chart's time zone", () => {
     expect(formatClock(t, "UTC")).toBe("03:45:00");
     expect(formatClock(t, "Asia/Kolkata")).toBe("09:15:00");
     expect(formatClock(Date.parse("2026-11-23T00:05:09Z"), "UTC")).toBe("00:05:09");
+  });
+});
+
+describe("orderButtonText (the Paper ticket's submit label)", () => {
+  it("reads at market for market orders", () => {
+    expect(orderButtonText("buy", 0.01, "BTC", "market", NaN)).toBe("Buy 0.01 BTC at market");
+    expect(orderButtonText("sell", 2, "ETH", "market", 3120)).toBe("Sell 2 ETH at market");
+  });
+  it("puts a limit or stop price in the same grouped digits as every other price, with at in the same place", () => {
+    expect(orderButtonText("buy", 0.005, "BTC", "limit", 59250.59)).toBe("Buy 0.005 BTC at limit 59,250.59");
+    expect(orderButtonText("sell", 1, "ETH", "stop", 3120.5)).toBe("Sell 1 ETH at stop 3,120.50");
+  });
+  it("shows -- for a price not typed yet and never leaves a double space for a missing quantity", () => {
+    expect(orderButtonText("buy", NaN, "BTC", "limit", NaN)).toBe("Buy BTC at limit --");
+    expect(orderButtonText("buy", 0, "BTC", "stop", 0)).toBe("Buy BTC at stop --");
+    expect(orderButtonText("buy", NaN, "BTC", "market", NaN)).toBe("Buy BTC at market");
   });
 });

@@ -15,6 +15,9 @@ const GOOGLE_ERRORS: Record<string, string> = {
   google_failed: "Google didn't confirm your account. Please try again.",
 };
 
+/** How long the "synced workspace is ready" notice stays before it goes by itself (Dismiss still works). */
+export const SYNC_NOTICE_MS = 8000;
+
 /**
  * Account side effects with no top-bar footprint: reports the Google sign-in redirect result and,
  * when cloud sync replaces local data, says so (every owner of synced state reloads it live).
@@ -76,6 +79,13 @@ export default function AccountEffects() {
   useEffect(() => {
     if (auth.status !== "authenticated") setPending(0);
   }, [auth.status]);
+
+  // The notice is informational: it leaves after a few seconds, and more arrivals restart the clock.
+  useEffect(() => {
+    if (pending === 0) return;
+    const t = setTimeout(() => setPending(0), SYNC_NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [pending]);
 
   // An email confirmed (or a password reset) in another tab: re-read the session here too.
   const refresh = auth.refresh;

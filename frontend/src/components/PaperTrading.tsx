@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { PaperTrading as Trading } from "@/hooks/usePaperTrading";
-import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
+import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, orderButtonText, formatTime, precisionFor } from "@/lib/format";
 import { baseOf, CHARTS_ONLY_NOTE, isChartsOnly, isUnservedSymbol, pricePrecisionFor } from "@/lib/markets";
 import { accountCurrencyFor, defaultBalanceFor, marketClosedReason, summarize, unrealized, type FillReason, type OrderType, type Side } from "@/lib/paper";
 import { SegTabs, tabPanelProps } from "./shell/Tabs";
@@ -208,7 +208,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
         </label>
 
         <button type="submit" className={`btn place ${side}`}>
-          {side === "buy" ? "Buy" : "Sell"} {Number.isFinite(qtyN) && qtyN > 0 ? formatQty(qtyN) : ""} {base} {type === "market" ? "at market" : `${type} ${price || "--"}`}
+          {orderButtonText(side, qtyN, base, type, num(price))}
         </button>
         {error && <div className="ticket-error" role="alert">{error}</div>}
         <p className="tester-desc">Simulated orders on live Binance prices: 1x margin, {account.feePct}% commission, no slippage on limits.</p>

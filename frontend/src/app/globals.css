@@ -2707,6 +2707,10 @@ input[type="checkbox"] {
     left: 0;
     width: auto;
     max-width: none;
+    /* Never taller than the room above the bottom bar: a long menu (Order flow) scrolls inside itself. */
+    max-height: max(200px, calc(100dvh - 330px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   /* One scrollable toolbar row; its menus anchor to the top bar so the scroller cannot clip them. */
   .topbar .toolbar {

@@ -72,6 +72,15 @@ export function formatQty(n: number) {
   return n.toLocaleString("en-US", { maximumFractionDigits: digits });
 }
 
+/**
+ * The paper ticket's submit label: "Buy 0.01 BTC at market", "Sell 2 ETH at limit 3,120.50". The price
+ * reads like every other price in the app (grouped digits); a price not typed yet is "--".
+ */
+export function orderButtonText(side: "buy" | "sell", qty: number, base: string, type: "market" | "limit" | "stop", price: number): string {
+  const what = type === "market" ? "at market" : `at ${type} ${Number.isFinite(price) && price > 0 ? formatPrice(price) : "--"}`;
+  return [side === "buy" ? "Buy" : "Sell", Number.isFinite(qty) && qty > 0 ? formatQty(qty) : "", base, what].filter(Boolean).join(" ");
+}
+
 /** Money with an explicit sign, e.g. "+12.30" / "−4.10". */
 export function formatSignedMoney(n: number) {
   const s = formatMoney(Math.abs(n));

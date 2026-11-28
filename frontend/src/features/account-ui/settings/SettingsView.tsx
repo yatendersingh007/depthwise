@@ -32,7 +32,7 @@ export default function SettingsView({ data, close }: OverlayProps) {
   return (
     <div className={styles.settings}>
       <div className={styles.settingsTabs}>
-        <TabStrip scope="settings" label="Settings sections" items={items} selected={tab} onSelect={(id) => isTab(id) && setTab(id)} />
+        <TabStrip scope="settings" label="Settings sections" items={items} selected={tab} onSelect={(id) => isTab(id) && setTab(id)} overflowMenu />
       </div>
       <TabPanels scope="settings" items={items} selected={tab} className={styles.settingsPanel} />
     </div>
