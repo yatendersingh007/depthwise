@@ -14,7 +14,7 @@ export interface RateLimitOptions {
   /** Most distinct clients tracked at once (default MAX_HIT_KEYS); the longest idle are forgotten past it. */
   maxKeys?: number;
   /**
-   * Called when the response is done, with the units already charged: returns more units to charge
+   * Called once when the response is done (finished, or closed early by a client that aborted), with the units already charged: returns more units to charge
    * for what the request turned out to cost (e.g. the upstream calls it made beyond its estimate).
    * The extra is recorded against the same client even if it takes it past `max`, so its next
    * requests are refused until the window slides.
@@ -45,14 +45,21 @@ export function rateLimit({ windowMs, max }: RateLimitSettings, opts: RateLimitO
     for (let i = 0; i < cost; i++) recent.push(now);
     store.save(key, recent, now);
     if (opts.settle) {
-      res.once("finish", () => {
+      // "finish" never fires when the client hangs up first, so a request that aborts mid-way would keep
+      // its cheap up-front charge. "close" fires either way; the flag makes the settle happen once.
+      let settled = false;
+      const settleOnce = () => {
+        if (settled) return;
+        settled = true;
         const extra = Math.min(Math.ceil(opts.settle!(req, cost)), max);
         if (!(extra > 0)) return;
         const at = Date.now();
         const held = store.recent(key, at);
         for (let i = 0; i < extra; i++) held.push(at);
         store.save(key, held, at);
-      });
+      };
+      res.once("finish", settleOnce);
+      res.once("close", settleOnce);
     }
     next();
   };
