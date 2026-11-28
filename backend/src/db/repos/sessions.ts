@@ -16,6 +16,7 @@ export function sessionsRepo(db: DatabaseSync) {
     `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.user_id = ? AND s.expires_at > ?`,
   );
+  const issued = db.prepare("SELECT created_at FROM sessions WHERE id = ?");
   const remove = db.prepare("DELETE FROM sessions WHERE id = ?");
   const removeExpired = db.prepare("DELETE FROM sessions WHERE expires_at <= ?");
 
@@ -32,6 +33,8 @@ export function sessionsRepo(db: DatabaseSync) {
       const row = activeUser.get(sessionId, userId, Date.now());
       return row ? toUser(row as unknown as UserRow) : undefined;
     },
+    /** When the session was issued (unix ms), if it still exists. */
+    issuedAt: (sessionId: string): number | undefined => (issued.get(sessionId) as { created_at: number } | undefined)?.created_at,
     delete: (sessionId: string) => void remove.run(sessionId),
     deleteExpired: () => Number(removeExpired.run(Date.now()).changes),
   };

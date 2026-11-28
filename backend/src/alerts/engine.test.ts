@@ -142,6 +142,19 @@ describe("AlertEngine", () => {
     expect(listeners.size).toBe(0);
   });
 
+  it("stops evaluating and releases the stream when the alert's owner is deleted under it", async () => {
+    create({});
+    engine.start();
+    await flush();
+    db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+    tick("btcusdt@kline_1m", 600, 99);
+    tick("btcusdt@kline_1m", 600, 100.5);
+    await flush();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
+    expect(engine.streamCount).toBe(0);
+  });
+
   it("refresh picks up edits and re-arms", async () => {
     const a = create({ conditions: [{ kind: "price", op: "above", value: 1000 }] });
     engine.start();

@@ -122,6 +122,18 @@ describe("sign-in errors", () => {
   });
 });
 
+describe("recent sign-in required (reauth_required)", () => {
+  it("tells a Google-only user to sign in with Google again, in plain words and flags the code", async () => {
+    const { ApiError } = await import("@/lib/api");
+    const { toFormError } = await import("./api");
+    const out = toFormError(new ApiError(403, "server wording", { error: "server wording", code: "reauth_required" }));
+    expect(out.code).toBe("reauth_required");
+    expect(out.message).toBe("For your safety, sign in again with Google, then try this again.");
+    expect(out.message).not.toMatch(/[\u2013\u2014]/);
+    expect(toFormError(new ApiError(403, "Nope")).code).toBeUndefined();
+  });
+});
+
 describe("mayFocusEmail (the sign-in animation must not steal focus from a field being typed in)", () => {
   it("allows it from a button, the page or nothing, never from a text field", () => {
     expect(mayFocusEmail(null)).toBe(true);

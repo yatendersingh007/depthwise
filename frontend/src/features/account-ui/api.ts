@@ -47,11 +47,17 @@ export interface FormError {
   message: string;
   /** Per-field messages from a 400 validation response, keyed by field name. */
   fields: Record<string, string>;
+  /** The server's machine-readable reason, when it sent one. */
+  code?: string;
 }
+
+/** Shown when a Google-only account tries a sensitive change from a session older than 10 minutes. */
+export const REAUTH_MESSAGE = "For your safety, sign in again with Google, then try this again.";
 
 /** A user-facing message for a failed request. */
 export function toFormError(err: unknown): FormError {
   if (err instanceof ApiError) {
+    if (errorCode(err) === "reauth_required") return { message: REAUTH_MESSAGE, fields: {}, code: "reauth_required" };
     const fields: Record<string, string> = {};
     const issues = (err.body as { issues?: { path: string; message: string }[] } | undefined)?.issues;
     for (const i of issues ?? []) fields[i.path] ??= i.message;

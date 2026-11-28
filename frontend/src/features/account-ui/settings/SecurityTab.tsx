@@ -2,12 +2,26 @@
 
 import { useState, type FormEvent } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { googleSignInUrl } from "@/lib/auth";
 import { useWorkspace } from "@/lib/workspace";
 import { changePassword, deleteAccount, toFormError } from "../api";
 import { SettingsCard, SignInPrompt } from "./parts";
 import styles from "../account.module.css";
 
-type Status = { kind: "idle" | "busy" | "done" } | { kind: "error"; message: string };
+type Status = { kind: "idle" | "busy" | "done" } | { kind: "error"; message: string; reauth?: boolean };
+
+const failed = (err: unknown): Status => {
+  const { message, code } = toFormError(err);
+  return { kind: "error", message, reauth: code === "reauth_required" };
+};
+
+/** The way forward after reauth_required: a fresh Google sign-in, then try again. */
+const ReauthLink = ({ status }: { status: Status }) =>
+  status.kind === "error" && status.reauth ? (
+    <a className="link-btn" href={googleSignInUrl()}>
+      Sign in with Google
+    </a>
+  ) : null;
 
 export default function SecurityTab({ close }: { close: () => void }) {
   const auth = useAuth();
@@ -40,12 +54,12 @@ function PasswordCard() {
       setConfirm("");
       setStatus({ kind: "done" });
     } catch (err) {
-      setStatus({ kind: "error", message: toFormError(err).message });
+      setStatus(failed(err));
     }
   };
 
   return (
-    <SettingsCard title="Password" description="Changing it signs you out on every other device." icon="lock">
+    <SettingsCard title="Password" description="Changing it signs out every device, and you stay signed in here." icon="lock">
       <form className={styles.inlineForm} onSubmit={submit}>
         <label className={styles.stackField}>
           <span>Current password</span>
@@ -65,6 +79,7 @@ function PasswordCard() {
             {status.kind === "done" && "Password changed. Other devices were signed out."}
             {status.kind === "error" && status.message}
           </span>
+          <ReauthLink status={status} />
           <button type="submit" className="btn primary small" disabled={status.kind === "busy" || !next || !confirm}>
             {status.kind === "busy" ? "Saving…" : "Change password"}
           </button>
@@ -119,7 +134,7 @@ function DeleteCard({ close }: { close: () => void }) {
       close();
       ws.notify({ kind: "fill", title: "Account deleted", body: "Your cloud data is gone. This browser keeps its local copy." });
     } catch (err) {
-      setStatus({ kind: "error", message: toFormError(err).message });
+      setStatus(failed(err));
     }
   };
 
@@ -148,6 +163,7 @@ function DeleteCard({ close }: { close: () => void }) {
             <span className={styles.formError} role="status" aria-live="polite">
               {status.kind === "error" && status.message}
             </span>
+            <ReauthLink status={status} />
             <span className={styles.btnRow}>
               <button type="button" className="btn small" onClick={() => setOpen(false)}>
                 Cancel
