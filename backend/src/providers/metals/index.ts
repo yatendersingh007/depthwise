@@ -26,11 +26,12 @@ export function mirrorsFor(day: string): string[] {
   ];
 }
 
-export const METAL_CODES: readonly { id: string; code: string; label: string }[] = [
-  { id: "XAUUSD", code: "xau", label: "Gold" },
-  { id: "XAGUSD", code: "xag", label: "Silver" },
-  { id: "XPTUSD", code: "xpt", label: "Platinum" },
-  { id: "XPDUSD", code: "xpd", label: "Palladium" },
+/** `min` and `max` are wide USD per troy ounce bounds: they catch garbage, not market moves. */
+export const METAL_CODES: readonly { id: string; code: string; label: string; min: number; max: number }[] = [
+  { id: "XAUUSD", code: "xau", label: "Gold", min: 200, max: 100_000 },
+  { id: "XAGUSD", code: "xag", label: "Silver", min: 2, max: 5_000 },
+  { id: "XPTUSD", code: "xpt", label: "Platinum", min: 100, max: 50_000 },
+  { id: "XPDUSD", code: "xpd", label: "Palladium", min: 100, max: 50_000 },
 ];
 
 interface DayFile {
@@ -49,8 +50,31 @@ const perOunce = (file: DayFile | null, code: string) => {
   return v != null && v > 0 ? 1 / v : null;
 };
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * A day file we can trust to show: a plain object whose `usd` map holds, for every metal it
+ * carries, a finite number inside that metal's plausible range. One bad metal rejects the whole
+ * file (it is poisoned or garbled), so the caller can try the other mirror.
+ */
+export function assertDayFile(raw: unknown): DayFile {
+  const bad = () => new UpstreamError(METALS.label, 502, "The currency API returned metal prices we could not trust");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad();
+  const file = raw as DayFile;
+  const usd: unknown = file.usd;
+  if (!usd || typeof usd !== "object" || Array.isArray(usd)) throw bad();
+  for (const m of METAL_CODES) {
+    const v = (usd as Record<string, unknown>)[m.code];
+    if (v == null) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) throw bad();
+    const price = 1 / v;
+    if (price < m.min || price > m.max) throw bad();
+  }
+  return file;
+}
+
 export function parseMetals(latest: DayFile, prev: DayFile | null): MetalsBoard {
-  const date = typeof latest.date === "string" ? latest.date : null;
+  const date = typeof latest.date === "string" && ISO_DAY.test(latest.date) ? latest.date : null;
   return { date, metals: METAL_CODES.map((m) => seriesValue(m.id, m.label, "USD/oz", perOunce(latest, m.code), perOunce(prev, m.code), date)) };
 }
 
@@ -66,7 +90,8 @@ export class MetalsProvider {
     let last: unknown;
     for (const url of mirrorsFor(day)) {
       try {
-        return await fetchJson<DayFile>(METALS.label, url, { fetch: this.deps.fetch as FetchLike | undefined, now: this.deps.now, budget: budgetOf(METALS, this.deps), priority: "background" });
+        const body = await fetchJson<unknown>(METALS.label, url, { fetch: this.deps.fetch as FetchLike | undefined, now: this.deps.now, budget: budgetOf(METALS, this.deps), priority: "background" });
+        return assertDayFile(body);
       } catch (err) {
         last = err;
       }
@@ -78,9 +103,10 @@ export class MetalsProvider {
     assertAvailable(METALS);
     return this.cache.get("usd", async () => {
       const latest = await this.day("latest");
-      const ms = dateMs(latest.date);
+      const first = parseMetals(latest, null);
+      const ms = dateMs(first.date);
       const prev = ms != null ? await this.day(isoDate(ms - 24 * 3600_000)).catch(() => null) : null;
-      const data = parseMetals(latest, prev);
+      const data = prev ? parseMetals(latest, prev) : first;
       if (data.metals.every((m) => m.value == null)) throw new UpstreamError(METALS.label, 502, "The currency API returned no metal prices");
       return { data, asOf: ms };
     });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { UpstreamError } from "../exchanges/http.js";
 import { fakeFetch, freshBudgets } from "./data/fakeFetch.js";
 import { EiaProvider, eiaUrl, parseEnergy } from "./eia/index.js";
 import { FrankfurterProvider, parseFx } from "./frankfurter/index.js";
@@ -72,6 +73,58 @@ describe("Metals (fawazahmed0)", () => {
     const got = await new MetalsProvider({ fetch: f.fetch, budget: freshBudgets() }).board();
     expect(got.data.metals[0].value).toBe(4000);
     expect(got.data.metals[0].prev).toBeCloseTo(1 / 0.00026, 6);
+  });
+});
+
+describe("Metals feed validation", () => {
+  const good = { date: "2026-11-21", usd: { xau: 0.00025, xag: 0.02 } };
+  const prevGood = { date: "2026-11-20", usd: { xau: 0.00026 } };
+  const board = (latest: unknown, jsdelivr = true) =>
+    new MetalsProvider({
+      fetch: fakeFetch(
+        jsdelivr
+          ? { "cdn.jsdelivr.net": { body: latest }, "latest.currency-api.pages.dev": { body: latest }, "2026-11-20": { body: prevGood } }
+          : { "cdn.jsdelivr.net": { body: latest }, "latest.currency-api.pages.dev": { body: good }, "2026-11-20": { body: prevGood } },
+      ).fetch,
+      budget: freshBudgets(),
+    }).board();
+
+  it.each([
+    ["an absurdly large ounces-per-dollar figure (gold near zero)", { date: "2026-11-21", usd: { xau: 1e9 } }],
+    ["a gold price far above any plausible range", { date: "2026-11-21", usd: { xau: 1e-9 } }],
+    ["a negative value", { date: "2026-11-21", usd: { xau: -0.00025 } }],
+    ["zero", { date: "2026-11-21", usd: { xau: 0 } }],
+    ["a numeric string", { date: "2026-11-21", usd: { xau: "0.00025" } }],
+    ["a non-numeric string", { date: "2026-11-21", usd: { xau: "NaN" } }],
+    ["usd that is not an object", { date: "2026-11-21", usd: "oops" }],
+    ["an array body", [1, 2, 3]],
+    ["one bad metal among good ones", { date: "2026-11-21", usd: { xau: 0.00025, xag: 1e9 } }],
+  ])("refuses %s with an UpstreamError", async (_name, body) => {
+    await expect(board(body)).rejects.toBeInstanceOf(UpstreamError);
+  });
+
+  it("falls to the second mirror when the first one is poisoned", async () => {
+    const got = await board({ date: "2026-11-21", usd: { xau: 1e9 } }, false);
+    expect(got.data.metals[0].value).toBe(4000);
+  });
+
+  it("ignores a poisoned previous-day file instead of showing a fake change", async () => {
+    const f = fakeFetch({
+      "cdn.jsdelivr.net": { status: 503, body: "down" },
+      "latest.currency-api.pages.dev": { body: good },
+      "2026-11-20.currency-api.pages.dev": { body: { date: "2026-11-20", usd: { xau: 1e9 } } },
+    });
+    const got = await new MetalsProvider({ fetch: f.fetch, budget: freshBudgets() }).board();
+    expect(got.data.metals[0].value).toBe(4000);
+    expect(got.data.metals[0].prev).toBeNull();
+  });
+
+  it("serves a missing metal as null, and a date only when it is an ISO day", async () => {
+    const got = await board(good);
+    expect(got.data.metals.find((m) => m.id === "XPTUSD")!.value).toBeNull();
+    expect(got.data.date).toBe("2026-11-21");
+    expect(parseMetals({ date: "x".repeat(10_000), usd: { xau: 0.00025 } }, null).date).toBeNull();
+    expect(parseMetals({ date: "2026-11-21<script>", usd: { xau: 0.00025 } }, null).date).toBeNull();
   });
 });
 
