@@ -1,5 +1,6 @@
 import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
+import { vi } from "vitest";
 import { alertService, type AlertServiceOptions } from "../alerts/service.js";
 import { createApp } from "../app.js";
 import type { AppContext } from "../context.js";
@@ -81,4 +82,46 @@ export class TestClient {
   register(email = "trader@example.com", password = "correct horse battery") {
     return this.post("/api/auth/register", { email, password, displayName: "Trader" });
   }
+}
+
+export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+export const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
+
+/** What one fake Google endpoint does: answer with a status and JSON body, or hang until the caller's signal aborts. */
+export type FakeGoogleReply = { status?: number; body?: unknown } | "stall";
+
+export interface FakeGoogleCall {
+  url: string;
+  init?: RequestInit;
+}
+
+/**
+ * Stubs global fetch with a fake Google token and userinfo endpoint. Requests to `passThrough`
+ * (the test server) reach the real fetch; any other URL throws like an unreachable host.
+ * Edit `token` and `userinfo` between calls. Undo with `vi.unstubAllGlobals()`.
+ */
+export function stubFakeGoogle(passThrough: string) {
+  const real = globalThis.fetch;
+  const fake = {
+    token: { body: { access_token: "fake-access-token" } } as FakeGoogleReply,
+    userinfo: { body: { sub: "g-1", email: "google.user@example.com", email_verified: true, name: "Google User" } } as FakeGoogleReply,
+    /** Every call that reached the fake Google (not the test server), in order. */
+    calls: [] as FakeGoogleCall[],
+    callsTo: (url: string) => fake.calls.filter((c) => c.url === url),
+  };
+  const answer = (reply: FakeGoogleReply, signal?: AbortSignal | null): Promise<Response> => {
+    if (reply !== "stall") return Promise.resolve(Response.json(reply.body ?? {}, { status: reply.status ?? 200 }));
+    return new Promise<Response>((_resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason);
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  };
+  vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith(passThrough)) return real(input, init);
+    if (url !== GOOGLE_TOKEN_URL && url !== GOOGLE_USERINFO_URL) throw new TypeError(`fetch failed: unexpected ${url}`);
+    fake.calls.push({ url, init });
+    return answer(url === GOOGLE_TOKEN_URL ? fake.token : fake.userinfo, init?.signal);
+  });
+  return fake;
 }
