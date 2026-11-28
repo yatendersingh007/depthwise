@@ -70,6 +70,7 @@ export function usersRepo(db: DatabaseSync) {
   const setGoogle = db.prepare("UPDATE users SET google_sub = ?, email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?");
   const dropPassword = db.prepare("UPDATE users SET password_hash = NULL WHERE id = ?");
   const dropSessions = db.prepare("DELETE FROM sessions WHERE user_id = ?");
+  const dropGoogle = db.prepare("UPDATE users SET google_sub = NULL WHERE id = ?");
   const setVerified = db.prepare("UPDATE users SET email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?");
 
   const one = (row: unknown) => row as UserRow | undefined;
@@ -117,7 +118,11 @@ export function usersRepo(db: DatabaseSync) {
           dropSessions.run(id);
         }
         if (opts.googleSub) setGoogle.run(opts.googleSub, Date.now(), id);
-        else if (opts.verify) setVerified.run(Date.now(), id);
+        else if (opts.verify) {
+          // A Google identity that signed in before the address was proven never proved it either, so it goes too.
+          dropGoogle.run(id);
+          setVerified.run(Date.now(), id);
+        }
         db.exec("COMMIT");
       } catch (err) {
         db.exec("ROLLBACK");

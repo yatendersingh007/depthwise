@@ -11,7 +11,7 @@ import { clearSessionCookie } from "./cookies.js";
 import { createAuthMiddleware, currentUser } from "./middleware.js";
 import { hashPassword, newPassword, verifyPassword } from "./password.js";
 import { confirmAttempts } from "./confirmAttempts.js";
-import { isSignedInAs, isUnprovenPasswordAccount, takeOverAccount } from "./ownership.js";
+import { isSignedInAs, isUnprovenGoogleAccount, isUnprovenPasswordAccount, takeOverAccount } from "./ownership.js";
 import { rateLimit } from "./rateLimit.js";
 import { sessionsRevoked } from "./sessionEvents.js";
 import { authTokensRepo, TOKEN_TTL_MS, type TokenPurpose } from "./tokens.js";
@@ -236,6 +236,9 @@ export function recoveryRoutes(ctx: AppContext) {
       const own = isSignedInAs(ctx, req, user.id);
       takeOverAccount(ctx, user, { credentials: true, verify: true });
       if (own) clearSessionCookie(res, ctx.auth);
+    } else if (!choosing && isUnprovenGoogleAccount(ctx, user) && !isSignedInAs(ctx, req, user.id)) {
+      // A Google identity Google never vouched for pre-created this account; the owner's proof ends it.
+      takeOverAccount(ctx, user, { credentials: true, verify: true });
     } else {
       ctx.repos.users.markEmailVerified(user.id);
     }

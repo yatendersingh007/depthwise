@@ -21,6 +21,10 @@ export function isUnprovenPasswordAccount(ctx: AppContext, user: User): boolean 
   return !user.emailVerified && Boolean(ctx.repos.users.findCredentials(user.email)?.passwordHash);
 }
 
+/** True for an account that carries a Google identity Google never vouched the email for (and nobody has proven it since). */
+export const isUnprovenGoogleAccount = (ctx: AppContext, user: User): boolean =>
+  !user.emailVerified && Boolean(ctx.repos.users.findCredentials(user.email)?.googleSub);
+
 /**
  * Drops what was planted on an unproven account and disarms its alerts in the running engine.
  * With `credentials` the password and every session go too, and so do pending reset and
