@@ -25,6 +25,14 @@ export const SPACING_MS = 5_000;
 /** Requests waiting for their turn; more than this and new ones are refused. */
 export const MAX_QUEUE = 12;
 export const MAX_HEADLINES = 20;
+/**
+ * After GDELT cannot be reached the provider stops dialling out for this long, doubling with each
+ * further failure up to BACKOFF_MAX_MS, and answers from its cache (or 503 + Retry-After) meanwhile.
+ * Behind a TLS-inspecting proxy (Zscaler) the handshake to GDELT intermittently takes longer than
+ * Node's 10 s connect timeout; hammering it every few seconds only fills the log.
+ */
+export const BACKOFF_BASE_MS = 30_000;
+export const BACKOFF_MAX_MS = 10 * 60_000;
 
 /** Search terms for well-known coins; anything else is searched by ticker plus "crypto". */
 const NAMES: Record<string, string[]> = {
@@ -166,9 +174,11 @@ export class GdeltProvider {
   readonly info = GDELT;
   private cache: SourceCache<Headline[]>;
   readonly queue: SpacedQueue;
+  /** Consecutive calls that could not reach GDELT (reset by an answer, even a throttle notice). */
+  private failures = 0;
 
   constructor(
-    private readonly deps: ProviderDeps & { sleep?: (ms: number) => Promise<void> } = {},
+    private readonly deps: ProviderDeps & { sleep?: (ms: number) => Promise<void>; log?: (line: string) => void } = {},
   ) {
     this.cache = new SourceCache({
       ttlMs: GDELT.ttlMs,
@@ -183,11 +193,16 @@ export class GdeltProvider {
   async headlines(base: string): Promise<Cached<Headline[]>> {
     assertAvailable(GDELT);
     const coin = base.toUpperCase();
-    return this.cache.get(coin, () =>
-      this.queue.run(async () => {
+    const now = () => (this.deps.now ?? Date.now)();
+    return this.cache.get(coin, () => {
+      // Inside a back-off window: fail at once, without taking a place in the 5 s queue.
+      const pausedUntil = budgetOf(GDELT, this.deps).pausedUntil;
+      if (pausedUntil) throw new BudgetExhaustedError(GDELT.label, pausedUntil - now(), "paused");
+      return this.queue.run(async () => {
         const url = `${API}?query=${encodeURIComponent(queryFor(coin))}&mode=artlist&format=json&sort=datedesc&timespan=3d&maxrecords=50`;
         const budget = budgetOf(GDELT, this.deps);
-        const text = await fetchText(GDELT.label, url, { fetch: this.deps.fetch, now: this.deps.now, budget, timeoutMs: 20_000 });
+        const text = await this.fetchPaced(url, budget);
+        this.failures = 0;
         let list: Headline[];
         try {
           list = parseArticles(text);
@@ -197,7 +212,40 @@ export class GdeltProvider {
           throw err;
         }
         return { data: list, asOf: list[0]?.seenAt };
-      }),
-    );
+      });
+    });
+  }
+
+  /**
+   * One GET, retried once when the connection never completed (the request did not reach GDELT, so
+   * it does not count against its limit, but the retry still waits out the 5 s spacing). Two failures
+   * in a row start a back-off window, announced in one log line.
+   */
+  private async fetchPaced(url: string, budget: ReturnType<typeof budgetOf>): Promise<string> {
+    const now = () => (this.deps.now ?? Date.now)();
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const once = () => fetchText(GDELT.label, url, { fetch: this.deps.fetch, now: this.deps.now, budget, timeoutMs: 20_000 });
+    const started = now();
+    try {
+      return await once();
+    } catch (first) {
+      if (!(first instanceof UpstreamError) || first.status !== 504) throw first;
+      const wait = started + SPACING_MS - now();
+      if (wait > 0) await sleep(wait);
+      try {
+        return await once();
+      } catch (second) {
+        if (second instanceof UpstreamError && second.status === 504) this.backOff(budget, second);
+        throw second;
+      }
+    }
+  }
+
+  private backOff(budget: ReturnType<typeof budgetOf>, err: UpstreamError) {
+    const now = (this.deps.now ?? Date.now)();
+    const wait = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** this.failures);
+    this.failures++;
+    budget.pause(now + wait);
+    (this.deps.log ?? console.warn)(`[gdelt] ${err.message}; not calling GDELT again for ${Math.round(wait / 1000)} s`);
   }
 }

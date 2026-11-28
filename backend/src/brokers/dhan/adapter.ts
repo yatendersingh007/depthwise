@@ -41,7 +41,7 @@ const PREV_FILL_QUEUE_MAX = 8000;
 function forLogin(session: DhanSession) {
   const have = perLogin.get(session.fingerprint);
   if (have && have.session === session) return have;
-  const batcher = new QuoteBatcher((list) => fetchQuotes(session, list));
+  const batcher = new QuoteBatcher((list, priority) => fetchQuotes(session, list, priority));
   const filler = new PrevCloseFiller({ gapMs: fillGapMs ?? PREV_FILL_GAP_MS, backoffMs: fillGapMs, max: PREV_FILL_QUEUE_MAX });
   const keeper = new PrevCloseKeeper(session, batcher, filler, () => dhanService().instruments.all());
   const made = { session, batcher, filler, keeper };
