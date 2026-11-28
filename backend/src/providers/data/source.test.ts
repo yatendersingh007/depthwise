@@ -77,6 +77,26 @@ describe("fetchText / fetchJson", () => {
     expect(quota.pausedUntil).toBe(Date.UTC(2026, 10, 30));
   });
 
+  it("pauses for one minute on a listed minuteCodes code or a bare 429, and for the day when a quota code is also listed", async () => {
+    const t = Date.UTC(2026, 10, 29, 15, 30);
+    const body = { status: { error_code: 1008, error_message: "per minute" } };
+    const { fetch } = fakeFetch({ "example.com": { status: 429, body, headers: { "retry-after": "3600" } } });
+    const budget = new RateBudget("t", { perMinute: 100 }, () => t);
+    const err = await fetchText("Test", "https://example.com/a", { fetch, budget, now: () => t, minuteCodes: [1008] }).catch((e) => e);
+    expect(err.message).toBe("Test rate limit reached; retrying in 1 minute");
+    expect(err.retryAfterMs).toBe(60_000);
+    expect(budget.pausedUntil).toBe(t + 60_000);
+    const bare = fakeFetch({ "example.com": { status: 429, body: "slow" } }).fetch;
+    const b2 = new RateBudget("b", { perMinute: 100 }, () => t);
+    const e2 = await fetchText("Test", "https://example.com/a", { fetch: bare, budget: b2, now: () => t, minuteCodes: [1008] }).catch((e) => e);
+    expect(e2.retryAfterMs).toBe(60_000);
+    expect(b2.pausedUntil).toBe(t + 60_000);
+    const b3 = new RateBudget("c", { perMinute: 100 }, () => t);
+    const e3 = await fetchText("Test", "https://example.com/a", { fetch, budget: b3, now: () => t, quotaCodes: [1008], minuteCodes: [1008] }).catch((e) => e);
+    expect(e3.message).toContain("quota used up");
+    expect(b3.pausedUntil).toBe(Date.UTC(2026, 10, 30));
+  });
+
   it("answers 401 and 403 with neutral copy that says nothing about the key", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     for (const status of [401, 403]) {

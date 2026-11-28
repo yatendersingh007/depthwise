@@ -115,7 +115,7 @@ describe("CoinMarketCap overview", () => {
     expect((await p.overview()).stale).toBe(false);
   });
 
-  it.each([1008, 1009, 1010, 1011])("reads error code %i as a spent quota, with the pause and message", async (code) => {
+  it.each([1009, 1010, 1011])("reads error code %i as a spent quota, with the pause and message", async (code) => {
     process.env.CMC_API_KEY = "k";
     const t = Date.UTC(2026, 10, 29, 10, 0);
     const f = fakeFetch({
@@ -126,6 +126,57 @@ describe("CoinMarketCap overview", () => {
     const p = new CmcProvider({ fetch: f.fetch, now: () => t, budget });
     await expect(p.overview()).rejects.toMatchObject({ message: "CoinMarketCap quota used up; paused until the next UTC day" });
     expect(budget(CMC).pausedUntil).toBe(Date.UTC(2026, 10, 30));
+  });
+
+  it("pauses for one minute only on code 1008 (even with a long Retry-After), then retries", async () => {
+    process.env.CMC_API_KEY = "k";
+    let t = Date.UTC(2026, 10, 29, 10, 0);
+    let limited = false;
+    const f = fakeFetch({
+      "global-metrics": () => (limited ? { status: 429, body: { status: { error_code: 1008, error_message: "per minute" } }, headers: { "retry-after": "3600" } } : { body: GLOBAL }),
+      "listings/latest": { body: LISTINGS },
+    });
+    const budget = freshBudgets(() => t);
+    const p = new CmcProvider({ fetch: f.fetch, now: () => t, budget });
+    await p.overview();
+    limited = true;
+    t += 11 * 60_000;
+    const stale = await p.overview();
+    expect(stale.stale).toBe(true);
+    expect(stale.data.btcDominance).toBe(58.21);
+    expect(stale.error).toBe("CoinMarketCap rate limit reached; retrying in 1 minute");
+    expect(budget(CMC).pausedUntil).toBe(t + 60_000);
+    const calls = f.calls.length;
+    // Inside the minute: no request goes out.
+    t += 59_000;
+    expect((await p.overview()).stale).toBe(true);
+    expect(f.calls.length).toBe(calls);
+    // After the minute the source is tried again and recovers.
+    limited = false;
+    t += 1_000;
+    const fresh = await p.overview();
+    expect(f.calls.length).toBeGreaterThan(calls);
+    expect(fresh.stale).toBe(false);
+  });
+
+  it("reads code 1008 in a 200 body as a one minute pause, with Retry-After 60", async () => {
+    process.env.CMC_API_KEY = "k";
+    const t = Date.UTC(2026, 10, 29, 10, 0);
+    const f = fakeFetch({ "global-metrics": { body: { status: { error_code: 1008, error_message: "per minute" } } }, "listings/latest": { body: LISTINGS } });
+    const budget = freshBudgets(() => t);
+    const p = new CmcProvider({ fetch: f.fetch, now: () => t, budget });
+    await expect(p.overview()).rejects.toMatchObject({ status: 503, retryAfterMs: 60_000, message: "CoinMarketCap rate limit reached; retrying in 1 minute" });
+    expect(budget(CMC).pausedUntil).toBe(t + 60_000);
+  });
+
+  it("pauses for 60 s on an HTTP 429 with no quota code", async () => {
+    process.env.CMC_API_KEY = "k";
+    const t = Date.UTC(2026, 10, 29, 10, 0);
+    const f = fakeFetch({ "global-metrics": { status: 429, body: "slow down" }, "listings/latest": { body: LISTINGS } });
+    const budget = freshBudgets(() => t);
+    const p = new CmcProvider({ fetch: f.fetch, now: () => t, budget });
+    await expect(p.overview()).rejects.toMatchObject({ status: 503, retryAfterMs: 60_000, message: "CoinMarketCap rate limit reached; retrying in 1 minute" });
+    expect(budget(CMC).pausedUntil).toBe(t + 60_000);
   });
 
   it("reads a quota code in a 200 body too", async () => {

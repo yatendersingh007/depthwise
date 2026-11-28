@@ -6,6 +6,7 @@ import {
   envValue,
   fetchJson,
   num,
+  minuteLimited,
   quotaUsedUp,
   SourceCache,
   type Cached,
@@ -34,10 +35,15 @@ export const CMC: DataSourceInfo = {
 const BASE = "https://pro-api.coinmarketcap.com";
 export const TOP_LIMIT = 100;
 /**
- * CMC error codes that mean the plan's quota is spent: 1008 per-minute plan limit, 1009 daily, 1010
- * monthly, 1011 per-IP. All pause the source until the next UTC day (HTTP 402 does the same).
+ * CMC error codes that mean the plan's quota is spent: 1009 daily, 1010 monthly, 1011 per-IP. All
+ * pause the source until the next UTC day (HTTP 402 does the same).
  */
-export const QUOTA_CODES = [1008, 1009, 1010, 1011] as const;
+export const QUOTA_CODES = [1009, 1010, 1011] as const;
+/**
+ * 1008 is the per-minute plan limit: the source pauses for one minute only (as does an HTTP 429
+ * with no quota code), so one burst never switches CoinMarketCap off for the day.
+ */
+export const MINUTE_CODES = [1008] as const;
 
 export interface CoinRow {
   rank: number;
@@ -132,6 +138,7 @@ export function parseOverview(global: GlobalResponse, listings: ListingsResponse
 /** A CMC body that reports an error in `status` (CMC also uses HTTP status codes, handled in fetchText). */
 function checkStatus(status: CmcStatus | undefined, budget: RateBudget, now: () => number) {
   if (status?.error_code && (QUOTA_CODES as readonly number[]).includes(status.error_code)) throw quotaUsedUp(CMC.label, budget, now());
+  if (status?.error_code && (MINUTE_CODES as readonly number[]).includes(status.error_code)) throw minuteLimited(CMC.label, budget, now());
   if (status?.error_code) throw new UpstreamError(CMC.label, 502, `CoinMarketCap: ${status.error_message ?? `error ${status.error_code}`}`);
 }
 
@@ -151,7 +158,7 @@ export class CmcProvider {
     assertAvailable(CMC);
     return this.cache.get("global", async () => {
       const budget = budgetOf(CMC, this.deps);
-      const opts = { fetch: this.deps.fetch, now: this.deps.now, budget, quotaCodes: QUOTA_CODES, headers: { "X-CMC_PRO_API_KEY": envValue("CMC_API_KEY") ?? "" } };
+      const opts = { fetch: this.deps.fetch, now: this.deps.now, budget, quotaCodes: QUOTA_CODES, minuteCodes: MINUTE_CODES, headers: { "X-CMC_PRO_API_KEY": envValue("CMC_API_KEY") ?? "" } };
       // listings/latest costs 1 credit per 200 coins, global-metrics 1: two credits per refresh.
       const [global, listings] = await Promise.all([
         fetchJson<GlobalResponse>(CMC.label, `${BASE}/v1/global-metrics/quotes/latest?convert=USD`, opts),

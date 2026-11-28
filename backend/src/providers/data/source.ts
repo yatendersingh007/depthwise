@@ -109,9 +109,15 @@ export interface RequestOptions {
   now?: () => number;
   /**
    * Error codes in the body of a failed answer that mean the source's quota is spent (CoinMarketCap's
-   * 1008, 1009, 1010 and 1011). HTTP 402 always means that; both pause the budget until the next UTC day.
+   * 1009, 1010 and 1011). HTTP 402 always means that; both pause the budget until the next UTC day.
    */
   quotaCodes?: readonly number[];
+  /**
+   * A per-minute limit (CoinMarketCap's 1008): these body error codes, and any HTTP 429 that carries
+   * no quota code, pause the budget for one minute only (not until the next UTC day), whatever
+   * Retry-After says. Checked after `quotaCodes`, so a daily code on a 429 still pauses for the day.
+   */
+  minuteCodes?: readonly number[];
 }
 
 const DEFAULT_TIMEOUT_MS = 12_000;
@@ -145,6 +151,18 @@ export function quotaUsedUp(source: string, budget: RateBudget | undefined, now:
   return new UpstreamError(source, 503, `${source} quota used up; paused until the next UTC day`, false, until - now);
 }
 
+/** How long a per-minute limit pauses a source (ms). */
+export const MINUTE_LIMIT_MS = 60_000;
+
+/**
+ * The source says its per-minute limit was hit: pause its budget for one minute only and return the
+ * error to throw (503 with Retry-After 60 s). The cache keeps serving the last good value meanwhile.
+ */
+export function minuteLimited(source: string, budget: RateBudget | undefined, now: number): UpstreamError {
+  budget?.pause(now + MINUTE_LIMIT_MS);
+  return new UpstreamError(source, 503, `${source} rate limit reached; retrying in 1 minute`, false, MINUTE_LIMIT_MS);
+}
+
 /** The number in a JSON body's status.error_code (CoinMarketCap's shape), else undefined. */
 function bodyErrorCode(body: string): number | undefined {
   try {
@@ -175,6 +193,7 @@ export async function fetchText(source: string, url: string, opts: RequestOption
   const body = await res.text().catch(() => "");
   if (res.ok) return body;
   if (res.status === 402 || (opts.quotaCodes?.length && opts.quotaCodes.includes(bodyErrorCode(body) ?? -1))) throw quotaUsedUp(source, opts.budget, now());
+  if (opts.minuteCodes && (res.status === 429 || opts.minuteCodes.includes(bodyErrorCode(body) ?? -1))) throw minuteLimited(source, opts.budget, now());
   if (res.status === 429) {
     const wait = parseRetryAfter(res.headers.get("retry-after"), now()) ?? DEFAULT_429_MS;
     opts.budget?.pause(now() + wait);
