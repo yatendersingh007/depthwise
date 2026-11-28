@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import { assertAvailable, budgetOf, fetchJson, num, SourceCache, type Cached, type DataSourceInfo, type ProviderDeps } from "../data/source.js";
 
 /**
@@ -40,7 +41,7 @@ interface FngResponse {
 }
 
 export function parseFearGreed(body: FngResponse): Sentiment {
-  if (body.metadata?.error) throw new Error(`alternative.me: ${body.metadata.error}`);
+  if (body.metadata?.error) throw new UpstreamError(FEAR_GREED.label, 502, `alternative.me: ${body.metadata.error}`);
   const rows = (body.data ?? [])
     .map((d) => ({ time: (num(d.timestamp) ?? NaN) * 1000, value: num(d.value) ?? NaN, label: String(d.value_classification ?? "") }))
     .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.value) && p.value >= 0 && p.value <= 100)

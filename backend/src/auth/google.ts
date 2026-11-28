@@ -18,6 +18,8 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 const STATE_COOKIE = "tv_oauth_state";
 const STATE_TTL_MS = 10 * 60_000;
+/** Each Google call (and its body read) gets this long before the sign-in is abandoned as google_failed. */
+const GOOGLE_TIMEOUT_MS = 8000;
 
 const tokenResponse = z.object({ access_token: z.string() });
 export const userInfo = z.object({
@@ -72,10 +74,11 @@ export function googleRouter(ctx: AppContext, google: GoogleOAuthSettings): Rout
           redirect_uri: redirectUri,
           grant_type: "authorization_code",
         }),
+        signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
       });
       if (!tokenRes.ok) throw new Error(`token exchange ${tokenRes.status}`);
       const { access_token } = tokenResponse.parse(await tokenRes.json());
-      const infoRes = await fetch(USERINFO_URL, { headers: { authorization: `Bearer ${access_token}` } });
+      const infoRes = await fetch(USERINFO_URL, { headers: { authorization: `Bearer ${access_token}` }, signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS) });
       if (!infoRes.ok) throw new Error(`userinfo ${infoRes.status}`);
       const info = userInfo.parse(await infoRes.json());
       startSession(ctx, req, res, findOrCreate(ctx, info));

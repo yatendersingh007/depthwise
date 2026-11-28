@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import { assertAvailable, budgetOf, fetchText, num, SourceCache, type Cached, type DataSourceInfo, type ProviderDeps } from "../data/source.js";
 import { dateMs, seriesValue, type SeriesValue } from "../data/series.js";
 
@@ -88,7 +89,7 @@ export class TreasuryProvider {
         const before = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15));
         rows = [...(await this.month(monthKey(before))), ...rows];
       }
-      if (!rows.length) throw new Error("The Treasury feed returned no yields");
+      if (!rows.length) throw new UpstreamError(TREASURY.label, 502, "The Treasury feed returned no yields");
       const data = yieldBoard(rows);
       return { data, asOf: dateMs(data.date) };
     });

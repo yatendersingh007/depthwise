@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import { requestIdOf } from "../http/requestLog.js";
 import { BudgetExhaustedError } from "../providers/budget.js";
 import { UpstreamError } from "./http.js";
 
@@ -83,7 +84,12 @@ export function sendUpstreamError(res: Response, err: unknown) {
     }
   }
   // A venue that is down or unreachable is logged as one line per window; anything else is a bug: full stack.
-  if (err instanceof UpstreamError) logUpstreamFailure(err);
-  else console.error(err);
-  res.status(502).json({ error: err instanceof Error ? err.message : "Upstream error" });
+  if (err instanceof UpstreamError) {
+    logUpstreamFailure(err);
+    res.status(502).json({ error: err.message });
+    return;
+  }
+  console.error(err);
+  // An unknown error's text can carry paths or internals: the client gets a generic line and the request id to quote.
+  res.status(502).json({ error: "Internal server error", requestId: res.req ? requestIdOf(res.req) : undefined });
 }

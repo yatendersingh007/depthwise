@@ -1,6 +1,7 @@
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { logUpstreamFailure, resetUpstreamLog, sendUpstreamError, UPSTREAM_LOG_WINDOW_MS } from "./errors.js";
+import { requestContext } from "../http/requestLog.js";
 import { UpstreamError } from "./http.js";
 
 afterEach(() => {
@@ -54,5 +55,33 @@ describe("sendUpstreamError", () => {
     sendUpstreamError(r, bug);
     expect(out.code).toBe(502);
     expect(error).toHaveBeenCalledWith(bug);
+  });
+
+  it("hides the text of an unknown error from the client", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { r, out } = res();
+    sendUpstreamError(r, new TypeError("secret detail /srv/x"));
+    expect(out.code).toBe(502);
+    expect(out.body).toEqual({ error: "Internal server error" });
+    expect(JSON.stringify(out.body)).not.toContain("secret detail");
+  });
+
+  it("gives the request id with an unknown error, so a report can be matched to the log", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { r, out } = res();
+    const req = { get: () => "abc-123" } as unknown as Request;
+    requestContext({ log: false })(req, r as unknown as Response, () => {});
+    Object.assign(r, { req });
+    sendUpstreamError(r, new TypeError("secret detail"));
+    expect(out.code).toBe(502);
+    expect(out.body).toEqual({ error: "Internal server error", requestId: "abc-123" });
+  });
+
+  it("keeps the message of an upstream failure", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { r, out } = res();
+    sendUpstreamError(r, new UpstreamError("V", 502, "V answered HTTP 500"));
+    expect(out.code).toBe(502);
+    expect(out.body).toEqual({ error: "V answered HTTP 500" });
   });
 });

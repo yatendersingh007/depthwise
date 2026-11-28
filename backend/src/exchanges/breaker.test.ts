@@ -59,4 +59,15 @@ describe("getJson throttling", () => {
     expect((second as UpstreamError).status).toBe(503);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("turns a 200 that is not JSON into a readable 502, and still parses JSON", async () => {
+    const venue = "TestVenueHtml";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>oops</html>", { status: 200 })));
+    const err = await getJson(venue, "https://example.test/html").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UpstreamError);
+    expect((err as UpstreamError).status).toBe(502);
+    expect((err as UpstreamError).message).toContain("could not read");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"a":1}', { status: 200 })));
+    await expect(getJson(venue, "https://example.test/json")).resolves.toEqual({ a: 1 });
+  });
 });

@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import { assertAvailable, budgetOf, fetchJson, num, SourceCache, type Cached, type DataSourceInfo, type ProviderDeps } from "../data/source.js";
 import { dateMs, isoDate, seriesValue, type SeriesValue } from "../data/series.js";
 
@@ -44,7 +45,7 @@ export interface FxBoard {
 
 /** The board from a USD-based time series: latest and previous observation per pair. */
 export function parseFx(body: SeriesResponse): FxBoard {
-  if (body.base && body.base !== "USD") throw new Error("Frankfurter answered in another base currency");
+  if (body.base && body.base !== "USD") throw new UpstreamError(FRANKFURTER.label, 502, "Frankfurter answered in another base currency");
   const dates = Object.keys(body.rates ?? {})
     .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
     .sort();
@@ -81,7 +82,7 @@ export class FrankfurterProvider {
       const symbols = FX_PAIRS.map((p) => p.ccy).join(",");
       const body = await fetchJson<SeriesResponse>(FRANKFURTER.label, `${API}/${start}..?base=USD&symbols=${symbols}`, { fetch: this.deps.fetch, now: this.deps.now, budget: budgetOf(FRANKFURTER, this.deps) });
       const data = parseFx(body);
-      if (!data.date) throw new Error("Frankfurter returned no rates");
+      if (!data.date) throw new UpstreamError(FRANKFURTER.label, 502, "Frankfurter returned no rates");
       return { data, asOf: dateMs(data.date) };
     });
   }

@@ -111,4 +111,45 @@ describe("SecProvider", () => {
     expect(isOfferedTicker("aapl")).toBe(true);
     expect([...SEC_TICKERS]).toEqual(["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "AMD", "PLTR"]);
   });
+
+  describe("when the company facts call fails", () => {
+    const setup = (facts: () => { status?: number; body: unknown }) => {
+      process.env.SEC_USER_AGENT = "x y@example.com";
+      const clock = { t: Date.parse("2026-11-29T00:00:00Z") };
+      const f = fakeFetch({
+        "company_tickers.json": { body: TICKERS },
+        "companyfacts/CIK0000320193": facts,
+        "submissions/CIK0000320193": { body: SUBMISSIONS },
+      });
+      const p = new SecProvider({ fetch: f.fetch, now: () => clock.t, budget: freshBudgets(() => clock.t) });
+      const factCalls = () => f.calls.filter((c) => c.url.includes("companyfacts")).length;
+      return { p, clock, factCalls };
+    };
+
+    it("does not turn a 5xx into empty figures: it fails, retries after a minute, then recovers", async () => {
+      let down = true;
+      const { p, clock, factCalls } = setup(() => (down ? { status: 503, body: "x" } : { body: FACTS }));
+      await expect(p.fundamentals("AAPL")).rejects.toMatchObject({ status: 502 });
+      const after = factCalls();
+      await expect(p.fundamentals("AAPL")).rejects.toMatchObject({ status: 502 });
+      expect(factCalls()).toBe(after);
+      down = false;
+      clock.t += 61_000;
+      const got = await p.fundamentals("AAPL");
+      expect(got.data.metrics.find((m) => m.id === "revenue")!.annual).not.toBeNull();
+      expect(got.stale).toBe(false);
+    });
+
+    it("reports a throttle as 503", async () => {
+      const { p } = setup(() => ({ status: 429, body: "slow down" }));
+      await expect(p.fundamentals("AAPL")).rejects.toMatchObject({ status: 503 });
+    });
+
+    it("answers empty figures, with the name from the filings list, when the SEC has no facts (404)", async () => {
+      const { p } = setup(() => ({ status: 404, body: "not found" }));
+      const got = await p.fundamentals("AAPL");
+      expect(got.data.name).toBe("Apple Inc.");
+      expect(got.data.metrics.every((m) => m.annual === null && m.latest === null)).toBe(true);
+    });
+  });
 });

@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import { SOURCE_LIMITS } from "../budget.js";
 import { assertAvailable, budgetOf, envValue, fetchJson, num, SourceCache, type Cached, type DataSourceInfo, type ProviderDeps } from "../data/source.js";
 import { dateMs, newestDate, seriesValue, type SeriesValue } from "../data/series.js";
@@ -50,7 +51,7 @@ interface Observations {
 
 /** Latest and previous numeric observation (FRED marks gaps with "."). Input is newest first. */
 export function parseObservations(id: string, label: string, body: Observations): SeriesValue {
-  if (body.error_message) throw new Error(`FRED: ${body.error_message}`);
+  if (body.error_message) throw new UpstreamError(FRED.label, 502, `FRED: ${body.error_message}`);
   const obs = (body.observations ?? []).map((o) => ({ date: o.date ?? null, value: num(o.value) })).filter((o) => o.value != null && o.date);
   return seriesValue(id, label, "%", obs[0]?.value ?? null, obs[1]?.value ?? null, obs[0]?.date ?? null);
 }

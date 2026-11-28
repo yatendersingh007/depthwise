@@ -73,7 +73,14 @@ export async function getJson<T>(venue: string, url: string, opts: GetJsonOption
   }
   breaker.record(res.status, res.headers);
   opts.onResponse?.(res.status, res.headers);
-  if (res.ok) return res.json() as Promise<T>;
+  if (res.ok) {
+    const text = await res.text().catch(() => "");
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new UpstreamError(venue, 502, `${venue} returned data we could not read`);
+    }
+  }
   const body = await res.text().catch(() => "");
   if (res.status === 429 || res.status === 418) {
     const blocked = breaker.blockedFor();

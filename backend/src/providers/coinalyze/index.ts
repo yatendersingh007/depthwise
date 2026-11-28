@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import {
   assertAvailable,
   availability,
@@ -188,7 +189,7 @@ export class CoinalyzeProvider {
         fetchJson<CoinalyzeMarket[]>(COINALYZE.label, `${BASE}/future-markets`, this.opts(1, priority)),
         fetchJson<CoinalyzeExchange[]>(COINALYZE.label, `${BASE}/exchanges`, this.opts(1, priority)),
       ]);
-      if (!Array.isArray(markets) || !Array.isArray(exchanges)) throw new Error("Coinalyze returned an unexpected market list");
+      if (!Array.isArray(markets) || !Array.isArray(exchanges)) throw new UpstreamError(COINALYZE.label, 502, "Coinalyze returned an unexpected market list");
       return { data: { markets, exchanges } };
     });
   }

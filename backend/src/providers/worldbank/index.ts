@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import { SOURCE_LIMITS } from "../budget.js";
 import { assertAvailable, budgetOf, fetchJson, num, SourceCache, type Cached, type DataSourceInfo, type ProviderDeps } from "../data/source.js";
 
@@ -86,9 +87,9 @@ export interface WorldBankBoard {
 
 /** Latest and previous non-empty value per country from one indicator's rows (any order). */
 export function parseIndicator(body: WbResponse): Map<string, { value: number | null; year: string | null; prev: number | null; prevYear: string | null }> {
-  if (!Array.isArray(body)) throw new Error("World Bank returned data we could not read");
+  if (!Array.isArray(body)) throw new UpstreamError(WORLD_BANK.label, 502, "World Bank returned data we could not read");
   const head = body[0] as { message?: { key?: string; value?: string }[] } | undefined;
-  if (head?.message?.length) throw new Error(`World Bank: ${head.message[0]?.value ?? head.message[0]?.key ?? "request refused"}`);
+  if (head?.message?.length) throw new UpstreamError(WORLD_BANK.label, 502, `World Bank: ${head.message[0]?.value ?? head.message[0]?.key ?? "request refused"}`);
   const rows = Array.isArray(body[1]) ? (body[1] as WbRow[]) : [];
   const byCountry = new Map<string, { year: string; value: number }[]>();
   for (const r of rows) {
@@ -138,7 +139,7 @@ export class WorldBankProvider {
       const opts = { fetch: this.deps.fetch, now: this.deps.now, budget: budgetOf(WORLD_BANK, this.deps), timeoutMs: 20_000 };
       const parsed = await Promise.all(WB_INDICATORS.map(async (ind) => parseIndicator(await fetchJson<WbResponse>(WORLD_BANK.label, wbUrl(ind.id), opts))));
       const data = buildBoard(parsed);
-      if (!data.year) throw new Error("World Bank returned no values");
+      if (!data.year) throw new UpstreamError(WORLD_BANK.label, 502, "World Bank returned no values");
       // Annual data: asOf is the end of the newest year it covers.
       return { data, asOf: Date.UTC(Number(data.year), 11, 31) };
     });

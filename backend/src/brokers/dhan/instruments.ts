@@ -126,7 +126,7 @@ export class MasterFilter {
     if (!this.cols) {
       this.cols = new Map(f.map((name, i) => [name.trim().toUpperCase(), i]));
       for (const need of ["EXCH_ID", "SEGMENT", "SECURITY_ID", "INSTRUMENT", "UNDERLYING_SYMBOL", "SYMBOL_NAME", "DISPLAY_NAME"]) {
-        if (!this.cols.has(need)) throw new Error(`Dhan instrument master has no ${need} column`);
+        if (!this.cols.has(need)) throw new UpstreamError("Dhan", 502, `Dhan instrument master has no ${need} column`);
       }
       return;
     }
@@ -307,7 +307,7 @@ export async function eachLine(stream: AsyncIterable<Uint8Array | string>, onLin
 export async function filterMaster(stream: AsyncIterable<Uint8Array | string>, today: string): Promise<DhanInstrument[]> {
   const filter = new MasterFilter(today);
   await eachLine(stream, (l) => filter.add(l));
-  if (filter.seen === 0) throw new Error("Dhan instrument master is empty");
+  if (filter.seen === 0) throw new UpstreamError("Dhan", 502, "Dhan instrument master is empty");
   return filter.finish();
 }
 

@@ -81,7 +81,7 @@ export class MetalsProvider {
       const ms = dateMs(latest.date);
       const prev = ms != null ? await this.day(isoDate(ms - 24 * 3600_000)).catch(() => null) : null;
       const data = parseMetals(latest, prev);
-      if (data.metals.every((m) => m.value == null)) throw new Error("The currency API returned no metal prices");
+      if (data.metals.every((m) => m.value == null)) throw new UpstreamError(METALS.label, 502, "The currency API returned no metal prices");
       return { data, asOf: ms };
     });
   }

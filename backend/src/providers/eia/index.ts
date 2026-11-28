@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import { assertAvailable, budgetOf, envValue, fetchJson, num, SourceCache, type Cached, type DataSourceInfo, type ProviderDeps } from "../data/source.js";
 import { dateMs, newestDate, seriesValue, type SeriesValue } from "../data/series.js";
 
@@ -37,7 +38,7 @@ export interface EnergyBoard {
 
 /** Latest and previous value per series from EIA rows (any order). */
 export function parseEnergy(body: EiaResponse): EnergyBoard {
-  if (body.error) throw new Error(`EIA: ${body.error}`);
+  if (body.error) throw new UpstreamError(EIA.label, 502, `EIA: ${body.error}`);
   const rows = (body.response?.data ?? []).filter((r) => r.period && r.series && num(r.value) != null);
   const series = EIA_SERIES.map((s) => {
     const mine = rows.filter((r) => r.series === s.id).sort((a, b) => (a.period! < b.period! ? 1 : -1));
@@ -75,7 +76,7 @@ export class EiaProvider {
     assertAvailable(EIA);
     return this.cache.get("crude", async () => {
       const data = parseEnergy(await fetchJson<EiaResponse>(EIA.label, eiaUrl(envValue("EIA_API_KEY") ?? ""), { fetch: this.deps.fetch, now: this.deps.now, budget: budgetOf(EIA, this.deps) }));
-      if (!data.date) throw new Error("EIA returned no prices");
+      if (!data.date) throw new UpstreamError(EIA.label, 502, "EIA returned no prices");
       return { data, asOf: dateMs(data.date) };
     });
   }

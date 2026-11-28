@@ -38,6 +38,11 @@ export class QuoteBatcher {
   /** Upstream calls made so far (tests and logs). */
   calls = 0;
 
+  /** Rows held in the cache (tests only). */
+  get cacheSize() {
+    return this.cache.size;
+  }
+
   constructor(
     private readonly fetchQuotes: (list: DhanInstrument[], priority: Priority) => Promise<Map<DhanInstrument, QuoteRow>>,
     opts: QuoteBatcherOptions = {},
@@ -82,6 +87,9 @@ export class QuoteBatcher {
     this.running = true;
     try {
       while (this.pending.size) {
+        // Rows past their TTL can never be served again (get() ignores them), so drop them here, once per upstream call.
+        const t = this.now();
+        for (const [k, v] of this.cache) if (t - v.at >= this.ttlMs) this.cache.delete(k);
         // Most urgent first (the sort is stable: arrival order within a priority).
         const batch = [...this.pending.entries()].sort((a, b) => RANK[a[1].priority] - RANK[b[1].priority]).slice(0, this.maxBatch);
         for (const [key] of batch) this.pending.delete(key);

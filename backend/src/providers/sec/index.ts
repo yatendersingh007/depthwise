@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import { SOURCE_LIMITS } from "../budget.js";
 import { assertAvailable, budgetOf, envValue, fetchJson, num, SourceCache, type Cached, type DataSourceInfo, type ProviderDeps } from "../data/source.js";
 
@@ -222,7 +223,11 @@ export class SecProvider {
     return this.cache.get(ticker, async () => {
       const cik = padCik(company.cik);
       const [facts, sub] = await Promise.all([
-        fetchJson<CompanyFacts>(SEC.label, `https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, this.opts()).catch(() => ({}) as CompanyFacts),
+        fetchJson<CompanyFacts>(SEC.label, `https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, this.opts()).catch((e) => {
+          // Only "the SEC has no facts for this company" is empty data; an outage or throttle must not be cached as that.
+          if (e instanceof UpstreamError && e.status === 404) return {} as CompanyFacts;
+          throw e;
+        }),
         fetchJson<Submissions>(SEC.label, `https://data.sec.gov/submissions/CIK${cik}.json`, this.opts()),
       ]);
       const filings = recentFilings(company.cik, sub);

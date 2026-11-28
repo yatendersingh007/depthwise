@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import { SOURCE_LIMITS } from "../budget.js";
 import {
   assertAvailable,
@@ -124,7 +125,7 @@ export function parseOverview(global: GlobalResponse, listings: ListingsResponse
 
 /** A CMC body that reports an error in `status` (CMC also uses HTTP status codes, handled in fetchText). */
 function checkStatus(status: CmcStatus | undefined) {
-  if (status?.error_code) throw new Error(`CoinMarketCap: ${status.error_message ?? `error ${status.error_code}`}`);
+  if (status?.error_code) throw new UpstreamError(CMC.label, 502, `CoinMarketCap: ${status.error_message ?? `error ${status.error_code}`}`);
 }
 
 export class CmcProvider {
