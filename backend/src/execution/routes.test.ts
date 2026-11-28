@@ -29,6 +29,7 @@ function fakeBinance() {
   const orders = new Map<string, Record<string, unknown>>();
   const calls: { method: string; path: string; params: URLSearchParams }[] = [];
   let failNextOrder: "timeout" | "cut_off" | "insufficient" | null = null;
+  let rejectNextReplace = false;
   let nextId = 1;
 
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -84,6 +85,31 @@ function fakeBinance() {
         const order = orders.get(params.get("origClientOrderId")!);
         return order ? json(200, order) : json(400, { code: -2013, msg: "Order does not exist." });
       }
+      case "DELETE /api/v3/order": {
+        const id = params.get("origClientOrderId")!;
+        const order = orders.get(id);
+        if (!order || order.status !== "NEW") return json(400, { code: -2011, msg: "Unknown order sent." });
+        order.status = "CANCELED";
+        return json(200, { ...order, origClientOrderId: id, clientOrderId: `cancel-${id}` });
+      }
+      case "GET /api/v3/allOrders":
+        return json(
+          200,
+          [...orders.values()].filter((o) => o.symbol === params.get("symbol")).slice(0, Number(params.get("limit") ?? 500)),
+        );
+      case "POST /api/v3/order/cancelReplace": {
+        const old = orders.get(params.get("cancelOrigClientOrderId")!);
+        if (!old || old.status !== "NEW") return json(400, { code: -2013, msg: "Order does not exist." });
+        old.status = "CANCELED";
+        if (rejectNextReplace) {
+          rejectNextReplace = false;
+          return json(409, { code: -2021, msg: "Order cancel-replace partially failed.", data: { cancelResult: "SUCCESS", newOrderResult: "FAILURE", newOrderResponse: { code: -2010, msg: "Account has insufficient balance for requested action." } } });
+        }
+        const id = params.get("newClientOrderId")!;
+        const fresh = { ...old, orderId: nextId++, clientOrderId: id, status: "NEW", price: params.get("price") ?? "0", stopPrice: params.get("stopPrice") ?? "0", origQty: params.get("quantity"), transactTime: Date.now() };
+        orders.set(id, fresh);
+        return json(200, { cancelResult: "SUCCESS", newOrderResult: "SUCCESS", newOrderResponse: fresh });
+      }
       case "GET /api/v3/openOrders":
         return json(200, [...orders.values()].filter((o) => o.status === "NEW" && (!params.has("symbol") || o.symbol === params.get("symbol"))));
       case "DELETE /api/v3/openOrders": {
@@ -100,6 +126,7 @@ function fakeBinance() {
     impl,
     calls,
     orders,
+    rejectNextReplace: () => void (rejectNextReplace = true),
     failNext: (mode: "timeout" | "cut_off" | "insufficient") => void (failNextOrder = mode),
     ordersSent: () => calls.filter((c) => c.method === "POST" && c.path === "/api/v3/order").length,
   };
@@ -277,5 +304,249 @@ describe("execution API", () => {
     const killed = await c.post("/api/execution/orders/cancel-all");
     expect(killed.status).toBe(200);
     expect(killed.body.cancelled).toHaveLength(2);
+  });
+});
+
+/** Routes the first suite leaves out: key removal, filters, history, replace and single cancel. */
+describe("execution API: keys, rules, history, replace and cancel", () => {
+  const ORDER_ROUTES: [string, string, object?][] = [
+    ["DELETE", "/api/execution/keys/some-id"],
+    ["GET", "/api/execution/rules?symbol=BTCUSDT"],
+    ["GET", "/api/execution/orders/history?symbol=BTCUSDT"],
+    ["POST", "/api/execution/orders/replace", { symbol: "BTCUSDT", clientOrderId: "a", newClientOrderId: "b", price: "1" }],
+    ["DELETE", "/api/execution/orders/BTCUSDT/abc-1"],
+  ];
+
+  it("requires sign-in on every one of them", async () => {
+    await mount();
+    const anon = new TestClient(base);
+    for (const [method, path, body] of ORDER_ROUTES) {
+      const res = await anon.request(method, path, body);
+      expect(res.status, `${method} ${path}`).toBe(401);
+    }
+  });
+
+  describe("DELETE /keys/:id", () => {
+    it("removes the user's key (204) and the status no longer lists it", async () => {
+      await mount();
+      const saved = await connect();
+      expect((await c.get("/api/execution/status")).body.keys).toHaveLength(1);
+      const res = await c.del(`/api/execution/keys/${saved.body.id}`);
+      expect(res.status).toBe(204);
+      expect((await c.get("/api/execution/status")).body.keys).toEqual([]);
+      expect((await c.get("/api/execution/account")).body.code).toBe("no_key");
+    });
+
+    it("answers 404 for an unknown id and for another user's key, and leaves that key in place", async () => {
+      await mount();
+      const saved = await connect();
+      expect((await c.del("/api/execution/keys/does-not-exist")).status).toBe(404);
+      const other = new TestClient(base);
+      const session = app.client();
+      await session.register("other@example.com");
+      other.cookie = session.cookie;
+      const res = await other.del(`/api/execution/keys/${saved.body.id}`);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "Key not found" });
+      expect((await c.get("/api/execution/status")).body.keys).toHaveLength(1);
+    });
+
+    it("drops back to testnet when the deleted key is the live one in use", async () => {
+      await mount({ allowLive: true });
+      const live = await c.post("/api/execution/keys", { environment: "live", apiKey: API_KEY, apiSecret: API_SECRET });
+      expect(live.status).toBe(201);
+      expect((await c.put("/api/execution/mode", { mode: "live", confirm: LIVE_CONFIRM_PHRASE })).body.mode).toBe("live");
+      expect((await c.del(`/api/execution/keys/${live.body.id}`)).status).toBe(204);
+      expect((await c.get("/api/execution/status")).body).toMatchObject({ mode: "testnet", keys: [] });
+    });
+  });
+
+  describe("GET /rules", () => {
+    it("answers 400 for a missing or malformed symbol before asking the exchange", async () => {
+      await mount();
+      await connect();
+      const before = binance.calls.length;
+      for (const q of ["", "?symbol=", "?symbol=btcusdt", "?symbol=BTC-USDT", "?symbol=B"]) {
+        const res = await c.get(`/api/execution/rules${q}`);
+        expect(res.status, q).toBe(400);
+        expect(res.body.issues).toBeInstanceOf(Array);
+      }
+      expect((await c.get("/api/execution/rules?symbol=btcusdt")).body.error).toBe("Invalid symbol");
+      expect(binance.calls).toHaveLength(before);
+    });
+
+    it("answers 409 no_key until a key is connected", async () => {
+      await mount();
+      const res = await c.get("/api/execution/rules?symbol=BTCUSDT");
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("no_key");
+    });
+
+    it("serves the tick, step and notional filters of the symbol", async () => {
+      await mount();
+      await connect();
+      const res = await c.get("/api/execution/rules?symbol=BTCUSDT");
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ symbol: "BTCUSDT", status: "TRADING", baseAsset: "BTC", quoteAsset: "USDT", tickSize: "0.01", stepSize: "0.00001", minQty: "0.00001" });
+    });
+
+    it("maps a symbol the exchange does not list to 422 with its code", async () => {
+      await mount();
+      await connect();
+      const res = await c.get("/api/execution/rules?symbol=NOPEUSDT");
+      expect(res.status).toBe(422);
+      expect(res.body).toMatchObject({ code: "rejected", exchangeCode: -1121 });
+      expect(res.body.error).toMatch(/Unknown symbol NOPEUSDT/);
+    });
+  });
+
+  describe("GET /orders/history", () => {
+    it("answers 400 for a missing symbol or a limit outside 1..500", async () => {
+      await mount();
+      await connect();
+      for (const q of ["", "?symbol=btcusdt", "?symbol=BTCUSDT&limit=0", "?symbol=BTCUSDT&limit=501", "?symbol=BTCUSDT&limit=abc", "?symbol=BTCUSDT&limit=1.5"]) {
+        const res = await c.get(`/api/execution/orders/history${q}`);
+        expect(res.status, q).toBe(400);
+        expect(res.body.issues).toBeInstanceOf(Array);
+      }
+      expect(binance.calls.some((x) => x.path === "/api/v3/allOrders")).toBe(false);
+    });
+
+    it("answers 409 no_key without a connected key", async () => {
+      await mount();
+      expect((await c.get("/api/execution/orders/history?symbol=BTCUSDT")).body.code).toBe("no_key");
+    });
+
+    it("lists the symbol's orders newest first and defaults the limit to 100", async () => {
+      await mount();
+      await connect();
+      await order("old-1");
+      await order("new-1");
+      binance.orders.get("old-1")!.transactTime = 1_000;
+      binance.orders.get("new-1")!.transactTime = 2_000;
+      const res = await c.get("/api/execution/orders/history?symbol=BTCUSDT");
+      expect(res.status).toBe(200);
+      expect(res.body.orders.map((o: { clientOrderId: string }) => o.clientOrderId)).toEqual(["new-1", "old-1"]);
+      expect(res.body.orders[0]).toMatchObject({ symbol: "BTCUSDT", side: "BUY", type: "LIMIT", status: "NEW" });
+      const sent = binance.calls.filter((x) => x.path === "/api/v3/allOrders");
+      expect(sent[0].params.get("limit")).toBe("100");
+      await c.get("/api/execution/orders/history?symbol=BTCUSDT&limit=1");
+      expect(binance.calls.filter((x) => x.path === "/api/v3/allOrders")[1].params.get("limit")).toBe("1");
+    });
+  });
+
+  describe("POST /orders/replace", () => {
+    const replace = (body: object) => c.post("/api/execution/orders/replace", { symbol: "BTCUSDT", clientOrderId: "work-1", newClientOrderId: "work-2", price: "63000.555", ...body });
+
+    it("answers 400 for a bad body: nothing to change, bad ids, bad numbers, bad symbol", async () => {
+      await mount();
+      await connect();
+      const bad: object[] = [{ price: undefined }, { newClientOrderId: undefined }, { clientOrderId: "bad id!" }, { newClientOrderId: "x".repeat(37) }, { price: "-1" }, { price: "abc" }, { symbol: "btc" }];
+      for (const b of bad) {
+        const res = await replace(b);
+        expect(res.status, JSON.stringify(b)).toBe(400);
+        expect(res.body.issues).toBeInstanceOf(Array);
+      }
+      expect((await replace({ price: undefined })).body.error).toBe("Nothing to change");
+      expect(binance.calls.some((x) => x.path === "/api/v3/order/cancelReplace")).toBe(false);
+    });
+
+    it("moves a working limit order: cancel-replace at the rounded price, old id cancelled, new id working", async () => {
+      await mount();
+      await connect();
+      await order("work-1");
+      const res = await replace({});
+      expect(res.status).toBe(200);
+      expect(res.body.order).toMatchObject({ clientOrderId: "work-2", status: "NEW", price: "63000.55", origQty: "0.00123" });
+      expect(binance.orders.get("work-1")!.status).toBe("CANCELED");
+      const sent = binance.calls.find((x) => x.path === "/api/v3/order/cancelReplace")!;
+      expect(sent.params.get("cancelOrigClientOrderId")).toBe("work-1");
+      expect(sent.params.get("cancelReplaceMode")).toBe("STOP_ON_FAILURE");
+    });
+
+    it("sends a replacement id at most once", async () => {
+      await mount();
+      await connect();
+      await order("work-1");
+      const first = await replace({});
+      const again = await replace({});
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({ replayed: true, order: { orderId: first.body.order.orderId } });
+      expect(binance.calls.filter((x) => x.path === "/api/v3/order/cancelReplace")).toHaveLength(1);
+    });
+
+    it("answers 409 not_open for an order that already filled, and sends nothing", async () => {
+      await mount();
+      await connect();
+      expect((await order("work-1", { kind: "market", price: undefined })).status).toBe(200);
+      const res = await replace({});
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ code: "not_open", error: "The order is already filled" });
+      expect(binance.calls.some((x) => x.path === "/api/v3/order/cancelReplace")).toBe(false);
+    });
+
+    it("maps an unknown original order to 422 with the exchange code", async () => {
+      await mount();
+      await connect();
+      const res = await replace({ clientOrderId: "never-sent" });
+      expect(res.status).toBe(422);
+      expect(res.body).toMatchObject({ code: "rejected", exchangeCode: -2013 });
+    });
+
+    it("says the old order is gone when the replacement is rejected", async () => {
+      await mount();
+      await connect();
+      await order("work-1");
+      binance.rejectNextReplace();
+      const res = await replace({});
+      expect(res.status).toBe(422);
+      expect(res.body.error).toBe("The original order was cancelled, but its replacement was rejected: Insufficient balance for this order");
+    });
+
+    it("asks for confirmation on mainnet before touching the exchange", async () => {
+      await mount({ allowLive: true });
+      await c.post("/api/execution/keys", { environment: "live", apiKey: API_KEY, apiSecret: API_SECRET });
+      await c.put("/api/execution/mode", { mode: "live", confirm: LIVE_CONFIRM_PHRASE });
+      const res = await replace({});
+      expect(res.status).toBe(428);
+      expect(res.body.code).toBe("confirm_required");
+      expect(binance.calls.some((x) => x.path === "/api/v3/order/cancelReplace")).toBe(false);
+    });
+  });
+
+  describe("DELETE /orders/:symbol/:clientOrderId", () => {
+    it("cancels one working order and answers it with the cancelled status and its own id", async () => {
+      await mount();
+      await connect();
+      await order("keep-1");
+      await order("drop-1");
+      const res = await c.del("/api/execution/orders/BTCUSDT/drop-1");
+      expect(res.status).toBe(200);
+      expect(res.body.order).toMatchObject({ symbol: "BTCUSDT", clientOrderId: "drop-1", status: "CANCELED" });
+      expect(binance.orders.get("keep-1")!.status).toBe("NEW");
+      const open = await c.get("/api/execution/orders/open?symbol=BTCUSDT");
+      expect(open.body.orders.map((o: { clientOrderId: string }) => o.clientOrderId)).toEqual(["keep-1"]);
+    });
+
+    it("answers 400 for a malformed symbol or client order id, without calling the exchange", async () => {
+      await mount();
+      await connect();
+      const before = binance.calls.length;
+      for (const path of ["/api/execution/orders/btcusdt/abc-1", "/api/execution/orders/BTCUSDT/bad.id", `/api/execution/orders/BTCUSDT/${"x".repeat(37)}`, "/api/execution/orders/B/abc-1"]) {
+        const res = await c.del(path);
+        expect(res.status, path).toBe(400);
+        expect(res.body.issues).toBeInstanceOf(Array);
+      }
+      expect(binance.calls).toHaveLength(before);
+    });
+
+    it("maps an order the exchange cannot cancel to 422 with its code, and answers 409 without a key", async () => {
+      await mount();
+      expect((await c.del("/api/execution/orders/BTCUSDT/abc-1")).body.code).toBe("no_key");
+      await connect();
+      const res = await c.del("/api/execution/orders/BTCUSDT/never-sent");
+      expect(res.status).toBe(422);
+      expect(res.body).toMatchObject({ code: "rejected", exchangeCode: -2011 });
+    });
   });
 });
