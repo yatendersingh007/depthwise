@@ -26,7 +26,7 @@ interface Running {
 }
 
 /** A real server on an isolated data dir. DHAN_* are blank unless `dhan` is set (fake values: no login is ever made). */
-async function startServer(dataDir: string, o: { dhan?: boolean; db?: string; preload?: string } = {}): Promise<Running> {
+async function startServer(dataDir: string, o: { dhan?: boolean; db?: string; preload?: string; lockRetryMs?: number } = {}): Promise<Running> {
   const port = await freePort();
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -43,6 +43,7 @@ async function startServer(dataDir: string, o: { dhan?: boolean; db?: string; pr
     DHAN_OWNER_EMAILS: "",
     DHAN_PUBLIC_FEED_LICENSED: "",
     MAIL_PROVIDER: "off",
+    ...(o.lockRetryMs ? { DHAN_LOCK_RETRY_MS: String(o.lockRetryMs) } : {}),
     ENABLE_NONCOMMERCIAL_VENUES: "",
   };
   const child = spawn(process.execPath, ["--import", "tsx", ...(o.preload ? ["--import", o.preload] : []), "src/index.ts"], { cwd: backendDir, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -142,4 +143,31 @@ describe("server process (SIGTERM, Dhan lock)", () => {
     expect(JSON.parse(line!)).toMatchObject({ level: "fatal", event: "uncaughtException", message: "test exception" });
     expect(s.out()).toContain("uncaughtException: shutting down");
   }, 30_000);
+
+  it("an uncaught exception releases the Dhan lock (fake DHAN_* never used, no login is made)", async () => {
+    const s = await startServer(dir, { dhan: true, preload: failLater("throw") });
+    running.push(s);
+    await s.ready;
+    expect(existsSync(path.join(dir, "dhan.lock"))).toBe(true);
+    expect((await s.exit).code).toBe(1);
+    expect(existsSync(path.join(dir, "dhan.lock"))).toBe(false);
+  }, 30_000);
+
+  it("a second backend on the same data dir starts blocked, then takes the Dhan login after the first one stops", async () => {
+    const first = await startServer(dir, { dhan: true, lockRetryMs: 1000 });
+    running.push(first);
+    await first.ready;
+    const second = await startServer(dir, { dhan: true, db: path.join(dir, "second.db"), lockRetryMs: 1000 });
+    running.push(second);
+    await second.ready;
+    expect(second.out()).toMatch(/NOT held, owner feed disabled/);
+    first.child.kill("SIGTERM");
+    expect((await first.exit).code).toBe(0);
+    for (let i = 0; i < 40 && !second.out().includes("now held by this process"); i++) await new Promise((r) => setTimeout(r, 250));
+    expect(second.out()).toContain("now held by this process");
+    expect(JSON.parse(readFileSync(path.join(dir, "dhan.lock"), "utf8")).pid).toBe(second.child.pid);
+    second.child.kill("SIGTERM");
+    expect((await second.exit).code).toBe(0);
+    expect(existsSync(path.join(dir, "dhan.lock"))).toBe(false);
+  }, 60_000);
 });

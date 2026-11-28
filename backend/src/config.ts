@@ -163,17 +163,17 @@ export const dhanOwnerEmails = (): Set<string> =>
 let ownerFeedBlocked: string | null = null;
 
 /**
- * Another backend on this host already holds the Dhan login (brokers/dhan/lock.ts): this process
+ * Another backend sharing this DATA_DIR already holds the Dhan login (brokers/dhan/lock.ts): this process
  * must not sign in as the owner, because each login invalidates the other's token.
  */
 export function blockDhanOwnerFeed(reason: string): void {
   ownerFeedBlocked = reason;
 }
 
-/** Tests only: clears the block. */
-export const unblockDhanOwnerFeedForTests = (): void => {
+/** The lock is ours now (the process that held it released it): the owner feed may run here. */
+export function unblockDhanOwnerFeed(): void {
   ownerFeedBlocked = null;
-};
+}
 
 /** Why the owner feed is switched off in this process, or null. */
 export const dhanOwnerFeedBlockedReason = (): string | null => ownerFeedBlocked;

@@ -8,6 +8,7 @@ import { resolveJwtSecret } from "./auth/secret.js";
 import { readSession } from "./auth/session.js";
 import {
   blockDhanOwnerFeed,
+  unblockDhanOwnerFeed,
   BINANCE_REST,
   BINANCE_WS,
   DATA_DIR,
@@ -35,7 +36,7 @@ import { executionChannel } from "./execution/index.js";
 import { createMailer, mailerFromEnv, mailSettingsFromEnv, transportFor } from "./mail/index.js";
 import { createTestOutbox } from "./mail/testOutbox.js";
 import { clientIpResolver } from "./http/clientIp.js";
-import { acquireDhanLock, releaseDhanLock } from "./brokers/dhan/lock.js";
+import { DhanLock, keepDhanLock } from "./brokers/dhan/lock.js";
 import { stopPrevCloseKeepers } from "./brokers/dhan/adapter.js";
 import { dhanService } from "./brokers/dhan/service.js";
 import { startDataJobs } from "./providers/data/services.js";
@@ -55,18 +56,32 @@ if (checks.errors.length) {
 
 /**
  * Only one process may hold the Dhan owner login (each login invalidates the other's token): take
- * DATA_DIR/dhan.lock, or run without the owner feed when another live process has it.
+ * DATA_DIR/dhan.lock, or run without the owner feed while another live process has it. A blocked
+ * process tries again every 30 s, so a restart of the holder hands the feed over.
  */
+const dhanLock = new DhanLock(DATA_DIR);
+let stopDhanLockKeeper: () => void = () => {};
 function claimDhanLogin(): string {
   if (!dhanOwnerCredentials()) return "off (no DHAN_* login in this environment)";
-  const lock = acquireDhanLock(DATA_DIR);
+  const lock = dhanLock.acquire();
+  const retryMs = Number(process.env.DHAN_LOCK_RETRY_MS) || undefined; // tests only; default 30 s
+  stopDhanLockKeeper = keepDhanLock(dhanLock, {
+    onAcquired: () => {
+      unblockDhanOwnerFeed();
+      console.log(`[api] dhan owner login: now held by this process (pid ${process.pid})`);
+    },
+    onLost: (holderPid) => {
+      blockDhanOwnerFeed(`process ${holderPid} took the lock (${dhanLock.file})`);
+      console.warn(`[api] dhan owner login: lost to process ${holderPid}, owner feed disabled`);
+    },
+  }, retryMs);
   if (lock.held) return `held by this process (pid ${process.pid})`;
-  const reason = `process ${lock.holderPid} already holds it (${lock.file})`;
+  const reason = `process ${lock.holderPid} already holds it (${lock.file}); retrying every 30 s`;
   blockDhanOwnerFeed(reason);
   return `NOT held, owner feed disabled: ${reason}`;
 }
 const dhanLoginStatus = claimDhanLogin();
-process.on("exit", () => releaseDhanLock(DATA_DIR));
+process.on("exit", () => dhanLock.release());
 
 const db = openDatabase(DB_PATH);
 
@@ -171,6 +186,11 @@ function shutdown(signal: string, exitCode = 0) {
     ["screener", stopScreener],
     ["previous-close keepers", stopPrevCloseKeepers],
     ["dhan feeds", () => dhanService().close()],
+    // Early, so a replacement process can take the Dhan login while this one drains its connections.
+    ["dhan lock", () => {
+      stopDhanLockKeeper();
+      dhanLock.release();
+    }],
     ["websocket hub", () => hub.close()],
   ];
   for (const [name, stop] of steps) {

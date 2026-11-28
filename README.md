@@ -617,7 +617,7 @@ limits; that route never exists in development or production. `E2E_PROD=1` serve
 `E2E_CHROME_PATH` picks a Chrome binary and `E2E_SHOTS_DIR` where the QA screenshots go
 (default `../qa-shots/v6`).
 
-`docker compose up --build` runs the production images locally (set `JWT_SECRET` in `.env` first).
+`docker compose up --build` runs the production images locally: set `JWT_SECRET` and `ALLOW_LOCALHOST_ORIGINS=1` in `.env` first (production refuses localhost origins without it). A real deployment sets real `FRONTEND_ORIGIN` and `PUBLIC_API_URL` values instead.
 [DEPLOY.md](DEPLOY.md) covers Vercel + Fly.io / Render / VM, environment variables, scaling, SQLite
 backups and a security checklist.
 

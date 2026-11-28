@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { blockDhanOwnerFeed, dhanOwnerCredentials, dhanOwnerFeedBlockedReason, unblockDhanOwnerFeedForTests as unblockForTests, visionMirrorWarning } from "./config.js";
+import { blockDhanOwnerFeed, dhanOwnerCredentials, dhanOwnerFeedBlockedReason, unblockDhanOwnerFeed as unblockForTests, visionMirrorWarning } from "./config.js";
 
 describe("Binance Vision mirrors in production", () => {
   const mirrors = ["https://data-api.binance.vision", "wss://data-stream.binance.vision/stream"];
