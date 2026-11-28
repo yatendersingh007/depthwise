@@ -52,10 +52,9 @@ jobs:
       # Production frontend build, pointed at the e2e backend on 4100 (see playwright.config.ts).
       NEXT_PUBLIC_API_URL: http://localhost:4100
       E2E_PROD: "1"
-      # GitHub's runners sit in a region binance.com refuses; the suite needs live spot data, so
-      # the e2e backend reads Binance's market-data-only mirrors instead (README, "Quality").
-      BINANCE_REST: https://data-api.binance.vision
-      BINANCE_WS: wss://data-stream.binance.vision/stream
+      # The e2e backend talks to a local fake Binance (e2e/fakeBinance), so the suite no longer
+      # depends on the runner's region or on live market data. Run with E2E_BINANCE=live to use the real feeds.
+      E2E_BINANCE: fixture
     steps:
       - uses: actions/checkout@v4
 
