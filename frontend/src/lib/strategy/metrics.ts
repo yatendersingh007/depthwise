@@ -289,10 +289,23 @@ export function monthlyReturns(equity: EquityPoint[], capital: number): MonthlyR
   return [...rows.values()].sort((a, b) => b.year - a.year);
 }
 
+/** A plain number written as text ("-12.3400" from toFixed): spreadsheets read it as a number, not a formula. */
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+/** A leading character that makes a spreadsheet read the cell as a formula (OWASP CSV injection). */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/**
+ * One CSV cell. Text that could run as a formula gets a leading single quote (numbers, and
+ * numbers already formatted as text, are left alone so a negative P&L stays a number).
+ */
 const csvCell = (v: string | number) => {
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  let s = String(v);
+  if (typeof v === "string" && FORMULA_START.test(s) && !PLAIN_NUMBER.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
+
+/** One line of header text: every line break collapsed so a value cannot open a new line. */
+const oneLine = (s: string) => s.replace(/\s*[\r\n]+\s*/g, " ");
 
 const iso = (t: number) => new Date(t * 1000).toISOString();
 
@@ -339,7 +352,7 @@ export const OPEN_EXIT_LABEL = "Open (marked at last close)";
  */
 export function tradesToCsv(trades: readonly Trade[], opts: CsvOptions = {}): string {
   const head = opts.assumptions?.length
-    ? ["# Strategy Lab trade log", ...opts.assumptions.map((a) => `# ${a.label}: ${a.value.replace(/\s*\n\s*/g, " ")}`)]
+    ? ["# Strategy Lab trade log", ...opts.assumptions.map((a) => `# ${oneLine(a.label)}: ${oneLine(a.value)}`)]
     : [];
   const row = (cells: (string | number)[]) => cells.map(csvCell).join(",");
   let cum = 0;
