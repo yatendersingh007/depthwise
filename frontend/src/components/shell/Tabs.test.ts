@@ -23,7 +23,7 @@ describe("tabAdornment", () => {
   it("a crashed badge boundary renders nothing while the sibling title still renders", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const el = tabAdornment(createElement("b", null, "x"), "tab badge") as ReactElement<{ fallback?: unknown }>;
-    const boundary = new ErrorBoundary(el.props);
+    const boundary = new ErrorBoundary(el.props as ConstructorParameters<typeof ErrorBoundary>[0]);
     const error = new Error("boom");
     boundary.state = ErrorBoundary.getDerivedStateFromError(error);
     boundary.componentDidCatch(error, { componentStack: "" });
