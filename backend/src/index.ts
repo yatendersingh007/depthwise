@@ -64,7 +64,9 @@ let stopDhanLockKeeper: () => void = () => {};
 function claimDhanLogin(): string {
   if (!dhanOwnerCredentials()) return "off (no DHAN_* login in this environment)";
   const lock = dhanLock.acquire();
-  const retryMs = Number(process.env.DHAN_LOCK_RETRY_MS) || undefined; // tests only; default 30 s
+  // DHAN_LOCK_RETRY_MS is TEST-ONLY (startup/shutdown.test.ts shortens the retry so a handover takes
+  // seconds, not 30 s). Deliberately not in .env.example or DEPLOY.md: production uses the 30 s default.
+  const retryMs = Number(process.env.DHAN_LOCK_RETRY_MS) || undefined;
   stopDhanLockKeeper = keepDhanLock(dhanLock, {
     onAcquired: () => {
       unblockDhanOwnerFeed();
