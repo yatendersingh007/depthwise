@@ -1,5 +1,6 @@
 import { ApiError, apiRequest } from "@/lib/api";
 import type { Account } from "@/lib/auth";
+import type { VerifyCheck } from "./verification";
 
 /** Client for backend/src/account/routes.ts. */
 export const updateProfile = (displayName: string) =>
@@ -30,12 +31,25 @@ export const resetPassword = (token: string, password: string) =>
 export const sendVerificationEmail = () =>
   apiRequest<{ ok: true; verified: boolean; sent: boolean; email?: string }>("/api/auth/verify/send", { method: "POST" });
 
+/** Looks at a confirmation link without using it up; says whether to confirm at once or ask for a choice. */
+export const checkVerifyLink = (token: string) =>
+  apiRequest<VerifyCheck>("/api/auth/verify/check", { method: "POST", json: { token } });
+
+export type ConfirmChoice = { choice: "password"; password: string } | { choice: "not_mine" };
+
 /**
  * Uses a confirmation link; `already` when it had been used before and the address is confirmed.
- * `passwordCleared` when it was opened outside the signed-in account, which drops the password and sessions set before the proof.
+ * Without a session of the account the server wants a choice: `password` (keeps everything) or
+ * `not_mine` (`passwordCleared` in the answer: the password, sessions and planted settings were removed).
  */
-export const confirmEmail = (token: string) =>
-  apiRequest<{ ok: true; verified: true; already: boolean; email: string; passwordCleared?: boolean }>("/api/auth/verify", { method: "POST", json: { token } });
+export const confirmEmail = (token: string, choice?: ConfirmChoice) =>
+  apiRequest<{ ok: true; verified: true; already: boolean; email: string; passwordCleared?: boolean }>("/api/auth/verify", {
+    method: "POST",
+    json: { token, ...choice },
+  });
+
+/** The JSON body of a failed request, if there was one. */
+export const errorBody = (err: unknown): unknown => (err instanceof ApiError ? err.body : undefined);
 
 /** The server's machine-readable reason (`expired`, `used`, `invalid`, `mail_off`…), if any. */
 export const errorCode = (err: unknown): string | undefined => {

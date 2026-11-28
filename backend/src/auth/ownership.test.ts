@@ -70,9 +70,9 @@ describe("confirming the emailed link", () => {
     return { attacker, id, token: lastToken(/confirm/i) };
   }
 
-  it("by someone who is not signed in as the account drops the squatter's password and sessions", async () => {
+  it("by someone who says they did not create the account drops the squatter's password and sessions", async () => {
     const { attacker, id, token } = await pendingLink();
-    const res = await app.client().post("/api/auth/verify", { token });
+    const res = await app.client().post("/api/auth/verify", { token, choice: "not_mine" });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ verified: true, passwordCleared: true });
     expect(app.ctx.repos.users.findById(id)?.emailVerified).toBe(true);
@@ -104,9 +104,26 @@ describe("confirming the emailed link", () => {
     expect((await app.client().post("/api/auth/login", { email: EMAIL, password: ATTACKER_PASSWORD })).status).toBe(401);
   });
 
+  it("by someone who is not signed in as the account does nothing until they choose (the squatter's password stays until then)", async () => {
+    const { attacker, id, token } = await pendingLink();
+    const res = await app.client().post("/api/auth/verify", { token });
+    expect(res.status).toBe(409);
+    expect(app.ctx.repos.users.findById(id)?.emailVerified).toBe(false);
+    expect((await attacker.get("/api/auth/me")).body.user).not.toBeNull();
+    expect(count("alerts", id)).toBe(1);
+  });
+
+  it("entering the squatter's password does not wipe what they planted (the confirmer proved they are the registrant)", async () => {
+    const { attacker, id, token } = await pendingLink();
+    const res = await app.client().post("/api/auth/verify", { token, choice: "password", password: ATTACKER_PASSWORD });
+    expect(res.status).toBe(200);
+    expect((await attacker.get("/api/auth/me")).body.user).not.toBeNull();
+    expect(count("alerts", id)).toBe(1);
+  });
+
   it("then signing in with Google leaves no way in for the squatter", async () => {
     const { attacker, id, token } = await pendingLink();
-    await app.client().post("/api/auth/verify", { token });
+    await app.client().post("/api/auth/verify", { token, choice: "not_mine" });
     expect(findOrCreate(app.ctx, google()).id).toBe(id);
     expect((await app.client().post("/api/auth/login", { email: EMAIL, password: ATTACKER_PASSWORD })).status).toBe(401);
     expect((await attacker.get("/api/auth/me")).body.user).toBeNull();

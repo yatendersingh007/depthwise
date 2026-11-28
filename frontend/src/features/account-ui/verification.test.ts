@@ -4,16 +4,21 @@ import { ApiError } from "@/lib/api";
 import { errorCode } from "./api";
 import {
   announceAccountChange,
+  attemptsLeftFrom,
+  CHOICE_NOT_MINE_LABEL,
+  CHOICE_PASSWORD_LABEL,
   confirmedBody,
   canResetByEmail,
   isUnverified,
   linkProblem,
   onAccountChange,
+  planConfirm,
   readLinkToken,
   readSignInIntent,
   resendWait,
   signInHref,
   stripLinkToken,
+  wrongPasswordMessage,
 } from "./verification";
 
 const user = (extra: object = {}) => ({ id: "u", email: "a@example.com", displayName: "A", plan: "free", createdAt: 0, ...extra }) as User;
@@ -62,11 +67,11 @@ describe("verification helpers", () => {
     expect(linkProblem("reset", "invalid").title).toBe(linkProblem("reset", "unknown").title);
   });
 
-  it("tells the user when a password set before the confirmation was removed, without dashes", () => {
+  it("tells the user who said they did not create the account what was removed and what to do, without dashes", () => {
     expect(confirmedBody("a@example.com", false)).toBe("a@example.com is confirmed. Alert emails can now reach it.");
     const body = confirmedBody("a@example.com", true);
-    expect(body).toMatch(/password set on this account before now was removed/);
-    expect(body).toMatch(/Forgot password/);
+    expect(body).toMatch(/password and every signed-in device from before were removed/);
+    expect(body).toMatch(/Set a new password or sign in with Google/);
     expect(body).not.toMatch(/[\u2013\u2014]/);
   });
 
@@ -99,5 +104,57 @@ describe("account change across tabs", () => {
     });
     announceAccountChange();
     expect(await heard).toBe(true);
+  });
+});
+describe("confirm page plan", () => {
+  it("confirms straight away when the server says so (a session of the account is present)", () => {
+    expect(planConfirm({ status: "valid", email: "a@example.com", action: "confirm" })).toEqual({ kind: "confirm" });
+  });
+
+  it("treats a server that sends no action as confirm, like before", () => {
+    expect(planConfirm({ status: "valid" })).toEqual({ kind: "confirm" });
+  });
+
+  it("asks for a choice, offering the password while tries are left", () => {
+    expect(planConfirm({ status: "valid", email: "a@example.com", action: "choose", passwordAttemptsLeft: 5 })).toEqual({
+      kind: "choose",
+      email: "a@example.com",
+      offerPassword: true,
+      attemptsLeft: 5,
+    });
+  });
+
+  it("offers only the second action when no tries are left", () => {
+    const plan = planConfirm({ status: "valid", email: "a@example.com", action: "choose", passwordAttemptsLeft: 0 });
+    expect(plan).toMatchObject({ kind: "choose", offerPassword: false, attemptsLeft: 0 });
+  });
+
+  it("treats a missing or odd count as no tries (the safer side)", () => {
+    expect(planConfirm({ status: "valid", action: "choose" })).toMatchObject({ offerPassword: false });
+    expect(planConfirm({ status: "valid", action: "choose", passwordAttemptsLeft: -2 })).toMatchObject({ attemptsLeft: 0 });
+  });
+
+  it("shows a problem for any link that is not valid", () => {
+    expect(planConfirm({ status: "used" })).toEqual({ kind: "problem", state: "used" });
+    expect(planConfirm({ status: "expired" })).toEqual({ kind: "problem", state: "expired" });
+    expect(planConfirm({ status: "unknown" })).toEqual({ kind: "problem", state: "unknown" });
+  });
+
+  it("reads the tries left from an error body", () => {
+    expect(attemptsLeftFrom({ code: "wrong_password", passwordAttemptsLeft: 3 })).toBe(3);
+    expect(attemptsLeftFrom({ passwordAttemptsLeft: -1 })).toBe(0);
+    expect(attemptsLeftFrom({ passwordAttemptsLeft: "3" })).toBeUndefined();
+    expect(attemptsLeftFrom(undefined)).toBeUndefined();
+  });
+
+  it("words the wrong-password line by tries left, in plain words without dashes", () => {
+    expect(wrongPasswordMessage(4)).toMatch(/4 tries left/);
+    expect(wrongPasswordMessage(1)).toMatch(/1 try left/);
+    expect(wrongPasswordMessage(0)).toMatch(/no tries left/);
+    expect(wrongPasswordMessage(0)).toMatch(/did not create this account/);
+    expect(wrongPasswordMessage(undefined)).toMatch(/isn't the password/);
+    for (const n of [0, 1, 4, undefined]) expect(wrongPasswordMessage(n)).not.toMatch(/[\u2013\u2014]/);
+    expect(CHOICE_PASSWORD_LABEL).toBe("Enter your password to confirm");
+    expect(CHOICE_NOT_MINE_LABEL).toBe("I did not create this account");
   });
 });

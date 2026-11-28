@@ -207,7 +207,7 @@ describe("email confirmation", () => {
     expect(app.outbox[0].text).toContain("/verify-email#token=");
 
     expect((await app.client().post("/api/auth/login", { email: EMAIL, password: PASSWORD })).status).toBe(200);
-    expect((await app.client().post("/api/auth/verify/check", { token })).body).toEqual({ status: "valid" });
+    expect((await app.client().post("/api/auth/verify/check", { token })).body).toEqual({ status: "valid", email: EMAIL, action: "choose", passwordAttemptsLeft: 5 });
 
     // Confirmed from the browser the account registered in, so its password and session stay
     // (opening the link signed out drops them, see ownership.test.ts).

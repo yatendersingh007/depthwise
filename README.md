@@ -424,7 +424,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `POST /api/auth/reset/check` | `{ token }` → `{ status: valid \| used \| expired \| unknown, email? }` without using the link (tokens never go in a query string) |
 | `POST /api/auth/reset` | `{ token, password }` → sets the password, signs out every session |
 | `POST /api/auth/verify/send` | Signed in: mails a 24-hour confirmation link (`503 mail_off` when mail isn't configured) |
-| `POST /api/auth/verify/check` / `POST /api/auth/verify` | `{ token }`: checks / uses a confirmation link → `{ status }` / `{ verified, already, email }` |
+| `POST /api/auth/verify/check` / `POST /api/auth/verify` | Check never uses the link: `{ token }` → `{ status, email?, action?: "confirm" \| "choose", passwordAttemptsLeft? }`. `verify` with a session of that account confirms at once; without one it needs `{ token, choice: "password", password }` (keeps password and sessions; 5 wrong tries per link, then `429 password_locked`) or `{ token, choice: "not_mine" }` (confirms, clears the password, signs every device out, wipes planted settings; `passwordCleared: true`). No choice → `409 choice_required`, the link is untouched. → `{ verified, already, email }` |
 | `GET /api/auth/google` | Google sign-in redirect (only when configured) |
 | `GET /api/plans` | Plan catalogue (`free`, `pro`) with limits |
 | `GET /api/state` | All synced state for the signed-in user |

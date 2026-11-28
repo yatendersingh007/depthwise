@@ -9,8 +9,9 @@ import { mailerFor } from "../mail/index.js";
 import { passwordResetEmail, verifyEmailEmail } from "../mail/templates.js";
 import { clearSessionCookie } from "./cookies.js";
 import { createAuthMiddleware, currentUser } from "./middleware.js";
-import { hashPassword, newPassword } from "./password.js";
-import { confirmEmail, takeOverAccount } from "./ownership.js";
+import { hashPassword, newPassword, verifyPassword } from "./password.js";
+import { confirmAttempts } from "./confirmAttempts.js";
+import { isSignedInAs, isUnprovenPasswordAccount, takeOverAccount } from "./ownership.js";
 import { rateLimit } from "./rateLimit.js";
 import { sessionsRevoked } from "./sessionEvents.js";
 import { authTokensRepo, TOKEN_TTL_MS, type TokenPurpose } from "./tokens.js";
@@ -36,7 +37,12 @@ export const FORGOT_RESPONSE = {
 const token = z.string().trim().min(1, "The link is missing its code").max(200);
 const forgotBody = z.object({ email: z.email().max(254) });
 const resetBody = z.object({ token, password: newPassword });
-const verifyBody = z.object({ token });
+const verifyBody = z.object({
+  token,
+  /** Asked for when the link is opened without a session of the account (see `verify`). */
+  choice: z.enum(["password", "not_mine"]).optional(),
+  password: z.string().max(200).optional(),
+});
 
 const INVALID: Record<TokenPurpose, string> = {
   reset: "This reset link is invalid or was replaced by a newer one. Ask for a new link.",
@@ -66,8 +72,8 @@ function retryAfter(res: Response, waitMs: number) {
  * - POST /reset/check   { token }            → { status, email? } without using the link
  * - POST /reset         { token, password }  → 200, sets the password and signs out every session
  * - POST /verify/send                        → 200 (signed in), mails a 24 h confirmation link
- * - POST /verify/check  { token }            → { status } without using the link
- * - POST /verify        { token }            → 200, marks the account email confirmed
+ * - POST /verify/check  { token }            → { status, email?, action?, passwordAttemptsLeft? } without using the link
+ * - POST /verify        { token, choice?, password? } → 200, marks the account email confirmed (see `verify`)
  * Links point at the frontend (`/reset-password#token=…`, `/verify-email#token=…`), which calls these.
  * The token only ever travels in a JSON body, never in a query string that proxies and CDNs log.
  */
@@ -77,6 +83,7 @@ export function recoveryRoutes(ctx: AppContext) {
   const { requireAuth } = createAuthMiddleware(ctx);
   const mailIp = rateLimit(ctx.auth.mailLimit ?? DEFAULT_MAIL_LIMIT, { message: "Too many emails requested. Try again later." });
   const tokenIp = rateLimit(TOKEN_LIMIT);
+  const attempts = confirmAttempts();
   const perAccount = ctx.auth.accountMailLimit ?? DEFAULT_ACCOUNT_MAIL_LIMIT;
   const accountMail = slidingWindow(perAccount.windowMs, perAccount.max);
   const addressCeiling = slidingWindow(perAccount.windowMs, perAccount.max * ADDRESS_CEILING_FACTOR);
@@ -159,34 +166,81 @@ export function recoveryRoutes(ctx: AppContext) {
     res.json({ ok: true, verified: false, sent: true, email: user.email });
   };
 
+  /**
+   * Opened without a live session of the account, a link for an unconfirmed account with a password
+   * needs a choice: that password, or "I did not create this account". Anyone else could have
+   * set that password before the address was proven.
+   */
+  const mustChoose = (req: Request, user: User) => isUnprovenPasswordAccount(ctx, user) && !isSignedInAs(ctx, req, user.id);
+
   const checkVerify: RequestHandler = (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json({ status: tokens.inspect(tokenOf(req), "verify").status });
+    const t = tokenOf(req);
+    const { status, claim } = tokens.inspect(t, "verify");
+    const user = status === "valid" && claim ? ctx.repos.users.findById(claim.userId) : undefined;
+    if (status !== "valid") return void res.json({ status });
+    if (!user || claim?.email !== user.email) return void res.json({ status: "unknown" });
+    // Nothing here uses the link up: only an explicit choice on POST /verify does.
+    res.json(
+      mustChoose(req, user)
+        ? { status, email: user.email, action: "choose", passwordAttemptsLeft: attempts.left(t) }
+        : { status, email: user.email, action: "confirm" },
+    );
   };
 
-  const verify: RequestHandler = (req, res) => {
+  const verify: RequestHandler = async (req, res) => {
     const body = verifyBody.safeParse(req.body);
     if (!body.success) return validationError(res, body.error);
-    const claim = tokens.consume(body.data.token, "verify");
-    const user = claim && ctx.repos.users.findById(claim.userId);
-    if (!claim || !user) {
+    const { token: t, choice, password } = body.data;
+    const seen = tokens.inspect(t, "verify");
+    const user = seen.status === "valid" && seen.claim ? ctx.repos.users.findById(seen.claim.userId) : undefined;
+    if (!seen.claim || !user) {
       // A second click on a link that already worked is not an error worth alarming anyone about.
-      const seen = tokens.inspect(body.data.token, "verify");
       const owner = seen.status === "used" && seen.claim ? ctx.repos.users.findById(seen.claim.userId) : undefined;
       if (owner?.emailVerified && owner.email === seen.claim?.email) {
         res.json({ ok: true, verified: true, already: true, email: owner.email });
         return;
       }
-      return tokenError(res, "verify", body.data.token);
+      return tokenError(res, "verify", t);
     }
-    if (claim.email !== user.email) {
+    if (seen.claim.email !== user.email) {
       res.status(400).json({ error: "This link was sent to an address your account no longer uses.", code: "invalid" });
       return;
     }
-    // Someone other than the registrant proved the address: the password set before that proof does not survive it.
-    const passwordCleared = confirmEmail(ctx, req, user);
+    const choosing = mustChoose(req, user);
+    if (choosing) {
+      if (!choice) {
+        res.status(409).json({ error: "Choose how to confirm: enter your password, or say you did not create this account.", code: "choice_required" });
+        return;
+      }
+      if (choice === "password") {
+        if (attempts.left(t) === 0) {
+          res.status(429).json({ error: "Too many wrong passwords for this link. Say you did not create this account instead.", code: "password_locked", passwordAttemptsLeft: 0 });
+          return;
+        }
+        // The try is counted before the (slow) comparison, so parallel guesses can't all slip under the cap.
+        const left = attempts.fail(t);
+        const hash = ctx.repos.users.findCredentials(user.email)?.passwordHash;
+        if (!(await verifyPassword(password ?? "", hash, ctx.auth.bcryptRounds))) {
+          res.status(401).json({ error: "That isn't the password this account was created with.", code: "wrong_password", passwordAttemptsLeft: left });
+          return;
+        }
+      }
+    }
+    const claim = tokens.consume(t, "verify");
+    if (!claim) return tokenError(res, "verify", t);
+    // "Not me": whatever was set before the address was proven goes (the same wipe as a Google claim).
+    const wipe = choice === "not_mine" && isUnprovenPasswordAccount(ctx, user);
+    if (wipe) {
+      const own = isSignedInAs(ctx, req, user.id);
+      takeOverAccount(ctx, user, { credentials: true, verify: true });
+      if (own) clearSessionCookie(res, ctx.auth);
+    } else {
+      ctx.repos.users.markEmailVerified(user.id);
+    }
     tokens.revokeAll(user.id, "verify");
-    res.json({ ok: true, verified: true, already: false, email: user.email, ...(passwordCleared ? { passwordCleared: true } : {}) });
+    attempts.clear(t);
+    res.json({ ok: true, verified: true, already: false, email: user.email, ...(wipe ? { passwordCleared: true } : {}) });
   };
 
   function tokenError(res: Response, purpose: TokenPurpose, t: string) {

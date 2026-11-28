@@ -80,11 +80,56 @@ export function resendWait(lastSentAt: number | null, now: number, cooldownMs = 
   return Math.max(0, Math.ceil((lastSentAt + cooldownMs - now) / 1000));
 }
 
-/** What the confirmation page says once an address is confirmed (and whether a password set earlier was removed). */
+/**
+ * What the confirmation page says once an address is confirmed. `passwordCleared` after "I did not
+ * create this account": the password and every signed-in device from before were removed.
+ */
 export const confirmedBody = (email: string, passwordCleared: boolean) =>
   passwordCleared
-    ? `${email} is confirmed. For your safety, any password set on this account before now was removed and every device was signed out. Sign in with Google, or choose a new password with Forgot password.`
+    ? `${email} is confirmed. The password and every signed-in device from before were removed, and so was anything set up on the account. Set a new password or sign in with Google to use it.`
     : `${email} is confirmed. Alert emails can now reach it.`;
+
+/** The two actions offered when the link is opened without a session of the account. */
+export const CHOICE_PASSWORD_LABEL = "Enter your password to confirm";
+export const CHOICE_NOT_MINE_LABEL = "I did not create this account";
+
+/** What POST /api/auth/verify/check answers (backend/src/auth/recovery.ts). */
+export interface VerifyCheck {
+  status: LinkState;
+  email?: string;
+  /** "confirm": confirm straight away. "choose": ask which of the two actions. */
+  action?: "confirm" | "choose";
+  passwordAttemptsLeft?: number;
+}
+
+export type ConfirmPlan =
+  | { kind: "confirm" }
+  | { kind: "choose"; email: string; offerPassword: boolean; attemptsLeft: number }
+  | { kind: "problem"; state: string };
+
+/**
+ * What the page does with the check answer. Only a valid link is acted on; a server that
+ * doesn't say "choose" (an older one) is treated as "confirm", as before.
+ */
+export function planConfirm(check: VerifyCheck): ConfirmPlan {
+  if (check.status !== "valid") return { kind: "problem", state: check.status };
+  if (check.action !== "choose") return { kind: "confirm" };
+  const attemptsLeft = Math.max(0, Math.floor(check.passwordAttemptsLeft ?? 0));
+  return { kind: "choose", email: check.email ?? "", offerPassword: attemptsLeft > 0, attemptsLeft };
+}
+
+/** How many password tries the server says are left in an error body; undefined when it doesn't say. */
+export function attemptsLeftFrom(body: unknown): number | undefined {
+  const n = (body as { passwordAttemptsLeft?: unknown } | null | undefined)?.passwordAttemptsLeft;
+  return typeof n === "number" && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : undefined;
+}
+
+/** The line under the password box after a wrong password. */
+export function wrongPasswordMessage(attemptsLeft: number | undefined): string {
+  if (attemptsLeft === undefined) return "That isn't the password this account was created with.";
+  if (attemptsLeft <= 0) return "That isn't the password, and there are no tries left on this link. You can still say you did not create this account.";
+  return `That isn't the password this account was created with. ${attemptsLeft} ${attemptsLeft === 1 ? "try" : "tries"} left on this link.`;
+}
 
 export type LinkState = "valid" | "used" | "expired" | "unknown";
 
