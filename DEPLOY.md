@@ -440,6 +440,14 @@ location /ws {
 
 Set `TRUST_PROXY=loopback` (or `1`) when the proxy runs on the same host.
 
+`TRUST_PROXY` with a hop count makes the backend believe the `X-Forwarded-For` header, so it is only
+safe when nothing but your proxy can reach port 4000. The compose file publishes `4000:4000` on every
+interface, and Docker's published ports normally bypass host firewalls such as ufw: either change the
+mapping to `127.0.0.1:4000:4000` in your copy (the local stack still answers on `http://localhost:4000`),
+or close 4000 in the cloud firewall or security group. Behind Docker's bridge the proxy's address is the
+bridge gateway, not loopback, so `1` is the value that works here. Check with `ss -ltnp | grep 4000`
+(it should show `127.0.0.1:4000`) and, from another network, that port 4000 refuses connections.
+
 ## 4. Scaling notes
 
 - **Dhan is single-instance.** One Dhan login can hold one valid token, and a new login invalidates
@@ -566,7 +574,8 @@ same volume as the database, so they are not off-site. A failing hook keeps the 
 - [ ] HTTPS everywhere (`force_https`, HSTS is sent automatically in production); WebSocket over `wss://`.
 - [ ] `FRONTEND_ORIGIN` lists only your real frontend origins (CORS, CSRF origin check and the
       WebSocket origin allowlist all derive from it).
-- [ ] `TRUST_PROXY` matches your proxy depth, so login/register rate limits key on real client IPs.
+- [ ] `TRUST_PROXY` matches your proxy depth, so login/register rate limits key on real client IPs,
+      and the backend port (4000) is reachable only from that proxy (section 3), or the header can be forged.
 - [ ] The data volume is private to the backend machine and backed up off-site; restores tested.
 - [ ] Google OAuth redirect URI registered exactly as `$PUBLIC_API_URL/api/auth/google/callback`.
 - [ ] A mail provider is configured (`MAIL_PROVIDER`, `MAIL_FROM` on a verified domain) and a
