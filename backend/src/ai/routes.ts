@@ -543,8 +543,11 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     const heartbeat = setInterval(() => res.write(": ping\n\n"), HEARTBEAT_MS);
 
     let answered = false;
+    // Tool rounds are model work that was paid for (and market data that was fetched), so they spend the credit too.
+    let worked = false;
     const emit = (e: ChatEvent) => {
       if (e.type === "text") answered = true;
+      if (e.type === "tool" || e.type === "proposal") worked = true;
       sse(res, e.type, e);
     };
 
@@ -566,7 +569,9 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       const ownUsage = !month && result.inputTokens + result.outputTokens > 0 ? { usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens } } : {};
       sse(res, "done", { stopReason: result.stopReason, credits: usage.credits(user.id, limit), ...ownUsage });
     } catch (err) {
-      if (month && !answered) usage.refund(user.id, month);
+      // A credit comes back only when the provider failed before doing any work. A client that
+      // disconnects mid-request (thinking, or between tool rounds) has still used the model.
+      if (month && !answered && !worked && !abort.signal.aborted) usage.refund(user.id, month);
       if (!abort.signal.aborted) {
         if (month) {
           const failure = describeError(err);
