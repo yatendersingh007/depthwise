@@ -105,14 +105,15 @@ describe("mailer", () => {
 });
 
 describe("templates", () => {
-  it("puts the link in text and HTML and escapes the display name", () => {
+  it("puts the link in text and HTML and drops markup from the display name", () => {
     const link = "https://app.example.com/reset-password#token=abc_DEF-123";
     const m = passwordResetEmail("a@example.com", '<img src=x onerror="1">', link, 30);
     expect(m.text).toContain(link);
     expect(m.text).toContain("30 minutes");
     expect(m.html).toContain(link);
     expect(m.html).not.toContain("<img");
-    expect(m.html).toContain("&lt;img");
+    expect(m.html).not.toContain("&lt;img"); // stripped before escaping, so neither form carries the tag
+    expect(m.text).not.toContain("<img");
 
     const v = verifyEmailEmail("a@example.com", "\u0007\u0007", "https://app.example.com/verify-email#token=x", 24);
     expect(v.text).toContain("Hi there,");

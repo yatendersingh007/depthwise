@@ -1,15 +1,32 @@
 import type { MailMessage } from "./types.js";
 
 /**
- * Account emails. Fixed wording with only the recipient's display name and our own link filled
- * in, so nothing a stranger typed can be mailed to someone else.
+ * Account emails. Fixed wording with only the recipient's display name (cleaned by cleanName) and our own link
+ * filled in, so nothing a stranger typed can be mailed to someone else.
  */
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** Display names are user-chosen: drop control characters and keep them short. */
-const cleanName = (name: string) => name.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 60) || "there";
+/**
+ * Display names are chosen by whoever registered an address, then mailed to its owner. Keep only
+ * plain words: no link or address (a mail client would make it clickable), no markup, no control,
+ * invisible or line-breaking characters, and a short length. Falls back to "there".
+ */
+export function cleanName(name: string): string {
+  const cleaned = name
+    .normalize("NFKC") // full-width and look-alike forms of "http://" and "." become plain ASCII first
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, " ")
+    .replace(/[<>"'`&]/g, " ")
+    .split(/\s+/)
+    .filter((word) => word && !isLinkLike(word))
+    .join(" ");
+  return cleaned.slice(0, 60).trim() || "there";
+}
+
+/** A word that is, or contains, a URL, a web address or an email address. */
+const isLinkLike = (word: string): boolean =>
+  /:\/\/|^www\.|@/i.test(word) || /(?:^|[^\p{L}\p{N}])[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}(?:[/?#:]|$)/u.test(word);
 
 function layout(heading: string, paragraphs: string[], link: string, button: string, footer: string): string {
   const p = (t: string) => `<p style="margin:0 0 16px;font:15px/1.5 -apple-system,Segoe UI,sans-serif;color:#1f2430">${t}</p>`;
