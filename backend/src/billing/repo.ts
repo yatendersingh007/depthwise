@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { PlanId } from "../plans.js";
 import type { ProviderId, SubscriptionStatus } from "./types.js";
@@ -57,6 +58,74 @@ export type SubscriptionPatch = Partial<
   Pick<Subscription, "plan" | "status" | "currentPeriodEnd" | "cancelAtPeriodEnd" | "pastDueSince" | "lastPaymentId" | "lastEventAt" | "providerCustomerId" | "userId">
 >;
 
+/** A checkout intent is good for this long after the user pressed "subscribe". */
+export const INTENT_TTL_MS = 24 * 3600_000;
+/** Unused intents are swept this long after they expire. */
+const INTENT_SWEEP_AFTER_MS = 7 * 24 * 3600_000;
+
+/** A server-recorded checkout (see migration 054): the only thing that lets a webhook create a subscription. */
+export interface CheckoutIntent {
+  id: string;
+  userId: string;
+  provider: ProviderId;
+  plan: PlanId;
+  priceId: string;
+  createdAt: number;
+  expiresAt: number;
+  usedAt: number | null;
+  usedProviderSubscriptionId: string | null;
+}
+
+/** Why a webhook could not be tied to a checkout we started (billing_review.reason). */
+export type ReviewReason =
+  | "unmapped_price"
+  | "no_intent"
+  | "intent_unknown"
+  | "intent_used"
+  | "intent_expired"
+  | "intent_mismatch"
+  | "email_unverified";
+
+export interface ReviewItem {
+  id: number;
+  provider: ProviderId;
+  eventId: string;
+  eventType: string;
+  reason: ReviewReason;
+  claimedUserId: string | null;
+  claimedIntentId: string | null;
+  providerSubscriptionId: string | null;
+  raw: string;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+const toIntent = (r: Record<string, unknown>): CheckoutIntent => ({
+  id: String(r.id),
+  userId: String(r.user_id),
+  provider: r.provider as ProviderId,
+  plan: r.plan as PlanId,
+  priceId: String(r.price_id),
+  createdAt: Number(r.created_at),
+  expiresAt: Number(r.expires_at),
+  usedAt: r.used_at === null ? null : Number(r.used_at),
+  usedProviderSubscriptionId: r.used_provider_subscription_id === null ? null : String(r.used_provider_subscription_id),
+});
+
+const toReview = (r: Record<string, unknown>): ReviewItem => ({
+  id: Number(r.id),
+  provider: r.provider as ProviderId,
+  eventId: String(r.event_id),
+  eventType: String(r.event_type),
+  reason: r.reason as ReviewReason,
+  claimedUserId: r.claimed_user_id === null ? null : String(r.claimed_user_id),
+  claimedIntentId: r.claimed_intent_id === null ? null : String(r.claimed_intent_id),
+  providerSubscriptionId: r.provider_subscription_id === null ? null : String(r.provider_subscription_id),
+  raw: String(r.raw),
+  createdAt: Number(r.created_at),
+  resolvedAt: r.resolved_at === null ? null : Number(r.resolved_at),
+});
+
 /** Raw webhook bodies are kept for support, capped so a large payload can't bloat the database. */
 export const RAW_EVENT_MAX = 8 * 1024;
 
@@ -74,6 +143,21 @@ export function billingRepo(db: DatabaseSync) {
   const insertEvent = db.prepare(
     "INSERT INTO billing_events (provider, event_id, type, raw, received_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (provider, event_id) DO NOTHING",
   );
+  const insertIntent = db.prepare(
+    "INSERT INTO billing_checkout_intents (id, user_id, provider, plan, price_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  );
+  const intentById = db.prepare("SELECT * FROM billing_checkout_intents WHERE id = ?");
+  // used_at IS NULL in the WHERE makes consumption atomic: two events racing for one intent, one wins.
+  const useIntent = db.prepare(
+    "UPDATE billing_checkout_intents SET used_at = ?, used_provider_subscription_id = ? WHERE id = ? AND used_at IS NULL",
+  );
+  const dropIntent = db.prepare("DELETE FROM billing_checkout_intents WHERE id = ? AND used_at IS NULL");
+  const sweepIntents = db.prepare("DELETE FROM billing_checkout_intents WHERE used_at IS NULL AND expires_at < ?");
+  const insertReview = db.prepare(
+    `INSERT INTO billing_review (provider, event_id, event_type, reason, claimed_user_id, claimed_intent_id, provider_subscription_id, raw, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (provider, event_id) DO NOTHING`,
+  );
+  const reviewAll = db.prepare("SELECT * FROM billing_review ORDER BY id");
   const countEvents = db.prepare("SELECT count(*) AS n FROM billing_events");
 
   const one = (row: unknown) => (row ? toSub(row as Row) : undefined);
@@ -135,6 +219,39 @@ export function billingRepo(db: DatabaseSync) {
     recordEvent(provider: ProviderId, eventId: string, type: string, raw: string, now: number): boolean {
       return Number(insertEvent.run(provider, eventId, type, raw.slice(0, RAW_EVENT_MAX), now).changes) === 1;
     },
+
+    /** Records the checkout the signed-in user just started. Returns the intent whose id goes to the provider. */
+    createIntent(i: { userId: string; provider: ProviderId; plan: PlanId; priceId: string }, now: number): CheckoutIntent {
+      sweepIntents.run(now - INTENT_SWEEP_AFTER_MS);
+      const id = randomBytes(32).toString("base64url");
+      insertIntent.run(id, i.userId, i.provider, i.plan, i.priceId, now, now + INTENT_TTL_MS);
+      return toIntent(intentById.get(id)!);
+    },
+    findIntent: (id: string) => {
+      const r = intentById.get(id);
+      return r ? toIntent(r) : undefined;
+    },
+    /** Marks an intent used by one provider subscription. False when it was already used. */
+    useIntent: (id: string, providerSubscriptionId: string, now: number) => Number(useIntent.run(now, providerSubscriptionId, id).changes) === 1,
+    /** Removes an unused intent (the provider call that was to use it failed). */
+    dropIntent: (id: string) => void dropIntent.run(id),
+
+    /** Parks a verified event for the owner: no entitlement change. */
+    parkEvent(e: { provider: ProviderId; eventId: string; eventType: string; reason: ReviewReason; claimedUserId?: string; claimedIntentId?: string; providerSubscriptionId?: string; raw: string }, now: number) {
+      insertReview.run(
+        e.provider,
+        e.eventId,
+        e.eventType,
+        e.reason,
+        e.claimedUserId ?? null,
+        e.claimedIntentId ?? null,
+        e.providerSubscriptionId ?? null,
+        e.raw.slice(0, RAW_EVENT_MAX),
+        now,
+      );
+    },
+    listReview: () => reviewAll.all().map(toReview),
+
     eventCount: () => Number(countEvents.get()?.n ?? 0),
   };
 }

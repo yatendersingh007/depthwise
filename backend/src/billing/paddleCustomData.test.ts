@@ -8,10 +8,8 @@ import { createBillingService, type BillingService } from "./service.js";
 /**
  * Security validation A, leads 4 and 5 (one investigation). The webhook HMAC proves Paddle sent
  * the event, not that custom_data came from us: Paddle.js lets the buyer's browser set it. These
- * tests pin what the code does today, with a fixture and a fake clock, no network. They are
- * CHARACTERISATION tests: both cases below are the weakness, recorded as "needs decision" in the
- * development log because the fix changes how Paddle subscriptions are bound to users (billing
- * money flow). When that fix lands, flip these assertions to the safe behaviour.
+ * tests were characterisation tests pinning the unsafe behaviour; they now assert the safe
+ * behaviour (see checkoutIntent.test.ts for the full intent matrix).
  */
 let db: DatabaseSync;
 let repos: ReturnType<typeof createRepos>;
@@ -38,17 +36,21 @@ const data = (over: Record<string, unknown> = {}) => ({
 });
 const apply = (body: ReturnType<typeof paddleEvent>) => billing.applyEvent(parsePaddleEvent(body, PRICES), JSON.stringify(body));
 
-describe("Paddle custom_data is browser controlled (needs decision)", () => {
-  it("lead 4a: an unmapped price id with custom_data.plan='pro' still yields the pro plan", () => {
+describe("Paddle custom_data is browser controlled (fixed: checkout intent required)", () => {
+  it("lead 4a: an unmapped price id with custom_data.plan='pro' yields no plan and grants nothing", () => {
     const body = paddleEvent("subscription.created", data({ items: [{ price: { id: "pri_OTHER_CHEAP" } }] }));
-    expect(parsePaddleEvent(body, PRICES)).toMatchObject({ type: "activated", plan: "pro" });
+    expect(parsePaddleEvent(body, PRICES)).toMatchObject({ type: "activated" });
+    expect(parsePaddleEvent(body, PRICES).plan).toBeUndefined();
+    expect(apply(body)).toBe("parked");
+    expect(repos.users.findById(victimId)!.plan).toBe("free");
+    expect(billing.repo.listForUser(victimId)).toHaveLength(0);
   });
 
-  it("lead 4b/5: a subscription whose custom_data names another user's id is attached to that user with no checkout intent", () => {
+  it("lead 4b/5: a subscription whose custom_data names another user's id, with no checkout intent, attaches nothing", () => {
     expect(repos.users.findById(victimId)!.plan).toBe("free");
-    expect(apply(paddleEvent("subscription.created", data()))).toBe("applied");
-    expect(billing.repo.listForUser(victimId)).toHaveLength(1);
-    expect(repos.users.findById(victimId)!.plan).toBe("pro");
+    expect(apply(paddleEvent("subscription.created", data()))).toBe("parked");
+    expect(billing.repo.listForUser(victimId)).toHaveLength(0);
+    expect(repos.users.findById(victimId)!.plan).toBe("free");
   });
 
   it("control: a mapped price id wins over a conflicting custom_data.plan, and a missing price grants nothing without custom_data", () => {
@@ -57,7 +59,8 @@ describe("Paddle custom_data is browser controlled (needs decision)", () => {
   });
 
   it("control: an existing subscription cannot be re-owned through custom_data (locate uses the provider subscription id)", () => {
-    expect(apply(paddleEvent("subscription.created", data(), { id: "evt_1" }))).toBe("applied");
+    const intent = billing.createIntent({ userId: victimId, provider: "paddle", plan: "pro", priceId: "pri_PRO" });
+    expect(apply(paddleEvent("subscription.created", data({ custom_data: { userId: victimId, intentId: intent.id } }), { id: "evt_1" }))).toBe("applied");
     const other = repos.users.create({ email: "other@example.com", displayName: "Other", emailVerified: true }).id;
     apply(paddleEvent("subscription.updated", data({ custom_data: { userId: other, plan: "pro" } }), { id: "evt_2" }));
     expect(billing.repo.listForUser(other)).toHaveLength(0);

@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { User } from "../db/repos/users.js";
-import { isPlanId, type PlanId } from "../plans.js";
+import type { PlanId } from "../plans.js";
 import type { PaddleSettings } from "./config.js";
 import { headerValue, hmacHex, safeEqualHex } from "./signature.js";
 import {
@@ -13,8 +13,9 @@ import {
 
 /**
  * Paddle Billing (the current API, not Paddle Classic) for USD. The browser opens the Paddle.js
- * overlay checkout with the plan's price id and `customData: { userId, plan }`; webhooks carry
- * the state; cancel and the customer portal use the server API with PADDLE_API_KEY.
+ * overlay checkout with the plan's price id and `customData: { userId, plan, intentId }`, where
+ * intentId is a server-recorded checkout intent (the webhook is matched against it, never trusted
+ * on custom_data alone); webhooks carry the state; cancel and the customer portal use the server API with PADDLE_API_KEY.
  */
 
 /** A Paddle-Signature older than this is refused (replay protection). */
@@ -60,23 +61,36 @@ export function parsePaddleEvent(body: unknown, prices: Partial<Record<PlanId, s
   const base: NormalizedEvent = { provider: "paddle", eventId, eventName: name, type: null, occurredAt };
   const custom = obj(data.custom_data) ?? {};
 
-  const plan = (): PlanId | undefined => {
+  /**
+   * The plan comes from the price id alone. custom_data.plan is browser controlled (Paddle.js lets the
+   * buyer set it), so it is never read: an unmapped price yields no plan and never grants one.
+   */
+  const priced = (): { plan?: PlanId; priceId?: string } => {
     const items = Array.isArray(data.items) ? data.items : [];
+    let first: string | undefined;
     for (const item of items) {
       const priceId = str(obj(obj(item)?.price)?.id) ?? str(obj(item)?.price_id);
-      const mapped = priceId ? (Object.entries(prices).find(([, v]) => v === priceId)?.[0] as PlanId | undefined) : undefined;
-      if (mapped) return mapped;
+      if (!priceId) continue;
+      first ??= priceId;
+      const mapped = Object.entries(prices).find(([, v]) => v === priceId)?.[0] as PlanId | undefined;
+      if (mapped) return { plan: mapped, priceId };
     }
-    return isPlanId(custom.plan) && custom.plan !== "free" ? custom.plan : undefined;
+    return { priceId: first };
   };
-  const common = { userId: str(custom.userId), providerCustomerId: str(data.customer_id) };
+  // custom_data.plan is deliberately not read; userId and intentId are claims checked against our intent row.
+  const common = {
+    userId: str(custom.userId),
+    intentId: str(custom.intentId),
+    customerEmail: str(obj(data.customer)?.email) ?? str(data.customer_email),
+    providerCustomerId: str(data.customer_id),
+  };
 
   if (name.startsWith("subscription.")) {
     const status = str(data.status);
     const periodEnd = isoMs(obj(data.current_billing_period)?.ends_at);
     const scheduled = obj(data.scheduled_change);
     const cancelAtPeriodEnd = str(scheduled?.action) === "cancel";
-    const sub = { ...base, ...common, plan: plan(), providerSubscriptionId: str(data.id) };
+    const sub = { ...base, ...common, ...priced(), providerSubscriptionId: str(data.id) };
     if (name === "subscription.canceled" || status === "canceled") {
       // Ends at canceled_at: the period end for a scheduled cancellation, now for an immediate one.
       return { ...sub, type: "cancelled", currentPeriodEnd: isoMs(data.canceled_at) ?? occurredAt, cancelAtPeriodEnd: false };
@@ -102,7 +116,7 @@ export function parsePaddleEvent(body: unknown, prices: Partial<Record<PlanId, s
       ...base,
       ...common,
       type: "renewed",
-      plan: plan(),
+      ...priced(),
       providerSubscriptionId: subscriptionId,
       providerPaymentId: str(data.id),
       currentPeriodEnd: isoMs(obj(data.billing_period)?.ends_at),
@@ -148,7 +162,9 @@ export function paddleProvider(settings: PaddleSettings, sandbox: boolean, fetch
     checkoutReady: (plan) => !!settings.clientToken && (plan ? !!settings.prices[plan] : Object.keys(settings.prices).length > 0),
     webhooksReady: () => !!settings.webhookSecret,
 
-    async createCheckout(user: User, plan: PlanId): Promise<CheckoutResult> {
+    priceFor: (plan) => settings.prices[plan],
+
+    async createCheckout(user: User, plan: PlanId, intentId: string): Promise<CheckoutResult> {
       const priceId = settings.prices[plan];
       if (!priceId || !settings.clientToken) throw new ProviderError("paddle", 400, `No Paddle price for ${plan}`);
       // Nothing is created server-side: Paddle creates the subscription when the overlay completes.
@@ -159,7 +175,7 @@ export function paddleProvider(settings: PaddleSettings, sandbox: boolean, fetch
           environment: sandbox ? "sandbox" : "production",
           priceId,
           plan,
-          customData: { userId: user.id, plan },
+          customData: { userId: user.id, plan, intentId },
           customerEmail: user.email,
         },
       };

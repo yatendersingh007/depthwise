@@ -28,7 +28,7 @@ export type CheckoutSession =
       environment: "sandbox" | "production";
       priceId: string;
       plan: PlanId;
-      customData: { userId: string; plan: PlanId };
+      customData: { userId: string; plan: PlanId; intentId: string };
       customerEmail: string;
     };
 

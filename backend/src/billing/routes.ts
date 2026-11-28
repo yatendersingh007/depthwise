@@ -33,7 +33,8 @@ const WEBHOOK_LIMIT = "256kb";
 /**
  * Real billing: Razorpay (INR) and Paddle Billing (USD).
  * - GET  /config                       public: enabled flag, configured providers, public keys only
- * - POST /checkout { plan, currency? } signed in + confirmed email; 503 billing_disabled while off
+ * - POST /checkout { plan, currency? } signed in + confirmed email; 503 billing_disabled while off;
+ *                                      records a checkout intent the webhook is matched against
  * - POST /razorpay/verify              signed in: checks the Checkout handler signature
  * - POST /webhooks/razorpay|paddle     raw body, signature-checked, idempotent
  * - GET  /subscription                 signed in: the user's subscription and plan
@@ -111,11 +112,15 @@ export function billingRouter(ctx: AppContext): Router {
       res.status(409).json({ error: "You already have this plan.", code: "already_subscribed" });
       return;
     }
+    // The intent is what lets the provider's webhook create this user's subscription later: it is written
+    // here, before the checkout opens, and its id is the only way back (see service.resolveOwner).
+    const intent = billing.createIntent({ userId: user.id, provider: provider.id, plan, priceId: provider.priceFor(plan)! });
     try {
-      const result = await provider.createCheckout(user, plan);
-      if (result.pending) billing.recordPending(user.id, provider.id, result.pending.providerSubscriptionId, plan);
+      const result = await provider.createCheckout(user, plan, intent.id);
+      if (result.pending) billing.recordPending(user.id, provider.id, result.pending.providerSubscriptionId, plan, intent.id);
       res.json({ currency, ...result.session });
     } catch (err) {
+      billing.repo.dropIntent(intent.id);
       providerError(res, err, `${provider.id} checkout`);
     }
   });
@@ -163,6 +168,7 @@ export function billingRouter(ctx: AppContext): Router {
     }
     try {
       const result = billing.applyEvent(event, raw.toString("utf8"));
+      // A parked event is acknowledged like any other (200) so the provider does not retry; it sits in billing_review.
       if (result === "unknown_subscription") console.warn(`[billing] ${id} ${event.eventName} ${event.eventId}: no matching subscription`);
       res.json({ ok: true, result });
     } catch (err) {

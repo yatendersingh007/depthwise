@@ -27,8 +27,16 @@ export interface NormalizedEvent {
   type: BillingEventType | null;
   /** Provider time of the event, unix ms: orders events that arrive out of order. */
   occurredAt: number;
+  /** What the event CLAIMS (custom data / notes): untrusted, only ever checked against a checkout intent. */
   userId?: string;
+  /** Our checkout intent id echoed back by the provider (Paddle custom_data.intentId, Razorpay notes.intent). */
+  intentId?: string;
+  /** The plan the event's price/plan id maps to in our settings; undefined for an unmapped price. */
   plan?: PlanId;
+  /** The provider's price id (Paddle) or plan id (Razorpay): the mapped one, else the first seen. */
+  priceId?: string;
+  /** The payer's email when the event carries one (untrusted until matched to a verified account). */
+  customerEmail?: string;
   providerSubscriptionId?: string;
   providerCustomerId?: string;
   /** Razorpay payment id or Paddle transaction id: renewals record it, refunds look it up. */
@@ -55,7 +63,8 @@ export type CheckoutSession =
       environment: "sandbox" | "production";
       priceId: string;
       plan: PlanId;
-      customData: { userId: string; plan: PlanId };
+      /** intentId is the server-recorded checkout intent (billing_checkout_intents); the webhook is matched against it. */
+      customData: { userId: string; plan: PlanId; intentId: string };
       customerEmail: string;
     };
 
@@ -77,7 +86,10 @@ export interface BillingProvider {
   checkoutReady(plan?: PlanId): boolean;
   /** A webhook secret is present, so webhooks can be verified. */
   webhooksReady(): boolean;
-  createCheckout(user: User, plan: PlanId): Promise<CheckoutResult>;
+  /** The provider-side price (Paddle price id) or plan (Razorpay plan id) a checkout for this plan opens with. */
+  priceFor(plan: PlanId): string | undefined;
+  /** `intentId` is the checkout intent the provider must echo back on its webhooks. */
+  createCheckout(user: User, plan: PlanId, intentId: string): Promise<CheckoutResult>;
   /** Checks the webhook signature against the raw body; false on any mismatch or malformed header. */
   verifyWebhook(rawBody: Buffer, headers: IncomingHttpHeaders, now: number): boolean;
   /** Parses a verified webhook body. Throws on a body that is not the provider's JSON. */

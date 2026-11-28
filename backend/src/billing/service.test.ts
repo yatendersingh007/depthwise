@@ -14,6 +14,8 @@ let repos: ReturnType<typeof createRepos>;
 let billing: BillingService;
 let clock: number;
 let userId: string;
+/** The checkout intent our endpoint would have recorded for this user before the Paddle overlay opened. */
+let pdIntent: string;
 
 const GRACE = 3 * DAY_MS;
 const sec = (ms: number) => Math.floor(ms / 1000);
@@ -24,6 +26,7 @@ beforeEach(() => {
   clock = BILLING_NOW;
   billing = createBillingService(db, repos.users, testBillingSettings({ now: () => clock }));
   userId = repos.users.create({ email: "payer@example.com", displayName: "Payer", emailVerified: true }).id;
+  pdIntent = billing.createIntent({ userId, provider: "paddle", plan: "pro", priceId: "pri_PRO" }).id;
 });
 afterEach(() => db.close());
 
@@ -62,12 +65,15 @@ const paddleSub = (over: Record<string, unknown> = {}) => ({
   id: "sub_P1",
   status: "active",
   customer_id: "ctm_1",
-  custom_data: { userId, plan: "pro" },
+  custom_data: { userId, plan: "pro", intentId: pdIntent },
   items: [{ price: { id: "pri_PRO" } }],
   current_billing_period: { starts_at: new Date(clock).toISOString(), ends_at: new Date(clock + 30 * DAY_MS).toISOString() },
   scheduled_change: null,
   ...over,
 });
+
+/** What POST /checkout does for Razorpay: the subscription exists server side, pending, before the user pays. */
+const rzpCheckout = () => billing.recordPending(userId, "razorpay", "sub_R1", "pro");
 
 const sub = (): Subscription => billing.repo.listForUser(userId)[0];
 
@@ -132,6 +138,7 @@ describe("Razorpay lifecycle", () => {
   });
 
   it("restores the plan when a past_due renewal is finally charged", () => {
+    rzpCheckout();
     rzp("subscription.activated");
     clock += 30 * DAY_MS;
     rzp("subscription.pending");
@@ -142,6 +149,7 @@ describe("Razorpay lifecycle", () => {
   });
 
   it("keeps access after cancellation until the period ends", () => {
+    rzpCheckout();
     rzp("subscription.activated");
     const end = clock + 30 * DAY_MS;
     clock += DAY_MS;
@@ -154,6 +162,7 @@ describe("Razorpay lifecycle", () => {
   });
 
   it("revokes on a full refund found through the payment id", () => {
+    rzpCheckout();
     rzp("subscription.charged", { payment: { id: "pay_1", amount: 49900 } });
     expect(plan()).toBe("pro");
     clock += DAY_MS;
@@ -175,6 +184,7 @@ describe("Razorpay lifecycle", () => {
 
 describe("idempotency and ordering", () => {
   it("applies a redelivered event once", () => {
+    rzpCheckout();
     expect(rzp("subscription.activated", { id: "evt_same" })).toBe("applied");
     const before = sub();
     clock += 1000;
@@ -206,12 +216,14 @@ describe("idempotency and ordering", () => {
     expect(plan()).toBe("free");
   });
 
-  it("records events it does not act on and ignores subscriptions it can't attribute", () => {
+  it("records events it does not act on and parks subscriptions it can't attribute to a checkout", () => {
     expect(paddle("customer.updated", { id: "ctm_1" })).toBe("ignored");
-    expect(paddle("subscription.activated", paddleSub({ custom_data: {} }))).toBe("unknown_subscription");
-    expect(paddle("subscription.activated", paddleSub({ id: "sub_P2", custom_data: { userId: "no-such-user", plan: "pro" } }), { id: "evt_other" })).toBe("unknown_subscription");
+    expect(paddle("subscription.activated", paddleSub({ custom_data: {} }))).toBe("parked");
+    expect(paddle("subscription.activated", paddleSub({ id: "sub_P2", custom_data: { userId: "no-such-user", plan: "pro" } }), { id: "evt_other" })).toBe("parked");
+    expect(paddle("subscription.canceled", paddleSub({ id: "sub_P3", status: "canceled" }), { id: "evt_cancel" })).toBe("unknown_subscription");
     expect(billing.repo.listForUser(userId)).toHaveLength(0);
-    expect(billing.repo.eventCount()).toBe(3);
+    expect(billing.repo.eventCount()).toBe(4);
+    expect(billing.repo.listReview()).toHaveLength(2);
   });
 
   it("rolls the event record back when applying fails, so a retry is processed", () => {
@@ -234,7 +246,7 @@ describe("Paddle lifecycle", () => {
       id: "txn_1",
       subscription_id: "sub_P1",
       customer_id: "ctm_1",
-      custom_data: { userId },
+      custom_data: { userId, intentId: pdIntent },
       items: [{ price: { id: "pri_PRO" } }],
       billing_period: { starts_at: new Date(clock).toISOString(), ends_at: new Date(clock + 30 * DAY_MS).toISOString() },
     })).toBe("applied");

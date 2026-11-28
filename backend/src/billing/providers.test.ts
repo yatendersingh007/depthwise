@@ -139,9 +139,10 @@ describe("Razorpay event normalisation", () => {
     expect(parseRazorpayEvent(body, "e", raw(body), plans)).toMatchObject({ type: "cancelled", currentPeriodEnd: ended * 1000 });
   });
 
-  it("falls back to notes.plan, tolerates empty notes arrays and hashes the body without an event id", () => {
+  it("never falls back to notes.plan, tolerates empty notes arrays and hashes the body without an event id", () => {
     const body = razorpayEvent("subscription.activated", { sub: { ...sub, plan_id: "plan_OTHER", notes: { plan: "pro" } } });
-    expect(parseRazorpayEvent(body, undefined, raw(body), plans).plan).toBe("pro");
+    expect(parseRazorpayEvent(body, undefined, raw(body), plans).plan).toBeUndefined();
+    expect(parseRazorpayEvent(body, undefined, raw(body), plans).priceId).toBe("plan_OTHER");
     const empty = razorpayEvent("subscription.activated", { sub: { ...sub, plan_id: "plan_OTHER", notes: [] } });
     const e = parseRazorpayEvent(empty, undefined, raw(empty), plans);
     expect(e.plan).toBeUndefined();
@@ -196,6 +197,12 @@ describe("Paddle event normalisation", () => {
     expect(parsePaddleEvent(paddleEvent("subscription.updated", sub), prices).type).toBe("renewed");
     expect(parsePaddleEvent(paddleEvent("subscription.past_due", { ...sub, status: "past_due" }), prices).type).toBe("past_due");
     expect(parsePaddleEvent(paddleEvent("subscription.updated", { ...sub, status: "past_due" }), prices).type).toBe("past_due");
+  });
+
+  it("carries the claimed intent id, the price id and any payer email, and never reads custom_data.plan", () => {
+    const e = parsePaddleEvent(paddleEvent("subscription.activated", { ...sub, custom_data: { userId: "u1", plan: "pro", intentId: "int_1" }, customer: { email: "a@b.co" } }), prices);
+    expect(e).toMatchObject({ userId: "u1", intentId: "int_1", priceId: "pri_PRO", customerEmail: "a@b.co", plan: "pro" });
+    expect(parsePaddleEvent(paddleEvent("subscription.activated", { ...sub, items: [{ price: { id: "pri_X" } }] }), prices)).toMatchObject({ priceId: "pri_X" });
   });
 
   it("reads a scheduled cancellation as cancel at period end", () => {

@@ -3,6 +3,7 @@ import type { BillingSettings } from "./config.js";
 import { billingSettingsFromEnv, suggestCurrency } from "./config.js";
 import { BILLING_NOW, fakeFetch, hmacHex, paddleEvent, razorpayEvent, TEST_SECRETS, testBillingSettings, type FakeCall } from "../test/billingFakes.js";
 import { startTestApp } from "../test/harness.js";
+import { billingFor } from "./index.js";
 
 let app: Awaited<ReturnType<typeof startTestApp>> | undefined;
 afterEach(async () => {
@@ -35,6 +36,12 @@ async function start(billing?: Partial<BillingSettings> | null) {
   const settings = billing === null ? undefined : testBillingSettings({ fetch: api.fn, now: () => BILLING_NOW, ...billing });
   app = await startTestApp({}, undefined, settings ? { billing: settings } : {});
   return { app, calls: api.calls };
+}
+
+/** What the browser does: asks our checkout endpoint (which records the intent) and hands customData to Paddle.js. */
+async function paddleCheckout(c: ReturnType<NonNullable<typeof app>["client"]>) {
+  const res = await c.post("/api/billing/checkout", { plan: "pro", currency: "USD" });
+  return res.body.customData as { userId: string; plan: string; intentId: string };
 }
 
 async function signedIn(verified = true) {
@@ -147,7 +154,9 @@ describe("POST /api/billing/checkout", () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0].headers.authorization).toBe(`Basic ${Buffer.from(`rzp_test_public_key:${TEST_SECRETS.razorpayKeySecret}`).toString("base64")}`);
-    expect(calls[0].body).toMatchObject({ plan_id: "plan_PRO", notes: { userId: id, plan: "pro" } });
+    expect(calls[0].body).toMatchObject({ plan_id: "plan_PRO", notes: { userId: id, plan: "pro", intent: expect.any(String) } });
+    // The Razorpay subscription is the server side record: pending row, and the intent is spent on it.
+    expect(app!.ctx.db.prepare("SELECT used_provider_subscription_id AS s, price_id AS p FROM billing_checkout_intents").all()).toEqual([{ s: "sub_RZ1", p: "plan_PRO" }]);
     expect(app!.ctx.repos.users.findById(id)!.plan).toBe("free");
     const text = JSON.stringify(res.body);
     for (const s of SECRET_VALUES) expect(text).not.toContain(s);
@@ -164,10 +173,14 @@ describe("POST /api/billing/checkout", () => {
       environment: "sandbox",
       priceId: "pri_PRO",
       plan: "pro",
-      customData: { userId: id, plan: "pro" },
+      customData: { userId: id, plan: "pro", intentId: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) },
       customerEmail: "trader@example.com",
     });
     expect(calls).toHaveLength(0);
+    // The intent is recorded server side for this user, plan and price, valid for 24 hours, unused.
+    const intent = app!.ctx.db.prepare("SELECT * FROM billing_checkout_intents").all();
+    expect(intent).toHaveLength(1);
+    expect(intent[0]).toMatchObject({ id: res.body.customData.intentId, user_id: id, provider: "paddle", plan: "pro", price_id: "pri_PRO", used_at: null, expires_at: BILLING_NOW + 24 * 3600_000 });
   });
 
   it("picks the currency from the time zone when the client sends none", async () => {
@@ -242,12 +255,13 @@ describe("webhooks", () => {
 
   it("applies a signed Paddle event and refuses a stale signature", async () => {
     await start();
-    const { id } = await signedIn();
+    const { c, id } = await signedIn();
+    const custom = await paddleCheckout(c);
     const body = paddleEvent("subscription.activated", {
       id: "sub_PD1",
       status: "active",
       customer_id: "ctm_1",
-      custom_data: { userId: id, plan: "pro" },
+      custom_data: custom,
       items: [{ price: { id: "pri_PRO" } }],
       current_billing_period: { starts_at: new Date(BILLING_NOW).toISOString(), ends_at: new Date(BILLING_NOW + 30 * DAY).toISOString() },
     });
@@ -259,6 +273,57 @@ describe("webhooks", () => {
     expect(app!.ctx.repos.users.findById(id)!.plan).toBe("pro");
   });
 
+  it("acknowledges a Paddle event for an unmapped price with 200, grants nothing and parks it", async () => {
+    await start();
+    const { c, id } = await signedIn();
+    const custom = await paddleCheckout(c);
+    const body = paddleEvent("subscription.activated", {
+      id: "sub_PD9",
+      status: "active",
+      customer_id: "ctm_9",
+      custom_data: { ...custom, plan: "pro" },
+      items: [{ price: { id: "pri_SOMETHING_ELSE" } }],
+      current_billing_period: { starts_at: new Date(BILLING_NOW).toISOString(), ends_at: new Date(BILLING_NOW + 30 * DAY).toISOString() },
+    });
+    expect(await paddleWebhook(body)).toEqual({ status: 200, body: { ok: true, result: "parked" } });
+    expect(app!.ctx.repos.users.findById(id)!.plan).toBe("free");
+    expect(app!.ctx.db.prepare("SELECT reason FROM billing_review").all()).toEqual([{ reason: "unmapped_price" }]);
+    expect((await paddleWebhook(body)).body.result).toBe("duplicate");
+  });
+
+  it("a forged Paddle event naming another user is acknowledged, parked, and attaches nothing", async () => {
+    await start();
+    const { id: victim } = await signedIn();
+    const body = paddleEvent("subscription.activated", {
+      id: "sub_EVIL",
+      status: "active",
+      customer_id: "ctm_e",
+      custom_data: { userId: victim, plan: "pro" },
+      items: [{ price: { id: "pri_PRO" } }],
+      current_billing_period: { starts_at: new Date(BILLING_NOW).toISOString(), ends_at: new Date(BILLING_NOW + 30 * DAY).toISOString() },
+    });
+    expect((await paddleWebhook(body)).body.result).toBe("parked");
+    expect(app!.ctx.repos.users.findById(victim)!.plan).toBe("free");
+  });
+
+  it("a checkout intent created through the endpoint works once for the checkout's own subscription, not for a second", async () => {
+    await start();
+    const { c, id } = await signedIn();
+    const custom = await paddleCheckout(c);
+    const mk = (sub: string) => paddleEvent("subscription.activated", {
+      id: sub,
+      status: "active",
+      customer_id: "ctm_1",
+      custom_data: custom,
+      items: [{ price: { id: "pri_PRO" } }],
+      current_billing_period: { starts_at: new Date(BILLING_NOW).toISOString(), ends_at: new Date(BILLING_NOW + 30 * DAY).toISOString() },
+    }, { id: `evt_${sub}` });
+    expect((await paddleWebhook(mk("sub_A"))).body.result).toBe("applied");
+    expect((await paddleWebhook(mk("sub_B"))).body.result).toBe("parked");
+    expect(app!.ctx.repos.users.findById(id)!.plan).toBe("pro");
+    expect(app!.ctx.db.prepare("SELECT count(*) AS n FROM subscriptions").get()!.n).toBe(1);
+  });
+
   it("refuses webhooks for a provider without a webhook secret", async () => {
     await start({ paddle: { ...testBillingSettings().paddle!, webhookSecret: undefined } });
     expect((await paddleWebhook(paddleEvent("subscription.activated", {}))).status).toBe(404);
@@ -267,22 +332,24 @@ describe("webhooks", () => {
   it("still processes webhooks while checkout is switched off, so cancellations apply", async () => {
     await start({ enabled: false });
     const { id } = await signedIn();
-    app!.ctx.repos.users.setPlan(id, "free");
+    // A checkout started while billing was on left its pending row (and spent intent) behind.
+    billingFor(app!.ctx).recordPending(id, "razorpay", "sub_RZ1", "pro");
     const res = await razorpayWebhook(razorpayEvent("subscription.activated", { sub: rzpSub(id) }), "evt_x");
     expect(res.body.result).toBe("applied");
-  });
+});
 });
 
 describe("subscription management", () => {
   async function paddleSubscriber() {
     const { calls } = await start();
     const { c, id } = await signedIn();
+    const custom = await paddleCheckout(c);
     await paddleWebhook(
       paddleEvent("subscription.activated", {
         id: "sub_PD1",
         status: "active",
         customer_id: "ctm_1",
-        custom_data: { userId: id, plan: "pro" },
+        custom_data: custom,
         items: [{ price: { id: "pri_PRO" } }],
         current_billing_period: { starts_at: new Date(BILLING_NOW).toISOString(), ends_at: new Date(BILLING_NOW + 20 * DAY).toISOString() },
       }),

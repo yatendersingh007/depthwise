@@ -1,14 +1,19 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { UsersRepo } from "../db/repos/users.js";
+import { normalizeEmail, type UsersRepo } from "../db/repos/users.js";
 import type { PlanId } from "../plans.js";
 import { DISABLED_BILLING, type BillingSettings } from "./config.js";
 import { accessUntil, effectivePlan } from "./entitlement.js";
 import { paddleProvider } from "./paddle.js";
 import { razorpayProvider } from "./razorpay.js";
-import { billingRepo, type Subscription, type SubscriptionPatch } from "./repo.js";
+import { billingRepo, type ReviewReason, type Subscription, type SubscriptionPatch } from "./repo.js";
 import type { BillingProvider, NormalizedEvent, ProviderId } from "./types.js";
 
-export type ApplyResult = "applied" | "duplicate" | "ignored" | "stale" | "unknown_subscription";
+/** "parked": a verified event that names a subscription we cannot tie to a checkout we started; stored in billing_review, no entitlement change. */
+export type ApplyResult = "applied" | "duplicate" | "ignored" | "stale" | "unknown_subscription" | "parked";
+
+/** A short stable fingerprint for logs: a provider price id is not a secret, but nothing needs it in clear. */
+const redact = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 12);
 
 /** How long a verified Razorpay checkout grants access before its webhook confirms the real period. */
 export const PROVISIONAL_ACCESS_MS = 48 * 3600_000;
@@ -107,6 +112,60 @@ export function createBillingService(db: DatabaseSync, users: UsersRepo, setting
   }
 
   /**
+   * Who a subscription we hold no row for belongs to. Only two things say so: an unused, unexpired
+   * checkout intent our own endpoint recorded, whose provider, plan, price and user all match the
+   * event (and it is consumed here, so it works once); or the payer email on the event equal to a
+   * VERIFIED account email. A price that maps to no plan never resolves.
+   */
+  function resolveOwner(e: NormalizedEvent, t: number): { userId: string } | { reason: ReviewReason } {
+    if (!e.plan) return { reason: "unmapped_price" };
+    let reason: ReviewReason | undefined;
+    if (e.intentId) {
+      const intent = repo.findIntent(e.intentId);
+      if (!intent) reason = "intent_unknown";
+      else if (intent.usedAt !== null) reason = "intent_used";
+      else if (t > intent.expiresAt) reason = "intent_expired";
+      else if (
+        intent.provider !== e.provider ||
+        intent.plan !== e.plan ||
+        intent.priceId !== e.priceId ||
+        (e.userId !== undefined && e.userId !== intent.userId) ||
+        !users.findById(intent.userId)
+      ) {
+        reason = "intent_mismatch";
+      } else if (repo.useIntent(intent.id, e.providerSubscriptionId!, t)) {
+        return { userId: intent.userId };
+      } else {
+        reason = "intent_used";
+      }
+    }
+    if (e.customerEmail) {
+      const byEmail = users.findByEmail(normalizeEmail(e.customerEmail));
+      if (byEmail?.emailVerified) return { userId: byEmail.id };
+      if (byEmail) reason ??= "email_unverified";
+    }
+    return { reason: reason ?? "no_intent" };
+  }
+
+  function park(e: NormalizedEvent, reason: ReviewReason, raw: string, t: number) {
+    repo.parkEvent(
+      {
+        provider: e.provider,
+        eventId: e.eventId,
+        eventType: e.eventName,
+        reason,
+        claimedUserId: e.userId,
+        claimedIntentId: e.intentId,
+        providerSubscriptionId: e.providerSubscriptionId,
+        raw,
+      },
+      t,
+    );
+    const detail = reason === "unmapped_price" ? ` (unmapped price ${e.priceId ? redact(e.priceId) : "none"}, no plan granted)` : "";
+    console.warn(`[billing] parked ${e.provider} ${e.eventName} ${e.eventId}: ${reason}${detail}; review with SELECT * FROM billing_review WHERE resolved_at IS NULL`);
+  }
+
+  /**
    * Applies one verified webhook. Idempotent (a redelivered event id is a no-op) and order-safe:
    * an event older than the newest one already applied to the subscription changes nothing, so a
    * late "activated" can't undo a cancellation and a late "past_due" can't undo a renewal.
@@ -127,40 +186,42 @@ export function createBillingService(db: DatabaseSync, users: UsersRepo, setting
         const sub = locate(e);
         if (sub) {
           userId = sub.userId;
+          if (!e.plan && e.priceId) console.warn(`[billing] ${e.provider} ${e.eventName} ${e.eventId}: unmapped price ${redact(e.priceId)}, subscription keeps its plan`);
           if (sub.lastEventAt !== null && e.occurredAt < sub.lastEventAt) {
             result = "stale";
           } else {
             repo.update(sub.id, patchFor(sub, e), t);
             result = "applied";
           }
-        } else if (
-          (e.type === "activated" || e.type === "renewed" || e.type === "past_due") &&
-          e.providerSubscriptionId &&
-          e.userId &&
-          e.plan &&
-          users.findById(e.userId)
-        ) {
-          // First word of a subscription created in the provider's checkout (Paddle) or one whose
-          // pending row is missing: it names our user in custom data / notes.
-          const created = repo.create(
-            {
-              userId: e.userId,
-              provider: e.provider,
-              providerSubscriptionId: e.providerSubscriptionId,
-              providerCustomerId: e.providerCustomerId ?? null,
-              plan: e.plan,
-              status: "pending",
-              currentPeriodEnd: null,
-              cancelAtPeriodEnd: false,
-              pastDueSince: null,
-              lastPaymentId: null,
-              lastEventAt: null,
-            },
-            t,
-          );
-          repo.update(created.id, patchFor(created, e), t);
-          userId = e.userId;
-          result = "applied";
+        } else if ((e.type === "activated" || e.type === "renewed" || e.type === "past_due") && e.providerSubscriptionId) {
+          // First word of a subscription we hold no row for (Paddle creates it in its own checkout; a
+          // Razorpay pending row may be missing). The event's user and plan are CLAIMS: a subscription
+          // is created only for the owner this resolves from our own records.
+          const owner = resolveOwner(e, t);
+          if ("reason" in owner) {
+            park(e, owner.reason, raw, t);
+            result = "parked";
+          } else {
+            const created = repo.create(
+              {
+                userId: owner.userId,
+                provider: e.provider,
+                providerSubscriptionId: e.providerSubscriptionId,
+                providerCustomerId: e.providerCustomerId ?? null,
+                plan: e.plan!,
+                status: "pending",
+                currentPeriodEnd: null,
+                cancelAtPeriodEnd: false,
+                pastDueSince: null,
+                lastPaymentId: null,
+                lastEventAt: null,
+              },
+              t,
+            );
+            repo.update(created.id, patchFor(created, e), t);
+            userId = owner.userId;
+            result = "applied";
+          }
         } else {
           result = "unknown_subscription";
         }
@@ -174,10 +235,15 @@ export function createBillingService(db: DatabaseSync, users: UsersRepo, setting
     }
   }
 
+  /** Records the checkout a signed-in user just started (see resolveOwner for how a webhook is matched to it). */
+  const createIntent = (i: { userId: string; provider: ProviderId; plan: PlanId; priceId: string }) => repo.createIntent(i, now());
+
   /** Records a Razorpay subscription the user is about to pay for. */
-  function recordPending(userId: string, provider: ProviderId, providerSubscriptionId: string, plan: PlanId): Subscription {
+  function recordPending(userId: string, provider: ProviderId, providerSubscriptionId: string, plan: PlanId, intentId?: string): Subscription {
     const existing = repo.find(provider, providerSubscriptionId);
     if (existing) return existing;
+    // This row is the server-side record of the checkout, so the intent it came from is spent.
+    if (intentId) repo.useIntent(intentId, providerSubscriptionId, now());
     return repo.create(
       {
         userId,
@@ -233,7 +299,7 @@ export function createBillingService(db: DatabaseSync, users: UsersRepo, setting
     };
   }
 
-  return { settings, providers, repo, now, applyEvent, syncUserPlan, syncAll, recordPending, markCheckoutPaid, currentFor, toPublic };
+  return { settings, providers, repo, now, applyEvent, createIntent, syncUserPlan, syncAll, recordPending, markCheckoutPaid, currentFor, toPublic };
 }
 
 export type BillingService = ReturnType<typeof createBillingService>;

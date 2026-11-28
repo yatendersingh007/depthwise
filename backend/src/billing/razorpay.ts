@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { User } from "../db/repos/users.js";
-import { isPlanId, type PlanId } from "../plans.js";
+import type { PlanId } from "../plans.js";
 import type { RazorpaySettings } from "./config.js";
 import { headerValue, hmacHex, safeEqualHex } from "./signature.js";
 import {
@@ -72,12 +72,10 @@ export function parseRazorpayEvent(body: unknown, eventIdHeader: string | undefi
   const occurredAt = secToMs(root.created_at) ?? Date.now();
   const base: NormalizedEvent = { provider: "razorpay", eventId, eventName: name, type: null, occurredAt };
 
+  /** The plan comes from the Razorpay plan id alone; notes.plan is never read (an unmapped plan id grants nothing). */
   const planFrom = (entity: Obj | undefined): PlanId | undefined => {
     const id = str(entity?.plan_id);
-    const mapped = id ? (Object.entries(planIds).find(([, v]) => v === id)?.[0] as PlanId | undefined) : undefined;
-    if (mapped) return mapped;
-    const noted = notesOf(entity).plan;
-    return isPlanId(noted) && noted !== "free" ? noted : undefined;
+    return id ? (Object.entries(planIds).find(([, v]) => v === id)?.[0] as PlanId | undefined) : undefined;
   };
 
   if (name in SUBSCRIPTION_EVENTS && sub) {
@@ -89,7 +87,10 @@ export function parseRazorpayEvent(body: unknown, eventIdHeader: string | undefi
       ...base,
       type,
       userId: str(notesOf(sub).userId),
+      intentId: str(notesOf(sub).intent),
       plan: planFrom(sub),
+      priceId: str(sub.plan_id),
+      customerEmail: str(payment?.email),
       providerSubscriptionId: str(sub.id),
       providerCustomerId: str(sub.customer_id),
       providerPaymentId: str(payment?.id),
@@ -145,7 +146,9 @@ export function razorpayProvider(settings: RazorpaySettings, fetchFn: typeof fet
     checkoutReady: (plan) => (plan ? !!settings.plans[plan] : Object.keys(settings.plans).length > 0),
     webhooksReady: () => !!settings.webhookSecret,
 
-    async createCheckout(user: User, plan: PlanId): Promise<CheckoutResult> {
+    priceFor: (plan) => settings.plans[plan],
+
+    async createCheckout(user: User, plan: PlanId, intentId: string): Promise<CheckoutResult> {
       const planId = settings.plans[plan];
       if (!planId) throw new ProviderError("razorpay", 400, `No Razorpay plan for ${plan}`);
       const sub = await call("POST", "/subscriptions", {
@@ -153,7 +156,7 @@ export function razorpayProvider(settings: RazorpaySettings, fetchFn: typeof fet
         total_count: RAZORPAY_TOTAL_COUNT,
         quantity: 1,
         customer_notify: 1,
-        notes: { userId: user.id, plan },
+        notes: { userId: user.id, plan, intent: intentId },
       });
       const id = str(sub.id);
       if (!id) throw new ProviderError("razorpay", 502, "Razorpay returned no subscription id");

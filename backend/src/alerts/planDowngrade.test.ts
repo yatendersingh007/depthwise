@@ -79,6 +79,8 @@ describe("plan downgrade pauses the newest alerts over the limit", () => {
     for (let i = 0; i < FREE + EXTRA; i++) expect((await c.post("/api/alerts", alert(i))).status).toBe(201);
     const billing = billingFor(app.ctx);
     const at = Date.now();
+    // The checkout intent POST /checkout would have recorded before the Paddle overlay opened.
+    const { id: intentId } = billing.createIntent({ userId, provider: "paddle", plan: "pro", priceId: "pri_PRO" });
     const feed = (type: string, data: Record<string, unknown>, id: string) => {
       const body = paddleEvent(type, data, { at, id });
       return billing.applyEvent(parsePaddleEvent(body, { pro: "pri_PRO" }), JSON.stringify(body));
@@ -87,7 +89,7 @@ describe("plan downgrade pauses the newest alerts over the limit", () => {
       id: "txn_1",
       subscription_id: "sub_P1",
       customer_id: "ctm_1",
-      custom_data: { userId },
+      custom_data: { userId, intentId },
       items: [{ price: { id: "pri_PRO" } }],
       billing_period: { starts_at: new Date(at).toISOString(), ends_at: new Date(at + 30 * 86400_000).toISOString() },
     }, "e1")).toBe("applied");
