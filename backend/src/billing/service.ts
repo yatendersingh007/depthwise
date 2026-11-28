@@ -28,7 +28,10 @@ export interface PublicSubscription {
   portal: boolean;
 }
 
-export function createBillingService(db: DatabaseSync, users: UsersRepo, settings: BillingSettings = DISABLED_BILLING) {
+export function createBillingService(db: DatabaseSync, users: UsersRepo, settings: BillingSettings = DISABLED_BILLING,
+  /** Called after a user's plan was written, so features can fit their data to it (alerts pause over-quota rows). */
+  onPlanChange?: (userId: string, plan: PlanId) => void,
+) {
   const repo = billingRepo(db);
   const now = () => (settings.now ?? Date.now)();
   const fetchFn = settings.fetch ?? fetch;
@@ -45,7 +48,10 @@ export function createBillingService(db: DatabaseSync, users: UsersRepo, setting
     if (subs.length === 0) return undefined;
     const plan = effectivePlan(subs, settings.graceMs, now());
     const user = users.findById(userId);
-    if (user && user.plan !== plan) users.setPlan(userId, plan);
+    if (user && user.plan !== plan) {
+      users.setPlan(userId, plan);
+      onPlanChange?.(userId, plan);
+    }
     return plan;
   }
 

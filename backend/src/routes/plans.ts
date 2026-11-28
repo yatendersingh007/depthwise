@@ -1,5 +1,6 @@
 import express, { Router } from "express";
 import { z } from "zod";
+import { alertService } from "../alerts/service.js";
 import { accountJson } from "../auth/routes.js";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import type { AppContext } from "../context.js";
@@ -43,6 +44,7 @@ export function devBillingRouter(ctx: AppContext): Router {
     if (!body.success) return validationError(res, body.error);
     const user = currentUser(req);
     ctx.repos.users.setPlan(user.id, body.data.plan);
+    alertService(ctx).enforcePlanLimit(user.id);
     res.json(accountJson({ ...user, plan: body.data.plan }));
   });
   return router;

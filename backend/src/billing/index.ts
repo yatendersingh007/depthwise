@@ -1,3 +1,4 @@
+import { alertService } from "../alerts/service.js";
 import type { AppContext } from "../context.js";
 import { createBillingService, type BillingService } from "./service.js";
 
@@ -10,7 +11,7 @@ const services = new WeakMap<AppContext, BillingService>();
 export function billingFor(ctx: AppContext): BillingService {
   let s = services.get(ctx);
   if (!s) {
-    s = createBillingService(ctx.db, ctx.repos.users, ctx.billing);
+    s = createBillingService(ctx.db, ctx.repos.users, ctx.billing, (userId) => alertService(ctx).enforcePlanLimit(userId));
     services.set(ctx, s);
   }
   return s;

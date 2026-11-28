@@ -28,6 +28,7 @@ import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./editorData";
 import { AlertIcon } from "./icons";
 import { DEFAULT_LIST_PREFS, LIST_PREFS_KEY, readListPrefs, type ListPrefs } from "./listPrefs";
 import { describeLocal, type LocalAlert } from "./local";
+import { planPausedNotice } from "./planNotice";
 import QuickAdd, { focusQuickAdd } from "./QuickAdd";
 import ServerAlertCard from "./ServerAlertCard";
 import { bulkServerAlerts, errorMessage, loadAlerts, useServerAlerts } from "./store";
@@ -140,6 +141,12 @@ export default function AlertsView({ p, signedIn }: { p: ManagerProps; signedIn:
           </div>
         </div>
       )}
+
+      {signedIn && server.planPaused ? (
+        <div className={`${s.card} ${s.callout}`} role="note">
+          <p>{planPausedNotice(server.planPaused)}</p>
+        </div>
+      ) : null}
 
       <div className={s.toolbar}>
         {signedIn ? (

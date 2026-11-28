@@ -45,6 +45,8 @@ export interface AlertInput {
 
 export interface ServerAlert extends AlertInput {
   id: string;
+  /** Set when a plan downgrade paused this alert; cleared by a resume or an edit. */
+  pausedReason?: "plan_limit" | null;
   lastTriggeredAt: number | null;
   lastBarTime: number | null;
   triggerCount: number;
@@ -74,6 +76,7 @@ export interface BulkResult extends AlertsUsage {
 
 interface AlertsUsage {
   usage: { active: number; limit: number };
+  planPaused?: { limit: number; paused: number } | null;
 }
 
 export interface AlertEvent {
@@ -96,6 +99,8 @@ export interface AlertsResponse {
   available: ChannelAvailability;
   /** Active alerts that are not being evaluated right now (their data source is off or failing). */
   pausedIds?: string[];
+  /** After a plan downgrade: the plan's active limit and how many alerts are still paused for it. Null when none. */
+  planPaused?: { limit: number; paused: number } | null;
 }
 
 export interface ChannelConfig {

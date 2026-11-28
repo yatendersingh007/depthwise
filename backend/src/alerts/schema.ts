@@ -115,6 +115,8 @@ export type AlertInput = z.infer<typeof alertInputSchema>;
 export interface Alert extends AlertInput {
   id: string;
   userId: string;
+  /** Set when the plan's active limit dropped and this alert was paused for it; cleared by a resume or an edit. */
+  pausedReason: "plan_limit" | null;
   lastTriggeredAt: number | null;
   lastBarTime: number | null;
   triggerCount: number;

@@ -16,6 +16,7 @@ interface AlertRow {
   channels: string;
   message: string | null;
   active: number;
+  paused_reason: string | null;
   notify_toast: number;
   notify_sound: number;
   expires_at: number | null;
@@ -25,6 +26,9 @@ interface AlertRow {
   created_at: number;
   updated_at: number;
 }
+
+/** Why the system (not the owner) paused an alert: the plan's active limit dropped. */
+export const PLAN_LIMIT = "plan_limit" as const;
 
 const toAlert = (r: AlertRow): Alert => ({
   id: r.id,
@@ -39,6 +43,7 @@ const toAlert = (r: AlertRow): Alert => ({
   channels: JSON.parse(r.channels) as Channel[],
   message: r.message,
   active: r.active === 1,
+  pausedReason: r.paused_reason === PLAN_LIMIT ? PLAN_LIMIT : null,
   toast: r.notify_toast !== 0,
   sound: r.notify_sound !== 0,
   expiresAt: r.expires_at,
@@ -126,7 +131,7 @@ const newSecret = () => randomBytes(24).toString("base64url");
 /** Data access for the alert tables (see migrations/002_server_alerts.sql). */
 export function alertsRepo(db: DatabaseSync) {
   const cols = `id, user_id, name, symbol, interval, conditions, evaluate_on, trigger_mode, cooldown_sec, channels,
-    message, active, notify_toast, notify_sound, expires_at, last_triggered_at, last_bar_time, trigger_count, created_at, updated_at`;
+    message, active, paused_reason, notify_toast, notify_sound, expires_at, last_triggered_at, last_bar_time, trigger_count, created_at, updated_at`;
   const listByUser = db.prepare(`SELECT ${cols} FROM alerts WHERE user_id = ? ORDER BY created_at DESC`);
   const listActive = db.prepare(`SELECT ${cols} FROM alerts WHERE active = 1`);
   const one = db.prepare(`SELECT ${cols} FROM alerts WHERE id = ?`);
@@ -141,10 +146,14 @@ export function alertsRepo(db: DatabaseSync) {
   const update = db.prepare(
     `UPDATE alerts SET name = ?, symbol = ?, interval = ?, conditions = ?, evaluate_on = ?, trigger_mode = ?,
        cooldown_sec = ?, channels = ?, message = ?, active = ?, notify_toast = ?, notify_sound = ?, expires_at = ?, updated_at = ?,
-       last_bar_time = NULL, last_triggered_at = CASE WHEN ? THEN NULL ELSE last_triggered_at END
+       paused_reason = NULL, last_bar_time = NULL, last_triggered_at = CASE WHEN ? THEN NULL ELSE last_triggered_at END
      WHERE id = ? AND user_id = ?`,
   );
-  const setActive = db.prepare("UPDATE alerts SET active = ?, updated_at = ? WHERE id = ?");
+  const setActive = db.prepare("UPDATE alerts SET active = ?, paused_reason = CASE WHEN ? = 1 THEN NULL ELSE paused_reason END, updated_at = ? WHERE id = ?");
+  // The newest active alerts first (rowid breaks ties inside one millisecond).
+  const newestActive = db.prepare("SELECT id FROM alerts WHERE user_id = ? AND active = 1 ORDER BY created_at DESC, rowid DESC LIMIT ?");
+  const pauseForPlan = db.prepare(`UPDATE alerts SET active = 0, paused_reason = '${PLAN_LIMIT}', updated_at = ? WHERE id = ? AND user_id = ? AND active = 1`);
+  const countPlanPaused = db.prepare(`SELECT COUNT(*) AS n FROM alerts WHERE user_id = ? AND active = 0 AND paused_reason = '${PLAN_LIMIT}'`);
   const markFired = db.prepare(
     `UPDATE alerts SET last_triggered_at = ?, last_bar_time = ?, trigger_count = trigger_count + 1,
        active = CASE WHEN trigger_mode = 'once' THEN 0 ELSE active END, updated_at = ?
@@ -297,7 +306,21 @@ export function alertsRepo(db: DatabaseSync) {
       return Number(changes) === 1 ? get(id) : undefined;
     },
 
-    setActive: (id: string, active: boolean) => void setActive.run(active ? 1 : 0, Date.now(), id),
+    setActive: (id: string, active: boolean) => void setActive.run(active ? 1 : 0, active ? 1 : 0, Date.now(), id),
+    /**
+     * Pauses the user's newest active alerts beyond `limit` and records the reason; nothing is
+     * deleted. Returns the ids paused.
+     */
+    pauseOverPlanLimit(userId: string, limit: number): string[] {
+      const excess = Math.max(0, Number((countActive.get(userId) as { n: number }).n) - limit);
+      if (excess === 0) return [];
+      const ids = (newestActive.all(userId, excess) as unknown as { id: string }[]).map((r) => r.id);
+      const now = Date.now();
+      for (const id of ids) pauseForPlan.run(now, id, userId);
+      return ids;
+    },
+    /** Alerts the plan limit paused and the user has not resumed yet. */
+    countPlanPaused: (userId: string) => Number((countPlanPaused.get(userId) as { n: number }).n),
     markFired: (id: string, at: number, barTime: number) => void markFired.run(at, barTime, at, id),
     delete: (userId: string, id: string) => Number(remove.run(id, userId).changes) === 1,
 

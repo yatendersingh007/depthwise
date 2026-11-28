@@ -43,16 +43,24 @@ describe("lead 21: bulk resume does a bounded number of count queries", () => {
 });
 
 describe("lead 20: plan downgrade and active alerts", () => {
-  // Needs a decision, see the development log: pausing alerts when a plan lapses is a visible change.
-  // `it.fails` passes while the weakness exists and starts failing the day it is fixed, so the
-  // fix has to turn this into a plain `it`.
-  it.fails("after a downgrade no more alerts stay active than the new plan allows", async () => {
+  // Main ruling: a downgrade pauses the newest active alerts above the new limit (reason plan_limit),
+  // deletes nothing, and tells the owner through `planPaused`. More cases: alerts/planDowngrade.test.ts.
+  it("after a downgrade no more alerts stay active than the new plan allows", async () => {
     await c.post("/api/billing/dev-upgrade", { plan: "pro" });
     const free = PLANS.free.limits.serverAlerts;
-    for (let i = 0; i < free + 5; i++) expect((await c.post("/api/alerts", alert())).status).toBe(201);
-    app.ctx.repos.users.setPlan(userId, "free");
+    const made: string[] = [];
+    for (let i = 0; i < free + 5; i++) {
+      const r = await c.post("/api/alerts", alert({ name: `a${i}` }));
+      expect(r.status).toBe(201);
+      made.push(r.body.alert.id);
+    }
+    expect((await c.post("/api/billing/dev-upgrade", { plan: "free" })).status).toBe(200);
     const after = (await c.get("/api/alerts")).body;
-    expect(after.usage.limit).toBe(free);
-    expect(after.usage.active).toBeLessThanOrEqual(free);
+    expect(after.usage).toEqual({ active: free, limit: free });
+    expect(after.alerts).toHaveLength(free + 5); // nothing deleted
+    const paused = after.alerts.filter((a: { active: boolean }) => !a.active);
+    expect(paused.map((a: { id: string }) => a.id).sort()).toEqual(made.slice(free).sort()); // the newest five
+    for (const a of paused) expect(a.pausedReason).toBe("plan_limit");
+    expect(after.planPaused).toEqual({ limit: free, paused: 5 });
   });
 });

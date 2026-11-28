@@ -18,13 +18,13 @@ import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schem
 
 /**
  * Server-side alerts for the signed-in user.
- *   GET    /api/alerts                  → { alerts, usage: { active, limit }, available }
+ *   GET    /api/alerts                  → { alerts, usage: { active, limit }, available, pausedIds, planPaused: { limit, paused } | null }
  *   POST   /api/alerts                  AlertInput → 201 { alert }
  *   PUT    /api/alerts/:id              AlertInput → { alert }   (editing re-arms a fired alert)
  *   PATCH  /api/alerts/:id              { active?, expiresAt? } → { alert }   (switching on re-arms)
  *   DELETE /api/alerts/:id              → 204
  *   POST   /api/alerts/bulk             { action: pause | resume | delete_inactive, ids? }
- *                                        → { changed, skipped, reason?, alerts, usage }
+ *                                        → { changed, skipped, reason?, alerts, usage, planPaused }
  *   GET    /api/alerts/events           ?limit&before → { events }  newest first
  *   GET    /api/alerts/events/since     ?after → { events }         oldest first (polling)
  *   DELETE /api/alerts/events           → 204
@@ -173,6 +173,12 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
 
   const usage = (user: User) => ({ active: repo.countActive(user.id), limit: limitsFor(user.plan).serverAlerts });
 
+  /** Alerts the plan limit paused that are still off: what the one plain notice in the alerts view needs. Null when none. */
+  const planPaused = (user: User) => {
+    const paused = repo.countPlanPaused(user.id);
+    return paused > 0 ? { limit: limitsFor(user.plan).serverAlerts, paused } : null;
+  };
+
   /** Plan and server checks shared by create and update; responds and returns false on a problem. */
   function admissible(res: Response, user: User, input: AlertInput, activating: boolean): boolean {
     if (input.active && input.expiresAt != null && input.expiresAt <= Date.now()) {
@@ -213,7 +219,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     // Alerts that are armed but cannot evaluate: every active one while Binance is switched off, else those whose history load is failing.
     const sourceOff = !isSourceEnabled("binance");
     const pausedIds = alerts.filter((a) => a.active && (sourceOff || engine.isPaused(a.id))).map((a) => a.id);
-    res.json({ alerts, usage: usage(user), available: notifier.available(user), pausedIds });
+    res.json({ alerts, usage: usage(user), available: notifier.available(user), pausedIds, planPaused: planPaused(user) });
   });
 
   router.post("/", async (req, res) => {
@@ -416,7 +422,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
         }
         break;
     }
-    res.json({ changed, skipped, ...(reason ? { reason } : {}), alerts: repo.list(user.id), usage: usage(user) });
+    res.json({ changed, skipped, ...(reason ? { reason } : {}), alerts: repo.list(user.id), usage: usage(user), planPaused: planPaused(user) });
   });
 
   // ---- One alert ----

@@ -4,6 +4,7 @@ import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
 import { useSyncExternalStore } from "react";
 import { ApiError } from "@/lib/api";
 import * as api from "./api";
+import { refreshPlanPaused } from "./planNotice";
 import { markSignedOut } from "./session";
 import type { AlertEvent, AlertInput, AlertsResponse, BulkAction, ChannelsInfo, ServerAlert } from "./types";
 
@@ -85,7 +86,7 @@ export async function loadAlerts() {
   alertsStore.set((s) => ({ ...s, phase: s.phase === "ready" ? "ready" : "loading", error: null }));
   try {
     const r = await api.fetchAlerts();
-    alertsStore.set({ phase: "ready", alerts: r.alerts, usage: r.usage, available: r.available, pausedIds: r.pausedIds, error: null });
+    alertsStore.set({ phase: "ready", alerts: r.alerts, usage: r.usage, available: r.available, pausedIds: r.pausedIds, planPaused: r.planPaused ?? null, error: null });
   } catch (err) {
     alertsStore.set((s) => ({ ...s, phase: "error", error: errorMessage(err) }));
   }
@@ -97,7 +98,7 @@ function putAlert(alert: ServerAlert) {
   alertsStore.set((s) => {
     const exists = s.alerts.some((a) => a.id === alert.id);
     const alerts = exists ? s.alerts.map((a) => (a.id === alert.id ? alert : a)) : [alert, ...s.alerts];
-    return { ...s, alerts, usage: s.usage && { ...s.usage, active: activeCount(alerts) } };
+    return { ...s, alerts, usage: s.usage && { ...s.usage, active: activeCount(alerts) }, planPaused: refreshPlanPaused(s.planPaused, alerts) };
   });
 }
 
@@ -128,7 +129,7 @@ export async function setServerAlertExpiry(id: string, expiresAt: number | null,
 /** Runs a bulk action on the server and takes its fresh list. Resolves to the server's report. */
 export async function bulkServerAlerts(action: BulkAction, ids?: string[]) {
   const r = await api.bulkAlerts(action, ids);
-  alertsStore.set((s) => ({ ...s, phase: "ready", alerts: r.alerts, usage: r.usage, error: null }));
+  alertsStore.set((s) => ({ ...s, phase: "ready", alerts: r.alerts, usage: r.usage, planPaused: r.planPaused ?? null, error: null }));
   return r;
 }
 
@@ -139,7 +140,7 @@ export async function removeServerAlert(id: string) {
   const before = alertsStore.get();
   alertsStore.set((s) => {
     const alerts = s.alerts.filter((a) => a.id !== id);
-    return { ...s, alerts, usage: s.usage && { ...s.usage, active: activeCount(alerts) } };
+    return { ...s, alerts, usage: s.usage && { ...s.usage, active: activeCount(alerts) }, planPaused: refreshPlanPaused(s.planPaused, alerts) };
   });
   try {
     await api.deleteAlert(id);

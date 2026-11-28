@@ -2,6 +2,7 @@ import { klineStream } from "../binance/stream.js";
 import type { Interval } from "../config.js";
 import type { AppContext } from "../context.js";
 import { feedStamp, getAdapter } from "../exchanges/index.js";
+import { limitsFor } from "../plans.js";
 import { isKnownSymbol } from "../exchanges/known.js";
 import { parseMarketRef } from "../exchanges/symbols.js";
 import { cachedKlines } from "../providers/candleCache.js";
@@ -27,6 +28,12 @@ export interface AlertService {
   telegram: { links: TelegramLinks; handleUpdate: (update: unknown) => Promise<UpdateOutcome> };
   /** Whether Binance spot lists the symbol (fails open while the listing is unavailable). */
   knownSymbol: (symbol: string) => Promise<boolean>;
+  /**
+   * After a plan change: pauses the newest active alerts above the plan's active limit (reason
+   * `plan_limit`, nothing deleted) and disarms them in the engine. Never resumes anything, so an
+   * upgrade changes nothing. Returns the ids paused.
+   */
+  enforcePlanLimit: (userId: string) => string[];
 }
 
 const services = new WeakMap<AppContext, AlertService>();
@@ -68,7 +75,14 @@ export function alertService(ctx: AppContext, options: AlertServiceOptions = {})
         links,
         send: (chatId, text) => (settings.telegramBotToken ? sendTelegram(settings.telegramBotToken, chatId, text, options.transports?.telegramFetch) : Promise.resolve()),
       });
-    s = { repo, notifier, engine, settings, transports: options.transports ?? {}, telegram: { links, handleUpdate }, knownSymbol };
+    const enforcePlanLimit = (userId: string) => {
+      const user = ctx.repos.users.findById(userId);
+      if (!user) return [];
+      const ids = repo.pauseOverPlanLimit(userId, limitsFor(user.plan).serverAlerts);
+      for (const id of ids) engine.refresh(id);
+      return ids;
+    };
+    s = { repo, notifier, engine, settings, transports: options.transports ?? {}, telegram: { links, handleUpdate }, knownSymbol, enforcePlanLimit };
     services.set(ctx, s);
   }
   return s;
