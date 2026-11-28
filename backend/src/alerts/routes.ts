@@ -285,6 +285,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     }
     if (b.telegramChatId === null) {
       next.telegramChatId = null;
+      next.telegramCleared = false;
       telegram.links.discard(user.id);
     }
     const toConfirm = b.email !== undefined ? applyEmail(next, user, b.email) : null;

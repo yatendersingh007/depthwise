@@ -447,7 +447,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `POST /api/alerts` / `PUT /api/alerts/:id` | Create / replace an alert (`symbol`, `interval`, `conditions[]`, `evaluateOn`, `triggerMode`, `cooldownSec`, `channels[]`, `message`, `expiresAt`, `active`); editing re-arms it |
 | `PATCH /api/alerts/:id` / `DELETE /api/alerts/:id` | `{ active }` to pause/resume; delete |
 | `GET /api/alerts/events?limit&before` | Firing history, newest first (`/events/since?after=id` for polling; `DELETE /events` clears) |
-| `GET` / `PUT /api/alerts/channels` | Telegram link state (`telegramChatId`), webhook URL + signing secret (`rotateWebhookSecret`), email; VAPID public key. `telegramChatId` can only be set to `null` (unlink) |
+| `GET` / `PUT /api/alerts/channels` | Telegram link state (`telegramChatId`, `telegramCleared`), webhook URL + signing secret (`rotateWebhookSecret`), email; VAPID public key. `telegramChatId` can only be set to `null` (unlink) |
 | `POST /api/alerts/telegram/link-code` | Signed in: a one-time code (valid 10 minutes, 5 per 10 minutes per user) to send to the bot as `/start CODE`; links that private chat |
 | `POST /api/alerts/telegram/webhook` | Telegram's bot updates; public, authenticated by `X-Telegram-Bot-Api-Secret-Token` (`TELEGRAM_WEBHOOK_SECRET`) |
 | `POST /api/alerts/channels/test` | `{ channel }` sends a test message |

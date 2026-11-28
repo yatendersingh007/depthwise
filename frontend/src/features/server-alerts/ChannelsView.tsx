@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { testChannel } from "./api";
+import { createTelegramLinkCode, testChannel } from "./api";
 import { testOutcome } from "./describe";
 import { AlertIcon } from "./icons";
 import { currentSubscription, disablePush, enablePush, pushSupport } from "./push";
 import { bumpPushDevices, errorMessage, loadChannels, patchChannels, useAlertChannels } from "./store";
-import type { Channel, ChannelsInfo, Delivery, WebhookFormat } from "./types";
+import { LINK_AGAIN_NOTICE, linkCommand, linkInstruction, linkStatus, minutesLeft } from "./telegram";
+import type { Channel, ChannelsInfo, Delivery, TelegramLinkCode, WebhookFormat } from "./types";
 import type { ChannelsPatch } from "./api";
 import s from "./alerts.module.css";
 
@@ -167,8 +168,34 @@ function PushCard({ info }: { info: ChannelsInfo }) {
   );
 }
 
+/** How often the card checks whether the bot has received the code, while one is showing. */
+const LINK_POLL_MS = 3000;
+
 function TelegramCard({ info }: { info: ChannelsInfo }) {
   const test = useAction();
+  const link = useAction();
+  const unlink = useAction();
+  const copy = useAction();
+  const [issued, setIssued] = useState<TelegramLinkCode | null>(null);
+  const linked = Boolean(info.config.telegramChatId);
+
+  // Once the chat is linked the code is spent; until then keep asking the server whether the bot saw it.
+  useEffect(() => {
+    if (linked) {
+      setIssued(null);
+      return;
+    }
+    if (!issued) return;
+    const timer = setInterval(() => {
+      if (issued.expiresAt <= Date.now()) {
+        setIssued(null);
+        return;
+      }
+      void loadChannels();
+    }, LINK_POLL_MS);
+    return () => clearInterval(timer);
+  }, [issued, linked]);
+
   if (!info.available.telegram) {
     return (
       <ChannelCard title="Telegram" badge={<span className="badge">Unavailable</span>}>
@@ -176,14 +203,62 @@ function TelegramCard({ info }: { info: ChannelsInfo }) {
       </ChannelCard>
     );
   }
+  const requestCode = () =>
+    link.run(async () => {
+      const made = await createTelegramLinkCode();
+      setIssued(made);
+      return `Code ready. It works for ${minutesLeft(made.expiresAt, Date.now())} minutes.`;
+    });
   return (
-    <ChannelCard title="Telegram" badge={info.config.telegramChatId ? <span className="badge badge-accent">Linked</span> : undefined}>
-      <p>
-        Send any message to {info.telegramBot ? <b>@{info.telegramBot}</b> : "the bot"}, then paste your chat id (a bot such as @userinfobot shows it).
-      </p>
-      <SettingForm label="Chat id" initial={info.config.telegramChatId ?? ""} placeholder="123456789" toPatch={(v) => ({ telegramChatId: v || null })} />
+    <ChannelCard title="Telegram" badge={linked ? <span className="badge badge-accent">Linked</span> : undefined}>
+      <p>{linkStatus(linked)}</p>
+      {info.config.telegramCleared && !linked ? <p role="note">{LINK_AGAIN_NOTICE}</p> : null}
+      <p>Link the chat that should get alerts: ask for a code, then send it to the bot in a private chat.</p>
       <div className={s.inline}>
-        <TestButton channel="telegram" disabled={!info.config.telegramChatId} onResult={test} />
+        <button type="button" className={`btn small ${linked ? "" : "primary"}`} disabled={link.busy} onClick={() => void requestCode()}>
+          Link Telegram
+        </button>
+        {linked ? (
+          <button
+            type="button"
+            className="btn small"
+            disabled={unlink.busy}
+            onClick={() =>
+              void unlink.run(async () => {
+                await patchChannels({ telegramChatId: null });
+                return "Telegram unlinked.";
+              })
+            }
+          >
+            Unlink
+          </button>
+        ) : null}
+      </div>
+      <Status outcome={link.outcome ?? unlink.outcome} />
+      {issued && !linked ? (
+        <>
+          <div className={s.inline}>
+            <code className={s.secret}>{linkInstruction(issued.code, issued.bot ?? info.telegramBot)}</code>
+            <button
+              type="button"
+              className="icon-btn small"
+              aria-label="Copy command"
+              title="Copy"
+              onClick={() =>
+                void copy.run(async () => {
+                  await navigator.clipboard.writeText(linkCommand(issued.code));
+                  return "Command copied.";
+                })
+              }
+            >
+              <AlertIcon name="copy" />
+            </button>
+          </div>
+          <Status outcome={copy.outcome} />
+        </>
+      ) : null}
+      <div className={s.inline}>
+        <TestButton channel="telegram" disabled={!linked} onResult={test} />
       </div>
       <Status outcome={test.outcome} />
     </ChannelCard>

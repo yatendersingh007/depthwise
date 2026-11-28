@@ -98,7 +98,10 @@ const toEvent = (r: EventRow): AlertEvent => ({
 });
 
 export interface ChannelConfig {
+  /** Set only by the bot link flow (telegramLink.ts) and cleared by unlinking. */
   telegramChatId: string | null;
+  /** A chat id was cleared by migration 050 and the user has not linked again: the UI says so once. */
+  telegramCleared: boolean;
   webhookUrl: string | null;
   /** HMAC key for the X-Depthwise-Signature header; shown to its owner so they can verify payloads. */
   webhookSecret: string;
@@ -166,17 +169,18 @@ export function alertsRepo(db: DatabaseSync) {
   );
 
   const getChannels = db.prepare(
-    "SELECT telegram_chat_id, webhook_url, webhook_secret, webhook_format, email, email_pending FROM alert_channels WHERE user_id = ?",
+    "SELECT telegram_chat_id, telegram_cleared, webhook_url, webhook_secret, webhook_format, email, email_pending FROM alert_channels WHERE user_id = ?",
   );
   const upsertChannels = db.prepare(
-    `INSERT INTO alert_channels (user_id, telegram_chat_id, webhook_url, webhook_secret, webhook_format, email, email_pending, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (user_id) DO UPDATE SET telegram_chat_id = excluded.telegram_chat_id, webhook_url = excluded.webhook_url,
+    `INSERT INTO alert_channels (user_id, telegram_chat_id, telegram_cleared, webhook_url, webhook_secret, webhook_format, email, email_pending, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET telegram_chat_id = excluded.telegram_chat_id, telegram_cleared = excluded.telegram_cleared,
+       webhook_url = excluded.webhook_url,
        webhook_secret = excluded.webhook_secret, webhook_format = excluded.webhook_format, email = excluded.email,
        email_pending = excluded.email_pending, updated_at = excluded.updated_at`,
   );
 
-  const linkTelegram = db.prepare("UPDATE alert_channels SET telegram_chat_id = ?, updated_at = ? WHERE user_id = ?");
+  const linkTelegram = db.prepare("UPDATE alert_channels SET telegram_chat_id = ?, telegram_cleared = 0, updated_at = ? WHERE user_id = ?");
 
   const pushByUser = db.prepare("SELECT endpoint, p256dh, auth FROM alert_push_subscriptions WHERE user_id = ?");
   // An endpoint moves to another account only with the browser's own keys (e.g. a second account
@@ -207,6 +211,7 @@ export function alertsRepo(db: DatabaseSync) {
     const r = getChannels.get(userId) as
       | {
           telegram_chat_id: string | null;
+          telegram_cleared: number;
           webhook_url: string | null;
           webhook_secret: string;
           webhook_format: string;
@@ -217,6 +222,7 @@ export function alertsRepo(db: DatabaseSync) {
     if (r) {
       return {
         telegramChatId: r.telegram_chat_id,
+        telegramCleared: r.telegram_cleared === 1,
         webhookUrl: r.webhook_url,
         webhookSecret: r.webhook_secret,
         webhookFormat: r.webhook_format === "message" ? "message" : "envelope",
@@ -224,8 +230,8 @@ export function alertsRepo(db: DatabaseSync) {
         emailPending: r.email_pending,
       };
     }
-    const fresh: ChannelConfig = { telegramChatId: null, webhookUrl: null, webhookSecret: newSecret(), webhookFormat: "envelope", email: null, emailPending: null };
-    upsertChannels.run(userId, null, null, fresh.webhookSecret, fresh.webhookFormat, null, null, Date.now()); // keeps the secret stable
+    const fresh: ChannelConfig = { telegramChatId: null, telegramCleared: false, webhookUrl: null, webhookSecret: newSecret(), webhookFormat: "envelope", email: null, emailPending: null };
+    upsertChannels.run(userId, null, 0, null, fresh.webhookSecret, fresh.webhookFormat, null, null, Date.now()); // keeps the secret stable
     return fresh;
   };
 
@@ -311,7 +317,7 @@ export function alertsRepo(db: DatabaseSync) {
 
     channels,
     saveChannels(userId: string, c: ChannelConfig) {
-      upsertChannels.run(userId, c.telegramChatId, c.webhookUrl, c.webhookSecret, c.webhookFormat, c.email, c.emailPending, Date.now());
+      upsertChannels.run(userId, c.telegramChatId, c.telegramCleared ? 1 : 0, c.webhookUrl, c.webhookSecret, c.webhookFormat, c.email, c.emailPending, Date.now());
     },
     newWebhookSecret: newSecret,
     /** Stores a chat id proven by the bot link flow (telegramLink.ts); the only way one is ever set. */

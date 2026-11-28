@@ -86,6 +86,9 @@ Do not set `TELEGRAM_POLLING=1` in production. It is a development fallback that
 `getUpdates` instead; it refuses to start when the bot has a webhook, and when another local process already
 polls (`DATA_DIR/telegram-polling.lock`). A bot has one consumer: a webhook and polling cannot run together.
 
+Rolling out this change clears every saved Telegram chat id (they were typed by users, with no proof they
+belonged to them); each affected user sees "Link Telegram again to keep getting alerts there" in the Channels view.
+
 ### Account email (password reset and confirmation)
 
 The backend mails two kinds of single-use links, both pointing at the first `FRONTEND_ORIGIN`:

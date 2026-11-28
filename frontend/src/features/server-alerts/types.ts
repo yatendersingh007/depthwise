@@ -99,7 +99,10 @@ export interface AlertsResponse {
 }
 
 export interface ChannelConfig {
+  /** Set only by the bot link flow; the API accepts null (unlink) and nothing else. */
   telegramChatId: string | null;
+  /** The server update cleared a saved chat id and the user has not linked again. */
+  telegramCleared?: boolean;
   webhookUrl: string | null;
   webhookSecret: string;
   /** Absent from servers older than migration 008: the envelope. */
@@ -108,6 +111,15 @@ export interface ChannelConfig {
   email: string | null;
   /** Address waiting for its confirmation link. */
   emailPending: string | null;
+}
+
+/** A one-time code: the user sends "/start CODE" to the bot to link their chat. */
+export interface TelegramLinkCode {
+  code: string;
+  /** Unix ms. */
+  expiresAt: number;
+  /** The bot's @username without the @, when known. */
+  bot: string | null;
 }
 
 export interface ChannelsInfo {

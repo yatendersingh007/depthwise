@@ -338,3 +338,29 @@ describe("settings from the environment", () => {
     expect(alertSettingsFromEnv({}).telegramWebhookSecret).toBeUndefined();
   });
 });
+
+describe("the one-time notice after the migration cleared a chat id", () => {
+  const flag = (userId: string) => (app.ctx.db.prepare("SELECT telegram_cleared AS n FROM alert_channels WHERE user_id = ?").get(userId) as { n: number }).n;
+
+  it("is reported by GET /channels until the user links again", async () => {
+    const { c, userId } = await setup();
+    expect((await c.get("/api/alerts/channels")).body.config.telegramCleared).toBe(false);
+    app.ctx.db.prepare("UPDATE alert_channels SET telegram_cleared = 1 WHERE user_id = ?").run(userId);
+    expect((await c.get("/api/alerts/channels")).body.config).toMatchObject({ telegramChatId: null, telegramCleared: true });
+    // Other settings changes do not dismiss it.
+    expect((await c.put("/api/alerts/channels", { webhookUrl: "https://hooks.example.com/x" })).body.config.telegramCleared).toBe(true);
+
+    const code = await newCode(c);
+    await webhook(update(`/start ${code}`));
+    expect((await c.get("/api/alerts/channels")).body.config).toMatchObject({ telegramChatId: "555", telegramCleared: false });
+    expect(flag(userId)).toBe(0);
+  });
+
+  it("is dismissed by unlinking", async () => {
+    const { c, userId } = await setup();
+    await c.get("/api/alerts/channels");
+    app.ctx.db.prepare("UPDATE alert_channels SET telegram_cleared = 1 WHERE user_id = ?").run(userId);
+    const res = await c.put("/api/alerts/channels", { telegramChatId: null });
+    expect(res.body.config.telegramCleared).toBe(false);
+  });
+});

@@ -1,5 +1,5 @@
 import { apiRequest } from "@/lib/api";
-import type { AlertEvent, AlertInput, AlertsResponse, BulkAction, BulkResult, Channel, ChannelConfig, ChannelsInfo, Delivery, ServerAlert } from "./types";
+import type { AlertEvent, AlertInput, AlertsResponse, BulkAction, BulkResult, Channel, ChannelConfig, ChannelsInfo, Delivery, ServerAlert, TelegramLinkCode } from "./types";
 
 const BASE = "/api/alerts";
 
@@ -33,9 +33,12 @@ export const clearEvents = () => apiRequest<void>(`${BASE}/events`, { method: "D
 
 export const fetchChannels = () => apiRequest<ChannelsInfo>(`${BASE}/channels`);
 
-export type ChannelsPatch = Partial<Pick<ChannelConfig, "telegramChatId" | "webhookUrl" | "email" | "webhookFormat">> & { rotateWebhookSecret?: boolean };
+/** A Telegram chat is linked with createTelegramLinkCode; the only telegramChatId the server accepts here is null (unlink). */
+export type ChannelsPatch = Partial<Pick<ChannelConfig, "webhookUrl" | "email" | "webhookFormat">> & { telegramChatId?: null; rotateWebhookSecret?: boolean };
 
 export const saveChannels = (patch: ChannelsPatch) => apiRequest<ChannelsInfo>(`${BASE}/channels`, { method: "PUT", json: patch });
+
+export const createTelegramLinkCode = () => apiRequest<TelegramLinkCode>(`${BASE}/telegram/link-code`, { method: "POST" });
 
 export const testChannel = async (channel: Channel) =>
   (await apiRequest<{ delivery: Delivery }>(`${BASE}/channels/test`, { method: "POST", json: { channel } })).delivery;
