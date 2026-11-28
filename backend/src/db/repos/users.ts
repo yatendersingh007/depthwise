@@ -72,8 +72,6 @@ export function usersRepo(db: DatabaseSync) {
   const dropSessions = db.prepare("DELETE FROM sessions WHERE user_id = ?");
   const setVerified = db.prepare("UPDATE users SET email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?");
 
-  const dropPlanted = PLANTED_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`));
-
   const one = (row: unknown) => row as UserRow | undefined;
 
   return {
@@ -112,7 +110,8 @@ export function usersRepo(db: DatabaseSync) {
     takeOver(id: string, opts: { credentials: boolean; googleSub?: string; verify?: boolean }) {
       db.exec("BEGIN");
       try {
-        for (const del of dropPlanted) del.run(id);
+        // Prepared here, not up front: a database part-way through its migrations (tests) lacks some tables.
+        for (const t of PLANTED_TABLES) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(id);
         if (opts.credentials) {
           dropPassword.run(id);
           dropSessions.run(id);
