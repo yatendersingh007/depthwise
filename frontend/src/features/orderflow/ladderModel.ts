@@ -75,6 +75,46 @@ export function ladderSteps(price: number, decimals: number): number[] {
   return useful.length ? useful : raw.slice(0, 1);
 }
 
+/** Share of the visible rows that should hold a resting order before the ladder counts as populated. */
+export const TARGET_FILL = 0.6;
+/** An already chosen grouping is kept while at least this share of the rows stays populated (no flicker). */
+export const KEEP_FILL = 0.35;
+
+/** Share (0..1) of the `count` rows around `center` that hold bid or ask size at this step. */
+export function ladderFill(bids: readonly Level[], asks: readonly Level[], step: number, center: number, count: number): number {
+  const rows = buildLadder(bids, asks, step, center, count, new Map());
+  return rows.length ? rows.filter((r) => r.bid > 0 || r.ask > 0).length / rows.length : 0;
+}
+
+/**
+ * The grouping to open the ladder with: the smallest step in `steps` (ascending) that leaves at least
+ * TARGET_FILL of the `count` visible rows populated, else the step with the most populated rows. A
+ * 20-level book at a 0.01 tick on BTC fills 2 or 3 rows of 25; grouping it makes the ladder read.
+ * Pass the step chosen before as `current` to keep it while it stays reasonably populated.
+ */
+export function pickAutoStep(
+  bids: readonly Level[],
+  asks: readonly Level[],
+  steps: readonly number[],
+  center: number,
+  count: number,
+  current?: number | null,
+): number {
+  if (!steps.length) return NaN;
+  if (current != null && steps.includes(current) && ladderFill(bids, asks, current, center, count) >= KEEP_FILL) return current;
+  let best = steps[0];
+  let bestFill = -1;
+  for (const s of steps) {
+    const f = ladderFill(bids, asks, s, center, count);
+    if (f >= TARGET_FILL) return s;
+    if (f > bestFill + 1e-9) {
+      best = s;
+      bestFill = f;
+    }
+  }
+  return best;
+}
+
 /** Share of resting bid quantity among bids + asks, 0..1 (0.5 when empty). */
 export function bookImbalance(bids: readonly Level[], asks: readonly Level[]): number {
   const sb = bids.reduce((s, [, q]) => s + q, 0);

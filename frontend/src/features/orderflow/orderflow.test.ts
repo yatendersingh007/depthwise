@@ -3,7 +3,7 @@ import { parseColor, withAlpha } from "./color";
 import { cvdSeries, missingRanges } from "./cvdModel";
 import { barsInRange, cellLabel, mergeFootprint, pickRowMult } from "./footprintModel";
 import { buildGrid, heatIntensity, mergeColumns } from "./heatmapModel";
-import { bookImbalance, buildLadder, ladderSteps } from "./ladderModel";
+import { bookImbalance, buildLadder, ladderFill, ladderSteps, pickAutoStep, TARGET_FILL } from "./ladderModel";
 import type { DeltaBar, FootprintBar } from "./types";
 
 const bar = (t: number, lv: FootprintBar["lv"]): FootprintBar => ({
@@ -168,6 +168,48 @@ describe("ladder model", () => {
 
   it("offers steps up to ~2% of the price", () => {
     expect(ladderSteps(100, 2)).toEqual([0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1]);
+  });
+
+  describe("automatic grouping", () => {
+    // A BTC-like 20-level book: size piles up near the touch, the far levels are $1 to $9 away.
+    const bids: [number, number][] = Array.from({ length: 20 }, (_, i) => [Number((59980.89 - 0.01 * i * i * 0.9 - 0.01 * i).toFixed(2)), 1 + i]);
+    const asks: [number, number][] = Array.from({ length: 20 }, (_, i) => [Number((59980.9 + 0.01 * i * i * 0.9 + 0.01 * i).toFixed(2)), 1 + i]);
+    const mid = 59980.895;
+    const steps = ladderSteps(mid, 2);
+
+    it("shows why the 0.01 tick is not enough: most of the rows are empty", () => {
+      expect(ladderFill(bids, asks, 0.01, mid, 25)).toBeLessThan(0.5);
+    });
+
+    it("picks the smallest step that fills the ladder, and keeps it aligned to that step", () => {
+      const step = pickAutoStep(bids, asks, steps, mid, 25);
+      expect(step).toBeGreaterThan(0.01);
+      expect(ladderFill(bids, asks, step, mid, 25)).toBeGreaterThanOrEqual(TARGET_FILL);
+      const smaller = steps.filter((s) => s < step);
+      for (const s of smaller) expect(ladderFill(bids, asks, s, mid, 25)).toBeLessThan(TARGET_FILL);
+      for (const r of buildLadder(bids, asks, step, mid, 25, new Map())) expect(Math.abs(r.price / step - Math.round(r.price / step))).toBeLessThan(1e-6);
+    });
+
+    it("leaves a dense book on the finest step", () => {
+      const dense: [number, number][] = Array.from({ length: 20 }, (_, i) => [Number((100 - 0.01 * (i + 1)).toFixed(2)), 1]);
+      const denseAsks: [number, number][] = Array.from({ length: 20 }, (_, i) => [Number((100 + 0.01 * (i + 1)).toFixed(2)), 1]);
+      expect(pickAutoStep(dense, denseAsks, ladderSteps(100, 2), 100, 25)).toBe(0.01);
+    });
+
+    it("keeps the current step while it stays populated, and re-picks when it does not", () => {
+      const chosen = pickAutoStep(bids, asks, steps, mid, 25);
+      expect(pickAutoStep(bids, asks, steps, mid, 25, chosen)).toBe(chosen);
+      // A step that lost its fill (the book moved on) is replaced.
+      expect(pickAutoStep(bids, asks, steps, mid, 25, 0.01)).toBeGreaterThan(0.01);
+    });
+
+    it("falls back to the best available step when no step reaches the target", () => {
+      const thin: [number, number][] = [[99.9, 1]];
+      const thinAsks: [number, number][] = [[100.1, 1]];
+      const step = pickAutoStep(thin, thinAsks, [0.01, 0.1, 1], 100, 25);
+      expect([0.01, 0.1, 1]).toContain(step);
+      expect(pickAutoStep([], [], [0.01, 0.1], 100, 25)).toBe(0.01);
+    });
   });
 
   it("measures the bid share of the book", () => {

@@ -8,11 +8,13 @@ import { compact, formatPrice, formatQty, precisionFor } from "@/lib/format";
 import type { BookLevel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { errorText } from "./api";
-import { bookImbalance, buildLadder, ladderSteps, rowKey, type LadderRow } from "./ladderModel";
+import { bookImbalance, buildLadder, ladderSteps, pickAutoStep, rowKey, type LadderRow } from "./ladderModel";
 
 /** Must match .of-ladder-row's height in orderflow.css. */
 const ROW_H = 22;
 const MAX_TRADED_PRICES = 4000;
+
+const stepLabel = (s: number) => s.toFixed(Math.max(0, -Math.floor(Math.log10(s) + 1e-9)));
 
 type Traded = Map<number, { bought: number; sold: number }>;
 
@@ -42,7 +44,10 @@ function Ladder() {
   const [error, setError] = useState<string | null>(null);
   const [traded, setTraded] = useState<{ symbol: string; map: Traded }>({ symbol, map: new Map() });
   const [last, setLast] = useState<{ symbol: string; price: number; sell: boolean } | null>(null);
-  const [stepIdx, setStepIdx] = useState(0);
+  /** The grouping the user picked (a price step); null lets the ladder choose one from the book. */
+  const [pickedStep, setPickedStep] = useState<number | null>(null);
+  /** The grouping chosen automatically, kept while the book still fills the rows. */
+  const [autoStep, setAutoStep] = useState<number | null>(null);
   /** Rows scrolled away from the mid price; null follows the market. */
   const [offset, setOffset] = useState<number | null>(null);
   const [focusPrice, setFocusPrice] = useState<number | null>(null);
@@ -61,7 +66,8 @@ function Ladder() {
     const ctrl = new AbortController();
     setError(null);
     setOffset(null);
-    setStepIdx(0);
+    setPickedStep(null);
+    setAutoStep(null);
     fetchDepth(symbol, 20, ctrl.signal)
       .then((d) => setBook((cur) => (cur?.symbol === symbol ? cur : { symbol, ...d })))
       .catch((e) => !ctrl.signal.aborted && setError(errorText(e)));
@@ -96,9 +102,15 @@ function Ladder() {
   const mid = bestBid != null && bestAsk != null ? (bestBid + bestAsk) / 2 : null;
   const decimals = mid != null ? precisionFor(mid) : 2;
   const steps = mid != null ? ladderSteps(mid, decimals) : [10 ** -decimals];
-  const step = steps[Math.min(stepIdx, steps.length - 1)];
   const tradedMap = traded.symbol === symbol ? traded.map : null;
+  // Automatic grouping is judged around the mid price, so scrolling never changes it.
+  const auto = current && mid != null ? pickAutoStep(current.bids, current.asks, steps, mid, rowsFit, autoStep) : steps[0];
+  const picked = pickedStep != null && steps.includes(pickedStep) ? pickedStep : null;
+  const step = picked ?? auto;
   const center = mid != null ? mid + (offset ?? 0) * step : 0;
+  useEffect(() => {
+    if (current && auto !== autoStep) setAutoStep(auto);
+  }, [current, auto, autoStep]);
 
   const rows = useMemo(
     () => (current && mid != null ? buildLadder(current.bids, current.asks, step, center, rowsFit, tradedMap ?? new Map()) : []),
@@ -159,10 +171,15 @@ function Ladder() {
         <div className="of-dom-tools">
           <label className="field of-dom-step">
             <span className="sr-only">Price grouping</span>
-            <select value={Math.min(stepIdx, steps.length - 1)} onChange={(e) => setStepIdx(Number(e.target.value))} aria-label="Price grouping">
-              {steps.map((s, i) => (
-                <option key={s} value={i}>
-                  {s.toFixed(Math.max(0, -Math.floor(Math.log10(s) + 1e-9)))}
+            <select
+              value={picked ?? "auto"}
+              onChange={(e) => setPickedStep(e.target.value === "auto" ? null : Number(e.target.value))}
+              aria-label="Price grouping"
+            >
+              <option value="auto">Auto {stepLabel(auto)}</option>
+              {steps.map((s) => (
+                <option key={s} value={s}>
+                  {stepLabel(s)}
                 </option>
               ))}
             </select>
