@@ -77,7 +77,11 @@ test.describe("chart", () => {
     const time = picker.getByLabel(/^Start time \(24-hour HH:MM, UTC/);
     await expect(time).toHaveAttribute("type", "text");
     await expect(time).toHaveAttribute("placeholder", "HH:MM");
-    await picker.getByLabel("Start date (UTC)").fill("2025-06-15");
+    const day = picker.getByLabel("Start date (YYYY-MM-DD, UTC)");
+    await expect(day).toHaveAttribute("type", "text");
+    await day.fill("2025-02-30");
+    await expect(day).toHaveAttribute("aria-invalid", "true");
+    await day.fill("2025-06-15");
     await time.fill("2:05 PM");
     await expect(time).toHaveAttribute("aria-invalid", "true");
     await expect(picker.getByRole("button", { name: "Start" })).toBeDisabled();
