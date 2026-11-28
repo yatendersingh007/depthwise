@@ -111,20 +111,31 @@ describe("server process (SIGTERM, Dhan lock)", () => {
     expect(existsSync(path.join(dir, "dhan.lock"))).toBe(false);
   }, 60_000);
 
-  /** A script run before the server that fails 1.5 s later (a stand-in for a bug in a background chain). */
-  function failLater(kind: "reject" | "throw"): string {
+  /**
+   * A script run before the server that fails on demand (a stand-in for a bug in a background
+   * chain): it polls for a marker file, and `fire()` creates it once the test has seen the server
+   * ready. Triggering on a signal instead of a timer keeps a slow start under load from racing it.
+   */
+  function failOnDemand(kind: "reject" | "throw"): { preload: string; fire: () => void } {
     const file = path.join(dir, `fail-${kind}.mjs`);
+    const marker = path.join(dir, `fail-${kind}.now`);
     const body = kind === "reject" ? "Promise.reject(new Error('test rejection'))" : "(() => { throw new Error('test exception'); })()";
-    writeFileSync(file, `setTimeout(() => { ${body}; }, 1500);\n`);
-    return pathToFileURL(file).href;
+    writeFileSync(file, `import { existsSync } from "node:fs";\nconst t = setInterval(() => { if (existsSync(${JSON.stringify(marker)})) { clearInterval(t); ${body}; } }, 20);\n`);
+    return { preload: pathToFileURL(file).href, fire: () => writeFileSync(marker, "") };
   }
+  const until = async (cond: () => boolean, ms = 10_000) => {
+    for (let waited = 0; !cond() && waited < ms; waited += 25) await new Promise((r) => setTimeout(r, 25));
+    expect(cond()).toBe(true);
+  };
 
   it("an unhandled rejection is logged as one JSON line and does not stop the server", async () => {
-    const s = await startServer(dir, { preload: failLater("reject") });
+    const fail = failOnDemand("reject");
+    const s = await startServer(dir, { preload: fail.preload });
     running.push(s);
     await s.ready;
     const port = /http:\/\/localhost:(\d+)/.exec(s.out())![1];
-    await new Promise((r) => setTimeout(r, 2500));
+    fail.fire();
+    await until(() => s.out().includes('"unhandledRejection"'));
     const line = s.out().split("\n").find((l) => l.includes('"unhandledRejection"'));
     expect(JSON.parse(line!)).toMatchObject({ level: "error", event: "unhandledRejection", message: "test rejection" });
     expect(s.child.exitCode).toBeNull();
@@ -134,9 +145,11 @@ describe("server process (SIGTERM, Dhan lock)", () => {
   }, 30_000);
 
   it("an uncaught exception is logged, shuts down gracefully and exits non-zero", async () => {
-    const s = await startServer(dir, { preload: failLater("throw") });
+    const fail = failOnDemand("throw");
+    const s = await startServer(dir, { preload: fail.preload });
     running.push(s);
     await s.ready;
+    fail.fire();
     const r = await s.exit;
     expect(r.code).toBe(1);
     const line = s.out().split("\n").find((l) => l.includes('"uncaughtException"'));
@@ -145,10 +158,12 @@ describe("server process (SIGTERM, Dhan lock)", () => {
   }, 30_000);
 
   it("an uncaught exception releases the Dhan lock (fake DHAN_* never used, no login is made)", async () => {
-    const s = await startServer(dir, { dhan: true, preload: failLater("throw") });
+    const fail = failOnDemand("throw");
+    const s = await startServer(dir, { dhan: true, preload: fail.preload });
     running.push(s);
     await s.ready;
     expect(existsSync(path.join(dir, "dhan.lock"))).toBe(true);
+    fail.fire();
     expect((await s.exit).code).toBe(1);
     expect(existsSync(path.join(dir, "dhan.lock"))).toBe(false);
   }, 30_000);
