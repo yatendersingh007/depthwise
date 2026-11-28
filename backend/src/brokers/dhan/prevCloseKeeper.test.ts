@@ -83,7 +83,7 @@ function harness(universe: DhanInstrument[], now: number, db: DatabaseSync = ope
       return { open: [1], high: [1], low: [1], close: [prevOf(id)], volume: [1], timestamp: [day] };
     },
   } as unknown as DhanSession;
-  h.batcher = new QuoteBatcher((list) => fetchQuotes(h.session, list), { now: () => h.now, ttlMs: 0 });
+  h.batcher = new QuoteBatcher((list, priority) => fetchQuotes(h.session, list, priority), { now: () => h.now, ttlMs: 0 });
   h.filler = new PrevCloseFiller({ gapMs: 0, backoffMs: 0, max: 8000 });
   h.keeper = new PrevCloseKeeper(h.session, h.batcher, h.filler, async () => universe);
   return h;

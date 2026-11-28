@@ -259,10 +259,10 @@ export function quoteTicker(symbol: string, q: QuoteRow, prevClose: number | nul
 }
 
 /** Full quotes for many instruments in one call (at most 1000). */
-export async function fetchQuotes(session: DhanSession, list: DhanInstrument[]): Promise<Map<DhanInstrument, QuoteRow>> {
+export async function fetchQuotes(session: DhanSession, list: DhanInstrument[], priority: Priority = "interactive"): Promise<Map<DhanInstrument, QuoteRow>> {
   const body: Partial<Record<Segment, number[]>> = {};
   for (const i of list) (body[i.segment] ??= []).push(Number(i.securityId));
-  const res = await session.api<QuoteAnswer>("quote", "POST", "/marketfeed/quote", body);
+  const res = await session.api<QuoteAnswer>("quote", "POST", "/marketfeed/quote", body, priority);
   const out = new Map<DhanInstrument, QuoteRow>();
   for (const i of list) {
     const row = res.data?.[i.segment]?.[i.securityId];

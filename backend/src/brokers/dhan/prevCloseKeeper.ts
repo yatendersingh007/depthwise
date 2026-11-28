@@ -99,7 +99,7 @@ export class PrevCloseKeeper {
       cash.sort((a, b) => Number(b.calendarId === "XNSE") - Number(a.calendarId === "XNSE"));
       for (let i = 0; i < cash.length; i += SWEEP_CHUNK) {
         this.stats.quoteCalls++;
-        await this.batcher.get(cash.slice(i, i + SWEEP_CHUNK));
+        await this.batcher.get(cash.slice(i, i + SWEEP_CHUNK), "background");
       }
     } finally {
       this.sweeping = false;
