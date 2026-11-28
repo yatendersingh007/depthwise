@@ -18,6 +18,13 @@ export const HEARTBEAT_MS = 30_000;
 export const STALE_MS = 3 * HEARTBEAT_MS;
 /** A holder on another host (another container on a shared volume) is alive while its lock is this fresh. */
 export const FOREIGN_ALIVE_MS = 2 * HEARTBEAT_MS;
+/**
+ * A lock of our own host and pid under another token is only a dead earlier run of ours (a container
+ * restart gives the new process pid 1 again) once it has missed more than a heartbeat. A live holder
+ * touches it every HEARTBEAT_MS, so two containers sharing a hostname (or host networking) and a volume
+ * can no longer take the lock from each other. The margin over one heartbeat absorbs timer jitter.
+ */
+export const SAME_PID_DEAD_MS = HEARTBEAT_MS * 1.5;
 /** An empty or unreadable lock file this young is a writer in the middle of creating it. */
 const CREATING_GRACE_MS = 5_000;
 
@@ -97,9 +104,10 @@ export class DhanLock {
     if (!info) return { alive: age < CREATING_GRACE_MS, pid: -1 };
     if (age > STALE_MS) return { alive: false, pid: info.pid };
     if (info.host === this.host) {
-      // Same pid and host with another token: an earlier run of ours (a container restart gives the
-      // new process pid 1 again), which is certainly gone.
-      if (info.pid === this.pid) return { alive: false, pid: info.pid };
+      // Same pid and host with another token (not one we are refreshing): either an earlier run of ours
+      // that is gone, or another live container with the same hostname and pid 1. A live one keeps
+      // touching the file, so only a lock that has missed its heartbeat counts as dead.
+      if (info.pid === this.pid) return { alive: age <= SAME_PID_DEAD_MS, pid: info.pid };
       return { alive: this.alive(info.pid), pid: info.pid };
     }
     return { alive: age < FOREIGN_ALIVE_MS, pid: info.pid };

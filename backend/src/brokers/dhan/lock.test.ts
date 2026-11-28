@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DhanLock, FOREIGN_ALIVE_MS, HEARTBEAT_MS, keepDhanLock, LOCK_FILE, pidAlive, STALE_MS, type LockInfo } from "./lock.js";
+import { DhanLock, FOREIGN_ALIVE_MS, HEARTBEAT_MS, keepDhanLock, LOCK_FILE, pidAlive, SAME_PID_DEAD_MS, STALE_MS, type LockInfo } from "./lock.js";
 
 let dir: string;
 let file: string;
@@ -89,11 +89,18 @@ describe("Dhan lock: taking it", () => {
     expect(new DhanLock(dir, { pid: 1, host: "container-a", alive: () => true }).acquire().held).toBe(true);
   });
 
-  it("a container restart (same host name, pid 1 again, new token) takes over its own old lock", () => {
-    foreignLock({ pid: 1, host: "container-a", token: "previous-run" }, 1000);
+  it("a container restart (same host name, pid 1 again, new token) takes over its own old lock once it has missed a heartbeat", () => {
+    foreignLock({ pid: 1, host: "container-a", token: "previous-run" }, SAME_PID_DEAD_MS + 1000);
     const l = new DhanLock(dir, { pid: 1, host: "container-a", alive: () => true });
     expect(l.acquire().held).toBe(true);
     expect(read().token).toBe(l.token);
+  });
+
+  it("same host and pid but a lock still inside its heartbeat belongs to a live twin: held", () => {
+    foreignLock({ pid: 1, host: "container-a", token: "twin" }, HEARTBEAT_MS / 2);
+    const l = new DhanLock(dir, { pid: 1, host: "container-a", alive: () => true });
+    expect(l.acquire()).toMatchObject({ held: false, holderPid: 1 });
+    expect(read().token).toBe("twin");
   });
 
   it("an empty lock file younger than 5 s is a writer mid-creation: held", () => {
@@ -187,6 +194,23 @@ describe("Dhan lock keeper", () => {
     vi.advanceTimersByTime(HEARTBEAT_MS * 3);
     expect(onAcquired).toHaveBeenCalledTimes(1);
     stop();
+  });
+
+  it("two live keepers sharing host and pid (identical hostname, pid 1): exactly one holds after 3 heartbeats", () => {
+    vi.useFakeTimers();
+    const a = new DhanLock(dir, { pid: 1, host: "same", alive: () => true });
+    const b = new DhanLock(dir, { pid: 1, host: "same", alive: () => true });
+    const events: string[] = [];
+    expect(a.acquire().held).toBe(true);
+    expect(b.acquire().held).toBe(false);
+    const stopA = keepDhanLock(a, { onAcquired: () => events.push("a+"), onLost: () => events.push("a-") });
+    const stopB = keepDhanLock(b, { onAcquired: () => events.push("b+"), onLost: () => events.push("b-") });
+    vi.advanceTimersByTime(HEARTBEAT_MS * 3);
+    expect([a.held, b.held]).toEqual([true, false]);
+    expect(events).toEqual([]);
+    expect(read().token).toBe(a.token);
+    stopA();
+    stopB();
   });
 
   it("a holder whose lock was taken over reports the loss", () => {

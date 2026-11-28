@@ -8,6 +8,8 @@
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "start:prod": "node dist/index.js",
     "build": "tsc -p tsconfig.build.json && node -e \"require('fs').cpSync('src/db/migrations','dist/db/migrations',{recursive:true})\"",
+    "backup": "tsx --env-file-if-exists=.env src/scripts/backup.ts",
+    "restore": "tsx --env-file-if-exists=.env src/scripts/restore.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --root .. --project backend"
   },

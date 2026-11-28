@@ -458,12 +458,38 @@ sqlite3 /data/tradeview.db ".backup '/data/backup-$(date +%F).db'"
 node -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('/data/tradeview.db').exec(\"VACUUM INTO '/data/backup-\"+new Date().toISOString().slice(0,10)+\".db'\")"
 ```
 
+The image also ships a backup script that does the same online copy, checks the copy
+(`PRAGMA integrity_check`), names it `backup-YYYY-MM-DDTHH-MM-SSZ.db` and prunes old ones:
+
+```bash
+node backend/dist/scripts/backup.js            # from /app inside the container
+
+# Daily at 03:00 on the host:
+0 3 * * * docker exec <container> node backend/dist/scripts/backup.js
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BACKUP_DIR` | `$DATA_DIR` | Where backups are written (`/data` in the image). |
+| `BACKUP_RETAIN_DAYS` | `14` | Delete `backup-*.db` files older than this many days; `0` keeps all. |
+| `BACKUP_UPLOAD_CMD` | unset | Shell command run after each good backup, with `BACKUP_FILE` set to the new file. |
+
+The off-site destination is the owner's choice. The upload is the `BACKUP_UPLOAD_CMD` hook (for
+example `rclone copy "$BACKUP_FILE" remote:depthwise-backups/`). Backups left in `/data` sit on the
+same volume as the database, so they are not off-site. A failing hook keeps the backup and exits 1.
+
 - Schedule it daily (cron, Fly machines `schedule`, Render cron job) and ship the copy off the machine
   (S3, Backblaze B2). Fly volume snapshots (daily, 5 days) are a second line, not a backup plan.
 - For point-in-time recovery, run [Litestream](https://litestream.io) as a sidecar replicating to
   object storage.
-- Test restores: stop the service, replace `tradeview.db` with a backup (delete stale `-wal`/`-shm`),
-  start it. Migrations run on start and are recorded in `schema_version`.
+- Test restores: stop the service, then run `node backend/dist/scripts/restore.js /data/backup-<stamp>.db`
+  (dev: `npm run restore -w backend -- <file>`), and start it. The script checks the backup
+  (integrity, `schema_version` present, not newer than this build), refuses with "Database is in use"
+  while the service still has the database open, removes stale `-wal`/`-shm`, and keeps the old
+  database next to the new one as `tradeview.db.pre-restore-<stamp>`. Run it as the same OS user as the
+  service (for example `docker exec -u node`), so the restored file keeps the right owner. Migrations
+  run on start and are recorded in `schema_version`; a database from a newer release stops the
+  server at start instead of running with an unknown schema.
 - Keep `JWT_SECRET` in your secret store; without it every session is invalid (accounts survive).
 
 ## 6. Security checklist
