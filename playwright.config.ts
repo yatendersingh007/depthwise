@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defineConfig } from "@playwright/test";
+import { FAKE_PADDLE } from "./e2e/fakeProviders";
 
 /**
  * End-to-end suite (e2e/). Starts its own backend on 4100 and frontend on 3100, so it never
@@ -127,8 +128,26 @@ export default defineConfig({
               COINALYZE_API_KEY: "",
               FRED_API_KEY: "",
               EIA_API_KEY: "",
-              AI_API_KEY: "",
               ANTHROPIC_API_KEY: "",
+              // Fake model for Ask AI: the analyst's OpenAI-compatible provider is the fake server (e2e/fakeBinance/server.ts),
+              // reached over http://localhost (allowed outside production). The key is a made-up string.
+              AI_PROVIDER: "custom",
+              AI_BASE_URL: `${FAKE_URL}/ai/v1`,
+              AI_API_KEY: "e2e-fake-ai-key",
+              AI_MODEL: "e2e-fake-model",
+              // Fake billing: checkout on, sandbox mode, Paddle (USD) with made-up values only. Paddle's checkout is
+              // browser side (the spec answers paddle.js itself) and the server makes no Paddle call for it. Every
+              // Razorpay and real Paddle setting is blanked so nothing from backend/.env can reach a provider.
+              BILLING_ENABLED: "1",
+              BILLING_SANDBOX: "1",
+              PADDLE_CLIENT_TOKEN: FAKE_PADDLE.clientToken,
+              PADDLE_PRICE_PRO: FAKE_PADDLE.priceId,
+              PADDLE_WEBHOOK_SECRET: FAKE_PADDLE.webhookSecret,
+              PADDLE_API_KEY: "",
+              RAZORPAY_KEY_ID: "",
+              RAZORPAY_KEY_SECRET: "",
+              RAZORPAY_WEBHOOK_SECRET: "",
+              RAZORPAY_PLAN_PRO: "",
               // Blocked-network proof: every outbound request except to localhost goes to the deny proxy (Node's fetch and
               // http honour these with NODE_USE_ENV_PROXY).
               ...(BLOCK_NET

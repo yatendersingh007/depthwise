@@ -618,6 +618,14 @@ export default function Chart(props: Props) {
           const logical = chartRef.current ? xToLogical(chartRef.current, x) : null;
           return logical == null ? [] : priceLevelsAt(plotsRef.current, Math.round(logical));
         },
+        visibleRange: () => {
+          try {
+            const r = chartRef.current?.timeScale().getVisibleRange();
+            return r ? { from: r.from as number, to: r.to as number } : null;
+          } catch {
+            return null;
+          }
+        },
       }),
     [],
   );

@@ -46,6 +46,8 @@ test.describe("analyst unavailable", () => {
         }),
       );
     });
+    // The fixture-mode backend has a fake model configured (playwright.config.ts), so the "analyst is off" status is stubbed.
+    await page.route("**/api/ai/status", (route) => route.fulfill({ json: { enabled: false, signedIn: false, credits: null, byok: null } }));
     await openApp(page);
     await cell(page).click({ position: { x: 200, y: 200 } });
     await page.keyboard.press("Alt+y");

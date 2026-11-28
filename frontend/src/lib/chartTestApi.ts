@@ -1,8 +1,9 @@
 /**
  * e2e-only chart geometry (see e2e/qa.spec.ts): a cell publishes how to turn a price into its row,
  * so a spec can put a drawing next to an indicator line from the app's own numbers instead of
- * matching canvas pixels. A cell registers it only in development or when the page is opened as an
- * e2e run (`data-e2e="1"` on <html>, set by e2e/helpers.ts), so a normal production page never has it.
+ * matching canvas pixels, and can read the visible time range of each linked chart. A cell registers it
+ * only in development or when the page is opened as an e2e run (`data-e2e="1"` on <html>, set by
+ * e2e/helpers.ts), so a normal production page never has it.
  */
 export interface ChartTestBar {
   /** Open time of the bar, in seconds. */
@@ -24,6 +25,8 @@ export interface ChartTestApi {
   plotWidth(): number;
   /** The visible logical (bar index) range, or null before the chart has data. */
   logicalRange(): { from: number; to: number } | null;
+  /** The time span on screen in unix seconds (the time scale's visible range), or null before the chart has data. */
+  visibleRange(): { from: number; to: number } | null;
 }
 
 interface TestWindow extends Window {

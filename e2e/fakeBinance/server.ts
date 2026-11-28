@@ -50,6 +50,7 @@ import {
   unit,
   universe,
 } from "./data";
+import { FAKE_AI_REPLY } from "../fakeProviders";
 
 const PORT = Number(process.env.E2E_FAKE_BINANCE_PORT ?? 4299);
 const LOG_FILE = process.env.E2E_FAKE_BINANCE_LOG;
@@ -221,6 +222,8 @@ function onRequest(req: IncomingMessage, res: ServerResponse) {
 
   if (url.pathname === "/health") return send(res, 200, { ok: true, fake: "binance" });
   if (url.pathname === "/__fake/stats") return send(res, 200, { ...stats, now });
+  // The analyst's model provider (OpenAI-compatible Chat Completions): the e2e backend's AI_BASE_URL points here.
+  if (req.method === "POST" && url.pathname === "/ai/v1/chat/completions") return fakeChatCompletion(req, res);
   if (req.method !== "GET") return unknown(req, res, key);
 
   let handled = false;
@@ -230,6 +233,25 @@ function onRequest(req: IncomingMessage, res: ServerResponse) {
     handled = handleMarket("futures", m[1], url, res, now) || handleFutures(m[1], url, res, now);
   } else if ((m = /^\/futures\/data\/(.+)$/.exec(url.pathname))) handled = handleFutures(m[1], url, res, now);
   if (!handled) unknown(req, res, key);
+}
+
+/**
+ * A streamed Chat Completions answer with no tool calls: the reply in two text deltas, a stop, a usage
+ * chunk and [DONE]. Nothing leaves this machine and no real model or key is involved.
+ */
+function fakeChatCompletion(req: IncomingMessage, res: ServerResponse) {
+  req.resume();
+  req.on("end", () => {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+    const half = Math.floor(FAKE_AI_REPLY.length / 2);
+    const chunk = (obj: unknown) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    const base = { id: "chatcmpl-e2e", object: "chat.completion.chunk", model: "e2e-fake-model" };
+    chunk({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: FAKE_AI_REPLY.slice(0, half) }, finish_reason: null }] });
+    chunk({ ...base, choices: [{ index: 0, delta: { content: FAKE_AI_REPLY.slice(half) }, finish_reason: null }] });
+    chunk({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+    chunk({ ...base, choices: [], usage: { prompt_tokens: 10, completion_tokens: 12, total_tokens: 22 } });
+    res.end("data: [DONE]\n\n");
+  });
 }
 
 function unknown(req: IncomingMessage, res: ServerResponse, key: string) {
