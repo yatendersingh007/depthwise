@@ -540,7 +540,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys, users' own AI provider keys and the owner's cached Dhan token (AES-256-GCM). Changing it makes stored keys unreadable |
 | `DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET` | unset; the owner's own Dhan login (all three), used for `DHAN_OWNER_EMAILS` users. `DHAN_API_KEY` / `DHAN_API_SECRET` are read by nothing yet |
 | `DHAN_OWNER_EMAILS` | unset; comma-separated emails (confirmed only) that chart through the env Dhan login |
-| `DHAN_PUBLIC_FEED_LICENSED` | unset/off. `true` serves the owner's Dhan feed to every visitor: only with an exchange vendor licence on record |
+| `DHAN_PUBLIC_FEED_LICENSED` | unset/off in code. `true` serves the owner's Dhan feed to every visitor, signed in or not. Owner decision 2026-11-23: on for Depthwise, risk accepted (see .env.example and DEPLOY.md) |
 | `ALLOW_LIVE_TRADING` | unset; `true` allows mainnet keys and live mode (each user must still opt in with a typed confirmation) |
 | `BINANCE_TESTNET_REST`, `BINANCE_TESTNET_WS` | `https://testnet.binance.vision`, `wss://stream.testnet.binance.vision/ws` |
 | `BINANCE_TRADE_REST`, `BINANCE_TRADE_WS` | `https://api.binance.com`, `wss://stream.binance.com:9443/ws` (mainnet trading; separate from the market-data `BINANCE_REST`) |

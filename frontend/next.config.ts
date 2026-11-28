@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { pagePolicy, workerPolicy } from "./src/lib/csp";
+import { SECURITY_HEADERS } from "./src/lib/securityHeaders";
 
 const isDev = process.env.NODE_ENV !== "production";
 // Same defaults as src/lib/api.ts; the page may only talk to its own origin and the API.
@@ -18,7 +19,7 @@ const nextConfig: NextConfig = {
   headers() {
     return [
       // The policy (and the payment checkouts it allows) lives in src/lib/csp.ts (tested in csp.test.ts).
-      { source: "/:path*", headers: [{ key: "Content-Security-Policy", value: pagePolicy({ isDev, apiUrl, wsUrl }) }] },
+      { source: "/:path*", headers: [{ key: "Content-Security-Policy", value: pagePolicy({ isDev, apiUrl, wsUrl }) }, ...SECURITY_HEADERS] },
       // Listed last so it replaces the page policy on these paths.
       { source: "/_next/static/:path*", headers: [{ key: "Content-Security-Policy", value: workerPolicy() }] },
     ];
