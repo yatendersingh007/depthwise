@@ -1,6 +1,6 @@
 import { API_URL } from "./api";
 import { calendarFor, calendarIdFor, getCalendar, isOpen, type CalendarId } from "./calendar";
-import { precisionFor } from "./format";
+import { decimalsOf, formatPrice, precisionFor } from "./format";
 import { INTERVAL_SECONDS, TIMEFRAMES, type Interval } from "./types";
 
 /**
@@ -703,18 +703,7 @@ export const INDEX_LIKE_NOTE = "Crypto token. Not the listed stock, index or fun
 
 // ---- Price step ----------------------------------------------------------------------
 
-/**
- * Decimal places of a price step: 0.01 -> 2, 0.5 -> 1, 5 -> 0, 1e-8 -> 8, 0.25 -> 2, 0.025 -> 3.
- * Counted from the step's decimal digits, not its order of magnitude, so steps that aren't powers
- * of ten keep every digit they need (capped at 12).
- */
-export function decimalsOf(step: number): number {
-  if (!(step > 0) || !Number.isFinite(step)) return 0;
-  const frac = (step.toFixed(12).split(".")[1] ?? "").replace(/0+$/, "");
-  // Smaller than 12 places can show: as many as there are.
-  if (frac === "" && step < 1) return 12;
-  return frac.length;
-}
+export { decimalsOf };
 
 /**
  * Smallest price step for a market at `price` (data-step-6): the venue's own tick size once its
@@ -729,7 +718,20 @@ export function tickSizeFor(symbol: string, price: number): number {
 
 /** Decimal places prices of `symbol` are shown with: its tick size's, else what suits `price`. */
 export function pricePrecisionFor(symbol: string, price: number): number {
-  const tick = instruments.get(symbol)?.tickSize;
-  return tick ? decimalsOf(tick) : precisionFor(price);
+  return precisionFor(price, displayTickOf(symbol));
+}
+
+/**
+ * The tick size prices of `symbol` are shown with: its instrument's, else (Indian markets, whose
+ * instrument may not be loaded yet) a rupee-and-paise 0.01, so NSE prices never flip between
+ * 857.250 and 857.25.
+ */
+function displayTickOf(symbol: string): number | null {
+  return instruments.get(symbol)?.tickSize ?? (parseSymbol(symbol).exchange === "dhan" ? 0.01 : null);
+}
+
+/** A price of `symbol` as text, with the decimals of its tick size (857.25 on NSE, 0.08123 for a small coin). */
+export function formatPriceFor(symbol: string, price: number): string {
+  return formatPrice(price, displayTickOf(symbol));
 }
 

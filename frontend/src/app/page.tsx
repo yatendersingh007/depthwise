@@ -22,10 +22,10 @@ import { useToasts } from "@/hooks/useToasts";
 import { onStreamAccess, useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
 import { useIndiaAccessSync, useIndiaVersion } from "@/hooks/useIndiaData";
 import { accessOfError, INDIA_UNAVAILABLE, isIndianSymbol, refusedInBatch } from "@/lib/indianData";
-import { useVenues } from "@/lib/useVenues";
+import { useInstrument, useVenues } from "@/lib/useVenues";
 import { fetchTickers } from "@/lib/api";
-import { formatPct, formatPrice } from "@/lib/format";
-import { fallbackInterval, feedMetaOf, toOfferedVenue, type FeedMeta } from "@/lib/markets";
+import { formatPct } from "@/lib/format";
+import { fallbackInterval, feedMetaOf, formatPriceFor, toOfferedVenue, type FeedMeta } from "@/lib/markets";
 import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
 import type { OrderLine } from "@/lib/drawings";
@@ -149,6 +149,8 @@ export default function Home() {
   const count = LAYOUTS.find((l) => l.value === layout)!.count;
   const focus = Math.min(active, count - 1);
   const { symbol, interval, indicators, chartType, scale } = charts[focus];
+  // Re-render when the focused symbol's instrument (tick size) arrives, so the top-bar price takes its decimals.
+  useInstrument(symbol);
   const trading = usePaperTrading(symbol, toasts.push);
 
   // Restore saved state after mount (avoids SSR hydration mismatch), and again whenever cloud sync
@@ -434,7 +436,7 @@ export default function Home() {
             <div className="quote">
               {quote ? (
                 <>
-                  <span className="quote-price num">{formatPrice(quote.price)}</span>
+                  <span className="quote-price num">{formatPriceFor(symbol, quote.price)}</span>
                   <span className={`badge ${quote.changePct >= 0 ? "badge-up" : "badge-down"}`}>{formatPct(quote.changePct)}</span>
                   <FeedBadge symbol={symbol} feed={quoteFeed?.symbol === symbol ? quoteFeed.meta : null} />
                 </>

@@ -30,7 +30,7 @@ import { ChartFeed } from "@/lib/chartFeed";
 import type { Trade } from "@/lib/backtest";
 import { drawnIndicators, getCanvasModes, indicatorsEditable, useCanvasModes } from "@/lib/canvasModes";
 import { OrderLineLayer, type OrderLine } from "@/lib/drawings";
-import { compact, formatPct, formatPrice, precisionFor } from "@/lib/format";
+import { compact, formatPct, precisionFor } from "@/lib/format";
 import { DEFAULT_TOP_MARGIN, legendTopMargin, paneLayout, withPaneStretches, type IndicatorInstance } from "@/lib/indicatorModel";
 import { emptyHistory, record, redoStep, undoStep } from "@/features/indicators/history";
 import { COLORS, indicatorPlots, lineOptions, plotSignature as signatureOf, priceLevelsAt, type Plot } from "@/lib/plots";
@@ -48,7 +48,7 @@ import { useIndiaVersion } from "@/hooks/useIndiaData";
 import { accessOfError, isIndianSymbol, type IndiaAccess } from "@/lib/indianData";
 import IndiaUnavailable from "./IndiaUnavailable";
 import { FeedBadge } from "@/components/MarketBadges";
-import { calendarIdOf, decimalsOf, pricePrecisionFor, timezoneOf, type FeedMeta } from "@/lib/markets";
+import { calendarIdOf, decimalsOf, formatPriceFor, pricePrecisionFor, timezoneOf, type FeedMeta } from "@/lib/markets";
 import type { CalendarId } from "@/lib/calendar";
 import { exchangeTickLabel, exchangeTimeLabel } from "@/lib/calendarFormat";
 import { useInstrument } from "@/lib/useVenues";
@@ -941,10 +941,10 @@ export default function Chart(props: Props) {
           </span>
           {/* Replayed or plugin candles are not the live feed, so they never carry a LIVE badge. */}
           {!overridden && <FeedBadge symbol={symbol} feed={liveFeed} />}
-          <span className="legend-extra">O <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.o)}</b></span>
-          <span className="legend-extra">H <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.h)}</b></span>
-          <span className="legend-extra">L <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.l)}</b></span>
-          <span>C <b className={legend.change >= 0 ? "up" : "down"}>{formatPrice(legend.c)}</b></span>
+          <span className="legend-extra">O <b className={legend.change >= 0 ? "up" : "down"}>{formatPriceFor(symbol, legend.o)}</b></span>
+          <span className="legend-extra">H <b className={legend.change >= 0 ? "up" : "down"}>{formatPriceFor(symbol, legend.h)}</b></span>
+          <span className="legend-extra">L <b className={legend.change >= 0 ? "up" : "down"}>{formatPriceFor(symbol, legend.l)}</b></span>
+          <span>C <b className={legend.change >= 0 ? "up" : "down"}>{formatPriceFor(symbol, legend.c)}</b></span>
           <span className={legend.change >= 0 ? "up" : "down"}>{formatPct(legend.change)}</span>
           <span className="legend-extra">Vol <b>{compact(legend.v)}</b></span>
         </div>

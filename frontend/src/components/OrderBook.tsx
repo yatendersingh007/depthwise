@@ -2,12 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchDepth, fetchTrades } from "@/lib/api";
-import { compact, formatClock, formatPrice, formatQty, precisionFor } from "@/lib/format";
+import { compact, formatClock, formatQty } from "@/lib/format";
 import type { BookLevel, MarketTrade } from "@/lib/types";
 import { useDepthStream, useTradeStream } from "@/hooks/useMarketSocket";
-import { baseOf, isChartsOnly, quoteOf } from "@/lib/markets";
+import { baseOf, formatPriceFor, isChartsOnly, pricePrecisionFor, quoteOf, timezoneOf } from "@/lib/markets";
+import { useInstrument } from "@/lib/useVenues";
 import { accessOfError, INDIA_UNAVAILABLE } from "@/lib/indianData";
 import { roveKeys, rovingStop } from "@/lib/a11y";
+import { zoneLabel } from "@/lib/calendarFormat";
 
 interface Props {
   symbol: string;
@@ -34,6 +36,10 @@ function withTotals(levels: BookLevel[]): Row[] {
 export default function OrderBook({ symbol, onPickPrice }: Props) {
   // Indian (charts-only) markets have a book but no trade tape: the trades section is left out.
   const noTape = isChartsOnly(symbol);
+  // Prices take the instrument's tick decimals, trade times its exchange's zone (the chart's axis zone); re-read when it loads.
+  useInstrument(symbol);
+  const zone = timezoneOf(symbol);
+  const formatPrice = (n: number) => formatPriceFor(symbol, n);
   const [book, setBook] = useState<{ symbol: string; bids: BookLevel[]; asks: BookLevel[] } | null>(null);
   const [trades, setTrades] = useState<{ symbol: string; list: MarketTrade[] }>({ symbol, list: [] });
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +139,7 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
         <b className={last ? (last.sell ? "down" : "up") : ""}>{last ? formatPrice(last.price) : "—"}</b>
         {spread != null && bestAsk != null && (
           <span className="muted">
-            Spread {spread.toFixed(precisionFor(bestAsk))} ({((spread / bestAsk) * 100).toFixed(3)}%)
+            Spread {spread.toFixed(pricePrecisionFor(symbol, bestAsk))} ({((spread / bestAsk) * 100).toFixed(3)}%)
           </span>
         )}
       </div>
@@ -147,7 +153,7 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
       <div className="ob-head">
         <span>Price ({quote})</span>
         <span>Amount ({base})</span>
-        <span>Time</span>
+        <span title={`Trade times in ${zoneLabel(zone, Date.now())}, the chart's time zone`}>Time ({zoneLabel(zone, Date.now())})</span>
       </div>
       <div className="ob-trades" role="group" aria-label="Recent trades. Arrow keys move, Enter uses the price in the order ticket" onKeyDown={roveKeys(".ob-trades", "trades", setTradeKey)}>
         {tradeList.map((t) => (
@@ -160,11 +166,11 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
             onFocus={() => setTradeKey(`t${t.id}`)}
             onClick={() => onPickPrice?.(t.price)}
             title="Use this price in the order ticket"
-            aria-label={`${t.sell ? "Sell" : "Buy"} ${formatPrice(t.price)}, ${formatQty(t.qty)} ${base} at ${formatClock(t.time)}. Use in order ticket`}
+            aria-label={`${t.sell ? "Sell" : "Buy"} ${formatPrice(t.price)}, ${formatQty(t.qty)} ${base} at ${formatClock(t.time, zone)} ${zoneLabel(zone, t.time)}. Use in order ticket`}
           >
             <span className={t.sell ? "down" : "up"}>{formatPrice(t.price)}</span>
             <span>{formatQty(t.qty)}</span>
-            <span className="muted">{formatClock(t.time)}</span>
+            <span className="muted">{formatClock(t.time, zone)}</span>
           </button>
         ))}
         {tradeList.length === 0 && <div className="empty-state">Waiting for trades…</div>}

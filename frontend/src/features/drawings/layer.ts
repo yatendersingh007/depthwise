@@ -103,6 +103,12 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
     this.param?.requestUpdate();
   }
 
+  /** A drawing's time-axis label: the chart's own crosshair format, so it shows the axis's zone ("UTC", "IST"). */
+  private timeText(t: number): string {
+    const fmt = this.param?.chart.options().localization?.timeFormatter;
+    return fmt ? String(fmt(t as Time)) : formatTime(t);
+  }
+
   /** Visible drawings, bottom to top. */
   private visible(): Drawing[] {
     const { drawings, allHidden, editing } = this.state;
@@ -181,7 +187,7 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
       if (PRICE_AXIS_TYPES.has(d.type)) price.push(priceView(d.points[0].price, color));
       if (TIME_AXIS_TYPES.has(d.type)) {
         const t = d.points[0].time;
-        time.push({ coordinate: () => this.h.toX(t) ?? -100, text: () => formatTime(t), textColor: () => chartPalette().bg, backColor: color });
+        time.push({ coordinate: () => this.h.toX(t) ?? -100, text: () => this.timeText(t), textColor: () => chartPalette().bg, backColor: color });
       }
       if ((d.type === "long" || d.type === "short") && d.id === selected && d.points.length === 3) {
         const on = () => chartPalette().onColor;

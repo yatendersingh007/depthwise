@@ -9,6 +9,7 @@ import {
   loadInstrument,
   loadVenues,
   parseSymbol,
+  formatPriceFor,
   pricePrecisionFor,
   qualify,
   rememberInstruments,
@@ -121,5 +122,17 @@ describe("instruments: tick size, currency and clock (data-step-6)", () => {
     // Steps that aren't powers of ten keep every digit (100.25 must not show as 100.3).
     expect([0.25, 0.025, 0.0005, 2.5, 0.1 + 0.2].map(decimalsOf)).toEqual([2, 3, 4, 1, 1]);
     expect([0, -1, Infinity, 1e-14].map(decimalsOf)).toEqual([0, 0, 0, 12]);
+  });
+});
+
+describe("price text per symbol", () => {
+  it("uses the loaded instrument's tick, and two decimals for an Indian market whose instrument is not loaded yet", () => {
+    expect(formatPriceFor("DHAN:SBIN", 857.25)).toBe("857.25"); // not loaded: rupees and paise
+    rememberInstruments([{ id: "DHAN:NIFTY", baseAsset: "NIFTY", quoteAsset: "INR", tickSize: 0.05, timezone: "Asia/Kolkata" }]);
+    expect(formatPriceFor("DHAN:NIFTY", 25607.2)).toBe("25,607.20");
+    expect(pricePrecisionFor("DHAN:NIFTY", 25607.2)).toBe(2);
+    expect(formatPriceFor("XYZUSDT", 857.25)).toBe("857.250"); // crypto, not loaded: magnitude rule as before
+    rememberInstruments([{ id: "DOGEUSDT", baseAsset: "DOGE", quoteAsset: "USDT", tickSize: 0.00001 }]);
+    expect(formatPriceFor("DOGEUSDT", 0.08123)).toBe("0.08123");
   });
 });

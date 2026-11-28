@@ -15,6 +15,14 @@ function format(key: string, timeZone: string, opts: Intl.DateTimeFormatOptions)
 
 const part = (f: Intl.DateTimeFormat, ms: number, type: Intl.DateTimeFormatPartTypes) => f.formatToParts(ms).find((p) => p.type === type)?.value ?? "";
 
+/** Names Intl's en-US data gives as "GMT+5:30" (or nothing useful); the app labels every zone the same way: "UTC", "IST", "EST". */
+const ZONE_NAMES: Readonly<Record<string, string>> = { "Asia/Kolkata": "IST", "Asia/Calcutta": "IST" };
+
+/** The short label of a time zone at `ms`: "UTC" for crypto, "IST" for NSE and BSE, "EST"/"EDT" for New York. */
+export function zoneLabel(timeZone: string, ms: number): string {
+  return ZONE_NAMES[timeZone] ?? zoneAbbreviation(timeZone, ms);
+}
+
 /** "09:15": wall-clock time at `ms` in `timeZone`. */
 export function exchangeClock(ms: number, timeZone: string): string {
   const f = format("clock", timeZone, { hour: "2-digit", minute: "2-digit" });
@@ -25,7 +33,7 @@ export function exchangeClock(ms: number, timeZone: string): string {
 export function exchangeTimeLabel(sec: number, timeZone: string): string {
   const ms = sec * 1000;
   const f = format("full", timeZone, { weekday: "short", day: "2-digit", month: "short", year: "2-digit" });
-  return `${part(f, ms, "weekday")} ${part(f, ms, "day")} ${part(f, ms, "month")} ${part(f, ms, "year")} ${exchangeClock(ms, timeZone)} ${zoneAbbreviation(timeZone, ms)}`;
+  return `${part(f, ms, "weekday")} ${part(f, ms, "day")} ${part(f, ms, "month")} ${part(f, ms, "year")} ${exchangeClock(ms, timeZone)} ${zoneLabel(timeZone, ms)}`;
 }
 
 /**
