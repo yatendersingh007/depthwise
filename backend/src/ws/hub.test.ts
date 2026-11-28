@@ -376,3 +376,29 @@ describe("ws hub", () => {
     }
   });
 });
+
+describe("hub: per-connection bookkeeping", () => {
+  it("holds one entry for one stream however many ignored exchange or market words the frames carry", async () => {
+    await start({ maxSubscriptions: 5 });
+    const { ws, frames } = await connect();
+    const words = Array.from({ length: 300 }, (_, i) => `ab${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + (Math.floor(i / 26) % 26))}`);
+    // mark ignores exchange and market, so every one of these is the same stream.
+    for (const w of words) ws.send(JSON.stringify({ op: "sub", channel: "mark", symbol: "BTCUSDT", exchange: w, market: w }));
+    await until(() => hub.trackedIds() >= 1);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(frames).toEqual([]);
+    expect(hub.trackedIds()).toBeLessThanOrEqual(1);
+    ws.close();
+  });
+
+  it("still unsubscribes a stream however the venue words are spelled in the unsubscribe", async () => {
+    await start();
+    const { ws } = await connect();
+    ws.send(JSON.stringify({ op: "sub", channel: "ticker", symbol: "AAAUSDT", exchange: "binance" }));
+    await until(() => upstream.subscribe.mock.calls.length === 1);
+    ws.send(JSON.stringify({ op: "unsub", channel: "ticker", symbol: "AAAUSDT", exchange: "BINANCE", market: "spot" }));
+    await until(() => upstream.unsubscribe.mock.calls.length === 1);
+    expect(hub.trackedIds()).toBe(0);
+    ws.close();
+  });
+});

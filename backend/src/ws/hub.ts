@@ -83,6 +83,8 @@ interface Client {
   alive: boolean;
   /** The signed-in user, or null for an anonymous socket. */
   identity: HubIdentity | null;
+  /** What each subscribe message resolved to (message id -> entry key), so unsubscribing never needs the venue. */
+  resolved: Map<string, string>;
 }
 
 const entries = new Map<string, Entry>();
@@ -354,6 +356,18 @@ export function enforceKillSwitch() {
 }
 
 /**
+ * The identity of a subscribe message, built from what it resolves to rather than from the raw
+ * fields: words a channel ignores (exchange and market on mark and liquidations, a qualified
+ * symbol's own prefix) and spelling variants all give the same id, so a socket cannot grow its
+ * bookkeeping with frames that name the same stream. Null for a market that does not parse.
+ */
+function subscriptionId(msg: ClientMsg): string | null {
+  if (DERIV_CHANNELS.has(msg.channel)) return JSON.stringify([msg.channel, msg.symbol.toUpperCase(), msg.interval ?? null]);
+  const ref = parseMarketRef(msg.symbol, msg.exchange, msg.market);
+  return ref && JSON.stringify([msg.channel, ref.exchange, ref.market, ref.symbol, msg.interval ?? null]);
+}
+
+/**
  * Maps a client message to its upstream topic (null for an unknown market); throws a user-facing
  * message when it can't. A per-user provider (ProviderInfo.perUser, or a topic marked perUser)
  * needs a signed-in socket and gets a hub key that includes the user id.
@@ -463,6 +477,7 @@ export function attachHub(server: Server, opts: HubOptions) {
       invalid: 0,
       alive: true,
       identity: identify(req),
+      resolved: new Map(),
     };
     clients.set(ws, client);
     // Messages resolve asynchronously (OKX looks up instruments); keep each socket's order.
@@ -471,8 +486,7 @@ export function attachHub(server: Server, opts: HubOptions) {
     const run = (fn: () => void | Promise<void>) => {
       queue = queue.then(fn).catch((err) => console.error("[hub] message handler failed:", err));
     };
-    /** What each subscribe message resolved to, so unsubscribing never needs the venue. */
-    const resolved = new Map<string, string>();
+    const { resolved } = client;
     const subscriptionCount = () => client.keys.size + client.features.size;
 
     const handleFeature = async (msg: FeatureMsg) => {
@@ -523,10 +537,11 @@ export function attachHub(server: Server, opts: HubOptions) {
         else send(ws, errorFrame("invalid_message", "Expected {op, channel, symbol, interval?, exchange?, market?}"));
         return;
       }
-      const id = JSON.stringify([msg.channel, msg.symbol, msg.interval ?? null, msg.exchange ?? null, msg.market ?? null]);
+      const id = subscriptionId(msg);
       const where = { channel: msg.channel, symbol: msg.symbol };
       run(async () => {
         if (msg.op === "unsub") {
+          if (id === null) return;
           const key = resolved.get(id);
           resolved.delete(id);
           if (key) remove(ws, client, key);
@@ -548,7 +563,7 @@ export function attachHub(server: Server, opts: HubOptions) {
           if (refusal === "foreign") {
             return send(ws, errorFrame("subscription_failed", "This feed belongs to another account", where));
           }
-          resolved.set(id, r.key);
+          if (id !== null) resolved.set(id, r.key);
         } catch (err) {
           // A per-user broker feed the socket can't use says why (connect your account, sign in, token expired).
           const code = err instanceof BrokerAccessError ? err.code : "subscription_failed";
@@ -593,6 +608,12 @@ export function attachHub(server: Server, opts: HubOptions) {
   });
 
   return {
+    /** Subscribe-message ids the hub is holding across all sockets (diagnostics and tests). */
+    trackedIds(): number {
+      let n = 0;
+      for (const ws of wss.clients) n += clients.get(ws)?.resolved.size ?? 0;
+      return n;
+    },
     /** Disconnects every browser and stops accepting new sockets (graceful shutdown). */
     close() {
       for (const ws of wss.clients) ws.terminate();
