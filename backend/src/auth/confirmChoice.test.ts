@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startTestApp, type TestClient } from "../test/harness.js";
+import { linkTelegramChat, startTestApp, type TestClient } from "../test/harness.js";
 
 /**
  * Security S1b: opened without a session of the account, the confirm link asks the person to
@@ -32,7 +32,7 @@ async function registered(): Promise<{ owner: TestClient; id: string; token: str
   const reg = await owner.register(EMAIL, PASSWORD);
   expect(reg.status).toBe(201);
   const id: string = reg.body.user.id;
-  expect((await owner.put("/api/alerts/channels", { telegramChatId: "424242" })).status).toBe(200);
+  await linkTelegramChat(app.ctx, id, 424242);
   expect(
     (await owner.post("/api/alerts", { name: "x", symbol: "BTCUSDT", interval: "1h", conditions: [{ kind: "price", op: "crosses_above", value: 1 }] })).status,
   ).toBe(201);
