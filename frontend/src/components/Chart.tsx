@@ -545,10 +545,17 @@ export default function Chart(props: Props) {
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
 
+    // The width of the price axis, for overlays that must stay left of it (the link chip would hide its top label).
+    const wrapEl = el.closest<HTMLElement>(".chart-cell") ?? el.parentElement;
+    const syncAxisWidth = () => wrapEl?.style.setProperty("--axis-w", `${Math.max(0, Math.round(el.clientWidth - chart.timeScale().width()))}px`);
+    chart.timeScale().subscribeSizeChange(syncAxisWidth);
+    syncAxisWidth();
+
     chartRef.current = chart;
     volumeRef.current = volume;
     layerRef.current = layer;
     return () => {
+      chart.timeScale().unsubscribeSizeChange(syncAxisWidth);
       el.removeEventListener("pointerdown", onPointerDown, true);
       el.removeEventListener("mousedown", swallow, true);
       el.removeEventListener("touchstart", swallow, true);

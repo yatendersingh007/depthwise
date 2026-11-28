@@ -15,6 +15,8 @@ export interface Rect {
 export interface View {
   width: number;
   height: number;
+  /** Where drawings may paint: the pane minus the header and legend of a crowded cell (see plot.ts). */
+  plot: Rect;
   x(time: number): number | null;
   y(price: number): number | null;
   pt(a: Anchor): Pt | null;

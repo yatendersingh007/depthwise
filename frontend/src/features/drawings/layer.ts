@@ -15,6 +15,7 @@ import { hitDrawing, type Part } from "./hit";
 import type { Drawing } from "./model";
 import type { Pt } from "./geometry";
 import { paintDrawing, paintPointerDot } from "./paint";
+import { plotRect, topInset } from "./plot";
 import type { Rect, View } from "./screen";
 import { styleOf } from "./tools";
 
@@ -120,9 +121,12 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
     if (!p) return null;
     const series = p.series;
     const y = (price: number) => series.priceToCoordinate(price);
+    const width = this.width || p.chart.timeScale().width();
+    const height = this.height || p.chart.panes()[0]?.getHeight() || 0;
     return {
-      width: this.width || p.chart.timeScale().width(),
-      height: this.height || p.chart.panes()[0]?.getHeight() || 0,
+      width,
+      height,
+      plot: plotRect(width, height, this.inset(height)),
       x: this.h.toX,
       y,
       pt: (a) => {
@@ -138,6 +142,21 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
       tick: this.tick(),
       boxes: this.boxes,
     };
+  }
+
+  /**
+   * Room kept clear at the top of the pane: in a grid cell, the OHLC legend and the indicator legend
+   * float over the pane's top-left, so drawings stop below them (the candles do the same).
+   */
+  private inset(paneHeight: number): number {
+    const el = this.param?.chart.chartElement();
+    const wrap = el?.closest<HTMLElement>(".chart-wrap");
+    if (!el || !wrap) return 0;
+    const crowded = (wrap.closest(".chart-grid")?.className.match(/layout-(\w+)/)?.[1] ?? "1") !== "1";
+    const top = el.getBoundingClientRect().top;
+    let bottom = 0;
+    for (const legend of wrap.querySelectorAll(":scope > .legend, :scope > .ix-legend")) bottom = Math.max(bottom, legend.getBoundingClientRect().bottom - top);
+    return topInset(crowded, bottom, paneHeight);
   }
 
   /** The price axis step (its minMove), else the app-wide step for the last close. */
@@ -208,6 +227,11 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
       const v = this.view();
       if (!v) return;
       const { preview, selected, hovered } = this.state;
+      // Everything below paints inside the plot: nothing spills onto the header, legend or price axis.
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(v.plot.x, v.plot.y, v.plot.w, v.plot.h);
+      ctx.clip();
       for (const d of this.visible()) {
         ctx.save();
         paintDrawing(ctx, d, v, { selected: d.id === selected, hovered: d.id === hovered && this.state.interactive });
@@ -226,6 +250,7 @@ export class DrawingsLayer implements ISeriesPrimitive<Time> {
         ctx.restore();
       }
       if (this.state.pointer) paintPointerDot(ctx, this.state.pointer, v);
+      ctx.restore();
     });
   }
 }

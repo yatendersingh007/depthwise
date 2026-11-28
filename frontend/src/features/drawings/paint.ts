@@ -22,6 +22,7 @@ import {
 } from "./geometry";
 import { fibExtSpan, handlesOf, xAtLogical } from "./hit";
 import type { Drawing, PositionSizing } from "./model";
+import { placeLabel, shiftInto } from "./plot";
 import { boxOf, channelLine, pitchforkLines, positionGeom, screenPts, type Rect, type View } from "./screen";
 import { DASH_PATTERNS, DEFAULT_STAMP, fibColor, isSticker, styleOf } from "./tools";
 
@@ -83,13 +84,28 @@ const withPts = (fn: (ctx: Ctx, pts: Pt[], d: Drawing, v: View, s: PaintState) =
 /** Optional caption of lines and shapes, above the midpoint of a-b. */
 function label(ctx: Ctx, d: Drawing, v: View, at: Pt, align: CanvasTextAlign = "center") {
   if (!d.text) return;
-  caption(ctx, d.text, at.x, at.y - 6, styleOf(d, v.palette).color, v, align, "bottom");
+  caption(ctx, d.text, at.x, at.y - 6, styleOf(d, v.palette).color, v, align, "bottom", 12, at.y);
 }
 
-function caption(ctx: Ctx, text: string, x: number, y: number, color: string, v: View, align: CanvasTextAlign, baseline: CanvasTextBaseline, size = 12) {
+/**
+ * Outlined text. With `lineY` (the y of the line the text labels) it stays inside the plot: flipped
+ * to the other side of its line near the top or bottom edge, slid in from the sides, and left out
+ * when its line is out of the plot altogether.
+ */
+function caption(ctx: Ctx, text: string, x: number, y: number, color: string, v: View, align: CanvasTextAlign, baseline: CanvasTextBaseline, size = 12, lineY?: number) {
   ctx.save();
   ctx.setLineDash([]);
   ctx.font = fontOf(v, size);
+  if (lineY != null && (baseline === "top" || baseline === "bottom" || baseline === "middle")) {
+    const spot = placeLabel({ x, y, lineY }, { w: ctx.measureText(text).width, h: size + 2 }, align, baseline, v.plot);
+    if (!spot) {
+      ctx.restore();
+      return;
+    }
+    x = spot.x;
+    y = spot.y;
+    baseline = spot.baseline;
+  }
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
   ctx.lineWidth = 3;
@@ -107,6 +123,9 @@ function chip(ctx: Ctx, lines: string[], cx: number, y: number, bg: string, fg: 
   ctx.font = fontOf(v, 11);
   const w = Math.max(...lines.map((t) => ctx.measureText(t).width)) + 16;
   const h = lines.length * 14 + 8;
+  const shift = shiftInto({ x: cx - w / 2, y, w, h }, v.plot);
+  cx += shift.dx;
+  y += shift.dy;
   const r = { x: cx - w / 2, y, w, h };
   ctx.fillStyle = bg;
   roundRect(ctx, r.x, r.y, r.w, r.h, 5);
@@ -223,7 +242,7 @@ function paintFibLevels(ctx: Ctx, v: View, levels: number[], priceAt: (level: nu
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     line(ctx, left, y, right, y);
-    caption(ctx, `${levels[i]} (${v.format(priceAt(levels[i]))})`, left + 4, y - 2, color, v, "left", "bottom", 11);
+    caption(ctx, `${levels[i]} (${v.format(priceAt(levels[i]))})`, left + 4, y - 2, color, v, "left", "bottom", 11, y);
   });
   ctx.restore();
 }
@@ -343,8 +362,8 @@ function paintPlannerCard(ctx: Ctx, card: { title: string; rows: PlannerRow[] },
   const w = Math.max(titleW, labelW + 12 + valueW) + CARD_PAD * 2 + 6;
   const h = CARD_PAD * 2 + CARD_ROW * (card.rows.length + 1) + 2;
   let x = at.x + 12;
-  if (x + w > v.width - 4) x = Math.max(4, at.x - 12 - w);
-  const y = Math.max(4, Math.min(at.y - h / 2, v.height - h - 4));
+  if (x + w > v.plot.x + v.plot.w - 4) x = Math.max(v.plot.x + 4, at.x - 12 - w);
+  const y = Math.max(v.plot.y + 4, Math.min(at.y - h / 2, v.plot.y + v.plot.h - h - 4));
   const r = { x, y, w, h };
 
   ctx.fillStyle = palette.card;
@@ -469,7 +488,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
     const x = v.x(d.points[0].time);
     if (x == null) return;
     line(ctx, x, 0, x, v.height);
-    if (d.text) caption(ctx, d.text, x + 6, 8, styleOf(d, v.palette).color, v, "left", "top");
+    if (d.text) caption(ctx, d.text, x + 6, v.plot.y + 8, styleOf(d, v.palette).color, v, "left", "top");
   },
   cross: withPts((ctx, [a], _d, v) => {
     line(ctx, 0, a.y, v.width, a.y);
@@ -536,7 +555,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       seg(ctx, l);
-      caption(ctx, String(FIB_CHANNEL[i]), l[0].x - 4, l[0].y, color, v, "right", "middle", 11);
+      caption(ctx, String(FIB_CHANNEL[i]), l[0].x - 4, l[0].y, color, v, "right", "middle", 11, l[0].y);
     });
     ctx.restore();
   }),
@@ -548,7 +567,7 @@ const PAINTERS: Record<Drawing["type"], Painter> = {
       const x = xAtLogical(v, l);
       if (x == null || x < -2 || x > v.width + 2) return;
       line(ctx, x, 0, x, v.height);
-      caption(ctx, String(FIB_SEQUENCE[i]), x + 4, 8, styleOf(d, v.palette).color, v, "left", "top", 11);
+      caption(ctx, String(FIB_SEQUENCE[i]), x + 4, v.plot.y + 8, styleOf(d, v.palette).color, v, "left", "top", 11);
     });
   },
   gannFan: withPts((ctx, [a, b], d, v) => {
