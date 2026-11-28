@@ -104,6 +104,25 @@ const RULES_TTL_MS = 10 * 60_000;
 const TIME_SYNC_MS = 10 * 60_000;
 /** exchangeInfo is public and identical for every user: cache per REST base and symbol. */
 const rulesCache = new Map<string, { at: number; rules: SymbolRules }>();
+/** Symbols the exchange said it does not list (key -> when), remembered so probing costs nothing upstream. */
+const unknownSymbols = new Map<string, number>();
+/** Hard cap on remembered misses, since the probed names are caller-chosen. */
+const MAX_UNKNOWN_SYMBOLS = 2000;
+const LISTING_RETRY_MS = 30_000;
+interface SymbolListing {
+  expires: number;
+  symbols: Promise<Set<string> | null>;
+}
+const listings = new Map<string, SymbolListing>();
+
+const unknownSymbol = (symbol: string) => new ExchangeError("rejected", `Unknown symbol ${symbol} on this exchange`, -1121);
+
+function rememberUnknown(key: string): void {
+  unknownSymbols.delete(key);
+  unknownSymbols.set(key, Date.now());
+  // Map iteration is insertion order, so the first key is the oldest miss.
+  if (unknownSymbols.size > MAX_UNKNOWN_SYMBOLS) unknownSymbols.delete(unknownSymbols.keys().next().value as string);
+}
 
 /** Signed Binance Spot REST client for one key pair, with server-time offset tracking. */
 export class SpotClient {
@@ -166,13 +185,57 @@ export class SpotClient {
     throw err;
   }
 
+  /**
+   * The symbols this exchange lists, shared by every client of one REST base and refreshed every
+   * 10 minutes (one weight-4 call). null while it is unavailable: lookups then go to the exchange
+   * as before, and the listing is retried no sooner than every 30 seconds.
+   */
+  private knownSymbols(): Promise<Set<string> | null> {
+    const now = Date.now();
+    let listing = listings.get(this.o.rest);
+    if (!listing || listing.expires <= now) {
+      const next: SymbolListing = { expires: now + RULES_TTL_MS, symbols: Promise.resolve(null) };
+      next.symbols = this.request<{ symbol: string }[]>("GET", "/api/v3/ticker/price", {}, "none", CRITICAL(4)).then(
+        (list) => {
+          if (Array.isArray(list) && list.length > 0) return new Set(list.map((s) => s.symbol));
+          next.expires = Date.now() + LISTING_RETRY_MS;
+          return null;
+        },
+        () => {
+          next.expires = Date.now() + LISTING_RETRY_MS;
+          return null;
+        },
+      );
+      listings.set(this.o.rest, (listing = next));
+    }
+    return listing.symbols;
+  }
+
   async rules(symbol: string): Promise<SymbolRules> {
     const key = `${this.o.rest}|${symbol}`;
     const hit = rulesCache.get(key);
     if (hit && Date.now() - hit.at < RULES_TTL_MS) return hit.rules;
-    const info = await this.request<{ symbols: RawSymbolInfo[] }>("GET", "/api/v3/exchangeInfo", { symbol }, "none", CRITICAL(20));
+    const miss = unknownSymbols.get(key);
+    if (miss !== undefined && Date.now() - miss < RULES_TTL_MS) throw unknownSymbol(symbol);
+    // Nothing weighted goes out for a symbol the exchange does not list: made-up names would
+    // otherwise cost a weight-20 exchangeInfo call each, against the budget every user shares.
+    const known = await this.knownSymbols();
+    if (known && !known.has(symbol)) {
+      rememberUnknown(key);
+      throw unknownSymbol(symbol);
+    }
+    let info: { symbols: RawSymbolInfo[] };
+    try {
+      info = await this.request<{ symbols: RawSymbolInfo[] }>("GET", "/api/v3/exchangeInfo", { symbol }, "none", CRITICAL(20));
+    } catch (err) {
+      if (err instanceof ExchangeError && err.code === -1121) rememberUnknown(key);
+      throw err;
+    }
     const raw = info.symbols?.find((s) => s.symbol === symbol);
-    if (!raw) throw new ExchangeError("rejected", `Unknown symbol ${symbol} on this exchange`, -1121);
+    if (!raw) {
+      rememberUnknown(key);
+      throw unknownSymbol(symbol);
+    }
     const rules = parseRules(raw);
     rulesCache.set(key, { at: Date.now(), rules });
     return rules;
