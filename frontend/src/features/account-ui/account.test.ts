@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { grants, inQuietHours, type NotificationPrefs } from "../../lib/account";
 import type { PlanLimits } from "../../lib/auth";
-import { initials, passwordScore, syncLabel, timeAgo } from "./format";
+import { checkCredentials, initials, passwordScore, syncLabel, timeAgo } from "./format";
 import { planRows } from "./planCopy";
 
 const prefs = (enabled: boolean, start: string, end: string): NotificationPrefs => ({ sound: true, quietHours: { enabled, start, end } });
@@ -83,5 +83,31 @@ describe("plan copy", () => {
       "Cloud sync: 100 items, 4 MB",
     ]);
     expect(rows.filter((r) => !r.included).map((r) => r.feature)).toEqual(["webhooks", "portfolioBacktests"]);
+  });
+});
+
+describe("checkCredentials (noValidate sign-in and register)", () => {
+  it("lets a filled form through", () => {
+    expect(checkCredentials("signin", "a@b.co", "x")).toBeNull();
+    expect(checkCredentials("register", " a@b.co ", "longenough")).toBeNull();
+    expect(checkCredentials("forgot", "a@b.co", "")).toBeNull();
+  });
+
+  it("reports empty fields inline instead of the browser's bubble", () => {
+    const both = checkCredentials("signin", "", "");
+    expect(both?.fields).toEqual({ email: "Enter your email address", password: "Enter your password" });
+    expect(both?.message).toBe("Fill in your email and password to continue.");
+    expect(checkCredentials("signin", "a@b.co", "")).toEqual({ message: "Enter your password.", fields: { password: "Enter your password" } });
+    expect(checkCredentials("register", "a@b.co", "")?.fields.password).toBe("Choose a password");
+    expect(checkCredentials("forgot", "  ", "")).toEqual({ message: "Enter your email address.", fields: { email: "Enter your email address" } });
+  });
+
+  it("checks the address shape and the register length", () => {
+    expect(checkCredentials("signin", "not-an-email", "x")?.fields.email).toBe("Enter a valid email address");
+    expect(checkCredentials("register", "a@b.co", "short")).toEqual({
+      message: "Use at least 8 characters for your password.",
+      fields: { password: "At least 8 characters" },
+    });
+    expect(checkCredentials("signin", "a@b.co", "short")).toBeNull(); // sign-in has no length rule
   });
 });

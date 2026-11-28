@@ -13,6 +13,29 @@ async function openSignIn(page: Page) {
 }
 
 test.describe("account", () => {
+  test("empty Sign in and Register show the dialog's own inline errors, not the browser's bubble", async ({ page }) => {
+    await openApp(page);
+    const dialog = await openSignIn(page);
+    await expect(dialog.locator("form")).toHaveJSProperty("noValidate", true);
+    await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(dialog.getByRole("alert").filter({ hasText: "Fill in your email and password to continue." })).toBeVisible();
+    await expect(dialog.getByText("Enter your email address")).toBeVisible();
+    await expect(dialog.getByText("Enter your password")).toBeVisible();
+    // No native "Please fill in this field": the inputs are not flagged by the browser.
+    await expect(dialog.getByLabel("Email")).toHaveJSProperty("validationMessage", "");
+    await expect(dialog.getByLabel("Email")).toHaveAttribute("aria-invalid", "true");
+
+    await dialog.getByRole("button", { name: "Create a free account" }).click();
+    await expect(dialog.getByRole("heading", { name: "Create your account" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Create account" }).click();
+    await expect(dialog.getByText("Enter your email address")).toBeVisible();
+    await expect(dialog.getByText("Choose a password")).toBeVisible();
+    await dialog.getByLabel("Email").fill("someone@example.com");
+    await dialog.getByPlaceholder("At least 8 characters").fill("short");
+    await dialog.getByRole("button", { name: "Create account" }).click();
+    await expect(dialog.getByText("Use at least 8 characters for your password.")).toBeVisible();
+  });
+
   test("sign up, confirm the email, forget and reset the password", async ({ page, browser, request }) => {
     const email = uniqueEmail("signup");
     await openApp(page);

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ANTHROPIC_KEY_RE, deleteByok, onByokChange, saveByok, testByok, type ProviderOption, type SavedKey } from "./api";
 import {
+  aiUnavailableMessage,
   allowedEfforts,
   answeredByLine,
   baseUrlError,
@@ -231,5 +232,21 @@ describe("model and effort selection", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("aiUnavailableMessage", () => {
+  it("tells users the analyst is off without any developer detail", () => {
+    for (const byok of [null, undefined, { available: false }, { available: true }]) {
+      const m = aiUnavailableMessage(byok);
+      expect(m.text).toBe("Ask AI isn\u2019t available right now.");
+      expect(`${m.text} ${m.hint ?? ""}`).not.toMatch(/ANTHROPIC_API_KEY|API_KEY|environment|restart|backend|server/i);
+    }
+  });
+
+  it("points a signed-in user who may save a key of their own to Settings, and nobody else", () => {
+    expect(aiUnavailableMessage({ available: true }).hint).toMatch(/own AI provider key.*Settings/);
+    expect(aiUnavailableMessage({ available: false }).hint).toBeNull();
+    expect(aiUnavailableMessage(null).hint).toBeNull();
   });
 });

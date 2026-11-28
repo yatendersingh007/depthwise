@@ -8,7 +8,7 @@ import { fetchProviders, googleSignInUrl } from "@/lib/auth";
 import type { OverlayProps } from "@/lib/registry";
 import { useWorkspace } from "@/lib/workspace";
 import { requestPasswordReset, toFormError, type FormError } from "./api";
-import { PASSWORD_SCORE_LABEL, passwordScore } from "./format";
+import { checkCredentials, PASSWORD_SCORE_LABEL, passwordScore } from "./format";
 import { useFocusTrap, useNow, useReducedMotion } from "./hooks";
 import Field, { PasswordToggle } from "./Field";
 import { AccountIcon } from "./icons";
@@ -159,12 +159,14 @@ export default function SignInDialog({ data, close }: OverlayProps) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting || phase !== "idle") return;
-    if (mode === "forgot") {
-      await sendResetLink();
+    // The form is noValidate: problems show inline in the dialog's own style, not as a browser bubble.
+    const issues = checkCredentials(mode, email, password);
+    if (issues) {
+      setError(issues);
       return;
     }
-    if (mode === "register" && password.length < 8) {
-      setError({ message: "Use at least 8 characters for your password.", fields: { password: "At least 8 characters" } });
+    if (mode === "forgot") {
+      await sendResetLink();
       return;
     }
     setSubmitting(true);
@@ -267,7 +269,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                       </button>
                     </div>
                   ) : (
-                    <form className={styles.form} onSubmit={submit}>
+                    <form className={styles.form} onSubmit={submit} noValidate>
                       {mode === "register" && (
                         <Field label="Display name" hint="Optional" icon="user" error={fieldErr("displayName")}>
                           <input
@@ -286,7 +288,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                           type="email"
                           autoComplete="email"
                           inputMode="email"
-                          required
+                          aria-required="true"
                           autoFocus
                           placeholder="you@example.com"
                           value={email}
@@ -303,8 +305,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                           <input
                             type={showPw ? "text" : "password"}
                             autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                            required
-                            minLength={mode === "register" ? 8 : undefined}
+                            aria-required="true"
                             placeholder={mode === "signin" ? "Your password" : "At least 8 characters"}
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}

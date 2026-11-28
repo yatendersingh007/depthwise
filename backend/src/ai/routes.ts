@@ -480,7 +480,9 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   router.post("/chat", express.json({ limit: "96kb" }), requireAuth, async (req, res) => {
     const user = currentUser(req);
     if (!serverReady && !hasOwnKey(user.id)) {
-      res.status(503).json({ error: "The AI analyst is not configured on this server (AI_API_KEY is not set).", code: "ai_disabled" });
+      // The reason (AI_API_KEY unset) is for operators: it stays in the log, not in what a user reads.
+      console.warn("[ai] chat refused: the analyst is not configured (AI_API_KEY is not set)");
+      res.status(503).json({ error: "Ask AI isn\u2019t available right now.", code: "ai_disabled" });
       return;
     }
     const parsed = chatBodySchema.safeParse(req.body);

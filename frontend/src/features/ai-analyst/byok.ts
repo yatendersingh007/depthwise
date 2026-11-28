@@ -224,3 +224,15 @@ export function answeredByLine(a: AnsweredBy): string {
   if (a.effort) parts.push(`${effortLabel(a.effort).toLowerCase()} effort`);
   return parts.join(" · ");
 }
+
+/**
+ * What the panel says when the analyst is off (no server key, and the user has none of their own):
+ * a neutral line for everyone. Only a signed-in user who may save a key of their own is pointed at
+ * Settings → AI; how the server is configured stays in its logs and docs.
+ */
+export function aiUnavailableMessage(byok: { available: boolean } | null | undefined): { text: string; hint: string | null } {
+  return {
+    text: "Ask AI isn\u2019t available right now.",
+    hint: byok?.available ? "You can also use your own AI provider key (Anthropic, OpenAI, OpenRouter and others): add it in Settings \u2192 AI." : null,
+  };
+}

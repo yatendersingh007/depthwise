@@ -53,3 +53,31 @@ export function passwordScore(pw: string): number {
   return Math.min(score, 4);
 }
 export const PASSWORD_SCORE_LABEL = ["", "Too short", "Okay", "Good", "Strong"];
+
+/** A field-level problem found before anything is sent: the dialog shows it inline, not as a browser bubble. */
+export interface CredentialIssues {
+  message: string;
+  fields: Record<string, string>;
+}
+
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Checks the sign-in, register and forgot-password forms (which are noValidate). Returns null when
+ * the values can be sent. The server stays the authority on what an account may use.
+ */
+export function checkCredentials(mode: "signin" | "register" | "forgot", email: string, password: string): CredentialIssues | null {
+  const fields: Record<string, string> = {};
+  const mail = email.trim();
+  if (!mail) fields.email = "Enter your email address";
+  else if (!EMAIL_SHAPE.test(mail)) fields.email = "Enter a valid email address";
+  if (mode !== "forgot") {
+    if (!password) fields.password = mode === "signin" ? "Enter your password" : "Choose a password";
+    else if (mode === "register" && password.length < 8) fields.password = "At least 8 characters";
+  }
+  const keys = Object.keys(fields);
+  if (keys.length === 0) return null;
+  if (keys.length > 1) return { message: "Fill in your email and password to continue.", fields };
+  if (fields.password === "At least 8 characters") return { message: "Use at least 8 characters for your password.", fields };
+  return { message: `${fields[keys[0]]}.`, fields };
+}

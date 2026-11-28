@@ -11,7 +11,7 @@ import { intervalLabel } from "@/lib/types";
 import { isChartsOnly } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
 import { contextIndicators, onByokChange } from "./api";
-import { answeredByLine } from "./byok";
+import { aiUnavailableMessage, answeredByLine } from "./byok";
 import { dataUsedLine } from "./dataUsed";
 import { AI_PANEL_KEY, AI_RANGE_KEY, escapeStep } from "./keys";
 import { Markdown } from "./Markdown";
@@ -483,10 +483,11 @@ function Body({
     );
   }
   if (!status.status.enabled) {
+    const off = aiUnavailableMessage(status.status.byok);
     return (
-      <div className="empty-state">
-        The AI analyst isn&apos;t set up on this server yet. Add an <code>ANTHROPIC_API_KEY</code> to the backend environment and restart it to turn it on.
-        {status.status.byok?.available && <> You can also use your own AI provider key (Anthropic, OpenAI, OpenRouter and others): add it in Settings → AI.</>}
+      <div className="empty-state" data-testid="ai-unavailable">
+        {off.text}
+        {off.hint && <> {off.hint}</>}
       </div>
     );
   }
