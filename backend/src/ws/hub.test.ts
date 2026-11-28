@@ -382,12 +382,15 @@ describe("hub: per-connection bookkeeping", () => {
     await start({ maxSubscriptions: 5 });
     const { ws, frames } = await connect();
     const words = Array.from({ length: 300 }, (_, i) => `ab${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + (Math.floor(i / 26) % 26))}`);
-    // mark ignores exchange and market, so every one of these is the same stream.
-    for (const w of words) ws.send(JSON.stringify({ op: "sub", channel: "mark", symbol: "BTCUSDT", exchange: w, market: w }));
-    await until(() => hub.trackedIds() >= 1);
-    await new Promise((r) => setTimeout(r, 200));
+    // A qualified symbol carries its own venue, so the exchange and market words beside it are ignored: every frame is the same stream.
+    // (Not "mark": that channel resolves against the real futures symbol list, which would make this test depend on the network.)
+    for (const w of words) ws.send(JSON.stringify({ op: "sub", channel: "ticker", symbol: "BINANCE:AAAUSDT", exchange: w, market: w }));
+    // A socket handles its frames in order, so once a sentinel sub after them has been resolved all 300 have been processed.
+    ws.send(JSON.stringify({ op: "sub", channel: "ticker", symbol: "BBBUSDT", exchange: "binance" }));
+    for (let i = 0; i < 400 && hub.trackedIds() < 2; i++) await new Promise((r) => setTimeout(r, 10));
     expect(frames).toEqual([]);
-    expect(hub.trackedIds()).toBeLessThanOrEqual(1);
+    // One entry for the stream however its 300 frames spelled the ignored words, plus the sentinel.
+    expect(hub.trackedIds()).toBe(2);
     ws.close();
   });
 
@@ -395,10 +398,10 @@ describe("hub: per-connection bookkeeping", () => {
     await start();
     const { ws } = await connect();
     ws.send(JSON.stringify({ op: "sub", channel: "ticker", symbol: "AAAUSDT", exchange: "binance" }));
-    await until(() => upstream.subscribe.mock.calls.length === 1);
+    await until(() => hub.trackedIds() === 1);
     ws.send(JSON.stringify({ op: "unsub", channel: "ticker", symbol: "AAAUSDT", exchange: "BINANCE", market: "spot" }));
-    await until(() => upstream.unsubscribe.mock.calls.length === 1);
-    expect(hub.trackedIds()).toBe(0);
+    // State, not the shared upstream mock's call count: a previous test's socket cleanup can land on that mock late.
+    await until(() => hub.trackedIds() === 0);
     ws.close();
   });
 });
