@@ -138,6 +138,13 @@ export function markerRun(lab: Pick<LabState, "backtest" | "prefs" | "viewers">,
   return backtest.status === "done" && prefs.showMarkers && viewers > 0 && active && backtest.context.interval === interval ? backtest : null;
 }
 
+/**
+ * The glyphs are painted below the Paper order lines (position, stop, target, working orders), which are "top":
+ * with both on "top" the later-attached glyph layer printed over a line's label box and its close button. Hit
+ * tests stay "top" (see `hitTest`), so a glyph is still clickable where nothing else is.
+ */
+export const GLYPH_Z_ORDER = "normal" as const;
+
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 type Candleish = { time: number; high: number; low: number };
 
@@ -149,7 +156,7 @@ interface Hit {
 }
 
 /** Draws trade glyphs on the price pane and reports them to hit tests, so a click selects the trade. */
-class TradeGlyphLayer implements ISeriesPrimitive<Time> {
+export class TradeGlyphLayer implements ISeriesPrimitive<Time> {
   private param: SeriesAttachedParameter<Time> | null = null;
   private glyphs: LabGlyph[] = [];
   private candles: readonly Candleish[] = [];
@@ -158,7 +165,7 @@ class TradeGlyphLayer implements ISeriesPrimitive<Time> {
 
   constructor(private palette: ChartPalette) {
     const renderer: IPrimitivePaneRenderer = { draw: (t) => this.draw(t) };
-    this.views = [{ zOrder: () => "top", renderer: () => renderer }];
+    this.views = [{ zOrder: () => GLYPH_Z_ORDER, renderer: () => renderer }];
   }
 
   attached(p: SeriesAttachedParameter<Time>) {

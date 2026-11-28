@@ -5,6 +5,8 @@
  * e2e run (`data-e2e="1"` on <html>, set by e2e/helpers.ts), so a normal production page never has it.
  */
 export interface ChartTestBar {
+  /** Open time of the bar, in seconds. */
+  time: number;
   open: number;
   high: number;
   low: number;
@@ -18,6 +20,10 @@ export interface ChartTestApi {
   barAt(x: number): ChartTestBar | null;
   /** The price-pane indicator lines at that bar: the extra targets "+ Indicators" snapping uses. */
   levelsAt(x: number): number[];
+  /** Width in CSS pixels of the plot area (the time scale), i.e. the chart without its price axis. */
+  plotWidth(): number;
+  /** The visible logical (bar index) range, or null before the chart has data. */
+  logicalRange(): { from: number; to: number } | null;
 }
 
 interface TestWindow extends Window {

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { legend, legendFeedBadge, openApp, shot } from "./helpers";
+import { cell, legend, legendFeedBadge, openApp, shot } from "./helpers";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
 
@@ -114,6 +114,53 @@ test.describe("phone (390 px)", () => {
       await tab.tap();
       await expect(tab).toHaveAttribute("aria-selected", "true");
     }
+  });
+
+  test("the Quick bar can be dragged by touch, stays on the chart and keeps its spot after a reload", async ({ page }) => {
+    // Star two tools so the bar shows (the saved preference is read on load).
+    await page.evaluate(() => localStorage.setItem("tradeview:drawings-ui", JSON.stringify({ favorites: ["trend", "hline"] })));
+    await page.reload();
+    await expect(legend(page)).toBeVisible({ timeout: 90_000 });
+    const bar = page.getByRole("toolbar", { name: /^Quick bar/ });
+    const grip = page.getByRole("button", { name: "Move the Quick bar" });
+    await expect(grip).toBeVisible();
+    const before = (await bar.boundingBox())!;
+    const g = (await grip.boundingBox())!;
+    const [x, y] = [g.x + g.width / 2, g.y + g.height / 2];
+
+    // A real touch drag (Playwright's touchscreen can only tap): down on the grip, move, lift. The grip must keep the
+    // gesture (touch-action: none) instead of letting the browser scroll, which would cancel the pointer.
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", px?: number, py?: number) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: px == null ? [] : [{ x: px, y: py! }] });
+    await touch("touchStart", x, y);
+    for (let i = 1; i <= 10; i++) await touch("touchMove", x - i * 6, y + i * 18);
+    await touch("touchEnd");
+
+    await expect.poll(async () => (await bar.boundingBox())!.y, { message: "the bar follows the finger" }).toBeGreaterThan(before.y + 120);
+    const after = (await bar.boundingBox())!;
+    expect(after.x, "it also moved left").toBeLessThan(before.x - 20);
+    // Still wholly inside the chart cell.
+    const chart = (await cell(page).boundingBox())!;
+    expect(after.x).toBeGreaterThanOrEqual(chart.x);
+    expect(after.y).toBeGreaterThanOrEqual(chart.y);
+    expect(after.x + after.width).toBeLessThanOrEqual(chart.x + chart.width + 0.5);
+    expect(after.y + after.height).toBeLessThanOrEqual(chart.y + chart.height + 0.5);
+
+    // The spot is saved as shares of the free space, and a reload puts the bar back there.
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("tradeview:drawings-ui") ?? "{}").quickBar as { x: number; y: number } | null);
+    expect(saved, "the dragged spot is saved").not.toBeNull();
+    expect(saved!.y).toBeGreaterThan(0.1);
+    await page.reload();
+    await expect(legend(page)).toBeVisible({ timeout: 90_000 });
+    await expect(bar).toBeVisible();
+    await expect.poll(async () => Math.round((await bar.boundingBox())!.y)).toBe(Math.round(after.y));
+    expect(Math.round((await bar.boundingBox())!.x)).toBe(Math.round(after.x));
+
+    // And a tap on a tool still arms it (the drag handling must not eat taps).
+    const trend = bar.getByRole("button", { name: "Trend line" });
+    await trend.tap();
+    await expect(trend).toHaveAttribute("aria-pressed", "true");
   });
 
   test("the chart keeps its legend and live dot", async ({ page }) => {

@@ -37,22 +37,40 @@ test.describe("account", () => {
   });
 
   test("the mode-switch animation does not steal focus from a field the person is already typing in", async ({ page }) => {
+    // A fake clock: the animation hands focus to Email on a timer, so the test decides when that timer runs
+    // instead of sleeping and hoping the old bug had time to show.
+    await page.clock.install();
     await openApp(page);
     const dialog = await openSignIn(page);
+    await page.clock.pauseAt(new Date(Date.now() + 5000));
     await dialog.getByRole("button", { name: "Create a free account" }).click();
     const name = dialog.getByLabel("Display name");
+    await page.clock.runFor(400); // the first step (320 ms) swaps the form: the field is there, the animation is not over
     // The field appears while the animation is still running (the submit button stays disabled until it ends).
     await expect(name).toBeVisible();
     await name.click();
     await name.pressSequentially("Ada");
-    // The animation ends (the submit button is enabled again) and used to move focus to Email.
-    await expect(dialog.getByRole("button", { name: "Create account" })).toBeEnabled();
-    // Deliberate negative wait: the old bug moved focus to Email just after the animation ended, so give a regression
-    // time to happen before asserting that focus stayed in the Display name field.
-    await page.waitForTimeout(300);
-    await expect(name).toBeFocused();
+    const submit = dialog.getByRole("button", { name: "Create account" });
+    await expect(submit).toBeDisabled();
+    await page.clock.runFor(10_000); // the whole animation, including its last step
+    await expect(submit).toBeEnabled();
+    // That last step used to move focus to Email. It runs at once now, so this is checked right after it.
+    expect(await name.evaluate((el) => el === document.activeElement), "focus stayed in Display name").toBe(true);
     await expect(name).toHaveValue("Ada");
     await expect(dialog.getByLabel("Email")).toHaveValue("");
+  });
+
+  test("the mode-switch animation still hands focus to Email when nothing is being typed in", async ({ page }) => {
+    await page.clock.install();
+    await openApp(page);
+    const dialog = await openSignIn(page);
+    await page.clock.pauseAt(new Date(Date.now() + 5000));
+    await dialog.getByRole("button", { name: "Create a free account" }).click();
+    await page.clock.runFor(400);
+    await expect(dialog.getByLabel("Display name")).toBeVisible();
+    await page.clock.runFor(10_000);
+    await expect(dialog.getByRole("button", { name: "Create account" })).toBeEnabled();
+    expect(await dialog.getByLabel("Email").evaluate((el) => el === document.activeElement), "focus moved to Email").toBe(true);
   });
 
   test("sign up, confirm the email, forget and reset the password", async ({ page, browser, request }) => {

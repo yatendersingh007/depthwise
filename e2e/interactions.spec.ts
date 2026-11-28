@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { cell, chartBox, legend, openApp } from "./helpers";
+import { cell, chartBox, enableChartTestHooks, legend, openApp } from "./helpers";
 
 /**
  * Interactions found in the round 3 audit (qa-shots/audit-20261128/round3/): the typed dates must
@@ -125,5 +125,80 @@ test.describe("layouts menu", () => {
     await menu.getByRole("button", { name: "Save", exact: true }).click();
     const names = (await menu.locator("ul li").allTextContents()).join(" | ");
     expect(names).toMatch(/Default 2/);
+  });
+});
+
+/** The geometry hook a chart cell publishes in e2e runs (frontend/src/lib/chartTestApi.ts), called inside the page. */
+function chartHook(page: Page, i: number) {
+  return {
+    plotWidth: () => page.evaluate((c) => (window as any).__depthwiseTest.cells[c].plotWidth() as number, i),
+    range: () => page.evaluate((c) => (window as any).__depthwiseTest.cells[c].logicalRange() as { from: number; to: number } | null, i),
+    timeAt: (x: number) => page.evaluate(([c, xx]) => (window as any).__depthwiseTest.cells[c].barAt(xx)?.time as number | undefined, [i, x] as const),
+  };
+}
+
+test.describe("Center on clicked bar", () => {
+  /**
+   * Two linked charts (BTC and ETH, both 1H, link group 1) that no longer share the visible range, chart 2
+   * panned away from the right edge, and chart 1 clicked at an x inside one bar. Returns what the checks need.
+   */
+  async function setUp(page: Page, centerOn: boolean) {
+    await enableChartTestHooks(page);
+    await openApp(page);
+    await page.getByRole("group", { name: "Chart layout" }).getByRole("button", { name: "2 charts side by side" }).click();
+    await expect(legend(page, 1)).toBeVisible({ timeout: 60_000 });
+    const a = chartHook(page, 0);
+    const b = chartHook(page, 1);
+    await expect.poll(() => b.range()).not.toBeNull();
+
+    await cell(page, 0).locator(".lr-link-btn").click();
+    const menu = page.getByRole("menu", { name: "Link group" });
+    const visible = menu.getByRole("menuitemcheckbox", { name: "Visible range" });
+    const center = menu.getByRole("menuitemcheckbox", { name: "Center on clicked bar" });
+    await expect(center).toHaveAttribute("aria-checked", "false"); // off by default
+    await visible.click(); // the panning below must stay on chart 2
+    await expect(visible).toHaveAttribute("aria-checked", "false");
+    if (centerOn) {
+      await center.click();
+      await expect(center).toHaveAttribute("aria-checked", "true");
+    }
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+
+    const boxA = (await cell(page, 0).locator(".chart").boundingBox())!;
+    const boxB = (await cell(page, 1).locator(".chart").boundingBox())!;
+    await page.mouse.move(boxB.x + 100, boxB.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(boxB.x + 300, boxB.y + 200, { steps: 8 });
+    await page.mouse.up();
+    const widthA = await a.plotWidth();
+    const widthB = await b.plotWidth();
+    const parked = (await b.range())!;
+
+    // An x inside one bar of chart 1 (the same bar 2 px either side), so rounding cannot pick a neighbour.
+    let x = Math.round(widthA * 0.45);
+    for (; x < widthA - 40; x++) {
+      const [l, m, r] = await Promise.all([a.timeAt(x - 2), a.timeAt(x), a.timeAt(x + 2)]);
+      if (m != null && l === m && r === m) break;
+    }
+    const time = (await a.timeAt(x))!;
+    // One click only: the chart swallows a second click inside 500 ms as a possible double click.
+    await page.mouse.click(boxA.x + x, boxA.y + 200);
+    return { b, widthB, parked, time };
+  }
+
+  test("a click on one linked chart puts exactly that bar in the middle of the other, keeping its zoom", async ({ page }) => {
+    const { b, widthB, parked, time } = await setUp(page, true);
+    await expect.poll(() => b.timeAt(widthB / 2), { message: "the bar in the middle of chart 2" }).toBe(time);
+    const r = (await b.range())!;
+    const mid = (r.from + r.to) / 2;
+    expect(Math.abs(mid - Math.round(mid)), `the middle of chart 2's range (${mid}) sits on a bar, not between two`).toBeLessThan(0.01);
+    expect(r.to - r.from, "chart 2 keeps its own zoom").toBeCloseTo(parked.to - parked.from, 6);
+    expect(r.from, "chart 2 actually moved").not.toBeCloseTo(parked.from, 3);
+  });
+
+  test("with the option off the click leaves the other chart where it is", async ({ page }) => {
+    const { b, parked } = await setUp(page, false);
+    expect(await b.range()).toEqual(parked);
   });
 });

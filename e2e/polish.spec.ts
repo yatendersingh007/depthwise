@@ -91,17 +91,61 @@ test.describe("strategy lab equity hover", () => {
     await expect(chart).toBeVisible();
     // The sweep below maps mouse x to chart positions: let the chart finish sizing itself first.
     await waitForLayoutSettled(page, [".equity-chart"]);
+    // The curve sits below the fold of the panel: mouse coordinates are viewport coordinates, so bring it into view first.
+    await chart.scrollIntoViewIfNeeded();
+    await waitForLayoutSettled(page, [".equity-chart"]);
     const box = (await chart.boundingBox())!;
-    const missing: number[] = [];
+    expect(box.y + box.height, "the equity chart is inside the viewport").toBeLessThanOrEqual(page.viewportSize()!.height);
+    // The plot area is the first row's middle cell (left scale, plot, right price axis); the tooltip only exists over it.
+    const plot = (await chart.locator("table tr").first().locator("td").nth(1).boundingBox())!;
+    expect(plot.width, "the equity plot has a width to sweep").toBeGreaterThan(200);
+    const tip = lab.locator(".lab-eq-tip");
+    const bad: string[] = [];
     const N = 80;
-    for (let i = 1; i < N; i++) {
-      await page.mouse.move(box.x + (box.width * i) / N, box.y + box.height * 0.3);
-      const tip = lab.locator(".lab-eq-tip");
-      if (!(await tip.count())) continue;
-      const text = (await tip.first().textContent()) ?? "";
-      if (/Equity\s*--/.test(text)) missing.push(i);
+    for (let i = 0; i < N; i++) {
+      // Every sample across the plot, from its first pixel to its last.
+      const x = plot.x + 1 + ((plot.width - 3) * i) / (N - 1);
+      await page.mouse.move(x, box.y + box.height * 0.3);
+      // The tooltip must be there, and be this position's (it re-renders on each crosshair move, and hugs the pointer).
+      await expect(tip, `tooltip at sample ${i}`).toHaveCount(1);
+      await expect
+        .poll(() => tip.evaluate((el, relX) => Math.abs((el.getBoundingClientRect().left > relX ? el.getBoundingClientRect().left - 14 : el.getBoundingClientRect().right + 14) - relX) < 3, x), { message: `tooltip follows the pointer at sample ${i}` })
+        .toBe(true);
+      const text = (await tip.textContent()) ?? "";
+      if (!/Equity\s*\D{0,3}\d/.test(text)) bad.push(`${i}: ${text.replace(/\s+/g, " ").slice(0, 60)}`);
     }
-    expect(missing, `positions with "Equity --": ${missing.join(",")}`).toEqual([]);
+    expect(bad, `samples with no equity value: ${bad.join(" | ")}`).toEqual([]);
+  });
+});
+
+test.describe("price-scale bell hover", () => {
+  test("a jump from the pane onto the price labels leaves the bell reachable for a moment, then it goes", async ({ page }) => {
+    await openApp(page);
+    const box = await chartBox(page);
+    const y = box.y + box.height * 0.4;
+    const bell = cell(page).getByRole("button", { name: /^Set an alert at/ });
+    const live = () => bell.evaluate((el) => getComputedStyle(el).pointerEvents === "auto");
+    await page.mouse.move(box.x + box.width * 0.5, y);
+    await expect.poll(live).toBe(true);
+    // One jump, no steps in between: from the pane straight onto the price labels beyond the bell.
+    await page.mouse.move(box.x + box.width - 22, y);
+    expect(await live(), "the bell must not vanish the moment the pointer is on the labels").toBe(true);
+    // Back onto the bell, inside the grace period: it opens the alert sheet.
+    const b = (await bell.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await bell.click();
+    await expect(page.getByRole("dialog", { name: "New price alert" })).toBeVisible();
+  });
+
+  test("the bell does go away once the pointer stays on the price labels", async ({ page }) => {
+    await openApp(page);
+    const box = await chartBox(page);
+    const y = box.y + box.height * 0.4;
+    const bell = cell(page).getByRole("button", { name: /^Set an alert at/ });
+    await page.mouse.move(box.x + box.width * 0.5, y);
+    await expect.poll(() => bell.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("auto");
+    await page.mouse.move(box.x + box.width - 22, y);
+    await expect.poll(() => bell.evaluate((el) => getComputedStyle(el).pointerEvents), { timeout: 3000 }).toBe("none");
   });
 });
 

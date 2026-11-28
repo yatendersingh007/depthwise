@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildLabMarkers, markerRun } from "./markers";
+import type { IPrimitivePaneRenderer, SeriesAttachedParameter, Time } from "lightweight-charts";
+import { OrderLineLayer } from "@/lib/drawings";
+import type { ChartPalette } from "@/lib/theme";
+import { TradeGlyphLayer, buildLabMarkers, markerRun } from "./markers";
 import { getLabState, setLabViewing, setTask, updatePrefs } from "./store";
 
 const candles = [100, 200, 300, 400].map((time) => ({ time }));
@@ -80,5 +83,39 @@ describe("marker lifecycle (leaving the Strategy Lab tab clears the chart's mark
     setTask("backtest", { status: "idle" });
     expect(markerRun(getLabState(), true, "1h")).toBeNull(); // no scorecard or markers before Run
     setLabViewing(-1);
+  });
+});
+
+describe("Strategy Lab glyphs and Paper order lines share the price pane", () => {
+  const rank = { bottom: 0, normal: 1, top: 2 } as const;
+  const zOf = (layer: { paneViews(): readonly { zOrder?(): "bottom" | "normal" | "top" }[] }) => layer.paneViews()[0].zOrder?.() ?? "normal";
+
+  // A canvas that records nothing and a chart that maps time to x = time and price to y = price.
+  const ctx = new Proxy({ measureText: () => ({ width: 20 }) } as Record<string, unknown>, {
+    get: (t, k: string) => (k in t ? t[k] : () => {}),
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  const target = { useMediaCoordinateSpace: (cb: (s: unknown) => void) => cb({ context: ctx, mediaSize: { width: 500, height: 300 } }) } as unknown as Parameters<IPrimitivePaneRenderer["draw"]>[0];
+  const param = {
+    chart: { timeScale: () => ({ timeToCoordinate: (t: number) => t, options: () => ({ barSpacing: 8 }) }) },
+    series: { priceToCoordinate: (p: number) => p },
+    requestUpdate: () => {},
+  } as unknown as SeriesAttachedParameter<Time>;
+
+  it("paints the glyphs below the order lines, so a position label is never overprinted", () => {
+    // Both "top" put the later-attached layer (the glyphs, mounted by the chart plugin host) over the label box.
+    expect(rank[zOf(new TradeGlyphLayer({} as ChartPalette))]).toBeLessThan(rank[zOf(new OrderLineLayer())]);
+  });
+
+  it("still answers hit tests on top, so a click on a glyph selects its trade", () => {
+    const palette = { up: "#0f0", down: "#f00", card: "#000", cardBorder: "#333", monoFamily: "monospace" } as ChartPalette;
+    const layer = new TradeGlyphLayer(palette);
+    layer.attached(param);
+    const glyphs = buildLabMarkers({ trades: [trade(100, 200)] }, "BTCUSDT", candles, null);
+    layer.set(glyphs, candles.map((c) => ({ ...c, high: 120, low: 100 })), palette);
+    layer.paneViews()[0].renderer()?.draw(target);
+    // The entry chevron sits below the low (y 100) at x 100; the exit diamond above the high at x 200.
+    const hit = layer.hitTest(100, 100 + 10 + 5);
+    expect(hit).toMatchObject({ zOrder: "top", externalId: expect.stringContaining("lab-trade:") });
   });
 });

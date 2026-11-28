@@ -607,7 +607,12 @@ export default function Chart(props: Props) {
         barAt: (x) => {
           const logical = chartRef.current ? xToLogical(chartRef.current, x) : null;
           const c = logical == null ? undefined : shown()[Math.round(logical)];
-          return c ? { open: c.open, high: c.high, low: c.low, close: c.close } : null;
+          return c ? { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close } : null;
+        },
+        plotWidth: () => chartRef.current?.timeScale().width() ?? 0,
+        logicalRange: () => {
+          const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+          return r ? { from: r.from, to: r.to } : null;
         },
         levelsAt: (x) => {
           const logical = chartRef.current ? xToLogical(chartRef.current, x) : null;

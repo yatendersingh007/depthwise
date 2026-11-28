@@ -16,6 +16,12 @@ import s from "./alerts.module.css";
 
 /** On touch screens the bell stays this long after the finger lifts, so it can be tapped. */
 const TOUCH_LINGER_MS = 4000;
+/**
+ * With a mouse the bell stays this long after the pointer leaves the price pane (or the bell): the bell sits
+ * at the pane's edge, so a quick move toward it can land on the price labels beyond it, and hiding at once
+ * left nothing to come back to. Moving back onto the pane or the bell inside this time keeps it.
+ */
+const HIDE_DELAY_MS = 350;
 
 function useCoarsePointer() {
   const [coarse, setCoarse] = useState(false);
@@ -61,8 +67,7 @@ export default function PriceScaleBell() {
         return;
       }
       if (overBell.current) return; // the pointer went onto the bell itself
-      if (coarse) linger.current = setTimeout(() => setHover(null), TOUCH_LINGER_MS);
-      else setHover(null);
+      linger.current = setTimeout(() => setHover(null), coarse ? TOUCH_LINGER_MS : HIDE_DELAY_MS);
     };
     // A touch screen has no hover and a plain tap does not move the crosshair: a tap on the price pane
     // shows the bell at that price too (then it lingers, as after a long press).
@@ -155,6 +160,11 @@ export default function PriceScaleBell() {
       }}
       onPointerLeave={() => {
         overBell.current = false;
+        // Off the bell and not back on the pane (its crosshair move would cancel this): let it go after the delay.
+        if (!coarse) {
+          clearTimeout(linger.current);
+          linger.current = setTimeout(() => setHover(null), HIDE_DELAY_MS);
+        }
       }}
       onClick={open}
       onKeyDown={(e) => {
