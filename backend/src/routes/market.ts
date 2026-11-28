@@ -12,6 +12,7 @@ import { parseMarketRef, qualify, refKey } from "../exchanges/symbols.js";
 import { isMarket, type ExchangeId, type MarketContext, type MarketRef } from "../exchanges/types.js";
 import { entitled, type Capability } from "../plans.js";
 import { cachedKlines } from "../providers/candleCache.js";
+import { searchSymbols } from "./symbolSearch.js";
 
 /**
  * Market data from any supported venue. Every endpoint takes a `symbol` that
@@ -165,16 +166,8 @@ export function marketRouter(ctx: AppContext) {
       if (assetClasses) list = list.filter((s) => assetClasses.has(s.assetClass ?? PROVIDERS[exchange].assetClasses[0]));
       if (listing) list = list.filter((s) => s.listing === listing);
       if (contract) list = list.filter((s) => (s.contract === "future") === (contract === "future"));
-      if (q) {
-        const rank = (s: (typeof list)[number]) =>
-          s.symbol === q ? 0 : s.symbol.startsWith(q) ? 1 : s.symbol.includes(q) ? 2 : s.name?.toUpperCase().includes(q) ? 3 : 4;
-        list = list
-          .map((s) => ({ s, r: rank(s) }))
-          .filter((x) => x.r < 4)
-          .sort((a, b) => a.r - b.r || a.s.symbol.length - b.s.symbol.length || a.s.symbol.localeCompare(b.s.symbol))
-          .slice(0, clamp(req.query.limit, 50, 500))
-          .map((x) => x.s);
-      }
+      // Only the best `limit` matches are kept (symbolSearch.ts), not every match sorted.
+      if (q) list = searchSymbols(list, q, clamp(req.query.limit, 50, 500));
       const rows = compact
         ? list.map((s) => ({
             symbol: qualify({ exchange, market: mk, symbol: s.symbol }),
