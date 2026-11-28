@@ -83,7 +83,7 @@ export function recoveryRoutes(ctx: AppContext) {
   const { requireAuth } = createAuthMiddleware(ctx);
   const mailIp = rateLimit(ctx.auth.mailLimit ?? DEFAULT_MAIL_LIMIT, { message: "Too many emails requested. Try again later." });
   const tokenIp = rateLimit(TOKEN_LIMIT);
-  const attempts = confirmAttempts();
+  const attempts = confirmAttempts(ctx.db);
   const perAccount = ctx.auth.accountMailLimit ?? DEFAULT_ACCOUNT_MAIL_LIMIT;
   const accountMail = slidingWindow(perAccount.windowMs, perAccount.max);
   const addressCeiling = slidingWindow(perAccount.windowMs, perAccount.max * ADDRESS_CEILING_FACTOR);
@@ -214,12 +214,13 @@ export function recoveryRoutes(ctx: AppContext) {
         return;
       }
       if (choice === "password") {
-        if (attempts.left(t) === 0) {
+        // The try is counted before the (slow) comparison, in one atomic UPDATE, so parallel guesses
+        // can't all slip under the cap and a restart doesn't reset it.
+        const left = attempts.take(t);
+        if (left === undefined) {
           res.status(429).json({ error: "Too many wrong passwords for this link. Say you did not create this account instead.", code: "password_locked", passwordAttemptsLeft: 0 });
           return;
         }
-        // The try is counted before the (slow) comparison, so parallel guesses can't all slip under the cap.
-        const left = attempts.fail(t);
         const hash = ctx.repos.users.findCredentials(user.email)?.passwordHash;
         if (!(await verifyPassword(password ?? "", hash, ctx.auth.bcryptRounds))) {
           res.status(401).json({ error: "That isn't the password this account was created with.", code: "wrong_password", passwordAttemptsLeft: left });
@@ -239,7 +240,6 @@ export function recoveryRoutes(ctx: AppContext) {
       ctx.repos.users.markEmailVerified(user.id);
     }
     tokens.revokeAll(user.id, "verify");
-    attempts.clear(t);
     res.json({ ok: true, verified: true, already: false, email: user.email, ...(wipe ? { passwordCleared: true } : {}) });
   };
 

@@ -1,32 +1,41 @@
-import { hashToken, TOKEN_TTL_MS } from "./tokens.js";
+import type { DatabaseSync } from "node:sqlite";
+import { hashToken } from "./tokens.js";
 
 /** Wrong passwords one confirmation link tolerates before only "I did not create this account" is offered. */
 export const CONFIRM_PASSWORD_ATTEMPTS = 5;
 
 /**
- * Counts wrong passwords per confirmation link (keyed by the token hash, never the token itself).
- * It is in memory: a restart gives a link a fresh allowance, and the per-IP token budget still
- * applies. A link is 256 random bits and lives 24 hours, so entries are dropped after that.
+ * Counts password tries per confirmation link in the database (`auth_tokens.attempts`, migration
+ * 051), keyed by the token hash and never the token itself, so a restart keeps the count. The count
+ * lives on the link's row: a newly mailed link is a new row and starts fresh, and the count is
+ * dropped with the row when the link is revoked or swept after it expires. The per-IP token budget
+ * still applies on top. Statements are prepared on first use so the repos also work on a database
+ * that is only part migrated (older migration tests).
  */
-export function confirmAttempts(max = CONFIRM_PASSWORD_ATTEMPTS, now: () => number = Date.now) {
-  const failures = new Map<string, { n: number; until: number }>();
-  const prune = () => {
-    const t = now();
-    for (const [key, v] of failures) if (v.until <= t) failures.delete(key);
-  };
+export function confirmAttempts(db: DatabaseSync, max = CONFIRM_PASSWORD_ATTEMPTS, now: () => number = Date.now) {
+  let readStmt: ReturnType<DatabaseSync["prepare"]> | undefined;
+  let takeStmt: ReturnType<DatabaseSync["prepare"]> | undefined;
   return {
+    /** Tries still allowed for this link (the full allowance for a link with none recorded). */
     left(token: string): number {
-      prune();
-      return Math.max(0, max - (failures.get(hashToken(token))?.n ?? 0));
+      readStmt ??= db.prepare("SELECT attempts FROM auth_tokens WHERE token_hash = ? AND purpose = 'verify'");
+      const row = readStmt.get(hashToken(token)) as { attempts: number } | undefined;
+      return Math.max(0, max - (row?.attempts ?? 0));
     },
-    /** Records a wrong password; returns how many tries are left. */
-    fail(token: string): number {
-      prune();
-      const key = hashToken(token);
-      const n = (failures.get(key)?.n ?? 0) + 1;
-      failures.set(key, { n, until: now() + TOKEN_TTL_MS.verify });
-      return Math.max(0, max - n);
+    /**
+     * Spends one try, atomically, and returns how many are left after it. Returns undefined when
+     * the allowance is already spent or the link is not usable (unknown, used, expired). Call it
+     * before the (slow) password comparison: one UPDATE ... WHERE attempts < max decides, so
+     * parallel guesses cannot all slip under the cap.
+     */
+    take(token: string): number | undefined {
+      takeStmt ??= db.prepare(
+        `UPDATE auth_tokens SET attempts = attempts + 1
+         WHERE token_hash = ? AND purpose = 'verify' AND used_at IS NULL AND expires_at > ? AND attempts < ?
+         RETURNING attempts`,
+      );
+      const row = takeStmt.get(hashToken(token), now(), max) as { attempts: number } | undefined;
+      return row && Math.max(0, max - row.attempts);
     },
-    clear: (token: string) => void failures.delete(hashToken(token)),
   };
 }

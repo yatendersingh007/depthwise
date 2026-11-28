@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { linkTelegramChat, startTestApp, type TestClient } from "../test/harness.js";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createApp } from "../app.js";
+import { linkTelegramChat, startTestApp, TestClient } from "../test/harness.js";
 
 /**
  * Security S1b: opened without a session of the account, the confirm link asks the person to
@@ -185,6 +188,24 @@ describe("opened without a session of that account", () => {
       expect(results.filter((r) => r.status === 429)).toHaveLength(7);
       expect((await c.post("/api/auth/verify", { token, choice: "password", password: PASSWORD })).status).toBe(429);
       expect(verified(id)).toBe(false);
+    });
+
+    it("the cap survives a server restart (a second app over the same database)", async () => {
+      const { id, token } = await registered();
+      for (let i = 0; i < 5; i++) await app.client().post("/api/auth/verify", { token, choice: "password", password: `nope ${i}` });
+      // A restart: new routes (and any in-process state) over the same database file.
+      const server = createServer(createApp(app.ctx));
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const restarted = new TestClient(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      try {
+        expect((await restarted.post("/api/auth/verify/check", { token })).body).toMatchObject({ action: "choose", passwordAttemptsLeft: 0 });
+        const locked = await restarted.post("/api/auth/verify", { token, choice: "password", password: PASSWORD });
+        expect(locked.status).toBe(429);
+        expect(verified(id)).toBe(false);
+        expect((await restarted.post("/api/auth/verify", { token, choice: "not_mine" })).status).toBe(200);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     });
 
     it("a new link starts with a fresh allowance", async () => {
