@@ -2,6 +2,7 @@ import { klineStream } from "../binance/stream.js";
 import type { Interval } from "../config.js";
 import type { AppContext } from "../context.js";
 import { feedStamp, getAdapter } from "../exchanges/index.js";
+import { isKnownSymbol } from "../exchanges/known.js";
 import { parseMarketRef } from "../exchanges/symbols.js";
 import { cachedKlines } from "../providers/candleCache.js";
 import { subscribeStream } from "../ws/hub.js";
@@ -9,7 +10,7 @@ import { alertSettingsFromEnv, type AlertChannelSettings } from "./config.js";
 import type { Mailer } from "./delivery/email.js";
 import { createNotifier, type Notifier, type NotifierDeps } from "./delivery/index.js";
 import type { WebhookOptions } from "./delivery/webhook.js";
-import { AlertEngine } from "./engine.js";
+import { AlertEngine, type EngineDeps } from "./engine.js";
 import { alertsRepo, type AlertsRepo } from "./repo.js";
 
 /** Everything the alert routes and engine share for one AppContext. */
@@ -18,6 +19,8 @@ export interface AlertService {
   notifier: Notifier;
   engine: AlertEngine;
   settings: AlertChannelSettings;
+  /** Whether Binance spot lists the symbol (fails open while the listing is unavailable). */
+  knownSymbol: (symbol: string) => Promise<boolean>;
 }
 
 const services = new WeakMap<AppContext, AlertService>();
@@ -27,6 +30,10 @@ export interface AlertServiceOptions {
   webhook?: WebhookOptions;
   mailer?: Mailer;
   transports?: NotifierDeps["transports"];
+  /** Replaces the venue symbol check (tests). */
+  knownSymbol?: AlertService["knownSymbol"];
+  /** Overrides engine dependencies such as the stream cap, or the hub and history feeds (tests). */
+  engine?: Partial<Pick<EngineDeps, "maxStreams" | "subscribe" | "loadHistory">>;
 }
 
 /**
@@ -47,8 +54,9 @@ export function alertService(ctx: AppContext, options: AlertServiceOptions = {})
       mailer: options.mailer,
       transports: options.transports,
     });
-    const engine = new AlertEngine({ repo, notifier, ...alertMarket(ctx) });
-    s = { repo, notifier, engine, settings };
+    const engine = new AlertEngine({ repo, notifier, ...alertMarket(ctx), ...options.engine });
+    const knownSymbol = options.knownSymbol ?? ((symbol: string) => isKnownSymbol(getAdapter("binance", "spot"), symbol));
+    s = { repo, notifier, engine, settings, knownSymbol };
     services.set(ctx, s);
   }
   return s;

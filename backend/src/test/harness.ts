@@ -33,7 +33,8 @@ export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}, 
     mail: createMailer(outbox, "Depthwise <test@localhost>"),
     ...extra,
   };
-  if (alerts) alertService(ctx, alerts);
+  // Tests never ask Binance whether a symbol exists: every symbol is listed unless a test says otherwise.
+  alertService(ctx, { knownSymbol: async () => true, ...alerts });
   const server: Server = createServer(createApp(ctx));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

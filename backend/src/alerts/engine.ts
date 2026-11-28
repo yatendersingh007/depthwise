@@ -16,6 +16,8 @@ export interface EngineDeps {
   subscribe(stream: string, listener: (msg: StreamMessage) => void): () => void;
   loadHistory(symbol: string, interval: Interval, limit: number): Promise<Candle[]>;
   streamName(symbol: string, interval: Interval): string;
+  /** Most distinct upstream streams the engine may hold at once (default DEFAULT_MAX_ALERT_STREAMS). */
+  maxStreams?: number;
   /**
    * How fresh the symbol's feed is (data-lic-2b). Alert copy for a feed that is not live says so,
    * so a delayed or end-of-day value is never announced as if it had just traded. Default: live.
@@ -78,6 +80,11 @@ const BAR_SECONDS: Record<Interval, number> = {
 };
 
 const HISTORY_RETRY_MS = 30_000;
+/**
+ * Alerts share the hub's per-source topic budget (900 by default) with every browser, so they may
+ * hold at most about a quarter of it. Alerts beyond that wait, unarmed, until a stream frees up.
+ */
+export const DEFAULT_MAX_ALERT_STREAMS = 250;
 const EXPIRY_SWEEP_MS = 60_000;
 /** Extra bars kept beyond the deepest lookback. */
 const SLACK = 50;
@@ -118,6 +125,9 @@ export function renderMessage(a: MessageAlert, ev: Pick<Evaluation, "price" | "r
 export class AlertEngine {
   private streams = new Map<string, StreamState>();
   private byAlert = new Map<string, string>();
+  /** Active alerts that found no room for a new stream; armed again when one frees up. */
+  private parked = new Set<string>();
+  private readonly maxStreams: number;
   private started = false;
   private sweep?: NodeJS.Timeout;
   private readonly now: () => number;
@@ -126,6 +136,7 @@ export class AlertEngine {
   constructor(private deps: EngineDeps) {
     this.now = deps.now ?? Date.now;
     this.log = deps.log ?? console;
+    this.maxStreams = deps.maxStreams ?? DEFAULT_MAX_ALERT_STREAMS;
   }
 
   start() {
@@ -145,6 +156,7 @@ export class AlertEngine {
     }
     this.streams.clear();
     this.byAlert.clear();
+    this.parked.clear();
   }
 
   /** Re-reads an alert after it was created or edited (no-op before start). */
@@ -161,8 +173,14 @@ export class AlertEngine {
 
   /** True while the alert's stream cannot load history (it is not evaluating until a retry succeeds). */
   isPaused(alertId: string): boolean {
+    if (this.parked.has(alertId)) return true;
     const key = this.byAlert.get(alertId);
     return !!(key && this.streams.get(key)?.failing);
+  }
+
+  /** False when this symbol and interval would need a new stream and the engine's stream cap is reached. */
+  hasRoomFor(symbol: string, interval: Interval): boolean {
+    return this.streams.size < this.maxStreams || this.streams.has(this.deps.streamName(symbol, interval));
   }
 
   /** Number of upstream streams in use (for health/diagnostics and tests). */
@@ -179,6 +197,11 @@ export class AlertEngine {
     const key = this.deps.streamName(a.symbol, a.interval);
     let s = this.streams.get(key);
     if (!s) {
+      if (this.streams.size >= this.maxStreams) {
+        if (!this.parked.has(a.id)) this.log.warn(`[alerts] stream cap of ${this.maxStreams} reached; alert ${a.id} (${a.symbol} ${a.interval}) is waiting`);
+        this.parked.add(a.id);
+        return;
+      }
       s = {
         symbol: a.symbol,
         interval: a.interval,
@@ -201,6 +224,7 @@ export class AlertEngine {
   }
 
   private disarm(alertId: string) {
+    this.parked.delete(alertId);
     const key = this.byAlert.get(alertId);
     if (!key) return;
     this.byAlert.delete(alertId);
@@ -211,6 +235,17 @@ export class AlertEngine {
       clearTimeout(s.retry);
       s.release();
       this.streams.delete(key);
+      this.armParked();
+    }
+  }
+
+  /** A stream freed up: let waiting alerts take the room, oldest first. */
+  private armParked() {
+    for (const id of [...this.parked]) {
+      if (this.streams.size >= this.maxStreams) return;
+      this.parked.delete(id);
+      const a = this.deps.repo.get(id);
+      if (a) this.arm(a);
     }
   }
 

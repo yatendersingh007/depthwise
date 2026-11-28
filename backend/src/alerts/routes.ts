@@ -119,7 +119,7 @@ function applyEmail(next: ChannelConfig, user: User, requested: string | null): 
 export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Router {
   const router = Router();
   const { requireAuth } = createAuthMiddleware(ctx);
-  const { repo, notifier, engine, settings } = alertService(ctx, options);
+  const { repo, notifier, engine, settings, knownSymbol } = alertService(ctx, options);
   const lastTest = new Map<string, number>();
   let botName: Promise<string | null> | null = null;
 
@@ -160,6 +160,10 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       else res.status(400).json({ error: `The ${c} channel is not configured on this server` });
       return false;
     }
+    if (input.active && !engine.hasRoomFor(input.symbol, input.interval)) {
+      res.status(503).json({ error: "The server is at its alert capacity for new markets right now; try again later", code: "alert_capacity" });
+      return false;
+    }
     if (activating) {
       const u = usage(user);
       if (u.active >= u.limit) {
@@ -168,6 +172,13 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       }
     }
     return true;
+  }
+
+  /** Made-up symbols must not become upstream streams: only symbols Binance spot lists are accepted. */
+  async function listed(res: Response, symbol: string): Promise<boolean> {
+    if (await knownSymbol(symbol)) return true;
+    res.status(400).json({ error: "Unknown symbol", issues: [{ path: "symbol", message: "Unknown symbol" }] });
+    return false;
   }
 
   router.get("/", (req, res) => {
@@ -179,10 +190,11 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     res.json({ alerts, usage: usage(user), available: notifier.available(user), pausedIds });
   });
 
-  router.post("/", (req, res) => {
+  router.post("/", async (req, res) => {
     const user = currentUser(req);
     const body = alertInputSchema.safeParse(req.body);
     if (!body.success) return validationError(res, body.error);
+    if (!(await listed(res, body.data.symbol))) return;
     if (!admissible(res, user, body.data, body.data.active)) return;
     const alert = repo.create(user.id, body.data);
     engine.refresh(alert.id);
@@ -362,19 +374,20 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     next();
   });
 
-  router.put("/:id", (req, res) => {
+  router.put("/:id", async (req, res) => {
     const user = currentUser(req);
     const id = String(req.params.id);
     const existing = repo.getOwned(user.id, id)!;
     const body = alertInputSchema.safeParse(req.body);
     if (!body.success) return validationError(res, body.error);
+    if (!(await listed(res, body.data.symbol))) return;
     if (!admissible(res, user, body.data, body.data.active && !existing.active)) return;
     const alert = repo.update(user.id, id, body.data, body.data.active);
     engine.refresh(id);
     res.json({ alert });
   });
 
-  router.patch("/:id", (req, res) => {
+  router.patch("/:id", async (req, res) => {
     const user = currentUser(req);
     const id = String(req.params.id);
     const body = patchBody.safeParse(req.body);
@@ -383,6 +396,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     const active = body.data.active ?? existing.active;
     const next: AlertInput = { ...inputOf(existing), active, ...(body.data.expiresAt !== undefined ? { expiresAt: body.data.expiresAt } : {}) };
     const activating = active && !existing.active;
+    if (activating && !(await listed(res, existing.symbol))) return;
     // Channels were checked when saved; a plan downgrade only makes their delivery fail.
     if (!admissible(res, user, { ...next, channels: [] }, activating)) return;
     // Only switching on re-arms; extending the expiry of a running alert keeps its firing state.
