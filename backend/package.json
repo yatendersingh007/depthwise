@@ -14,14 +14,14 @@
     "test": "vitest run --root .. --project backend"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.12.0",
+    "@anthropic-ai/sdk": "^1.14.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "nodemailer": "^10.6.1",
     "web-push": "^4.0.0",
-    "ws": "^8.22.0",
+    "ws": "^8.23.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
