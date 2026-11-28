@@ -17,9 +17,14 @@ import { authTokensRepo, TOKEN_TTL_MS, type TokenPurpose } from "./tokens.js";
 
 /** Per-IP budget for routes that send mail. */
 export const DEFAULT_MAIL_LIMIT: RateLimitSettings = { windowMs: 15 * 60_000, max: 5 };
-/** Per-address budget, so nobody can flood one inbox from many IPs. */
+/**
+ * Per-address budget for one requesting IP. It is keyed by address and IP together, so an anonymous
+ * caller spends only their own allowance and the owner's request (from another IP) still sends.
+ */
 export const DEFAULT_ACCOUNT_MAIL_LIMIT: RateLimitSettings = { windowMs: 60 * 60_000, max: 3 };
 /** Per-IP budget for checking and using link tokens (each one is 256 random bits, so this is about load, not guessing). */
+/** All requesters together may send one inbox this many times the per-IP-and-address budget, so many IPs can't flood it. */
+const ADDRESS_CEILING_FACTOR = 3;
 const TOKEN_LIMIT: RateLimitSettings = { windowMs: 15 * 60_000, max: 30 };
 
 /** The same answer whether or not an account uses the address. */
@@ -74,6 +79,7 @@ export function recoveryRoutes(ctx: AppContext) {
   const tokenIp = rateLimit(TOKEN_LIMIT);
   const perAccount = ctx.auth.accountMailLimit ?? DEFAULT_ACCOUNT_MAIL_LIMIT;
   const accountMail = slidingWindow(perAccount.windowMs, perAccount.max);
+  const addressCeiling = slidingWindow(perAccount.windowMs, perAccount.max * ADDRESS_CEILING_FACTOR);
 
   /** Mails a fresh confirmation link; `wait` > 0 means the per-address budget is spent. */
   async function sendVerification(user: User): Promise<{ wait: number; ok: boolean }> {
@@ -96,7 +102,7 @@ export function recoveryRoutes(ctx: AppContext) {
     const email = normalizeEmail(body.data.email);
     const user = ctx.repos.users.findByEmail(email);
     // Same response, status and (near enough) timing either way: the mail goes out after we answer.
-    if (user && accountMail.take(`reset:${email}`) === 0) {
+    if (user && accountMail.take(`reset:${email}|${req.ip ?? ""}`) === 0 && addressCeiling.take(`reset:${email}`) === 0) {
       const t = tokens.issue(user.id, "reset", user.email);
       const message = passwordResetEmail(user.email, user.displayName, appLink(ctx, "reset-password", t), TOKEN_TTL_MS.reset / 60_000);
       void mailerFor(ctx).send(message);

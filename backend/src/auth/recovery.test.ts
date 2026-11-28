@@ -73,6 +73,37 @@ describe("forgot password", () => {
   });
 });
 
+describe("forgot password: the per-address budget", () => {
+  const from = (c: ReturnType<typeof app.client>, ip: string) => c.request("POST", "/api/auth/forgot", { email: EMAIL }, { "x-forwarded-for": ip });
+
+  async function startBehindProxy(accountMailLimit: { windowMs: number; max: number }) {
+    await app.close();
+    app = await startTestApp({ mailLimit: { windowMs: 60_000, max: 500 }, accountMailLimit }, undefined, { trustProxy: true });
+    await app.client().register();
+    await settle();
+    app.outbox.length = 0;
+  }
+
+  it("does not let one address's requests from another IP use up the owner's own mail", async () => {
+    await startBehindProxy({ windowMs: 60_000, max: 2 });
+    for (let i = 0; i < 5; i++) expect((await from(app.client(), "203.0.113.9")).status).toBe(200);
+    await settle();
+    expect(app.outbox).toHaveLength(2);
+    app.outbox.length = 0;
+    expect((await from(app.client(), "198.51.100.7")).status).toBe(200);
+    await settle();
+    expect(app.outbox.map((m) => m.to)).toEqual([EMAIL]);
+  });
+
+  it("still keeps a ceiling on mail to one inbox from many addresses", async () => {
+    await startBehindProxy({ windowMs: 60_000, max: 2 });
+    for (let i = 0; i < 30; i++) await from(app.client(), `192.0.2.${i + 1}`);
+    await settle();
+    expect(app.outbox.length).toBeGreaterThan(2);
+    expect(app.outbox.length).toBeLessThanOrEqual(6);
+  });
+});
+
 describe("reset password", () => {
   async function requestReset() {
     await app.client().post("/api/auth/forgot", { email: EMAIL });
