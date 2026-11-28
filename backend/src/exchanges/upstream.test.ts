@@ -1,4 +1,4 @@
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { Upstream, type UpstreamProtocol } from "./upstream.js";
@@ -144,4 +144,63 @@ describe("Upstream token hook", () => {
     expect(statuses.at(-1)).toEqual({ ok: true });
     upstream.unsubscribe("y");
   }, 10_000);
+});
+
+describe("Upstream liveness", () => {
+  async function liveVenue() {
+    const conns: import("ws").WebSocket[] = [];
+    wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    await new Promise<void>((resolve) => wss!.once("listening", () => resolve()));
+    wss.on("connection", (ws) => conns.push(ws));
+    return { conns, url: `ws://127.0.0.1:${(wss.address() as AddressInfo).port}` };
+  }
+  const protocolFor = (url: string, extra: Partial<UpstreamProtocol>): UpstreamProtocol => ({
+    name: "quiet",
+    url,
+    subscribe: (t) => [`sub:${t.join(",")}`],
+    unsubscribe: (t) => [`unsub:${t.join(",")}`],
+    parse: () => [],
+    ...extra,
+  });
+
+  it("reconnects a socket that goes silent", async () => {
+    const { conns, url } = await liveVenue();
+    const upstream = new Upstream(protocolFor(url, { livenessMs: 100 }));
+    upstream.subscribe("q");
+    await until(() => conns.length >= 2);
+    upstream.unsubscribe("q");
+  });
+
+  it("keeps a socket that keeps receiving frames, even ones that parse to nothing", async () => {
+    const { conns, url } = await liveVenue();
+    const upstream = new Upstream(protocolFor(url, { livenessMs: 150 }));
+    upstream.subscribe("q");
+    await until(() => conns.length === 1);
+    const timer = setInterval(() => conns[0].send("ack"), 40);
+    try {
+      await new Promise((r) => setTimeout(r, 600));
+      expect(conns.length).toBe(1);
+    } finally {
+      clearInterval(timer);
+      upstream.unsubscribe("q");
+    }
+  });
+
+  it("gives up on a handshake that never completes and reports the disconnect", async () => {
+    const sockets: Socket[] = [];
+    const server = createTcpServer((s) => sockets.push(s));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const upstream = new Upstream(protocolFor(`ws://127.0.0.1:${(server.address() as AddressInfo).port}`, { handshakeTimeoutMs: 100 }));
+    const statuses: { ok: boolean; error?: string }[] = [];
+    upstream.on("status", (s) => statuses.push(s));
+    try {
+      upstream.subscribe("q");
+      await until(() => statuses.some((s) => !s.ok));
+      expect(statuses.find((s) => !s.ok)?.error).toMatch(/disconnected/);
+    } finally {
+      upstream.unsubscribe("q");
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

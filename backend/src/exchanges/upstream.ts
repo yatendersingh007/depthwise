@@ -37,6 +37,14 @@ export interface UpstreamProtocol {
   parseBinary?(frame: Buffer): StreamMessage[];
   /** Application-level keepalive some venues require. */
   heartbeat?: { everyMs: number; frame: string };
+  /** How long the opening handshake may take before the attempt fails and is retried (default 10000). */
+  handshakeTimeoutMs?: number;
+  /**
+   * The socket is dropped and reconnected when no frame, ping or pong arrives for this long (ms).
+   * Default: twice the heartbeat interval (at least 30 s), or 8 minutes without a heartbeat, which
+   * covers venues that ping every few minutes.
+   */
+  livenessMs?: number;
   /** Drops per-topic parser state (local order books, merged tickers); no topic = everything. */
   reset?(topic?: string): void;
   /** Distinct topics browsers may open (default DEFAULT_MAX_TOPICS). */
@@ -64,6 +72,9 @@ export class Upstream extends EventEmitter implements TopicSource {
   private pendingUnsub = new Set<string>();
   private flushTimer: NodeJS.Timeout | null = null;
   private heartbeat: NodeJS.Timeout | null = null;
+  /** When the current socket last showed life (open, any frame, ping or pong). */
+  private lastSeen = 0;
+  private watchdog: NodeJS.Timeout | null = null;
   private reconnectDelay = 1000;
   private nextId = 1;
   private batch = new Map<string, StreamMessage>();
@@ -159,6 +170,8 @@ export class Upstream extends EventEmitter implements TopicSource {
     this.ready = false;
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
     ws?.terminate();
@@ -216,6 +229,18 @@ export class Upstream extends EventEmitter implements TopicSource {
         if (ws.readyState === WebSocket.OPEN) ws.send(hb.frame);
       }, hb.everyMs);
     }
+    // Login can take a while, so the silence clock starts again here.
+    this.lastSeen = Date.now();
+    const window = this.protocol.livenessMs ?? (hb ? Math.max(2 * hb.everyMs, 30_000) : 480_000);
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = setInterval(() => {
+      if (this.ws !== ws || Date.now() - this.lastSeen <= window) return;
+      console.warn(`[${this.name}] no data for ${Math.round((Date.now() - this.lastSeen) / 1000)}s, reconnecting`);
+      if (this.watchdog) clearInterval(this.watchdog);
+      this.watchdog = null;
+      ws.terminate();
+    }, Math.min(window / 2, 10_000));
+    this.watchdog.unref?.();
     const every = this.protocol.refreshEveryMs;
     if (every && every > 0) {
       this.refreshTimer = setTimeout(() => {
@@ -229,11 +254,15 @@ export class Upstream extends EventEmitter implements TopicSource {
   }
 
   private open(endpoint: UpstreamEndpoint) {
-    const ws = new WebSocket(endpoint.url, endpoint.headers ? { headers: endpoint.headers } : undefined);
+    const ws = new WebSocket(endpoint.url, {
+      handshakeTimeout: this.protocol.handshakeTimeoutMs ?? 10_000,
+      ...(endpoint.headers ? { headers: endpoint.headers } : {}),
+    });
     this.ws = ws;
     this.ready = false;
 
     ws.on("open", () => {
+      this.lastSeen = Date.now();
       console.log(`[${this.name}] connected (${this.refs.size} topics)`);
       const login = this.protocol.login;
       if (!login) return this.onReady(ws);
@@ -264,7 +293,12 @@ export class Upstream extends EventEmitter implements TopicSource {
       ws.terminate();
     });
 
+    // Acks and pongs parse to nothing, ping and pong control frames carry no message: all of them prove the socket is alive.
+    ws.on("ping", () => (this.lastSeen = Date.now()));
+    ws.on("pong", () => (this.lastSeen = Date.now()));
+
     ws.on("message", (data, isBinary) => {
+      this.lastSeen = Date.now();
       let messages: StreamMessage[];
       try {
         const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
@@ -286,6 +320,8 @@ export class Upstream extends EventEmitter implements TopicSource {
       this.ready = false;
       if (this.heartbeat) clearInterval(this.heartbeat);
       this.heartbeat = null;
+      if (this.watchdog) clearInterval(this.watchdog);
+      this.watchdog = null;
       if (this.refreshTimer) clearTimeout(this.refreshTimer);
       this.refreshTimer = null;
       const planned = this.refreshing;

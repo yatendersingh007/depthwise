@@ -310,4 +310,69 @@ describe("ws hub", () => {
       if (saved !== undefined) process.env.ENABLE_NONCOMMERCIAL_VENUES = saved;
     }
   });
+
+  it("keeps serving a socket after a channel provider throws, and still cleans up on close", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const stop = vi.fn();
+      registerChannel("throwfeed", {
+        key: (m) => "t:" + m.symbol,
+        start: () => {
+          throw new Error("boom");
+        },
+        stop,
+      });
+      await start();
+      const a = await connect();
+      a.ws.send(sub("BTCUSDT", "throwfeed"));
+      a.ws.send(sub("BTCUSDT"));
+      await until(() => upstream.subscribe.mock.calls.length === 1);
+      expect(logged).toHaveBeenCalledWith("[hub] message handler failed:", expect.any(Error));
+
+      a.ws.close();
+      await until(() => upstream.unsubscribe.mock.calls.length === 1);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("skips latest-wins frames for a client with a backlog but still sends errors", async () => {
+    await start();
+    const a = await connect();
+    a.ws.send(sub("BTCUSDT"));
+    await until(() => upstream.subscribe.mock.calls.length === 1);
+    const spy = vi.spyOn(WebSocket.prototype, "bufferedAmount", "get");
+    try {
+      spy.mockReturnValue(2 * 1024 * 1024);
+      upstream.emit("message", { type: "ticker", stream: "btcusdt@miniTicker", ticker: { symbol: "BTCUSDT", price: 1 } });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(a.frames.length).toBe(0);
+
+      a.ws.send(sub("ZZZZ1USDT"));
+      await until(() => a.frames.some((f) => f.type === "error"));
+
+      spy.mockRestore();
+      upstream.emit("message", { type: "ticker", stream: "btcusdt@miniTicker", ticker: { symbol: "BTCUSDT", price: 2 } });
+      await until(() => a.frames.some((f) => f.type === "ticker"));
+    } finally {
+      spy.mockRestore();
+    }
+    a.ws.close();
+  });
+
+  it("terminates a client whose backlog passes the hard cap", async () => {
+    await start();
+    const a = await connect();
+    a.ws.send(sub("BTCUSDT"));
+    await until(() => upstream.subscribe.mock.calls.length === 1);
+    const done = closed(a.ws);
+    const spy = vi.spyOn(WebSocket.prototype, "bufferedAmount", "get");
+    try {
+      spy.mockReturnValue(64 * 1024 * 1024);
+      upstream.emit("message", { type: "ticker", stream: "btcusdt@miniTicker", ticker: { symbol: "BTCUSDT", price: 1 } });
+      expect(await done).toBe(1006);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

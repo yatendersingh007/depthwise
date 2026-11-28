@@ -141,8 +141,21 @@ const closeTopic = (source: TopicSource, topic: string) => {
 /** Browsers may not open a new topic on a full source; server-side listeners always may (sources keep headroom for them). */
 const sourceFull = (source: TopicSource) => source.maxTopics !== undefined && (openTopics.get(source) ?? 0) >= source.maxTopics;
 
-const send = (ws: WebSocket, payload: unknown) => {
-  if (ws.readyState === WebSocket.OPEN) ws.send(typeof payload === "string" ? payload : JSON.stringify(payload));
+/** Above this much unsent data a "latest wins" frame (depth, ticker, mark) is skipped; the next one replaces it anyway. */
+const SOFT_BUFFER_BYTES = 1 << 20;
+/** Above this much unsent data the client is too slow to keep up and the socket is dropped. */
+const HARD_BUFFER_BYTES = 16 << 20;
+
+/** Sends one frame. `latestWins` frames are skipped for a slow client; any frame terminates a hopelessly slow one. */
+const send = (ws: WebSocket, payload: unknown, latestWins = false) => {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  const buffered = ws.bufferedAmount;
+  if (buffered > HARD_BUFFER_BYTES) {
+    ws.terminate();
+    return;
+  }
+  if (latestWins && buffered > SOFT_BUFFER_BYTES) return;
+  ws.send(typeof payload === "string" ? payload : JSON.stringify(payload));
 };
 
 /** Forwards a source's messages and status changes to the browsers and listeners subscribed to it. */
@@ -169,7 +182,8 @@ function attach(source: TopicSource) {
           ? { ...rest, ticker: { ...rest.ticker, symbol: entry.clientSymbol }, exchange: entry.exchange, market: entry.market, ...stamp }
           : { ...rest, symbol: entry.clientSymbol, exchange: entry.exchange, market: entry.market, ...stamp };
       const data = JSON.stringify(payload);
-      for (const ws of entry.clients) send(ws, data);
+      const latestWins = rest.type === "depth" || rest.type === "ticker" || rest.type === "mark";
+      for (const ws of entry.clients) send(ws, data, latestWins);
     }
   });
   source.on("status", (status: UpstreamStatus) => {
@@ -453,6 +467,10 @@ export function attachHub(server: Server, opts: HubOptions) {
     clients.set(ws, client);
     // Messages resolve asynchronously (OKX looks up instruments); keep each socket's order.
     let queue = Promise.resolve();
+    /** Queues `fn`; a failure is logged and never leaves the chain rejected, so later messages and the close cleanup still run. */
+    const run = (fn: () => void | Promise<void>) => {
+      queue = queue.then(fn).catch((err) => console.error("[hub] message handler failed:", err));
+    };
     /** What each subscribe message resolved to, so unsubscribing never needs the venue. */
     const resolved = new Map<string, string>();
     const subscriptionCount = () => client.keys.size + client.features.size;
@@ -486,7 +504,7 @@ export function attachHub(server: Server, opts: HubOptions) {
       const joined = text === null ? null : parseSocketChannelMessage(text, socketChannels);
       if (joined) {
         const channel = socketChannels.get(joined.channel)!;
-        queue = queue.then(() => {
+        run(() => {
           if (joined.op === "sub") {
             client.sockets.add(joined.channel);
             channel.subscribe(ws, req);
@@ -496,7 +514,7 @@ export function attachHub(server: Server, opts: HubOptions) {
       }
       const feature = text === null ? null : parseFeatureMessage(text, featureChannels);
       if (feature) {
-        queue = queue.then(() => handleFeature(feature));
+        run(() => handleFeature(feature));
         return;
       }
       const msg = text === null ? null : parseClientMessage(text);
@@ -507,7 +525,7 @@ export function attachHub(server: Server, opts: HubOptions) {
       }
       const id = JSON.stringify([msg.channel, msg.symbol, msg.interval ?? null, msg.exchange ?? null, msg.market ?? null]);
       const where = { channel: msg.channel, symbol: msg.symbol };
-      queue = queue.then(async () => {
+      run(async () => {
         if (msg.op === "unsub") {
           const key = resolved.get(id);
           resolved.delete(id);
@@ -546,7 +564,7 @@ export function attachHub(server: Server, opts: HubOptions) {
       const left = (perIp.get(ip) ?? 1) - 1;
       if (left > 0) perIp.set(ip, left);
       else perIp.delete(ip);
-      queue = queue.then(() => {
+      run(() => {
         for (const key of [...client.keys]) remove(ws, client, key);
         for (const stream of [...client.features]) removeFeature(ws, client, stream);
         for (const name of client.sockets) socketChannels.get(name)?.unsubscribe(ws);
