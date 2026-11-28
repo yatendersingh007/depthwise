@@ -4,9 +4,8 @@ import { z } from "zod";
 import type { AppContext, GoogleOAuthSettings } from "../context.js";
 import { normalizeEmail, type User } from "../db/repos/users.js";
 import { baseCookie, readCookie } from "./cookies.js";
-import { sessionsRevoked } from "./sessionEvents.js";
+import { takeOverAccount } from "./ownership.js";
 import { startSession } from "./session.js";
-import { authTokensRepo } from "./tokens.js";
 
 /**
  * Google sign-in (OAuth 2.0 authorization code flow) with plain fetch. Mounted at
@@ -114,14 +113,8 @@ export function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): U
     if (!info.email_verified) throw new Error("unverified Google email matches an existing account");
     if (existing.googleSub) throw new Error("the account with this email is linked to another Google account");
     const { user } = existing;
-    if (existing.passwordHash && !user.emailVerified) {
-      users.claimForGoogle(user.id, info.sub);
-      // A reset link the previous registrant asked for must not hand the password back.
-      const tokens = authTokensRepo(ctx.db);
-      tokens.revokeAll(user.id, "reset");
-      tokens.revokeAll(user.id, "verify");
-      sessionsRevoked(user.id);
-    } else users.linkGoogle(user.id, info.sub);
+    if (existing.passwordHash && !user.emailVerified) takeOverAccount(ctx, user, { credentials: true, googleSub: info.sub });
+    else users.linkGoogle(user.id, info.sub);
     return { ...user, emailVerified: true };
   }
   return users.create({

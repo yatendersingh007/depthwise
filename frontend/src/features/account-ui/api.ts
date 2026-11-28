@@ -30,9 +30,12 @@ export const resetPassword = (token: string, password: string) =>
 export const sendVerificationEmail = () =>
   apiRequest<{ ok: true; verified: boolean; sent: boolean; email?: string }>("/api/auth/verify/send", { method: "POST" });
 
-/** Uses a confirmation link; `already` when it had been used before and the address is confirmed. */
+/**
+ * Uses a confirmation link; `already` when it had been used before and the address is confirmed.
+ * `passwordCleared` when it was opened outside the signed-in account, which drops the password and sessions set before the proof.
+ */
 export const confirmEmail = (token: string) =>
-  apiRequest<{ ok: true; verified: true; already: boolean; email: string }>("/api/auth/verify", { method: "POST", json: { token } });
+  apiRequest<{ ok: true; verified: true; already: boolean; email: string; passwordCleared?: boolean }>("/api/auth/verify", { method: "POST", json: { token } });
 
 /** The server's machine-readable reason (`expired`, `used`, `invalid`, `mail_off`…), if any. */
 export const errorCode = (err: unknown): string | undefined => {

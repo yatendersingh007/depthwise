@@ -10,6 +10,7 @@ import { passwordResetEmail, verifyEmailEmail } from "../mail/templates.js";
 import { clearSessionCookie } from "./cookies.js";
 import { createAuthMiddleware, currentUser } from "./middleware.js";
 import { hashPassword, newPassword } from "./password.js";
+import { confirmEmail, takeOverAccount } from "./ownership.js";
 import { rateLimit } from "./rateLimit.js";
 import { sessionsRevoked } from "./sessionEvents.js";
 import { authTokensRepo, TOKEN_TTL_MS, type TokenPurpose } from "./tokens.js";
@@ -120,9 +121,11 @@ export function recoveryRoutes(ctx: AppContext) {
     if (!claim || !user) return tokenError(res, "reset", body.data.token);
     accounts.setPasswordHash(user.id, await hashPassword(body.data.password, ctx.auth.bcryptRounds));
     tokens.revokeAll(user.id, "reset");
-    // Opening the mailed link proved the address, so a pending confirmation is no longer needed.
+    // Opening the mailed link proved the address, so a pending confirmation is no longer needed,
+    // and whatever was set up on the account before that proof (alert destinations, AI keys) goes.
+    // The new password stays, and every session ends just below.
     if (claim.email === user.email && !user.emailVerified) {
-      ctx.repos.users.markEmailVerified(user.id);
+      takeOverAccount(ctx, user, { credentials: false, verify: true });
       tokens.revokeAll(user.id, "verify");
     }
     accounts.endAllSessions(user.id);
@@ -174,9 +177,10 @@ export function recoveryRoutes(ctx: AppContext) {
       res.status(400).json({ error: "This link was sent to an address your account no longer uses.", code: "invalid" });
       return;
     }
-    ctx.repos.users.markEmailVerified(user.id);
+    // Someone other than the registrant proved the address: the password set before that proof does not survive it.
+    const passwordCleared = confirmEmail(ctx, req, user);
     tokens.revokeAll(user.id, "verify");
-    res.json({ ok: true, verified: true, already: false, email: user.email });
+    res.json({ ok: true, verified: true, already: false, email: user.email, ...(passwordCleared ? { passwordCleared: true } : {}) });
   };
 
   function tokenError(res: Response, purpose: TokenPurpose, t: string) {

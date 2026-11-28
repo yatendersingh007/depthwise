@@ -4,6 +4,7 @@ import { ApiError } from "@/lib/api";
 import { errorCode } from "./api";
 import {
   announceAccountChange,
+  confirmedBody,
   canResetByEmail,
   isUnverified,
   linkProblem,
@@ -59,6 +60,14 @@ describe("verification helpers", () => {
     expect(linkProblem("reset", "used").title).toMatch(/already used/);
     expect(linkProblem("verify", "missing").title).toMatch(/needs the link/);
     expect(linkProblem("reset", "invalid").title).toBe(linkProblem("reset", "unknown").title);
+  });
+
+  it("tells the user when a password set before the confirmation was removed, without dashes", () => {
+    expect(confirmedBody("a@example.com", false)).toBe("a@example.com is confirmed. Alert emails can now reach it.");
+    const body = confirmedBody("a@example.com", true);
+    expect(body).toMatch(/password set on this account before now was removed/);
+    expect(body).toMatch(/Forgot password/);
+    expect(body).not.toMatch(/[\u2013\u2014]/);
   });
 
   it("round-trips the sign-in intent through the main page URL", () => {

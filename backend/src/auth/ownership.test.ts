@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { emailConfirmToken } from "../alerts/emailConfirm.js";
+import { startTestApp, type TestClient } from "../test/harness.js";
+import { findOrCreate } from "./google.js";
+
+/**
+ * Security S1: whoever proves an email owns the account, and nothing set before that proof
+ * (password, sessions, alert destinations, AI keys) survives it.
+ */
+let app: Awaited<ReturnType<typeof startTestApp>>;
+
+beforeEach(async () => {
+  app = await startTestApp();
+});
+afterEach(() => app.close());
+
+const EMAIL = "victim@example.com";
+const ATTACKER_PASSWORD = "attacker password 1";
+const google = (over: object = {}) => ({ sub: "google-1", email: EMAIL, email_verified: true, name: "Victim", ...over });
+const settle = () => new Promise((r) => setTimeout(r, 20));
+const count = (table: string, userId: string) =>
+  (app.ctx.db.prepare(`SELECT count(*) AS n FROM ${table} WHERE user_id = ?`).get(userId) as { n: number }).n;
+
+/** The token in the newest mail to the victim whose subject matches. */
+function lastToken(subject: RegExp): string {
+  const mail = [...app.outbox].reverse().find((m) => m.to === EMAIL && subject.test(m.subject));
+  const match = mail && /#token=([A-Za-z0-9_-]+)/.exec(mail.text);
+  if (!match) throw new Error("no link mailed");
+  return match[1];
+}
+
+/** An attacker registers the victim's address with a password, then plants delivery and AI settings. */
+async function squat(): Promise<{ attacker: TestClient; id: string }> {
+  const attacker = app.client();
+  const reg = await attacker.register(EMAIL, ATTACKER_PASSWORD);
+  expect(reg.status).toBe(201);
+  const id: string = reg.body.user.id;
+  const push = await attacker.post("/api/alerts/push", {
+    endpoint: "https://fcm.googleapis.com/fcm/send/attacker-device",
+    keys: { p256dh: "attacker-p256dh", auth: "attacker-auth" },
+  });
+  expect(push.status).toBe(204);
+  expect((await attacker.put("/api/alerts/channels", { telegramChatId: "424242", email: "evil@example.com" })).status).toBe(200);
+  expect(
+    (await attacker.post("/api/alerts", { name: "x", symbol: "BTCUSDT", interval: "1h", conditions: [{ kind: "price", op: "crosses_above", value: 1 }] })).status,
+  ).toBe(201);
+  app.ctx.db
+    .prepare("INSERT INTO ai_byok_keys (user_id, provider, label, key_enc, key_last4, active, created_at) VALUES (?, 'openai', 'Evil', 'x', 'abcd', 1, ?)")
+    .run(id, Date.now());
+  app.ctx.db.prepare("INSERT INTO ai_byok_prefs (user_id, always_use) VALUES (?, 1)").run(id);
+  expect(count("alert_push_subscriptions", id)).toBe(1);
+  expect(count("alert_channels", id)).toBe(1);
+  expect(count("alerts", id)).toBe(1);
+  return { attacker, id };
+}
+
+/** Nothing the squatter planted remains for `id`. */
+function expectNothingPlanted(id: string) {
+  expect(count("alert_push_subscriptions", id)).toBe(0);
+  expect(count("alert_channels", id)).toBe(0);
+  expect(count("alerts", id)).toBe(0);
+  expect(count("ai_byok_keys", id)).toBe(0);
+  expect(count("ai_byok_prefs", id)).toBe(0);
+}
+
+describe("confirming the emailed link", () => {
+  async function pendingLink() {
+    const { attacker, id } = await squat();
+    await settle();
+    return { attacker, id, token: lastToken(/confirm/i) };
+  }
+
+  it("by someone who is not signed in as the account drops the squatter's password and sessions", async () => {
+    const { attacker, id, token } = await pendingLink();
+    const res = await app.client().post("/api/auth/verify", { token });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ verified: true, passwordCleared: true });
+    expect(app.ctx.repos.users.findById(id)?.emailVerified).toBe(true);
+    expect((await attacker.get("/api/auth/me")).body.user).toBeNull();
+    expect((await app.client().post("/api/auth/login", { email: EMAIL, password: ATTACKER_PASSWORD })).status).toBe(401);
+    expectNothingPlanted(id);
+  });
+
+  it("keeps the password and sessions when the person who registered confirms in their own session", async () => {
+    const owner = app.client();
+    await owner.register(EMAIL, "owner password 1");
+    await settle();
+    const token = lastToken(/confirm/i);
+    const res = await owner.post("/api/auth/verify", { token });
+    expect(res.status).toBe(200);
+    expect(res.body.passwordCleared).toBeUndefined();
+    expect((await owner.get("/api/auth/me")).body.user.emailVerified).toBe(true);
+    expect((await app.client().post("/api/auth/login", { email: EMAIL, password: "owner password 1" })).status).toBe(200);
+  });
+
+  it("an alert-email confirmation of the account address by a signed-out visitor does the same", async () => {
+    const { attacker, id } = await squat();
+    // The attacker queues a confirmation for the victim's own address, so the mail goes to the victim.
+    await attacker.put("/api/alerts/channels", { email: EMAIL });
+    const link = `/api/alerts/channels/email/confirm?token=${encodeURIComponent(emailConfirmToken(app.ctx.auth.jwtSecret, id, EMAIL))}`;
+    expect((await fetch(app.base + link)).status).toBe(200);
+    expect(app.ctx.repos.users.findById(id)?.emailVerified).toBe(true);
+    expect((await attacker.get("/api/auth/me")).body.user).toBeNull();
+    expect((await app.client().post("/api/auth/login", { email: EMAIL, password: ATTACKER_PASSWORD })).status).toBe(401);
+  });
+
+  it("then signing in with Google leaves no way in for the squatter", async () => {
+    const { attacker, id, token } = await pendingLink();
+    await app.client().post("/api/auth/verify", { token });
+    expect(findOrCreate(app.ctx, google()).id).toBe(id);
+    expect((await app.client().post("/api/auth/login", { email: EMAIL, password: ATTACKER_PASSWORD })).status).toBe(401);
+    expect((await attacker.get("/api/auth/me")).body.user).toBeNull();
+  });
+});
+
+describe("claiming an unconfirmed account", () => {
+  it("through Google wipes push subscriptions, Telegram, alert email, BYOK keys and pending alerts", async () => {
+    const { id } = await squat();
+    expect(findOrCreate(app.ctx, google()).id).toBe(id);
+    expectNothingPlanted(id);
+  });
+
+  it("through a password reset wipes the same things and the old sessions", async () => {
+    const { attacker, id } = await squat();
+    await app.client().post("/api/auth/forgot", { email: EMAIL });
+    await settle();
+    const res = await app.client().post("/api/auth/reset", { token: lastToken(/password/i), password: "the real owner" });
+    expect(res.status).toBe(200);
+    expect(app.ctx.repos.users.findById(id)?.emailVerified).toBe(true);
+    expect((await attacker.get("/api/auth/me")).body.user).toBeNull();
+    expectNothingPlanted(id);
+  });
+
+  it("does not touch the settings of an account that already proved its email", async () => {
+    const { id } = await squat();
+    app.ctx.repos.users.markEmailVerified(id);
+    findOrCreate(app.ctx, google());
+    expect(count("alert_push_subscriptions", id)).toBe(1);
+    expect(count("alerts", id)).toBe(1);
+  });
+
+  it("disarms the wiped alerts in the running engine", async () => {
+    const { alertService } = await import("../alerts/service.js");
+    const { vi } = await import("vitest");
+    const remove = vi.spyOn(alertService(app.ctx).engine, "remove");
+    const { id } = await squat();
+    const alertId = (app.ctx.db.prepare("SELECT id FROM alerts WHERE user_id = ?").get(id) as { id: string }).id;
+    findOrCreate(app.ctx, google());
+    expect(remove).toHaveBeenCalledWith(alertId);
+  });
+});

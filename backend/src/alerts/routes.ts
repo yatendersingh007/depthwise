@@ -1,6 +1,7 @@
 import express, { Router, type Response } from "express";
 import { z } from "zod";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
+import { confirmEmail } from "../auth/ownership.js";
 import type { AppContext } from "../context.js";
 import { normalizeEmail, type User } from "../db/repos/users.js";
 import { isSourceEnabled } from "../exchanges/index.js";
@@ -133,9 +134,13 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       return;
     }
     const isAccountEmail = claim.email === user.email;
-    if (isAccountEmail) ctx.repos.users.markEmailVerified(user.id);
-    repo.saveChannels(user.id, { ...cfg, email: isAccountEmail ? null : claim.email, emailPending: null });
-    res.send(`Confirmed. Depthwise alerts can now be emailed to ${claim.email}. You can close this tab.`);
+    // Proving the account address by someone who is not signed in as the account drops what was
+    // planted before the proof (password, sessions, destinations); the channel row starts fresh then.
+    const fresh = isAccountEmail && !user.emailVerified ? confirmEmail(ctx, req, user) : false;
+    const base = fresh ? repo.channels(user.id) : cfg;
+    repo.saveChannels(user.id, { ...base, email: isAccountEmail ? null : claim.email, emailPending: null });
+    const note = fresh ? " For your safety, any password set on this account before now was removed. Use Forgot password to choose a new one." : "";
+    res.send(`Confirmed. Depthwise alerts can now be emailed to ${claim.email}.${note} You can close this tab.`);
   });
 
   router.use(requireAuth, express.json({ limit: "32kb" }));

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { confirmEmail, errorCode, sendVerificationEmail, toFormError } from "../api";
 import { AccountIcon } from "../icons";
-import { announceAccountChange, isUnverified, linkProblem, readLinkToken, signInHref, stripLinkToken } from "../verification";
+import { announceAccountChange, confirmedBody, isUnverified, linkProblem, readLinkToken, signInHref, stripLinkToken } from "../verification";
 import LinkPageFrame, { LinkHeading, LinkLoading, LinkSuccess, Notice } from "./LinkPageFrame";
 import styles from "../account.module.css";
 
@@ -12,7 +12,7 @@ type View =
   | { kind: "loading" }
   | { kind: "offline"; message: string }
   | { kind: "problem"; state: string }
-  | { kind: "done"; email: string; already: boolean };
+  | { kind: "done"; email: string; already: boolean; passwordCleared: boolean };
 
 type Resend = { kind: "idle" } | { kind: "sending" } | { kind: "sent" } | { kind: "error"; message: string };
 
@@ -35,7 +35,7 @@ export default function VerifyEmailView() {
     setView({ kind: "loading" });
     try {
       const res = await confirmEmail(t);
-      setView({ kind: "done", email: res.email, already: res.already });
+      setView({ kind: "done", email: res.email, already: res.already, passwordCleared: res.passwordCleared === true });
       void refresh();
       announceAccountChange();
     } catch (err) {
@@ -111,7 +111,7 @@ export default function VerifyEmailView() {
         <LinkSuccess
           id={titleId}
           title={view.already ? "Already confirmed" : "Email confirmed"}
-          body={`${view.email} is confirmed. Alert emails can now reach it.`}
+          body={confirmedBody(view.email, view.passwordCleared)}
         >
           <a className={`btn primary ${styles.submit}`} href="/">
             Open Depthwise

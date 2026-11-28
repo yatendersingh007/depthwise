@@ -178,8 +178,9 @@ describe("email confirmation", () => {
     expect((await app.client().post("/api/auth/login", { email: EMAIL, password: PASSWORD })).status).toBe(200);
     expect((await app.client().post("/api/auth/verify/check", { token })).body).toEqual({ status: "valid" });
 
-    // The link works in any browser, signed in or not.
-    const res = await app.client().post("/api/auth/verify", { token });
+    // Confirmed from the browser the account registered in, so its password and session stay
+    // (opening the link signed out drops them, see ownership.test.ts).
+    const res = await c.post("/api/auth/verify", { token });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, verified: true, already: false, email: EMAIL });
     expect((await c.get("/api/auth/me")).body.user.emailVerified).toBe(true);
@@ -210,7 +211,7 @@ describe("email confirmation", () => {
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
 
-    await app.client().post("/api/auth/verify", { token: second });
+    await c.post("/api/auth/verify", { token: second });
     const done = await c.post("/api/auth/verify/send");
     expect(done.body).toMatchObject({ verified: true, sent: false });
   });

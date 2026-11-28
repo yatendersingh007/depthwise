@@ -42,6 +42,21 @@ export interface NewUser {
   emailVerified?: boolean;
 }
 
+/**
+ * Per-user rows a registrant can set up before anyone proves the email (delivery targets, pending
+ * alerts, AI and exchange keys). They must not outlive the proof: see `takeOver`.
+ */
+export const PLANTED_TABLES = [
+  "alerts",
+  "alert_events",
+  "alert_channels",
+  "alert_push_subscriptions",
+  "ai_byok_keys",
+  "ai_byok_prefs",
+  "api_keys",
+  "execution_settings",
+] as const;
+
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 export function usersRepo(db: DatabaseSync) {
@@ -56,6 +71,8 @@ export function usersRepo(db: DatabaseSync) {
   const dropPassword = db.prepare("UPDATE users SET password_hash = NULL WHERE id = ?");
   const dropSessions = db.prepare("DELETE FROM sessions WHERE user_id = ?");
   const setVerified = db.prepare("UPDATE users SET email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?");
+
+  const dropPlanted = PLANTED_TABLES.map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`));
 
   const one = (row: unknown) => row as UserRow | undefined;
 
@@ -87,15 +104,21 @@ export function usersRepo(db: DatabaseSync) {
     /** Links a Google account (which proved the email) and marks the email verified. */
     linkGoogle: (id: string, sub: string) => void setGoogle.run(sub, Date.now(), id),
     /**
-     * Hands an account whose email was never proven to the Google account that just proved it:
-     * whoever registered it with a password loses that password and every session.
+     * Hands an account whose email was never proven to whoever just proved it. Everything someone
+     * set up before that proof goes: the rows in PLANTED_TABLES always, and with `credentials` the
+     * password and every session as well. `googleSub` links that Google account; `verify` marks
+     * the email proven. One transaction, so a failure leaves the account as it was.
      */
-    claimForGoogle(id: string, sub: string) {
+    takeOver(id: string, opts: { credentials: boolean; googleSub?: string; verify?: boolean }) {
       db.exec("BEGIN");
       try {
-        dropPassword.run(id);
-        dropSessions.run(id);
-        setGoogle.run(sub, Date.now(), id);
+        for (const del of dropPlanted) del.run(id);
+        if (opts.credentials) {
+          dropPassword.run(id);
+          dropSessions.run(id);
+        }
+        if (opts.googleSub) setGoogle.run(opts.googleSub, Date.now(), id);
+        else if (opts.verify) setVerified.run(Date.now(), id);
         db.exec("COMMIT");
       } catch (err) {
         db.exec("ROLLBACK");

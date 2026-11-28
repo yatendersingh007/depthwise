@@ -80,6 +80,12 @@ export function resendWait(lastSentAt: number | null, now: number, cooldownMs = 
   return Math.max(0, Math.ceil((lastSentAt + cooldownMs - now) / 1000));
 }
 
+/** What the confirmation page says once an address is confirmed (and whether a password set earlier was removed). */
+export const confirmedBody = (email: string, passwordCleared: boolean) =>
+  passwordCleared
+    ? `${email} is confirmed. For your safety, any password set on this account before now was removed and every device was signed out. Sign in with Google, or choose a new password with Forgot password.`
+    : `${email} is confirmed. Alert emails can now reach it.`;
+
 export type LinkState = "valid" | "used" | "expired" | "unknown";
 
 /** Why a mailed link can't be used, in our words, keyed by the server's status / error code. */
