@@ -1,7 +1,6 @@
 import express, { Router, type Response } from "express";
 import { z } from "zod";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
-import { confirmEmail } from "../auth/ownership.js";
 import type { AppContext } from "../context.js";
 import { normalizeEmail, type User } from "../db/repos/users.js";
 import { isSourceEnabled } from "../exchanges/index.js";
@@ -35,7 +34,8 @@ import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schem
  *                                        telegramChatId can only be null, to unlink: a chat is linked with the code flow)
  *   POST   /api/alerts/telegram/link-code → { code, expiresAt, bot }  one-time code to send to the bot as "/start CODE"
  *   POST   /api/alerts/telegram/webhook  Telegram bot updates (public; X-Telegram-Bot-Api-Secret-Token is the proof)
- *   GET    /api/alerts/channels/email/confirm ?token → text page (public; the signed token is the proof)
+ *   GET    /api/alerts/channels/email/confirm ?token → text page (public; the signed token is the proof; confirms the
+ *                                        address as an alert destination only, never touches the password or sessions)
  *   POST   /api/alerts/channels/test    { channel } → { delivery }
  *   POST   /api/alerts/push             PushSubscription JSON → 204
  *   POST   /api/alerts/push/unsubscribe { endpoint } → 204
@@ -163,14 +163,10 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       res.status(400).send("This confirmation link is invalid, expired or was replaced by a newer one.");
       return;
     }
-    const isAccountEmail = claim.email === user.email;
-    // Proving the account address by someone who is not signed in as the account drops what was
-    // planted before the proof (password, sessions, destinations); the channel row starts fresh then.
-    const fresh = isAccountEmail && !user.emailVerified ? confirmEmail(ctx, req, user) : false;
-    const base = fresh ? repo.channels(user.id) : cfg;
-    repo.saveChannels(user.id, { ...base, email: isAccountEmail ? null : claim.email, emailPending: null });
-    const note = fresh ? " For your safety, any password set on this account before now was removed. Use Forgot password to choose a new one." : "";
-    res.send(`Confirmed. Depthwise alerts can now be emailed to ${claim.email}.${note} You can close this tab.`);
+    // This link only proves the address may receive alerts. It never touches the password, the
+    // sessions or the account's own email confirmation: account ownership is the account-email flow's job.
+    repo.saveChannels(user.id, { ...cfg, email: claim.email, emailPending: null });
+    res.send(`Confirmed. Depthwise alerts can now be emailed to ${claim.email}. You can close this tab.`);
   });
 
   router.use(requireAuth, express.json({ limit: "32kb" }));

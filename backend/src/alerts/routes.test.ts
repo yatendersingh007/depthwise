@@ -302,12 +302,11 @@ describe("alert email confirmation", () => {
     expect((await fetch(mailApp.base + linkIn(mail[0].text))).status).toBe(400);
   });
 
-  it("confirming the account email verifies the account", async () => {
+  it("confirming the account address as an alert destination does not verify the account", async () => {
     await m.put("/api/alerts/channels", { email: "trader@example.com" });
-    // Opened in the browser the account is signed in to, so its password and session stay.
     expect((await fetch(mailApp.base + linkIn(mail[0].text), { headers: { cookie: m.cookie } })).status).toBe(200);
     const info = (await m.get("/api/alerts/channels")).body;
-    expect(info).toMatchObject({ accountEmailVerified: true, config: { email: null, emailPending: null } });
+    expect(info).toMatchObject({ accountEmailVerified: false, config: { email: "trader@example.com", emailPending: null } });
     expect((await m.post("/api/alerts/channels/test", { channel: "email" })).body.delivery.ok).toBe(true);
     expect(mail.at(-1)!.to).toBe("trader@example.com");
   });

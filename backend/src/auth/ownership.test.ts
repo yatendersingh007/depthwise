@@ -95,15 +95,27 @@ describe("confirming the emailed link", () => {
     expect((await app.client().post("/api/auth/login", { email: EMAIL, password: "owner password 1" })).status).toBe(200);
   });
 
-  it("an alert-email confirmation of the account address by a signed-out visitor does the same", async () => {
+  it("an alert-email confirmation of the account address leaves the password and sessions alone (S1c)", async () => {
     const { attacker, id } = await squat();
+    const sessions = () => count("sessions", id);
+    const before = sessions();
+    expect(before).toBeGreaterThan(0);
     // The attacker queues a confirmation for the victim's own address, so the mail goes to the victim.
     await attacker.put("/api/alerts/channels", { email: EMAIL });
     const link = `/api/alerts/channels/email/confirm?token=${encodeURIComponent(emailConfirmToken(app.ctx.auth.jwtSecret, id, EMAIL))}`;
-    expect((await fetch(app.base + link)).status).toBe(200);
-    expect(app.ctx.repos.users.findById(id)?.emailVerified).toBe(true);
-    expect((await attacker.get("/api/auth/me")).body.user).toBeNull();
-    expect((await app.client().post("/api/auth/login", { email: EMAIL, password: ATTACKER_PASSWORD })).status).toBe(401);
+    const res = await fetch(app.base + link);
+    expect(res.status).toBe(200);
+    const page = await res.text();
+    expect(page).toContain(EMAIL);
+    expect(page).not.toMatch(/password/i);
+    // The address is confirmed as an alert destination and nothing else changes.
+    expect(app.ctx.repos.users.findById(id)?.emailVerified).toBe(false);
+    expect(app.ctx.db.prepare("SELECT email, email_pending FROM alert_channels WHERE user_id = ?").get(id)).toEqual({ email: EMAIL, email_pending: null });
+    expect(sessions()).toBe(before);
+    expect((await attacker.get("/api/auth/me")).body.user).not.toBeNull();
+    expect((await app.client().post("/api/auth/login", { email: EMAIL, password: ATTACKER_PASSWORD })).status).toBe(200);
+    expect(count("alerts", id)).toBe(1);
+    expect(count("alert_push_subscriptions", id)).toBe(1);
   });
 
   it("by someone who is not signed in as the account does nothing until they choose (the squatter's password stays until then)", async () => {

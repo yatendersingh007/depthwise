@@ -37,15 +37,3 @@ export function takeOverAccount(ctx: AppContext, user: User, opts: { credentials
   tokens.revokeAll(user.id, "verify");
   sessionsRevoked(user.id);
 }
-
-/**
- * Marks the email proven. When the proof came from someone who is not signed in as the account
- * (so did not set its password), the password, sessions and planted state go first.
- * Returns true when credentials were dropped.
- */
-export function confirmEmail(ctx: AppContext, req: Request, user: User): boolean {
-  const takeOver = isUnprovenPasswordAccount(ctx, user) && !isSignedInAs(ctx, req, user.id);
-  if (takeOver) takeOverAccount(ctx, user, { credentials: true, verify: true });
-  else ctx.repos.users.markEmailVerified(user.id);
-  return takeOver;
-}
