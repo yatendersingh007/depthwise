@@ -213,6 +213,45 @@ export class MasterFilter {
   }
 }
 
+const nameKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+/** Words that stay lower case inside a company name. */
+const LOWER_WORDS = new Set(["of", "and", "the", "for", "in", "&"]);
+
+/** "LUPIN LIMITED" -> "Lupin Limited", "ITC LTD" -> "ITC Ltd", "BIOCON LIMITED." -> "Biocon Limited" (short all-caps words are acronyms). */
+export function titleCase(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[.\s]+$/, "")
+    .split(/\s+/)
+    .map((w, i) => {
+      const lower = w.toLowerCase();
+      if (i > 0 && LOWER_WORDS.has(lower)) return lower;
+      // Initialisms ("S.A.L.") and short all-caps words (ITC, UCO) are acronyms and stay.
+      if (/^([A-Z]\.)+[A-Z]?\.?$/.test(w) || (/^[A-Z0-9&.-]{1,3}$/.test(w) && !/^(LTD|INC|PLC|LLC|CO)$/.test(w))) return w;
+      return lower.replace(/(^|[-(])([a-z])/g, (_, edge: string, c: string) => edge + c.toUpperCase());
+    })
+    .join(" ");
+}
+
+/** Well-known indices whose master names are only their ticker ("SENSEX", "FINNIFTY"). */
+const INDEX_NAMES: Readonly<Record<string, string>> = { SENSEX: "S&P BSE Sensex", FINNIFTY: "Nifty Financial Services" };
+
+/**
+ * The human name of an instrument. The master's DISPLAY_NAME is usually one ("Reliance Industries"),
+ * but for some it is only the ticker in another case ("Sensex", "Finnifty", "ITC", "Lupin"), which
+ * tells a reader nothing and was hidden by the lists. Then the SYMBOL_NAME is used when it says more
+ * ("ITC LTD" -> "ITC Ltd"), else a short curated name for the few well-known indices, else whatever
+ * the master has.
+ */
+export function nameOf(r: { displayName: string; symbolName: string; underlying: string }, symbol: string, index: boolean): string {
+  const own = new Set([nameKey(symbol), nameKey(r.underlying)].filter(Boolean));
+  const says = (n: string) => !!n && !own.has(nameKey(n));
+  if (says(r.displayName)) return r.displayName;
+  if (says(r.symbolName)) return titleCase(r.symbolName);
+  const curated = index ? INDEX_NAMES[nameKey(r.underlying || symbol)] : undefined;
+  return curated ?? (r.displayName || r.symbolName || symbol);
+}
+
 function toInstrument(r: Row, kind: Kind, symbol: string): DhanInstrument {
   const index = kind === "nseIndex" || kind === "bseIndex";
   const segment: Segment = index ? "IDX_I" : SEGMENT_OF[`${r.exch}:${r.segment}`];
@@ -237,7 +276,7 @@ function toInstrument(r: Row, kind: Kind, symbol: string): DhanInstrument {
     securityId: r.securityId,
     instrument: r.instrument,
     exchange: r.exch as DhanInstrument["exchange"],
-    name: r.displayName || r.symbolName || symbol,
+    name: nameOf(r, symbol, index),
     underlying: normalizeName(r.underlying || r.symbolName),
     assetClass,
     tickSize: tick > 0 ? Math.round(tick * 1e6) / 1e6 : null,
@@ -283,7 +322,7 @@ export interface InstrumentStoreOptions {
 }
 
 interface CacheFile {
-  version: 1;
+  version: 2;
   /** IST date the list was built on (expired futures are dropped against it). */
   builtFor: string;
   fetchedAt: number;
@@ -342,7 +381,7 @@ export class DhanInstruments {
     if (!file) return;
     try {
       const data = JSON.parse(readFileSync(file, "utf8")) as CacheFile;
-      if (data.version === 1 && Array.isArray(data.instruments) && data.instruments.length) this.use(data.instruments, data.builtFor);
+      if (data.version === 2 && Array.isArray(data.instruments) && data.instruments.length) this.use(data.instruments, data.builtFor);
     } catch {
       // No cache yet, or unreadable: download.
     }
@@ -354,7 +393,7 @@ export class DhanInstruments {
     try {
       mkdirSync(path.dirname(file), { recursive: true });
       const tmp = `${file}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ version: 1, builtFor, fetchedAt: this.now(), instruments: list } satisfies CacheFile));
+      writeFileSync(tmp, JSON.stringify({ version: 2, builtFor, fetchedAt: this.now(), instruments: list } satisfies CacheFile));
       renameSync(tmp, file);
     } catch (err) {
       console.warn("[dhan] could not cache the instrument list:", safeMessage(err));

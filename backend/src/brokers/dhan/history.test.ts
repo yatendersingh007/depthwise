@@ -107,14 +107,24 @@ describe("Dhan day change (previous close)", () => {
   const afterClose = { last_price: 1351, last_trade_time: "2026-11-23 15:29:59", volume: 10, ohlc: { open: 1370, high: 1380, low: 1345, close: 1351 } };
 
   it("measures the change from the previous session's close, never from ohlc.close", () => {
-    expect(quoteTicker("RELIANCE", afterClose).changePct).toBe(0);
+    expect(quoteTicker("RELIANCE", afterClose).changePct).toBeNull(); // unknown, not 0%
     const t = quoteTicker("RELIANCE", afterClose, 1377.5);
     expect(t.changePct).toBeCloseTo(((1351 - 1377.5) / 1377.5) * 100, 10);
     expect(t).toMatchObject({ price: 1351, open: 1370, high: 1380, low: 1345 });
     // Without a known previous close, a non-zero net_change stands in (price - net_change).
     expect(quoteTicker("RELIANCE", { ...afterClose, net_change: -26.5 }).changePct).toBeCloseTo(((1351 - 1377.5) / 1377.5) * 100, 10);
     // An insane net_change (previous close <= 0) is ignored.
-    expect(quoteTicker("RELIANCE", { ...afterClose, net_change: 5000 }).changePct).toBe(0);
+    expect(quoteTicker("RELIANCE", { ...afterClose, net_change: 5000 }).changePct).toBeNull();
+  });
+
+  it("gives null (never 0%) for a contract that has never traded: no price, no volume, no previous close", () => {
+    const never = { last_price: 0, volume: 0, ohlc: { open: 0, high: 0, low: 0, close: 0 } };
+    expect(quoteTicker("CRUDEOIL-FEB27-FUT", never)).toMatchObject({ price: 0, changePct: null });
+    expect(quoteTicker("CRUDEOIL-FEB27-FUT", never, null).changePct).toBeNull();
+    // A listed price with no previous close anywhere is unknown too, however flat it looks.
+    expect(quoteTicker("RELIANCE", { last_price: 1351, volume: 0, ohlc: { open: 1351, close: 1351 } }, null).changePct).toBeNull();
+    // A known previous close still gives a real 0% for a genuinely unchanged price.
+    expect(quoteTicker("RELIANCE", { last_price: 1351, volume: 5, ohlc: {} }, 1351).changePct).toBe(0);
   });
 
   it("reads the last daily bar strictly before the session date, once per instrument per day", async () => {

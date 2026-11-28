@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PROVIDERS } from "../../exchanges/registry.js";
 import { isChartsOnly, isUnservedSymbol, parseMarketRef, qualify } from "../../exchanges/symbols.js";
-import { DhanInstruments, filterMaster, parseCsvLine } from "./instruments.js";
+import { DhanInstruments, filterMaster, nameOf, parseCsvLine, titleCase } from "./instruments.js";
 
 const HEADER =
   "EXCH_ID,SEGMENT,SECURITY_ID,ISIN,INSTRUMENT,UNDERLYING_SECURITY_ID,UNDERLYING_SYMBOL,SYMBOL_NAME,DISPLAY_NAME,INSTRUMENT_TYPE,SERIES,LOT_SIZE,SM_EXPIRY_DATE,STRIKE_PRICE,OPTION_TYPE,TICK_SIZE,EXPIRY_FLAG,BRACKET_FLAG,";
@@ -145,5 +145,53 @@ describe("DHAN symbols", () => {
     expect(isChartsOnly("BTCUSDT")).toBe(false);
     expect(isChartsOnly("NSE:NIFTY")).toBe(false);
     expect(PROVIDERS.dhan).toMatchObject({ prefix: "DHAN", perUser: true, chartsOnly: true, defaultQuote: "INR", timezone: "Asia/Kolkata", calendarId: "XNSE" });
+  });
+});
+
+describe("instrument names", () => {
+  // Real values from the detailed master: DISPLAY_NAME is only the ticker in another case for these.
+  it("uses SYMBOL_NAME when the display name says nothing more (ITC, Lupin, UCO Bank), cleaned up", () => {
+    expect(nameOf({ displayName: "ITC", symbolName: "ITC LTD", underlying: "ITC" }, "ITC", false)).toBe("ITC Ltd");
+    expect(nameOf({ displayName: "Lupin", symbolName: "LUPIN LIMITED", underlying: "LUPIN" }, "LUPIN", false)).toBe("Lupin Limited");
+    expect(nameOf({ displayName: "UCO Bank", symbolName: "UCO BANK", underlying: "UCOBANK" }, "UCOBANK", false)).toBe("UCO Bank");
+    expect(nameOf({ displayName: "Biocon", symbolName: "BIOCON LIMITED.", underlying: "BIOCON" }, "BIOCON", false)).toBe("Biocon Limited");
+  });
+
+  it("keeps a display name that already says more than the ticker", () => {
+    expect(nameOf({ displayName: "Reliance Industries", symbolName: "RELIANCE INDUSTRIES LTD", underlying: "RELIANCE" }, "RELIANCE", false)).toBe("Reliance Industries");
+    expect(nameOf({ displayName: "Nifty 50", symbolName: "NIFTY", underlying: "NIFTY" }, "NIFTY", true)).toBe("Nifty 50");
+    expect(nameOf({ displayName: "Mahindra & Mahindra", symbolName: "MAHINDRA & MAHINDRA LTD", underlying: "M&M" }, "M&M", false)).toBe("Mahindra & Mahindra");
+    // A future's name is not its ticker either.
+    expect(nameOf({ displayName: "NIFTY DEC FUT", symbolName: "NIFTY-Dec2026-FUT", underlying: "NIFTY" }, "NIFTY-DEC26-FUT", false)).toBe("NIFTY DEC FUT");
+  });
+
+  it("names the well-known indices whose master names are only the ticker (SENSEX, FINNIFTY)", () => {
+    expect(nameOf({ displayName: "Sensex", symbolName: "SENSEX", underlying: "SENSEX" }, "SENSEX", true)).toBe("S&P BSE Sensex");
+    expect(nameOf({ displayName: "Finnifty", symbolName: "FINNIFTY", underlying: "FINNIFTY" }, "FINNIFTY", true)).toBe("Nifty Financial Services");
+  });
+
+  it("falls back to what the master has when nothing says more (and to the symbol when it has nothing)", () => {
+    expect(nameOf({ displayName: "BSELVI", symbolName: "BSELVI", underlying: "BSELVI" }, "BSELVI", true)).toBe("BSELVI");
+    expect(nameOf({ displayName: "", symbolName: "", underlying: "" }, "XYZ", false)).toBe("XYZ");
+    // The curated names belong to indices only: a stock called SENSEX would not get one.
+    expect(nameOf({ displayName: "Sensex", symbolName: "SENSEX", underlying: "SENSEX" }, "SENSEX", false)).toBe("Sensex");
+  });
+
+  it("title-cases company names: acronyms stay, Ltd is cased, small words drop to lower case", () => {
+    expect(titleCase("STATE BANK OF INDIA")).toBe("State Bank of India");
+    expect(titleCase("ITC LTD")).toBe("ITC Ltd");
+    expect(titleCase("S.A.L. STEEL LTD.")).toBe("S.A.L. Steel Ltd");
+    expect(titleCase("AGRI-TECH (INDIA) LIMITED")).toBe("Agri-Tech (India) Limited");
+  });
+
+  it("applies when the master is filtered: the list rows carry the better names", async () => {
+    const rows = [
+      "NSE,E,1424,INE154A01025,EQUITY,,ITC,ITC LTD,ITC,ES,EQ,1.0,,,,5.0000,NA,",
+      "BSE,I,51,NA,INDEX,51,SENSEX,SENSEX,Sensex,INDEX,NA,1.0,0001-01-01,,XX,0.0100,N,",
+      "NSE,I,27,NA,INDEX,27,FINNIFTY,FINNIFTY,Finnifty,INDEX,NA,1.0,0001-01-01,,XX,0.0500,N,",
+    ];
+    const list = await filterMaster(stream([HEADER, ...rows].join("\r\n") + "\r\n"), "2026-11-23");
+    const names = Object.fromEntries(list.map((i) => [i.symbol, i.name]));
+    expect(names).toEqual({ ITC: "ITC Ltd", SENSEX: "S&P BSE Sensex", FINNIFTY: "Nifty Financial Services" });
   });
 });

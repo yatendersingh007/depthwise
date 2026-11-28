@@ -296,7 +296,7 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
       open,
       high: s.dayHigh || Math.max(price, open),
       low: s.dayLow || Math.min(price, open),
-      changePct: s.prevClose > 0 && price > 0 ? ((price - s.prevClose) / s.prevClose) * 100 : 0,
+      changePct: s.prevClose > 0 && price > 0 ? ((price - s.prevClose) / s.prevClose) * 100 : null,
       quoteVolume: s.volume * (s.atp || price),
     };
   };

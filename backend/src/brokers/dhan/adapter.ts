@@ -1,7 +1,7 @@
 import { UpstreamError } from "../../exchanges/http.js";
 import type { ExchangeAdapter, MarketSymbol, StreamTopic, Ticker } from "../../exchanges/types.js";
 import { topicOf } from "./feed.js";
-import { DHAN_INTERVALS, fetchKlines, fetchQuotes, isDhanInterval, knownPreviousClose, previousClose, quoteDepth, quoteSessionDate, quoteTicker } from "./history.js";
+import { DHAN_INTERVALS, fetchKlines, fetchQuotes, isDhanInterval, knownPreviousClose, previousClose, quoteDepth, quoteSessionDate, quoteTicker, type QuoteRow } from "./history.js";
 import type { DhanInstrument } from "./instruments.js";
 import { PrevCloseKeeper } from "./prevCloseKeeper.js";
 import { PrevCloseFiller, QuoteBatcher } from "./quotes.js";
@@ -24,6 +24,8 @@ export const MAX_TICKER_SYMBOLS = 1000;
  * rows never costs a hundred history calls against the 5/s data budget.
  */
 export const PREV_CLOSE_FETCH_MAX = 20;
+/** Instruments one snapshot may cover (the BSE equities, the longest list, are about 6,000). */
+export const MAX_SNAPSHOT_SYMBOLS = 10_000;
 
 /** One batcher and previous-close filler per Dhan login: every visitor of the public feed shares them. */
 const perLogin = new Map<string, { session: DhanSession; batcher: QuoteBatcher; filler: PrevCloseFiller; keeper: PrevCloseKeeper }>();
@@ -74,6 +76,20 @@ const toMarketSymbol = (i: DhanInstrument): MarketSymbol => ({
   name: i.name,
 });
 
+/**
+ * One row of a big batch (a market list): the change from the previous close when it is known, else
+ * Dhan's own net change, else unknown: null, queued for the background filler, and `changePending`
+ * until it is read (a close Dhan has no earlier bar for stays null without `changePending`).
+ */
+function bigRow(session: DhanSession, filler: PrevCloseFiller, i: DhanInstrument, q: QuoteRow, now: number): Ticker {
+  const date = quoteSessionDate(i, q, now);
+  const known = knownPreviousClose(session, i, date);
+  const t = quoteTicker(i.symbol, q, known ?? null);
+  if (known !== undefined) return t;
+  filler.want(`${i.segment}:${i.securityId}|${date}`, () => previousClose(session, i, date, Date.now(), "background"));
+  return q.net_change ? t : { ...t, changePending: true };
+}
+
 export const dhanAdapter: ExchangeAdapter = {
   exchange: "dhan",
   market: "spot",
@@ -111,17 +127,34 @@ export const dhanAdapter: ExchangeAdapter = {
       insts.map(async (i) => {
         const q = quotes.get(i);
         if (!q) return null;
-        const date = quoteSessionDate(i, q, now);
-        if (fetchPrev) return quoteTicker(i.symbol, q, await previousClose(feed.session, i, date, now));
-        const known = knownPreviousClose(feed.session, i, date);
-        const t = quoteTicker(i.symbol, q, known ?? null);
-        if (known !== undefined) return t;
-        // Not read yet: queued for the background filler; until then Dhan's own net change, if any.
-        login.filler.want(`${i.segment}:${i.securityId}|${date}`, () => previousClose(feed.session, i, date, Date.now(), "background"));
-        return q.net_change ? t : { ...t, changePending: true };
+        if (fetchPrev) return quoteTicker(i.symbol, q, await previousClose(feed.session, i, quoteSessionDate(i, q, now), now));
+        return bigRow(feed.session, login.filler, i, q, now);
       }),
     );
     return rows.filter((t): t is Ticker => t !== null);
+  },
+
+  async snapshot(symbols, ctx) {
+    const svc = dhanService();
+    const feed = svc.resolve(ctx?.userId);
+    const insts = (await Promise.all(symbols.slice(0, MAX_SNAPSHOT_SYMBOLS).map((s) => svc.instruments.get(s)))).filter((i): i is DhanInstrument => !!i);
+    if (!insts.length) return { tickers: [], pending: 0 };
+    const login = forLogin(feed.session);
+    if (svc.keepPrevCloses) login.keeper.poke();
+    const now = Date.now();
+    // The whole listing in the shared batcher: calls of 1000, interactive first, rows younger than its TTL served from cache.
+    const quotes = await login.batcher.get(insts);
+    const tickers: Ticker[] = [];
+    let pending = 0;
+    // Newest request is read first by the filler: queue from the bottom of the list up, so its top comes first.
+    for (let k = insts.length - 1; k >= 0; k--) {
+      const q = quotes.get(insts[k]);
+      if (!q) continue;
+      const t = bigRow(feed.session, login.filler, insts[k], q, now);
+      if (t.changePending) pending++;
+      tickers.push(t);
+    }
+    return { tickers: tickers.reverse(), pending };
   },
 
   async depth(symbol, _limit, ctx) {

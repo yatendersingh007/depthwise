@@ -236,11 +236,13 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : N
 
 /**
  * A Dhan quote as a Ticker (`symbol` = the DHAN symbol). Zero day fields count as missing.
+ * `changePct` is null, never 0, when no previous close is known (a 0 would read as "unchanged"):
+ * a contract that has not traded, or a close still being read.
  *
  * `prevClose` is the previous session's close (see previousClose). The quote's own `ohlc.close` is
  * NOT that: after the close Dhan puts today's close there (equal to last_price), so the change
  * read 0%. Without `prevClose`, a non-zero `net_change` (last_price minus the previous close) is
- * used when it gives a positive price; otherwise the change is 0.
+ * used when it gives a positive price; otherwise the change is unknown (null).
  */
 export function quoteTicker(symbol: string, q: QuoteRow, prevClose: number | null = null): Ticker {
   const price = num(q.last_price);
@@ -253,7 +255,7 @@ export function quoteTicker(symbol: string, q: QuoteRow, prevClose: number | nul
     open,
     high: num(q.ohlc?.high) || Math.max(price, open),
     low: num(q.ohlc?.low) || Math.min(price, open),
-    changePct: prev > 0 && price > 0 ? ((price - prev) / prev) * 100 : 0,
+    changePct: prev > 0 && price > 0 ? ((price - prev) / prev) * 100 : null,
     quoteVolume: num(q.volume) * (num(q.average_price) || price),
   };
 }
