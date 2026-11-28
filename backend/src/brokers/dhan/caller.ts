@@ -8,7 +8,8 @@ import type { Request } from "express";
  *   - "anonymous": a visitor with no session. May use at most ANONYMOUS_SHARE of each budget.
  *   - "member": a signed-in user who is not the owner.
  *   - "owner": the account holder (service.ts isOwner). Never charged against the anonymous share.
- *   - "system": the server's own work (the periodic snapshot, previous-close keeper, live feed seeds).
+ *   - "system": the server's own work (the periodic snapshot, previous-close keeper, a topic only the server opened);
+ *     a live feed seed takes the class of the visitor who opened its topic (service.ts markAnonymous).
  */
 export type Caller = "anonymous" | "member" | "owner" | "system";
 
@@ -44,6 +45,12 @@ export const outsideScope = <T>(fn: () => T): T => store.exit(fn);
 
 /** The caller of the code running now: the request's, or "system" when no request is behind it. */
 export const currentCaller = (): Caller => store.getStore()?.caller() ?? "system";
+
+/**
+ * Runs `fn` (and the async work it starts) as `caller`, in a scope of its own. For work the server
+ * starts on a visitor's behalf outside any request, such as a live feed seed (service.ts).
+ */
+export const asCaller = <T>(caller: Caller, fn: () => T): T => store.run(newScope(() => caller), fn);
 
 /** Counts `n` upstream calls against the request being served (nothing outside a request). */
 export function chargeUpstream(n: number): void {

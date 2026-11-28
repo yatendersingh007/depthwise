@@ -8,6 +8,7 @@ import { Upstream } from "../../exchanges/upstream.js";
 import type { Candle, TopicSource } from "../../exchanges/types.js";
 import { createSecretBox, type SecretBox } from "../../security/secretBox.js";
 import { feedUrl, type DhanFetch, type DhanProfile } from "./client.js";
+import { asCaller } from "./caller.js";
 import { createDhanFeed } from "./feed.js";
 import { fetchKlines, lastSessionDate, previousClose, type DhanInterval } from "./history.js";
 import { DhanInstruments, type DhanInstrument, type MasterFetch } from "./instruments.js";
@@ -85,6 +86,7 @@ export const maskClientId = (id: string) => (id.length <= 4 ? "****" : `${"*".re
 const NOT_AVAILABLE = "Indian market data isn't available for this account";
 const SIGN_IN = "Sign in to see Indian market data";
 const PROFILE_TTL_MS = 5 * 60_000;
+const MAX_ANONYMOUS_TOPICS = 20_000;
 let feedCounter = 0;
 
 export class DhanService {
@@ -93,6 +95,8 @@ export class DhanService {
   private readonly now: () => number;
   private readonly sessions = new Map<string, DhanSession>();
   private readonly upstreams = new Map<string, FeedSource>();
+  /** Public feed topics a visitor with no session opened (see markAnonymous). */
+  private readonly anonymousTopics = new Set<string>();
   private readonly profiles = new Map<string, { at: number; value: Promise<DhanProfile> }>();
   private readonly emails: ((userId: string) => { email: string; verified: boolean } | null) | null;
   private readonly box: SecretBox | null;
@@ -210,6 +214,22 @@ export class DhanService {
     return inst;
   }
 
+  /**
+   * Notes that a visitor with no session asked for `topic` on the shared (public) feed, so the seeds
+   * that follow (a kline's last bar, a ticker's previous close) are charged to the anonymous share.
+   * Sticky until the topic is released; bounded, the oldest note goes first.
+   */
+  markAnonymous(topic: string) {
+    if (this.anonymousTopics.has(topic)) return;
+    if (this.anonymousTopics.size >= MAX_ANONYMOUS_TOPICS) this.anonymousTopics.delete(this.anonymousTopics.values().next().value!);
+    this.anonymousTopics.add(topic);
+  }
+
+  /** Runs a seed as the visitor who opened `topic` on the public feed (anonymous), else as the server. */
+  private onBehalfOf<T>(holder: string, topic: string, fn: () => T): T {
+    return holder === "public" && this.anonymousTopics.has(topic) ? asCaller("anonymous", fn) : fn();
+  }
+
   /** The live socket of a feed's holder (created on first use; reconnects with the holder's current login). */
   upstreamFor(feed: ResolvedFeed): FeedSource {
     const have = this.upstreams.get(feed.holder);
@@ -230,11 +250,14 @@ export class DhanService {
       },
       bySymbol: (s) => this.instruments.peekSymbol(s),
       bySecurity: (seg, id) => this.instruments.peek(seg, id),
-      seed: async (inst, interval: DhanInterval): Promise<Candle | null> => {
-        const bars = await fetchKlines(current().session, inst, interval, { limit: 2 }, this.now());
+      // A seed is the work of whoever opened the topic: a visitor with no session spends the anonymous
+      // share of the shared login's budgets, not the server's own allowance (see markAnonymous).
+      seed: async (inst, interval: DhanInterval, topic): Promise<Candle | null> => {
+        const bars = await this.onBehalfOf(holder, topic, () => fetchKlines(current().session, inst, interval, { limit: 2 }, this.now()));
         return bars.at(-1) ?? null;
       },
-      prevClose: (inst) => previousClose(current().session, inst, lastSessionDate(inst, this.now()), this.now()),
+      prevClose: (inst, topic) => this.onBehalfOf(holder, topic, () => previousClose(current().session, inst, lastSessionDate(inst, this.now()), this.now())),
+      released: (topic) => this.anonymousTopics.delete(topic),
       onDisconnect: (reason) => {
         // 807 token expired / 808-809 invalid: drop the token, so the reconnect signs in again.
         if (AUTH_DISCONNECTS.has(reason)) {

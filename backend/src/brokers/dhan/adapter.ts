@@ -226,6 +226,8 @@ export const dhanAdapter: ExchangeAdapter = {
     const feed = svc.resolve(ctx?.userId);
     await svc.instrument(symbol);
     // Per-user: the user's own socket, keyed by their id in the hub. Public: one shared socket.
+    // The seeds that follow belong to this subscriber: no session on the shared feed means the anonymous share.
+    if (feed.mode === "public" && !ctx?.userId) svc.markAnonymous(topic);
     return { source: svc.upstreamFor(feed), topic, ...(feed.shared ? {} : { perUser: true }) };
   },
 };

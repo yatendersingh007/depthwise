@@ -159,12 +159,14 @@ export interface DhanFeedOptions {
   bySymbol: (symbol: string) => DhanInstrument | undefined;
   bySecurity: (segment: Segment, securityId: string) => DhanInstrument | undefined;
   /** The latest REST bar for a kline topic, to merge with live bars. */
-  seed: (inst: DhanInstrument, interval: DhanInterval) => Promise<Candle | null>;
+  seed: (inst: DhanInstrument, interval: DhanInterval, topic: string) => Promise<Candle | null>;
   /**
    * The previous session's close for an instrument, to seed its ticker's change: Dhan sends the
    * prev-close packet (code 6) for some subscriptions (NSE_EQ) but not for indices in quote mode.
    */
-  prevClose?: (inst: DhanInstrument) => Promise<number | null>;
+  prevClose?: (inst: DhanInstrument, topic: string) => Promise<number | null>;
+  /** A topic stopped being subscribed (the service forgets what it noted about its subscriber). */
+  released?: (topic: string) => void;
   /** Dhan closed the feed with a reason (807 = token expired). */
   onDisconnect?: (reason: number) => void;
   now?: () => number;
@@ -229,11 +231,11 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
   const newState = (): InstState => ({ ltp: 0, prevClose: 0, dayOpen: 0, dayHigh: 0, dayLow: 0, volume: 0, atp: 0, lastVolume: -1 });
 
   /** Seeds an instrument's previous close (a code-6 packet, when Dhan sends one, wins). */
-  const seedPrevClose = (key: string, inst: DhanInstrument) => {
+  const seedPrevClose = (key: string, inst: DhanInstrument, topic: string) => {
     if (!opts.prevClose) return;
     const gen = generation;
     opts
-      .prevClose(inst)
+      .prevClose(inst, topic)
       .catch(() => null)
       .then((prev) => {
         if (gen !== generation || !prev || !(prev > 0) || !byInst.has(key)) return;
@@ -246,7 +248,7 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
   const startSeed = (topic: string, inst: DhanInstrument, interval: DhanInterval, builder: BarBuilder) => {
     const gen = generation;
     opts
-      .seed(inst, interval)
+      .seed(inst, interval, topic)
       .catch(() => null)
       .then((c) => {
         if (gen !== generation || builders.get(topic) !== builder) return;
@@ -267,7 +269,7 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
         topics.add(topic);
         if (!set) {
           byInst.set(key, (set = new Set()));
-          seedPrevClose(key, inst);
+          seedPrevClose(key, inst, topic);
         }
         set.add(topic);
         if (p.kind === "k" && p.interval && !builders.has(topic)) {
@@ -277,6 +279,7 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
         }
       } else {
         topics.delete(topic);
+        opts.released?.(topic);
         set?.delete(topic);
         if (set && set.size === 0) {
           byInst.delete(key);
