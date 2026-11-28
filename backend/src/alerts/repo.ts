@@ -128,6 +128,7 @@ export function alertsRepo(db: DatabaseSync) {
   const listActive = db.prepare(`SELECT ${cols} FROM alerts WHERE active = 1`);
   const one = db.prepare(`SELECT ${cols} FROM alerts WHERE id = ?`);
   const countActive = db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE user_id = ? AND active = 1");
+  const countAll = db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE user_id = ?");
   const insert = db.prepare(
     `INSERT INTO alerts (id, user_id, name, symbol, interval, conditions, evaluate_on, trigger_mode, cooldown_sec,
        channels, message, active, notify_toast, notify_sound, expires_at, created_at, updated_at)
@@ -236,6 +237,8 @@ export function alertsRepo(db: DatabaseSync) {
       return a && a.userId === userId ? a : undefined;
     },
     countActive: (userId: string) => Number((countActive.get(userId) as { n: number }).n),
+    /** Every stored alert of the user, active or not. */
+    countAll: (userId: string) => Number((countAll.get(userId) as { n: number }).n),
 
     create(userId: string, input: AlertInput): Alert {
       const id = randomUUID();

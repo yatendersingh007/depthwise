@@ -80,6 +80,9 @@ const pushBody = z.object({
 
 const TEST_INTERVAL_MS = 5_000;
 
+/** Saved alerts per user, paused ones included, as a multiple of the plan's active limit (free 60, Pro 1200). */
+export const STORED_ALERTS_PER_ACTIVE = 3;
+
 const inputOf = (a: Alert): AlertInput => ({
   name: a.name,
   symbol: a.symbol,
@@ -195,6 +198,11 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     const body = alertInputSchema.safeParse(req.body);
     if (!body.success) return validationError(res, body.error);
     if (!(await listed(res, body.data.symbol))) return;
+    const storedLimit = limitsFor(user.plan).serverAlerts * STORED_ALERTS_PER_ACTIVE;
+    if (repo.countAll(user.id) >= storedLimit) {
+      res.status(403).json({ error: `You have saved the most alerts allowed (${storedLimit}). Delete some you no longer need.`, code: "limit_server_alerts_total" });
+      return;
+    }
     if (!admissible(res, user, body.data, body.data.active)) return;
     const alert = repo.create(user.id, body.data);
     engine.refresh(alert.id);

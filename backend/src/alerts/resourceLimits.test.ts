@@ -146,3 +146,33 @@ describe("alerts API: symbols and capacity", () => {
     expect(open.size).toBe(2);
   });
 });
+
+describe("alerts API: stored alert rows per user", () => {
+  let app: Awaited<ReturnType<typeof startTestApp>>;
+  let c: TestClient;
+
+  beforeEach(async () => {
+    app = await startTestApp();
+    c = app.client();
+    await c.register();
+  });
+  afterEach(() => app.close());
+
+  it("caps the total saved alerts per user, inactive ones included, until some are deleted", async () => {
+    // Fill the user's rows directly: the point is the cap, not the HTTP rate.
+    const { repo } = alertService(app.ctx);
+    const me = (await c.get("/api/auth/me")).body.user.id as string;
+    const input = alertInputSchema.parse({ symbol: "BTCUSDT", interval: "1h", active: false, conditions: [{ kind: "price", op: "above", value: 1 }] });
+    for (let i = 0; i < 60; i++) repo.create(me, input);
+
+    const over = await c.post("/api/alerts", body({ active: false }));
+    expect(over.status).toBe(403);
+    expect(over.body.code).toBe("limit_server_alerts_total");
+    expect(over.body.error).not.toMatch(/[–—]/);
+    expect((await c.post("/api/alerts", body())).status).toBe(403);
+
+    const cleared = await c.post("/api/alerts/bulk", { action: "delete_inactive" });
+    expect(cleared.body.changed).toBe(60);
+    expect((await c.post("/api/alerts", body({ active: false }))).status).toBe(201);
+  });
+});
