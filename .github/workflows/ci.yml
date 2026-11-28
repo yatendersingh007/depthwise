@@ -104,7 +104,7 @@ jobs:
 
       - name: Smoke-test the backend image
         run: |
-          docker run -d --name api -p 4000:4000 -e JWT_SECRET="$(openssl rand -base64 48)" depthwise-api:ci
+          docker run -d --name api -p 4000:4000 -e JWT_SECRET="$(openssl rand -base64 48)" -e ALLOW_LOCALHOST_ORIGINS=1 depthwise-api:ci
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:4000/health; then exit 0; fi
             sleep 1

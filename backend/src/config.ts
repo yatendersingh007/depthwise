@@ -160,8 +160,27 @@ export const dhanOwnerEmails = (): Set<string> =>
       .filter(Boolean),
   );
 
-/** The owner's Dhan login from the environment, or null when any part is missing. */
+let ownerFeedBlocked: string | null = null;
+
+/**
+ * Another backend on this host already holds the Dhan login (brokers/dhan/lock.ts): this process
+ * must not sign in as the owner, because each login invalidates the other's token.
+ */
+export function blockDhanOwnerFeed(reason: string): void {
+  ownerFeedBlocked = reason;
+}
+
+/** Tests only: clears the block. */
+export const unblockDhanOwnerFeedForTests = (): void => {
+  ownerFeedBlocked = null;
+};
+
+/** Why the owner feed is switched off in this process, or null. */
+export const dhanOwnerFeedBlockedReason = (): string | null => ownerFeedBlocked;
+
+/** The owner's Dhan login from the environment, or null when any part is missing (or another process holds it). */
 export function dhanOwnerCredentials(): { clientId: string; pin: string; totpSecret: string } | null {
+  if (ownerFeedBlocked) return null;
   const clientId = process.env.DHAN_CLIENT_ID?.trim();
   const pin = process.env.DHAN_PIN?.trim();
   const totpSecret = process.env.DHAN_TOTP_SECRET?.trim();
@@ -174,3 +193,8 @@ export function dhanOwnerCredentials(): { clientId: string; pin: string; totpSec
  * vendor licence (e.g. from NSE) covering redistribution is on record. Read on every call.
  */
 export const dhanPublicFeedLicensed = (): boolean => truthy(process.env.DHAN_PUBLIC_FEED_LICENSED);
+
+// ---- Operations ----
+
+/** Optional webhook (any URL that accepts a JSON POST) told about crashes and Dhan login failures. Empty: off. */
+export const errorWebhookUrl = (): string | null => process.env.ERROR_WEBHOOK_URL?.trim() || null;

@@ -12,6 +12,7 @@ import { createDhanFeed } from "./feed.js";
 import { fetchKlines, lastSessionDate, previousClose, type DhanInterval } from "./history.js";
 import { DhanInstruments, type DhanInstrument, type MasterFetch } from "./instruments.js";
 import { AUTH_DISCONNECTS } from "./packets.js";
+import { reportError } from "../../startup/errorReport.js";
 import { dhanPublicFeedActive } from "./provider.js";
 import { safeMessage } from "./redact.js";
 import { DhanSession, fingerprintOf, type DhanCredential, type SessionDeps } from "./session.js";
@@ -170,6 +171,10 @@ export class DhanService {
       savedToken: this.readOwnerToken(cred.clientId),
       onToken: (t) => this.writeOwnerToken(cred.clientId, t),
       prevStore: this.prevCloses,
+      // Only the first failure of a streak, and never for a user's own saved login.
+      onLoginFailure: (message, failures) => {
+        if (failures === 1 && cred.key === "owner") reportError("dhan_login_failed", { message });
+      },
     });
     this.sessions.set(cred.key, session);
     return session;

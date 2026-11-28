@@ -1,6 +1,13 @@
-# Local production-like stack:  cp .env.example .env  (set JWT_SECRET), then  docker compose up --build
+# Local production-like stack:  cp .env.example .env  (set JWT_SECRET and ALLOW_LOCALHOST_ORIGINS=1), then  docker compose up --build
 # Frontend http://localhost:3000, API http://localhost:4000. See DEPLOY.md for hosted setups.
 name: depthwise
+
+# Container logs rotate: 5 files of 10 MB per service (the json-file driver would otherwise grow forever).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
 
 services:
   backend:
@@ -19,12 +26,15 @@ services:
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:4000}
       # Indian market data for every visitor (owner decision; DHAN_* secrets come from .env).
       DHAN_PUBLIC_FEED_LICENSED: ${DHAN_PUBLIC_FEED_LICENSED:-true}
-      DHAN_OWNER_EMAILS: ${DHAN_OWNER_EMAILS:-yatendersingh007ys@gmail.com}
+      DHAN_OWNER_EMAILS: ${DHAN_OWNER_EMAILS:-}
+      # Production refuses localhost origins; set to 1 only to run this stack on your own machine.
+      ALLOW_LOCALHOST_ORIGINS: ${ALLOW_LOCALHOST_ORIGINS:-}
     ports:
       - "4000:4000"
     volumes:
       - depthwise-data:/data
     restart: unless-stopped
+    logging: *logging
     read_only: true
     tmpfs:
       - /tmp
@@ -45,6 +55,7 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
     security_opt:
       - no-new-privileges:true
 

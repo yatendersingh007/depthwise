@@ -19,6 +19,11 @@ export function screenerService(): ScreenerService {
   return shared;
 }
 
+/** Shutdown: stops the background refresher if one was ever started. */
+export function stopScreener(): void {
+  shared?.stop();
+}
+
 /** `?tf=15m,1d` → the optional timeframes asked for (the service ignores unknown names). */
 export function requestedTimeframes(q: unknown): string[] {
   const parts = Array.isArray(q) ? q : [q];

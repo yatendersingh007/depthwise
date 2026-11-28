@@ -48,6 +48,13 @@ function forLogin(session: DhanSession) {
   perLogin.set(session.fingerprint, made);
   return made;
 }
+/** Shutdown: stops every login's background previous-close keeper and filler. */
+export function stopPrevCloseKeepers(): void {
+  for (const l of perLogin.values()) {
+    l.keeper.stop();
+    l.filler.stop();
+  }
+}
 /** The login's previous-close keeper (tests read its stats). */
 export const prevCloseKeeperFor = (session: DhanSession): PrevCloseKeeper => forLogin(session).keeper;
 export const quoteBatcherFor = (session: DhanSession): QuoteBatcher => forLogin(session).batcher;

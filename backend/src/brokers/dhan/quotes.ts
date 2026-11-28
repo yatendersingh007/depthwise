@@ -120,6 +120,7 @@ export class QuoteBatcher {
 export class PrevCloseFiller {
   private readonly queue = new Map<string, () => Promise<unknown>>();
   private running = false;
+  private stopped = false;
 
   constructor(private readonly opts: { gapMs?: number; max?: number; backoffMs?: number } = {}) {}
 
@@ -127,8 +128,15 @@ export class PrevCloseFiller {
     return this.queue.size;
   }
 
+  /** Shutdown: drops what is waiting and ignores later requests. */
+  stop() {
+    this.stopped = true;
+    this.queue.clear();
+  }
+
   /** Queues a fill (`read` makes the history call); a key already queued moves to the front. */
   want(key: string, read: () => Promise<unknown>) {
+    if (this.stopped) return;
     this.queue.delete(key);
     this.queue.set(key, read);
     const max = this.opts.max ?? 3000;

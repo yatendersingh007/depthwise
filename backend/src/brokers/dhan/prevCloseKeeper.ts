@@ -41,6 +41,7 @@ const key = (i: DhanInstrument) => `${i.segment}:${i.securityId}`;
 const NSE = { calendarId: "XNSE" } as DhanInstrument;
 
 export class PrevCloseKeeper {
+  private stopped = false;
   private sweepDate = "";
   private sweepAt = 0;
   private sweepTries = 0;
@@ -59,12 +60,17 @@ export class PrevCloseKeeper {
 
   /** Starts whatever is due. Returns at once; failures are swallowed (the rows fall back to history reads). */
   poke(now: number = this.session.now()): void {
-    if (!this.session.prevStore) return;
+    if (this.stopped || !this.session.prevStore) return;
     const date = lastSessionDate(NSE, now);
     const open = isOpen(getCalendar("XNSE"), now);
     if (this.sweeping) return;
     if (open && this.sweepDue(date, now)) void this.sweep(date, now).catch(() => {});
     else if (!this.backfilling && this.backfillDate !== date) void this.backfill(date).catch(() => {});
+  }
+
+  /** Shutdown: nothing new starts and a sweep or backfill in progress ends at its next step. */
+  stop(): void {
+    this.stopped = true;
   }
 
   private sweepDue(date: string, now: number): boolean {
@@ -97,7 +103,7 @@ export class PrevCloseKeeper {
       const cash = list.filter(isCash);
       // NSE first: it is what the lists browse; the batcher spaces the calls at Dhan's quote pace.
       cash.sort((a, b) => Number(b.calendarId === "XNSE") - Number(a.calendarId === "XNSE"));
-      for (let i = 0; i < cash.length; i += SWEEP_CHUNK) {
+      for (let i = 0; i < cash.length && !this.stopped; i += SWEEP_CHUNK) {
         this.stats.quoteCalls++;
         await this.batcher.get(cash.slice(i, i + SWEEP_CHUNK), "background");
       }
@@ -115,6 +121,7 @@ export class PrevCloseKeeper {
       const list = (this.lastList = await this.universe());
       const store = this.session.prevStore!;
       for (const inst of list) {
+        if (this.stopped) break;
         if (!isBackfilled(inst) || store.get(this.session.fingerprint, key(inst), date) !== undefined) continue;
         this.stats.queued++;
         this.filler.want(`${key(inst)}|${date}`, () => previousClose(this.session, inst, date, this.session.now(), "background"));

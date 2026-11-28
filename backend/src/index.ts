@@ -7,10 +7,12 @@ import { billingFor, billingSettingsFromEnv, startBillingJobs } from "./billing/
 import { resolveJwtSecret } from "./auth/secret.js";
 import { readSession } from "./auth/session.js";
 import {
+  blockDhanOwnerFeed,
   BINANCE_REST,
   BINANCE_WS,
   DATA_DIR,
   DB_PATH,
+  dhanOwnerCredentials,
   FRONTEND_ORIGINS,
   GOOGLE_OAUTH,
   IS_PROD,
@@ -33,8 +35,38 @@ import { executionChannel } from "./execution/index.js";
 import { createMailer, mailerFromEnv, mailSettingsFromEnv, transportFor } from "./mail/index.js";
 import { createTestOutbox } from "./mail/testOutbox.js";
 import { clientIpResolver } from "./http/clientIp.js";
+import { acquireDhanLock, releaseDhanLock } from "./brokers/dhan/lock.js";
+import { stopPrevCloseKeepers } from "./brokers/dhan/adapter.js";
+import { dhanService } from "./brokers/dhan/service.js";
 import { startDataJobs } from "./providers/data/services.js";
+import { stopScreener } from "./screener/routes.js";
+import { reportError } from "./startup/errorReport.js";
+import { preflight } from "./startup/preflight.js";
 import { attachHub, registerHubChannel } from "./ws/hub.js";
+
+// Refuse a production start that could not work, and say what looks off before anything opens.
+const checks = preflight(process.env);
+for (const w of checks.warnings) console.warn(`[api] preflight: ${w}`);
+for (const e of checks.errors) console.error(`[api] preflight: ${e}`);
+if (checks.errors.length) {
+  console.error("[api] not starting: fix the settings above (DEPLOY.md, section 1).");
+  process.exit(1);
+}
+
+/**
+ * Only one process may hold the Dhan owner login (each login invalidates the other's token): take
+ * DATA_DIR/dhan.lock, or run without the owner feed when another live process has it.
+ */
+function claimDhanLogin(): string {
+  if (!dhanOwnerCredentials()) return "off (no DHAN_* login in this environment)";
+  const lock = acquireDhanLock(DATA_DIR);
+  if (lock.held) return `held by this process (pid ${process.pid})`;
+  const reason = `process ${lock.holderPid} already holds it (${lock.file})`;
+  blockDhanOwnerFeed(reason);
+  return `NOT held, owner feed disabled: ${reason}`;
+}
+const dhanLoginStatus = claimDhanLogin();
+process.on("exit", () => releaseDhanLock(DATA_DIR));
 
 const db = openDatabase(DB_PATH);
 
@@ -118,24 +150,55 @@ server.listen(PORT, () => {
   const providers = [b.razorpay && "razorpay (INR)", b.paddle && "paddle (USD)"].filter(Boolean).join(", ") || "none";
   console.log(`[api] billing ${b.enabled ? "on" : "off"}${b.sandbox ? " (sandbox)" : " (LIVE)"}; providers: ${providers}`);
   for (const w of billing.warnings) console.warn(`[api] billing: ${w}`);
+  console.log(`[api] dhan owner login: ${dhanLoginStatus}`);
   console.log(`[api] database ${DB_PATH}; Google sign-in ${GOOGLE_OAUTH ? "on" : "off"}; mail ${ctx.mail?.provider}`);
 });
 
 let stopping = false;
-function shutdown(signal: string) {
-  if (stopping) return;
+/** Stops everything, lets open requests finish for about 3 s, then cuts the rest. Exits `exitCode` when drained. */
+function shutdown(signal: string, exitCode = 0) {
+  if (stopping) {
+    if (exitCode !== 0) process.exit(exitCode);
+    return;
+  }
   stopping = true;
   console.log(`[api] ${signal}: shutting down`);
-  setTimeout(() => process.exit(1), 5000).unref();
-  stopAlerts();
-  stopDataJobs();
-  stopBilling();
-  hub.close();
+  setTimeout(() => process.exit(exitCode || 1), 5000).unref();
+  const steps: Array<[string, () => void]> = [
+    ["alerts", stopAlerts],
+    ["data jobs", stopDataJobs],
+    ["billing jobs", stopBilling],
+    ["screener", stopScreener],
+    ["previous-close keepers", stopPrevCloseKeepers],
+    ["dhan feeds", () => dhanService().close()],
+    ["websocket hub", () => hub.close()],
+  ];
+  for (const [name, stop] of steps) {
+    try {
+      stop();
+    } catch (err) {
+      console.error(`[api] could not stop ${name}:`, err instanceof Error ? err.message : err);
+    }
+  }
   server.close(() => {
-    db.close();
-    process.exit(0);
+    try {
+      db.close();
+    } catch {
+      // Already closed.
+    }
+    process.exit(exitCode);
   });
-  server.closeAllConnections();
+  server.closeIdleConnections();
+  setTimeout(() => server.closeAllConnections(), 3000).unref();
 }
+
+/** One JSON line, an optional webhook ping, then a graceful shutdown that exits non-zero. */
+function crash(event: "unhandledRejection" | "uncaughtException", reason: unknown) {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  console.error(JSON.stringify({ level: "fatal", event, message: err.message, stack: err.stack, at: new Date().toISOString() }));
+  void reportError("crash", { event, message: err.message }, true).finally(() => shutdown(event, 1));
+}
+process.on("unhandledRejection", (reason) => crash("unhandledRejection", reason));
+process.on("uncaughtException", (err) => crash("uncaughtException", err));
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));

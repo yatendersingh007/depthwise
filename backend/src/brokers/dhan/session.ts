@@ -35,6 +35,8 @@ export interface SessionDeps {
   onToken?: (t: { token: string; expiresAt: number }) => void;
   /** Where this login's previous closes are kept across restarts (history.ts previousClose). */
   prevStore?: PrevCloseStore | null;
+  /** Called after each failed login with the redacted reason and the failures in a row (ops alerts). */
+  onLoginFailure?: (message: string, failuresInARow: number) => void;
 }
 
 /** Renew this long before the token's expiry. */
@@ -232,6 +234,11 @@ export class DhanSession {
       const backoff = Math.min(MAX_LOGIN_BACKOFF_MS, LOGIN_BACKOFF_MS * 2 ** (this.failures - 1));
       this.nextLoginAt = Math.max(this.nextLoginAt, now + backoff);
       this.lastError = safeMessage(err, this.secrets());
+      try {
+        this.deps.onLoginFailure?.(this.lastError, this.failures);
+      } catch {
+        // A broken notifier must not change the login result.
+      }
       if (err instanceof DhanLoginError) throw new UpstreamError("Dhan", 502, this.lastError);
       throw new UpstreamError("Dhan", 502, `Dhan sign-in failed: ${this.lastError}`);
     }
