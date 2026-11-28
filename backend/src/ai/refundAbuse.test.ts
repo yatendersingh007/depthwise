@@ -60,7 +60,7 @@ function slowModel(turns: Turn[]) {
 let close: (() => Promise<void>) | undefined;
 afterEach(async () => close?.());
 
-async function start(client: ChatClient) {
+async function start(client: ChatClient, settings: AiSettings = SETTINGS) {
   const db = openDatabase(":memory:");
   const ctx: AppContext = {
     db,
@@ -73,7 +73,7 @@ async function start(client: ChatClient) {
   };
   const app = express();
   app.use("/api/auth", authRouter(ctx));
-  app.use("/api/ai", aiRouter(ctx, { settings: SETTINGS, client, market: fakeMarket() }));
+  app.use("/api/ai", aiRouter(ctx, { settings, client, market: fakeMarket() }));
   const server: Server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -120,5 +120,25 @@ describe("AI credits and aborted requests", () => {
     const res = await fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: app.c.cookie }, body: JSON.stringify(BODY) });
     await res.text();
     expect(app.used()).toBe(0);
+  });
+
+  // Security validation lead 16: aborting before the first text is no way around the per minute limit or the credit.
+  it("keeps every credit for repeated aborts and still answers 429 beyond the per minute limit", async () => {
+    const model = slowModel(["think", "think", "think"]);
+    const app = await start(model.client, { ...SETTINGS, perMinute: 2 });
+    const post = async (abortAfterMs: number) => {
+      const ctl = new AbortController();
+      const res = await fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: app.c.cookie }, body: JSON.stringify(BODY), signal: ctl.signal });
+      if (res.status !== 200) return res.status;
+      await sleep(abortAfterMs);
+      ctl.abort();
+      await res.body?.cancel().catch(() => undefined);
+      await sleep(80);
+      return 200;
+    };
+    expect(await post(50)).toBe(200);
+    expect(await post(50)).toBe(200);
+    expect(await post(50)).toBe(429);
+    expect(app.used()).toBe(2);
   });
 });
