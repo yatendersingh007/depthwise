@@ -190,6 +190,11 @@ export class GdeltProvider {
     this.queue = new SpacedQueue(SPACING_MS, MAX_QUEUE, deps.now, deps.sleep);
   }
 
+  /** Whether a fresh answer for the coin is cached, so asking again does not use the shared queue. */
+  isCached(base: string): boolean {
+    return this.cache.freshFor(base.toUpperCase()) > 0;
+  }
+
   async headlines(base: string): Promise<Cached<Headline[]>> {
     assertAvailable(GDELT);
     const coin = base.toUpperCase();

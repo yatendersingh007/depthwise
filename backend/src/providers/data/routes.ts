@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import { rateLimit } from "../../auth/rateLimit.js";
 import type { RateLimitSettings } from "../../context.js";
 import { sendUpstreamError } from "../../exchanges/errors.js";
@@ -23,13 +23,35 @@ export function maxAgeSec(info: DataSourceInfo, c: Cached<unknown>, now = Date.n
 export const DEFAULT_COIN_LIMIT: RateLimitSettings = { windowMs: 60_000, max: 30 };
 
 /**
+ * Per-IP budget for lookups that miss the cache: only these use the shared upstream capacity. GDELT
+ * drains about 12 a minute for everyone and a new Coinalyze coin costs up to 18 of its 40 weight a
+ * minute, so one visitor may start only a few of each. Cached answers are not charged.
+ */
+export const DEFAULT_FRESH_NEWS_LIMIT: RateLimitSettings = { windowMs: 60_000, max: 5 };
+export const DEFAULT_FRESH_AGGREGATE_LIMIT: RateLimitSettings = { windowMs: 60_000, max: 3 };
+
+/**
  * /api/data: the Tier 0 data panels. Every answer is an envelope with the data, the source's
  * credit line and its freshness (feed, asOf, stale). A source that is switched off or has no key
  * answers 503 with code source_disabled / source_no_key, so the browser hides that panel.
  */
-export function dataRouter(services: DataServices, opts: { coinLimit?: RateLimitSettings } = {}) {
+export function dataRouter(
+  services: DataServices,
+  opts: { coinLimit?: RateLimitSettings; freshNewsLimit?: RateLimitSettings; freshAggregateLimit?: RateLimitSettings } = {},
+) {
   const r = Router();
   const coinLimit = rateLimit(opts.coinLimit ?? DEFAULT_COIN_LIMIT, { message: "Too many coin lookups. Slow down and try again shortly." });
+  const fresh = (limit: RateLimitSettings, cached: (base: string) => boolean): RequestHandler => {
+    const limiter = rateLimit(limit, { message: "Too many new coins at once. Wait a minute, or pick a coin you have already opened." });
+    return (req, res, next) => {
+      const v = typeof req.query.base === "string" ? req.query.base.trim().toUpperCase() : "";
+      // An invalid ticker is answered 400 by the handler; a cached coin costs the shared sources nothing.
+      if (!BASE_RE.test(v) || cached(v)) return next();
+      limiter(req, res, next);
+    };
+  };
+  const freshNews = fresh(opts.freshNewsLimit ?? DEFAULT_FRESH_NEWS_LIMIT, (b) => services.gdelt.isCached(b));
+  const freshAggregate = fresh(opts.freshAggregateLimit ?? DEFAULT_FRESH_AGGREGATE_LIMIT, (b) => services.coinalyze.isCached(b));
 
   const send = async <T>(res: Response, info: DataSourceInfo, load: () => Promise<Cached<T>>) => {
     try {
@@ -64,7 +86,7 @@ export function dataRouter(services: DataServices, opts: { coinLimit?: RateLimit
 
   r.get("/crypto/overview", (_req, res) => send(res, services.cmc.info, () => services.cmc.overview()));
 
-  r.get("/derivs/aggregate", coinLimit, (req, res) => {
+  r.get("/derivs/aggregate", coinLimit, freshAggregate, (req, res) => {
     const base = baseOf(req, res);
     if (base) void send(res, services.coinalyze.info, () => services.coinalyze.aggregate(base));
   });
@@ -91,7 +113,7 @@ export function dataRouter(services: DataServices, opts: { coinLimit?: RateLimit
 
   r.get("/sentiment/fear-greed", (_req, res) => send(res, services.fearGreed.info, () => services.fearGreed.latest()));
 
-  r.get("/news", coinLimit, (req, res) => {
+  r.get("/news", coinLimit, freshNews, (req, res) => {
     const base = baseOf(req, res);
     if (base) void send(res, services.gdelt.info, () => services.gdelt.headlines(base));
   });

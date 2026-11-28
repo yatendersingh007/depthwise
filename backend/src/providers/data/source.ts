@@ -260,6 +260,8 @@ export interface SourceCacheOptions {
   ttlMs: number;
   /** Distinct keys kept (oldest dropped first). */
   maxEntries?: number;
+  /** Keys that are never dropped to make room (e.g. the coins a recorder keeps warm), so user-chosen keys cannot churn them out. */
+  pin?: (key: string) => boolean;
   /** After a failure, wait this long before trying the source again (default min(ttl, 60 s)). */
   retryMs?: number;
   /** Persist each fresh value, and fall back to the newest stored one after a restart. */
@@ -351,7 +353,11 @@ export class SourceCache<T> {
     this.entries.delete(key);
     this.entries.set(key, entry);
     const max = this.opts.maxEntries ?? 50;
-    while (this.entries.size > max) this.entries.delete(this.entries.keys().next().value as string);
+    while (this.entries.size > max) {
+      const victim = this.opts.pin ? [...this.entries.keys()].find((k) => !this.opts.pin!(k)) : this.entries.keys().next().value;
+      if (victim === undefined) break;
+      this.entries.delete(victim);
+    }
   }
 
   private persist(key: string, value: Cached<T>) {

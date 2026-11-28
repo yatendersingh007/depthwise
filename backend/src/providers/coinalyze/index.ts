@@ -171,9 +171,12 @@ export class CoinalyzeProvider {
 
   constructor(private readonly deps: ProviderDeps = {}) {
     this.now = deps.now ?? Date.now;
+    const recorded = new Set(recordList());
     this.cache = new SourceCache({
       ttlMs: COINALYZE.ttlMs,
       now: deps.now,
+      // The recorded coins stay cached however many other tickers are asked about.
+      pin: (key) => recorded.has(key),
       snapshots: deps.snapshots ? { sink: deps.snapshots, source: COINALYZE.id, kind: "aggregate", minIntervalMs: 4 * 60_000 } : undefined,
     });
     this.catalog = new SourceCache({ ttlMs: CATALOG_TTL_MS, now: deps.now, retryMs: 5 * 60_000 });
@@ -194,10 +197,24 @@ export class CoinalyzeProvider {
     });
   }
 
+  /** Whether a fresh answer for the coin is cached, so asking again costs the shared budget nothing. */
+  isCached(base: string): boolean {
+    return this.cache.freshFor(base.toUpperCase()) > 0;
+  }
+
   /** The cross-venue aggregate for a coin (e.g. "BTC"). */
   async aggregate(base: string, priority: "interactive" | "background" = "interactive"): Promise<Cached<DerivAggregate>> {
     assertAvailable(COINALYZE);
     const coin = base.toUpperCase();
+    if (!this.isCached(coin)) {
+      // Check the coin against the (24 h cached) market list first: a ticker with no perpetual is
+      // answered empty without taking one of the cache's slots, so made-up tickers cannot push real entries out.
+      const { data: catalog } = await this.markets(priority);
+      if (!pickMarkets(catalog.markets, catalog.exchanges, coin).length) {
+        const at = this.now();
+        return { data: aggregate(coin, [], [], [], []), asOf: at, fetchedAt: at, stale: false };
+      }
+    }
     return this.cache.get(coin, async () => {
       const { data: catalog } = await this.markets(priority);
       const picked = pickMarkets(catalog.markets, catalog.exchanges, coin);
