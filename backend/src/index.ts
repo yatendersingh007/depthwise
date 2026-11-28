@@ -38,6 +38,7 @@ import { openDatabase } from "./db/index.js";
 import { createRepos } from "./db/repos/index.js";
 import { executionChannel } from "./execution/index.js";
 import { startExecutionRetention } from "./execution/retention.js";
+import { startCandleCacheSweep } from "./providers/candleCacheSweep.js";
 import { createMailer, mailerFromEnv, mailSettingsFromEnv, transportFor } from "./mail/index.js";
 import { createTestOutbox } from "./mail/testOutbox.js";
 import { clientIpResolver } from "./http/clientIp.js";
@@ -177,6 +178,7 @@ const stopDataJobs = startDataJobs(db);
 const stopBilling = startBillingJobs(billingFor(ctx));
 const stopPlanWatch = startPlanWatch(dhanService());
 const stopExecutionRetention = startExecutionRetention(db, { days: ORDER_REQUESTS_RETENTION_DAYS });
+const stopCandleCacheSweep = startCandleCacheSweep(db);
 
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
@@ -208,6 +210,7 @@ function shutdown(signal: string, exitCode = 0) {
     ["billing jobs", stopBilling],
     ["plan watch", stopPlanWatch],
     ["execution retention", stopExecutionRetention],
+    ["candle cache sweep", stopCandleCacheSweep],
     ["screener", stopScreener],
     ["previous-close keepers", stopPrevCloseKeepers],
     ["dhan feeds", () => dhanService().close()],

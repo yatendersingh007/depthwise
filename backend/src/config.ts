@@ -137,6 +137,16 @@ export const API_RATE_LIMIT_PER_MIN = envInt(env.API_RATE_LIMIT_PER_MIN, 1200);
  */
 export const ORDER_REQUESTS_RETENTION_DAYS = envInt(env.ORDER_REQUESTS_RETENTION_DAYS, 90);
 
+/** Default for CANDLE_CACHE_MAX_ROWS: about 2 GB of `candles` at roughly 100 bytes a bar (DEPLOY.md). */
+export const CANDLE_CACHE_MAX_ROWS_DEFAULT = 20_000_000;
+
+/**
+ * Most bars the persistent candle cache keeps. A background sweep (providers/candleCacheSweep.ts)
+ * evicts whole symbol/interval keys, least recently read first, until the cache is at or under it.
+ * envInt accepts only positive integers, so 0 or garbage falls back to the default: it cannot be switched off.
+ */
+export const CANDLE_CACHE_MAX_ROWS = envInt(env.CANDLE_CACHE_MAX_ROWS, CANDLE_CACHE_MAX_ROWS_DEFAULT);
+
 // ---- Data licensing ----
 
 const truthy = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";

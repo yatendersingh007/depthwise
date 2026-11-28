@@ -132,6 +132,8 @@ describe("/api/klines with the candle cache", () => {
     // Only Binance calls are faked; the test client still reaches the local app.
     vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
+      // The symbol listing (isKnownSymbol) is not under test here: it fails, which lets the symbol through.
+      if (url.includes("binance") && !url.includes("/klines")) return Promise.resolve(new Response("{}", { status: 500 }));
       return url.includes("binance") ? upstream(url) : realFetch(input, init);
     });
     const app = await startTestApp();

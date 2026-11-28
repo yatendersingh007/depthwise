@@ -331,7 +331,9 @@ The data platform lives in `backend/src/providers/`. `budget.ts` is a shared req
 with per-minute and per-day windows and priority classes; a call that does not fit fails with
 `budget_exhausted`. `polling.ts` is a polling topic source for REST-only providers. `candleCache.ts` is a
 SQLite candle cache (migration `007_candles.sql`): closed bars are stored once and served from the database
-(`Cache-Control: immutable`), and a request for the latest bars asks the venue only for the tail.
+(`Cache-Control: immutable`), and a request for the latest bars asks the venue only for the tail. Only symbols the venue lists are cached,
+and the cache is capped at `CANDLE_CACHE_MAX_ROWS` bars by a background sweep (`candleCacheSweep.ts`) that evicts the
+least recently read keys (bookkeeping in `candle_reads`, migration `052`).
 Every venue declares its attribution, freshness (`feed`, `delaySec`) and whether commercial use is allowed
 (`exchanges/types.ts`). Plans carry per-source entitlements (`plans.ts`, `entitled()`). Two switches gate
 venues at runtime: `ENABLE_NONCOMMERCIAL_VENUES` (Bybit and OKX, off by default) and the `DISABLED_SOURCES`
@@ -540,6 +542,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `MARKET_RATE_LIMIT_PER_MIN` | `600` requests per minute per client address to the public market-data and order-flow routes (a kline/delta read counts once per 1000 candles) |
 | `API_RATE_LIMIT_PER_MIN` | `1200` requests per minute per client address, one shared budget for `/api/state`, `/api/alerts`, `/api/screener`, `/api/brokers` and `/api/strategy`; behind a proxy set `TRUST_PROXY` so clients are told apart |
 | `ORDER_REQUESTS_RETENTION_DAYS` | `90`: finished (done or failed) order request rows older than this are deleted every 6 hours; pending rows are kept; 0 or a non-number falls back to 90 (it cannot be switched off) |
+| `CANDLE_CACHE_MAX_ROWS` | `20000000` bars (about 2 GB): a background sweep every 10 minutes evicts the least recently read symbol/interval keys while the candle cache is over it; positive integers only, 0 or a non-number falls back to the default |
 | `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS`, `WS_MAX_CLIENTS_PER_IP` | `200` streams per connection, `5000` connections, `20` per client address |
 | `WS_MAX_TOPICS_PER_IP` | `300`: distinct streams one client address (an IPv6 /64 counts as one) may hold across its sockets, so one address cannot fill a venue's shared topic cap; a positive integer overrides, `0` means no limit |
 | `API_BIND` (docker compose) | `127.0.0.1`: host address the API port 4000 is published on; `0.0.0.0` exposes it on every interface (a startup warning appears when `TRUST_PROXY` is also set) |

@@ -567,14 +567,21 @@ same volume as the database, so they are not off-site. A failing hook keeps the 
 - **Retention:** every 6 hours the server deletes finished (`done` or `failed`) `order_requests` rows
   older than `ORDER_REQUESTS_RETENTION_DAYS` (default 90). `pending` rows are never pruned, because
   replaying an id with an unknown outcome could double an order. The setting takes positive integers only;
-  0 or a non-number falls back to 90, so the sweep cannot be switched off. `candles` and `billing_events`
-  are never pruned.
+  0 or a non-number falls back to 90, so the sweep cannot be switched off. `billing_events` is never pruned;
+  `candles` is capped by row count instead (next item).
 - **Disk sizing for `candles`:** the table (`007_candles.sql`) is `WITHOUT ROWID` with 4 key columns
   and 5 `REAL` values per bar. As an estimate, plan on roughly 100 bytes per bar including the index
   overhead; the real figure depends on the data. For example, one symbol of 1 minute bars is about 525,000
-  bars a year, so roughly 50 MB a year per symbol and interval by this estimate. Nothing prunes it: it grows
-  with use. Measure the real size on a restored backup copy (section 5), not on production, and size the
-  volume with headroom for the backups that also sit there.
+  bars a year, so roughly 50 MB a year per symbol and interval by this estimate. The table is capped:
+  `CANDLE_CACHE_MAX_ROWS` (default 20,000,000 bars, about 2 GB at this estimate; positive integers only,
+  0 or garbage falls back to the default, so the cap cannot be switched off). Every 10 minutes, and once at
+  start, a background sweep adds up the bars (from the small `candle_reads` table, not a scan of `candles`)
+  and, when the total is over the cap, evicts whole symbol and interval keys, least recently read first,
+  until it is at or under it. A key goes together with its covered ranges, so the next read of it simply
+  fetches from the venue again. Reads only note, at most once every 5 minutes per key, that the key was
+  read; nothing is counted or deleted on the request path. Only symbols the venue lists are cached. Size the
+  volume for the cap plus its overhead, and measure the real size on a restored backup copy (section 5), not
+  on production. Leave headroom for the backups that also sit there.
 
 ## 6. Security checklist
 

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Candle } from "../binance/rest.js";
 import type { Interval } from "../config.js";
 import { PROVIDERS } from "../exchanges/registry.js";
+import { isKnownSymbol } from "../exchanges/known.js";
 import type { ExchangeAdapter, KlineQuery, MarketContext } from "../exchanges/types.js";
 
 /**
@@ -33,7 +34,15 @@ export interface CandleStore {
   ranges(key: CandleKey): CoveredRange[];
   /** Records a complete stretch, merging it with overlapping or touching ones (at most MAX_RANGES_PER_KEY are kept per key). */
   addRange(key: CandleKey, range: CoveredRange): void;
+  /**
+   * Notes that the key was just read (for the least recently read eviction). Throttled: a key is
+   * written at most once per TOUCH_EVERY_MS, so a read is not a write on every request.
+   */
+  touch?(key: CandleKey, nowMs: number): void;
 }
+
+/** A key's last-read time is written at most this often (the sweep only needs minutes of resolution). */
+export const TOUCH_EVERY_MS = 5 * 60_000;
 
 const MINUTE = 60_000;
 /** Nominal bar length, used for estimates only (a month is taken as 31 days). */
@@ -80,7 +89,7 @@ export interface CachedKlines {
   candles: Candle[];
   /**
    * hit = served from SQLite; tail = cache plus the venue's newest bars; miss = fetched from the venue;
-   * bypass = fetched from the venue for one user (a per-user feed, never stored in the shared cache).
+   * bypass = fetched from the venue and not stored: a per-user feed, a symbol the venue does not list, or an uncacheable interval.
    */
   cache: CacheOutcome;
   /** Every bar in the answer is closed and the same request will always get the same answer. */
@@ -104,6 +113,7 @@ export async function readKlines(
   const endSec = q.endTime != null ? Math.floor(q.endTime / 1000) : null;
   /** Every bar that opens at or before endTime has closed. */
   const endClosed = endSec != null && barCloseMs(endSec, interval) <= now;
+  store.touch?.(key, now);
   const ranges = store.ranges(key);
 
   /** Stores the closed bars of a fetch and the stretch it covers. */
@@ -166,8 +176,23 @@ export async function readKlines(
   return { candles: fetched, cache: "miss", immutable: false };
 }
 
-/** A CandleStore on the app database (tables from 007_candles.sql). */
-export function sqliteCandleStore(db: DatabaseSync): CandleStore {
+/** The SQLite store, with what the background sweep needs (candleCacheSweep.ts). */
+export interface SqliteCandleStore extends CandleStore {
+  touch(key: CandleKey, nowMs: number): void;
+  /** Bars held in `candles`, from the per key counts in candle_reads (never a scan of the big table). */
+  totalBars(): number;
+  /** Keys with the oldest last read first (ties: the one holding more bars first). */
+  oldestKeys(limit: number): { key: CandleKey; bars: number }[];
+  /**
+   * Removes a key: its covered ranges and its bars, in chunks of `chunkRows` (one transaction each,
+   * `yieldNow` awaited between chunks so the event loop is not held), then its candle_reads row.
+   * Returns the bars removed. A later read of the key refetches.
+   */
+  evict(key: CandleKey, chunkRows?: number, yieldNow?: () => Promise<void>): Promise<number>;
+}
+
+/** A CandleStore on the app database (tables from 007_candles.sql and 052_candle_reads.sql). */
+export function sqliteCandleStore(db: DatabaseSync, now: () => number = Date.now): SqliteCandleStore {
   const oldest = db.prepare(
     `SELECT time, open, high, low, close, volume FROM candles
      WHERE source = ? AND symbol = ? AND interval = ? AND time BETWEEN ? AND ? ORDER BY time ASC LIMIT ?`,
@@ -185,6 +210,26 @@ export function sqliteCandleStore(db: DatabaseSync): CandleStore {
   );
   const deleteRange = db.prepare("DELETE FROM candle_ranges WHERE source = ? AND symbol = ? AND interval = ? AND start_time = ?");
   const insertRange = db.prepare("INSERT INTO candle_ranges (source, symbol, interval, start_time, end_time) VALUES (?, ?, ?, ?, ?)");
+  const countBetween = db.prepare("SELECT COUNT(*) AS n FROM candles WHERE source = ? AND symbol = ? AND interval = ? AND time BETWEEN ? AND ?");
+  // A key's row is created by its first put (never by a read), so keys that hold no bars have no row.
+  const addBars = db.prepare(
+    `INSERT INTO candle_reads (source, symbol, interval, last_read, bars) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (source, symbol, interval) DO UPDATE SET bars = bars + excluded.bars`,
+  );
+  const setRead = db.prepare("UPDATE candle_reads SET last_read = ? WHERE source = ? AND symbol = ? AND interval = ?");
+  const sumBars = db.prepare("SELECT COALESCE(SUM(bars), 0) AS n FROM candle_reads");
+  const oldestKeys = db.prepare("SELECT source, symbol, interval, bars FROM candle_reads ORDER BY last_read ASC, bars DESC LIMIT ?");
+  const deleteRanges = db.prepare("DELETE FROM candle_ranges WHERE source = ? AND symbol = ? AND interval = ?");
+  const deleteBars = db.prepare(
+    `DELETE FROM candles WHERE source = ? AND symbol = ? AND interval = ? AND time IN
+       (SELECT time FROM candles WHERE source = ? AND symbol = ? AND interval = ? ORDER BY time LIMIT ?)`,
+  );
+  const shrink = db.prepare("UPDATE candle_reads SET bars = MAX(0, bars - ?) WHERE source = ? AND symbol = ? AND interval = ?");
+  const dropRead = db.prepare("DELETE FROM candle_reads WHERE source = ? AND symbol = ? AND interval = ? AND bars <= 0");
+  /** When each key was last written to candle_reads by this process (the throttle). */
+  const touched = new Map<string, number>();
+  const MAX_TOUCHED = 200_000;
+  const id = (k: CandleKey) => `${k.source}\u0000${k.symbol}\u0000${k.interval}`;
 
   const toCandle = (r: Record<string, unknown>): Candle => ({
     time: Number(r.time),
@@ -210,6 +255,35 @@ export function sqliteCandleStore(db: DatabaseSync): CandleStore {
     listRanges.all(k.source, k.symbol, k.interval).map((r) => ({ start: Number(r.start_time), end: Number(r.end_time) }));
 
   return {
+    touch(k, nowMs) {
+      const last = touched.get(id(k));
+      if (last != null && nowMs - last < TOUCH_EVERY_MS) return;
+      if (touched.size >= MAX_TOUCHED) touched.clear();
+      touched.set(id(k), nowMs);
+      setRead.run(nowMs, k.source, k.symbol, k.interval);
+    },
+    totalBars: () => Number(sumBars.get()?.n ?? 0),
+    oldestKeys: (limit) =>
+      oldestKeys.all(limit).map((r) => ({ key: { source: String(r.source), symbol: String(r.symbol), interval: String(r.interval) as Interval }, bars: Number(r.bars) })),
+    async evict(k, chunkRows = 20_000, yieldNow) {
+      touched.delete(id(k));
+      let removed = 0;
+      for (;;) {
+        let n = 0;
+        // The key's ranges go in the same transaction as each chunk of its bars, so no read can see a
+        // stretch claimed as complete while bars of it are missing.
+        tx(() => {
+          deleteRanges.run(k.source, k.symbol, k.interval);
+          n = Number(deleteBars.run(k.source, k.symbol, k.interval, k.source, k.symbol, k.interval, chunkRows).changes);
+          shrink.run(n, k.source, k.symbol, k.interval);
+        });
+        removed += n;
+        if (n < chunkRows) break;
+        await yieldNow?.();
+      }
+      dropRead.run(k.source, k.symbol, k.interval);
+      return removed;
+    },
     rows(k, from, to, limit, latest) {
       if (limit <= 0 || to < from) return [];
       const list = (latest ? newest : oldest).all(k.source, k.symbol, k.interval, from, to, limit).map(toCandle);
@@ -218,7 +292,16 @@ export function sqliteCandleStore(db: DatabaseSync): CandleStore {
     put(k, candles) {
       if (!candles.length) return;
       tx(() => {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const c of candles) {
+          lo = Math.min(lo, c.time);
+          hi = Math.max(hi, c.time);
+        }
+        const before = Number(countBetween.get(k.source, k.symbol, k.interval, lo, hi)?.n);
         for (const c of candles) upsert.run(k.source, k.symbol, k.interval, c.time, c.open, c.high, c.low, c.close, c.volume);
+        const added = Number(countBetween.get(k.source, k.symbol, k.interval, lo, hi)?.n) - before;
+        addBars.run(k.source, k.symbol, k.interval, now(), added);
       });
     },
     ranges,
@@ -300,10 +383,10 @@ export function snapshotStore(db: DatabaseSync, now: () => number = Date.now) {
   };
 }
 
-const stores = new WeakMap<DatabaseSync, CandleStore>();
+const stores = new WeakMap<DatabaseSync, SqliteCandleStore>();
 
 /** The candle store of a database (one per database, statements prepared once). */
-export function candleStoreOf(db: DatabaseSync): CandleStore {
+export function candleStoreOf(db: DatabaseSync): SqliteCandleStore {
   let s = stores.get(db);
   if (!s) stores.set(db, (s = sqliteCandleStore(db)));
   return s;
@@ -314,11 +397,15 @@ export function candleStoreOf(db: DatabaseSync): CandleStore {
  *
  * A per-user provider (ProviderInfo.perUser, e.g. a user's own Dhan login) is never cached: the
  * candles table is shared by every user, so its bars are fetched for `ctx.userId` alone each time
- * and nothing is written. The same holds for intervals the adapter marks not cacheable.
+ * and nothing is written. The same holds for intervals the adapter marks not cacheable, and for symbols
+ * the venue does not list (isKnownSymbol, which lets everything through only while the listing cannot
+ * be read): a made-up symbol is answered by the venue (usually an error) and never stored, so a caller
+ * cannot grow the cache with names that do not exist. The cache's size is capped by the background
+ * sweep (candleCacheSweep.ts), not here.
  */
 export async function cachedKlines(
   db: DatabaseSync,
-  adapter: Pick<ExchangeAdapter, "exchange" | "market" | "klines" | "cacheable">,
+  adapter: Pick<ExchangeAdapter, "exchange" | "market" | "klines" | "cacheable" | "symbols">,
   symbol: string,
   interval: Interval,
   q: KlineQuery,
@@ -326,6 +413,9 @@ export async function cachedKlines(
   ctx?: MarketContext,
 ): Promise<CachedKlines> {
   if (PROVIDERS[adapter.exchange]?.perUser === true || adapter.cacheable?.(interval) === false) {
+    return { candles: await adapter.klines(symbol, interval, q, ctx), cache: "bypass", immutable: false };
+  }
+  if (!(await isKnownSymbol(adapter as ExchangeAdapter, symbol))) {
     return { candles: await adapter.klines(symbol, interval, q, ctx), cache: "bypass", immutable: false };
   }
   const key = { source: `${adapter.exchange}:${adapter.market}`, symbol, interval };
