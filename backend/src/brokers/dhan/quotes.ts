@@ -1,3 +1,4 @@
+import { UpstreamError } from "../../exchanges/http.js";
 import type { Priority } from "../../providers/budget.js";
 import type { DhanInstrument } from "./instruments.js";
 import type { QuoteRow } from "./history.js";
@@ -24,7 +25,15 @@ type Waiter = { resolve: (row: QuoteRow | null) => void; reject: (err: unknown) 
 const RANK: Record<Priority, number> = { interactive: 0, alerts: 1, background: 2 };
 
 export const QUOTE_TTL_MS = 4000;
+/** Lists of at least this many instruments are shared between identical concurrent requests. */
+const COALESCE_FROM = 50;
 export const MAX_QUOTE_BATCH = 1000;
+/**
+ * Most waiters (one per instrument per request still waiting for its row) the batcher holds at once.
+ * Whole-listing requests wait 10 to 20 s behind the paced quote queue, so without a ceiling the count
+ * is requests in flight times the list size. Past it a request is refused with a 503 and a retry time.
+ */
+export const MAX_QUEUED_WAITERS = 100_000;
 
 const keyOf = (i: DhanInstrument) => `${i.segment}:${i.securityId}`;
 
@@ -37,6 +46,14 @@ export class QuoteBatcher {
   private readonly now: () => number;
   /** Upstream calls made so far (tests and logs). */
   calls = 0;
+
+  /** Waiters not yet answered. */
+  get waiting() {
+    return this.waitingCount;
+  }
+  private waitingCount = 0;
+  /** Requests in flight by priority and list: the same list asked for again joins the one already waiting. */
+  private readonly inflight = new Map<string, Promise<Map<DhanInstrument, QuoteRow>>>();
 
   /** Rows held in the cache (tests only). */
   get cacheSize() {
@@ -52,15 +69,43 @@ export class QuoteBatcher {
     this.now = opts.now ?? Date.now;
   }
 
-  /** Quotes for `list` (instruments Dhan returned nothing for are left out). */
-  async get(list: readonly DhanInstrument[], priority: Priority = "interactive"): Promise<Map<DhanInstrument, QuoteRow>> {
+  /**
+   * Quotes for `list` (instruments Dhan returned nothing for are left out). The answer is shared with
+   * any caller that asks for the same list at the same priority while it is still being fetched, so
+   * the result must be read, not changed.
+   */
+  get(list: readonly DhanInstrument[], priority: Priority = "interactive"): Promise<Map<DhanInstrument, QuoteRow>> {
+    // Short lists are cheap to wait for and are not worth keying; the big ones are what pile up.
+    if (list.length < COALESCE_FROM) return this.load(list, priority);
+    const key = `${priority}|${list.length}|${list.map(keyOf).join(",")}`;
+    const running = this.inflight.get(key);
+    if (running) return running;
+    const started = this.load(list, priority);
+    this.inflight.set(key, started);
+    const done = () => this.inflight.delete(key);
+    started.then(done, done);
+    return started;
+  }
+
+  private async load(list: readonly DhanInstrument[], priority: Priority): Promise<Map<DhanInstrument, QuoteRow>> {
     const now = this.now();
     const out = new Map<DhanInstrument, QuoteRow>();
     const waits: Promise<void>[] = [];
+    const fresh = (key: string) => {
+      const hit = this.cache.get(key);
+      return hit && now - hit.at < this.ttlMs ? hit : undefined;
+    };
+    let missing = 0;
+    for (const inst of list) if (!fresh(keyOf(inst))) missing++;
+    if (missing && this.waitingCount + missing > MAX_QUEUED_WAITERS) {
+      // Refuse before anything is queued: the queue drains one paced call at a time, so this many waiters is a long wait.
+      const retryMs = Math.min(60_000, Math.ceil(this.waitingCount / this.maxBatch) * 1100);
+      throw new UpstreamError("Dhan", 503, `Dhan quotes are busy; try again in ${Math.ceil(retryMs / 1000)} s`, false, retryMs);
+    }
     for (const inst of list) {
       const key = keyOf(inst);
-      const hit = this.cache.get(key);
-      if (hit && now - hit.at < this.ttlMs) {
+      const hit = fresh(key);
+      if (hit) {
         if (hit.row) out.set(inst, hit.row);
         continue;
       }
@@ -70,8 +115,14 @@ export class QuoteBatcher {
         this.pending.set(key, entry);
       } else if (RANK[priority] < RANK[entry.priority]) entry.priority = priority;
       const waiters = entry.waiters;
+      this.waitingCount++;
       waits.push(
-        new Promise<QuoteRow | null>((resolve, reject) => waiters.push({ resolve, reject })).then((row) => {
+        new Promise<QuoteRow | null>((resolve, reject) =>
+          waiters.push({
+            resolve: (row) => (this.waitingCount--, resolve(row)),
+            reject: (err) => (this.waitingCount--, reject(err)),
+          }),
+        ).then((row) => {
           if (row) out.set(inst, row);
         }),
       );
