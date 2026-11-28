@@ -177,7 +177,7 @@ export default function ResultChart({
     chartRef.current?.timeScale().fitContent();
   }, [equity, benchmark, capital, unit, compare]);
 
-  const fmt = (v: number | null) => (v == null ? "—" : unit === "percent" ? formatPct(v) : formatSignedMoney(v).replace(/^\+/, ""));
+  const fmt = (v: number | null) => (v == null ? "--" : unit === "percent" ? formatPct(v) : formatSignedMoney(v).replace(/^\+/, ""));
   const flip = tip ? tip.x > tip.w / 2 : false;
 
   return (

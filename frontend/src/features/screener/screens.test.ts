@@ -334,7 +334,7 @@ describe("quick picks", () => {
   it("labels values in the field's unit with a sign for changes", () => {
     expect(quickLabel("changePct", { op: ">=", value: 10 })).toBe("≥ +10%");
     expect(quickLabel("changePct", { op: "<=", value: -5 })).toBe("≤ -5%");
-    expect(quickLabel("rsi1h", { op: "between", value: 40, value2: 60 })).toBe("between 40–60");
+    expect(quickLabel("rsi1h", { op: "between", value: 40, value2: 60 })).toBe("between 40 and 60");
     expect(quickLabel("quoteVolume", { op: ">=", value: 50 })).toBe("≥ 50 M USDT");
     expect(quickLabel("volSpike", { op: ">=", value: 2 })).toBe("≥ 2×");
   });

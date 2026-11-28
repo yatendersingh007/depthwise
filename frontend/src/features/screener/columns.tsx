@@ -19,7 +19,7 @@ export interface Column {
   render(row: ScreenerRow): ReactNode;
 }
 
-const dash = <span className="muted">—</span>;
+const dash = <span className="muted">--</span>;
 
 /** A signed percentage with a direction arrow, so up/down never rests on colour alone. */
 export function signed(v: number | null | undefined, digits = 2) {

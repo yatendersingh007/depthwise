@@ -62,7 +62,7 @@ function WalkResults({ r, ranges, metricLabel }: { r: WalkForwardResult; ranges:
     <>
       <div className="lab-wf-head">
         <span className={`badge ${r.efficiency == null ? "" : r.efficiency >= 0.5 ? "badge-up" : "badge-down"}`} title="Out-of-sample CAGR ÷ in-sample CAGR">
-          Walk-forward efficiency {r.efficiency == null ? "—" : `${(r.efficiency * 100).toFixed(0)}%`}
+          Walk-forward efficiency {r.efficiency == null ? "--" : `${(r.efficiency * 100).toFixed(0)}%`}
         </span>
         <span className="lab-hint">Ranked by {metricLabel}</span>
       </div>
@@ -86,7 +86,7 @@ function WalkResults({ r, ranges, metricLabel }: { r: WalkForwardResult; ranges:
               <tr key={i}>
                 <td>{i + 1}</td>
                 <td>
-                  {formatTime(f.window.oosStart)} – {formatTime(f.window.oosEnd)}
+                  {formatTime(f.window.oosStart)} to {formatTime(f.window.oosEnd)}
                 </td>
                 <td className="lab-params">
                   {Object.entries(f.best)

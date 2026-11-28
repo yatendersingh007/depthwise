@@ -193,7 +193,7 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
             {symbols.join(", ")} · {intervalLabel(ws.interval)}
             {done &&
               !stale &&
-              ` · tested ${formatTime(done.context.first)} – ${formatTime(done.context.last)} · ${done.context.bars.toLocaleString()} bars${done.context.complete && !done.context.short ? " (full history)" : ""}`}
+              ` · tested ${formatTime(done.context.first)} to ${formatTime(done.context.last)} · ${done.context.bars.toLocaleString()} bars${done.context.complete && !done.context.short ? " (full history)" : ""}`}
             {done && !stale && done.context.short && (
               <span className="badge badge-warn" title="The market has less history than the range you asked for">
                 {done.context.requested > 0 ? `Only ${done.context.bars.toLocaleString()} of ${done.context.requested.toLocaleString()} bars exist` : "History starts after the range"}

@@ -102,7 +102,7 @@ function Idle({ session }: { session: ReplaySession | null }) {
                     </td>
                     <td className="num-col">{r.stats.bars}</td>
                     <td className="num-col">{r.stats.trades}</td>
-                    <td className="num-col">{Number.isFinite(r.stats.winRate) ? `${r.stats.winRate.toFixed(0)}%` : "—"}</td>
+                    <td className="num-col">{Number.isFinite(r.stats.winRate) ? `${r.stats.winRate.toFixed(0)}%` : "--"}</td>
                     <td className={`num-col ${r.stats.returnPct >= 0 ? "up" : "down"}`}>{formatPct(r.stats.returnPct)}</td>
                     <td className="num-col">{formatPct(r.stats.buyHoldPct)}</td>
                     <td className="num-col">
@@ -174,7 +174,7 @@ function Trading({ session }: { session: ReplaySession }) {
           <b>
             {symbol} <span className="badge badge-accent">Rewind</span>
           </b>
-          <span className="muted num">{last != null ? formatPrice(last) : "—"}</span>
+          <span className="muted num">{last != null ? formatPrice(last) : "--"}</span>
         </div>
         <div className="seg sides" role="group" aria-label="Side">
           {(["buy", "sell"] as const).map((s) => (
@@ -222,13 +222,13 @@ function Trading({ session }: { session: ReplaySession }) {
           <span>
             Take profit <em>optional</em>
           </span>
-          <input type="number" step="any" min="0" inputMode="decimal" value={tp} placeholder="—" onChange={(e) => setTp(e.target.value)} />
+          <input type="number" step="any" min="0" inputMode="decimal" value={tp} placeholder="--" onChange={(e) => setTp(e.target.value)} />
         </label>
         <label className="field">
           <span>
             Stop loss <em>optional</em>
           </span>
-          <input type="number" step="any" min="0" inputMode="decimal" value={sl} placeholder="—" onChange={(e) => setSl(e.target.value)} />
+          <input type="number" step="any" min="0" inputMode="decimal" value={sl} placeholder="--" onChange={(e) => setSl(e.target.value)} />
         </label>
         <button type="submit" className={`btn place ${side}`} disabled={!!blocked}>
           {side === "buy" ? "Buy" : "Sell"} {Number.isFinite(qtyN) && qtyN > 0 ? formatQty(qtyN) : ""} {base} {type === "market" ? "at replay price" : type}
@@ -290,10 +290,10 @@ function Trading({ session }: { session: ReplaySession }) {
                     <td className={pos.qty > 0 ? "up" : "down"}>{pos.qty > 0 ? "Long" : "Short"}</td>
                     <td className="num-col">{formatQty(Math.abs(pos.qty))}</td>
                     <td className="num-col">{formatPrice(pos.avgPrice)}</td>
-                    <td className="num-col">{last != null ? formatPrice(last) : "—"}</td>
+                    <td className="num-col">{last != null ? formatPrice(last) : "--"}</td>
                     <td className={`num-col ${unrealized(pos, last ?? pos.avgPrice) >= 0 ? "up" : "down"}`}>{formatSignedMoney(unrealized(pos, last ?? pos.avgPrice))}</td>
                     <td className="num-col">
-                      {pos.tp != null ? formatPrice(pos.tp) : "—"} / {pos.sl != null ? formatPrice(pos.sl) : "—"}
+                      {pos.tp != null ? formatPrice(pos.tp) : "--"} / {pos.sl != null ? formatPrice(pos.sl) : "--"}
                     </td>
                     <td className="num-col">
                       <button className="btn small" disabled={!!blocked} onClick={() => setError(closeReplayPosition())}>
@@ -358,7 +358,7 @@ function Trading({ session }: { session: ReplaySession }) {
                       <td className="num-col">{formatQty(f.qty)}</td>
                       <td className="num-col">{formatPrice(f.price)}</td>
                       <td className="num-col">{formatMoney(f.fee)}</td>
-                      <td className={`num-col ${f.pnl > 0 ? "up" : f.pnl < 0 ? "down" : ""}`}>{f.pnl !== 0 ? formatSignedMoney(f.pnl) : "—"}</td>
+                      <td className={`num-col ${f.pnl > 0 ? "up" : f.pnl < 0 ? "down" : ""}`}>{f.pnl !== 0 ? formatSignedMoney(f.pnl) : "--"}</td>
                     </tr>
                   ))}
                 </tbody>

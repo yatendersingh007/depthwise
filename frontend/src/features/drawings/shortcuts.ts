@@ -41,7 +41,7 @@ export const CHART_ACTIONS: readonly { id: ChartKeyAction; label: string; key: B
   { id: "rewindPlay", label: "Rewind: play or pause", key: { code: "KeyK" } },
   { id: "rewindSlower", label: "Rewind: slower", key: { code: "Comma", shift: true } },
   { id: "rewindFaster", label: "Rewind: faster", key: { code: "Period", shift: true } },
-  { id: "goTo", label: "Go to a date, an offset such as -3d, or a from–to range", key: { code: "KeyJ" } },
+  { id: "goTo", label: "Go to a date, an offset such as -3d, or a date range", key: { code: "KeyJ" } },
   { id: "viewBack", label: "Back to the view before the last range, jump or timeframe change", key: { code: "KeyU" } },
 ];
 

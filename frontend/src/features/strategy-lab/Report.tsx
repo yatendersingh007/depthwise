@@ -27,12 +27,12 @@ import type { TradeSelection } from "./store";
 export { EXIT_LABELS };
 
 const tone = (n: number | null) => (n == null ? "" : n > 0 ? "up" : n < 0 ? "down" : "");
-const ratio = (n: number | null) => (n == null || !Number.isFinite(n) ? "—" : n.toFixed(2));
-const pct = (n: number | null, signed = true) => (n == null ? "—" : formatPct(n, signed));
-const money = (n: number | null) => (n == null || !Number.isFinite(n) ? "—" : formatSignedMoney(n));
+const ratio = (n: number | null) => (n == null || !Number.isFinite(n) ? "--" : n.toFixed(2));
+const pct = (n: number | null, signed = true) => (n == null ? "--" : formatPct(n, signed));
+const money = (n: number | null) => (n == null || !Number.isFinite(n) ? "--" : formatSignedMoney(n));
 
-/** Profit factor: "—" without closed trades, "No losses" when nothing lost. */
-export const profitFactorText = (pf: number | null) => (pf == null ? "—" : Number.isFinite(pf) ? pf.toFixed(2) : "No losses");
+/** Profit factor: "--" without closed trades, "No losses" when nothing lost. */
+export const profitFactorText = (pf: number | null) => (pf == null ? "--" : Number.isFinite(pf) ? pf.toFixed(2) : "No losses");
 
 /** A signed amount with a text arrow, so gain and loss do not rely on color alone. */
 export function SignedValue({ n, text }: { n: number | null; text: ReactNode }) {
@@ -51,7 +51,7 @@ export function SignedValue({ n, text }: { n: number | null; text: ReactNode }) 
 /** Win rate with its count, e.g. "62.50%" and "5/8". */
 const winRate = (s: Pick<TradeStats, "winRate" | "wins" | "trades">) =>
   s.winRate == null ? (
-    "—"
+    "--"
   ) : (
     <>
       {formatPct(s.winRate, false)} <small>{`${s.wins}/${s.trades}`}</small>
@@ -124,9 +124,9 @@ function tradeTiles(s: TradeStats): Tile[] {
     ["Closed P&L", money(s.netProfit), tone(s.netProfit), s.netProfit],
     ["Avg trade", pct(s.avgTradePct), tone(s.avgTradePct), s.avgTradePct],
     ["Expectancy", money(s.expectancy), tone(s.expectancy), s.expectancy],
-    ["Avg bars in trade", s.avgBarsInTrade == null ? "—" : s.avgBarsInTrade.toFixed(1)],
-    ["Largest win", s.trades ? money(s.largestWin) : "—", tone(s.largestWin), s.trades ? s.largestWin : undefined],
-    ["Largest loss", s.trades ? money(s.largestLoss) : "—", tone(s.largestLoss), s.trades ? s.largestLoss : undefined],
+    ["Avg bars in trade", s.avgBarsInTrade == null ? "--" : s.avgBarsInTrade.toFixed(1)],
+    ["Largest win", s.trades ? money(s.largestWin) : "--", tone(s.largestWin), s.trades ? s.largestWin : undefined],
+    ["Largest loss", s.trades ? money(s.largestLoss) : "--", tone(s.largestLoss), s.trades ? s.largestLoss : undefined],
     ["Max consec. wins", String(s.maxConsecutiveWins)],
     ["Max consec. losses", String(s.maxConsecutiveLosses)],
   ];
@@ -366,7 +366,7 @@ const CELLS: Record<ColumnId, { cls?: (r: LogRow) => string; render: CellFn; tit
   duration: { render: (r) => formatDuration(r.duration) },
   pnl: { cls: (r) => tone(r.pnl), render: (r) => <SignedValue n={r.pnl} text={formatSignedMoney(r.pnl)} /> },
   pnlPct: { cls: (r) => tone(r.pnl), render: (r) => <SignedValue n={r.pnlPct} text={formatPct(r.pnlPct)} /> },
-  cumPnl: { cls: (r) => tone(r.cumPnl), render: (r) => (r.cumPnl == null ? "—" : <SignedValue n={r.cumPnl} text={formatSignedMoney(r.cumPnl)} />) },
+  cumPnl: { cls: (r) => tone(r.cumPnl), render: (r) => (r.cumPnl == null ? "--" : <SignedValue n={r.cumPnl} text={formatSignedMoney(r.cumPnl)} />) },
   fees: { render: (r) => formatMoney(r.fees) },
   funding: { render: (r) => formatSignedMoney(r.funding) },
   mfe: { cls: (r) => tone(r.mfePct), render: (r) => formatPct(r.mfePct) },

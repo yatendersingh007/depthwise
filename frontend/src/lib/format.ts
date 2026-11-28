@@ -38,7 +38,7 @@ export function formatMoney(n: number) {
 }
 
 export function formatPct(n: number, signed = true) {
-  if (!Number.isFinite(n)) return "—";
+  if (!Number.isFinite(n)) return "--";
   return `${signed && n > 0 ? "+" : ""}${n.toFixed(2)}%`;
 }
 
