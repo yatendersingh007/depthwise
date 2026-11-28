@@ -390,3 +390,13 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 **Tests:** new `backend/src/brokers/dhan/browse.test.ts` (listing filters, one quote call for 40 rows, background fill, cache sharing, batcher splitting/TTL/errors, filler order), `exchanges/tradfi.test.ts` extended, `frontend/src/lib/marketLists.test.ts`; CSP and data-source tests updated; new e2e "the Markets panel browses US stock perpetuals…" in `e2e/panels.spec.ts`.
 
 **Screenshots:** `qa-shots/markets/` — `v1-d-*` desktop 1440×900 and `v1-p-*` phone 390×844, each `-dark`/`-light`; `before-*` for the starting point.
+
+## India timeframes: 3m, 30m, 2h, 4h
+
+- Dhan symbols now offer `1m 3m 5m 15m 30m 1h 2h 4h 1d 1w 1M` (backend `DHAN_INTERVALS`, frontend `DHAN_INTERVALS` in `lib/markets.ts`). 6h, 12h and 3d stay unserved (the chart falls back to the closest served one, 6h to 4h).
+- `brokers/dhan/sessionBars.ts` builds them: 3m from 1m, 30m from 15m, 2h and 4h from 60m. NSE/BSE buckets count from each session's own open through the calendar (`sessionAt`), so 4h bars are 09:15 and 13:15, 2h bars 09:15, 11:15, 13:15 and 15:15 (short), 30m bars 09:15, 09:45 ...; a bucket never spans sessions, holidays or weekends. 24x7 instruments (GIFT NIFTY, MCX) use a fixed grid on the grid of Dhan's own hourly bars: UTC for GIFT NIFTY (its hourly bars open on UTC hours), 09:00 IST for MCX (IST whole hours), so a bucket never splits a source bar.
+- `fetchKlines` reads one bucket more than asked from the base interval (same paging, `startTime` / `endTime`) and drops the bucket the base read's `limit` cut instead of returning it half built; the short session-end bar and the bar in progress are kept. `calendar.ts` is untouched.
+- The live `BarBuilder` buckets ticks with the same function (`bucketOpen`), so a streamed bar lands on the REST bar's open time. A test checks every minute of a session against the REST bucket.
+- Caching rules are unchanged (per-user feeds bypass the shared cache; with the licensed public feed the built intervals cache like the others; months stay uncached).
+- Dhan's own base bars for NSE equities end early (RELIANCE: 1m to 15:14, 15m to 15:00, 1h to 14:15; indices run to the close), so built bars for stocks inherit that: no 3m bars 15:15-15:29, no 30m 15:15 bar.
+

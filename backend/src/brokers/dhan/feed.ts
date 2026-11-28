@@ -4,6 +4,7 @@ import type { Candle, StreamMessage, Ticker } from "../../exchanges/types.js";
 import { bucketStart, inSession, istDayStart, type DhanInterval } from "./history.js";
 import type { DhanInstrument } from "./instruments.js";
 import { decodeFrame, REQUEST, type Packet, type Segment } from "./packets.js";
+import { AGGREGATED, bucketOpen, type BucketCursor } from "./sessionBars.js";
 
 /**
  * The Dhan live feed as an Upstream protocol (exchanges/upstream.ts). Topics:
@@ -14,7 +15,8 @@ import { decodeFrame, REQUEST, type Packet, type Segment } from "./packets.js";
  *
  * Live bars: each quote packet updates the bar of its interval, timed by the server's receive
  * time (the packets' LTT is unreliable), with volume from the change in the day's cumulative
- * volume. The first bar of a topic is merged with the last REST bar (`seed`), so a bar already in
+ * volume. 3m, 30m, 2h and 4h bars are bucketed exactly like the REST ones built from Dhan's bars
+ * (sessionBars.ts): from the session open on NSE/BSE, on a fixed grid for 24x7 instruments. The first bar of a topic is merged with the last REST bar (`seed`), so a bar already in
  * progress keeps its real open, high, low and volume; nothing is sent for a topic until that
  * seed has answered (or failed).
  */
@@ -46,11 +48,14 @@ export class BarBuilder {
   private liveVolume = 0;
   private seeded = false;
   private anchor: number;
+  private readonly cursor: BucketCursor = { session: null };
 
   constructor(
     readonly interval: DhanInterval,
     /** A bar open time to align intraday bars with (09:15 IST on NSE/BSE, 09:00 on MCX). */
     anchorSec: number,
+    /** The instrument's calendar and segment: the built intervals (3m, 30m, 2h, 4h) bucket by its session. */
+    private readonly grouping?: Pick<DhanInstrument, "calendarId" | "segment">,
   ) {
     this.anchor = anchorSec;
   }
@@ -67,6 +72,14 @@ export class BarBuilder {
       case "1w":
       case "1M":
         return bucketStart(istDayStart(tSec * 1000), this.interval);
+      case "3m":
+      case "30m":
+      case "2h":
+      case "4h": {
+        const step = AGGREGATED[this.interval].minutes * 60;
+        // Outside every session (the feed doesn't build bars then) there is no session grid: a plain one.
+        return (this.grouping && bucketOpen(this.grouping, AGGREGATED[this.interval].minutes, tSec, this.cursor)) ?? tSec - (tSec % step);
+      }
       default: {
         const step = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600 }[this.interval];
         return tSec - ((((tSec - this.anchor) % step) + step) % step);
@@ -157,7 +170,7 @@ export interface DhanFeedOptions {
   now?: () => number;
 }
 
-const INTRADAY_BARS = new Set<string>(["1m", "5m", "15m", "1h"]);
+const INTRADAY_BARS = new Set<string>(["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h"]);
 
 /** 09:15 IST (NSE/BSE) or 09:00 IST (MCX) on 1 Jan 2024, as an alignment anchor (epoch s). */
 const anchorFor = (inst: DhanInstrument) => (inst.segment === "MCX_COMM" ? 1704079800 : 1704080700);
@@ -258,7 +271,7 @@ export function createDhanFeed(opts: DhanFeedOptions): UpstreamProtocol & { deco
         }
         set.add(topic);
         if (p.kind === "k" && p.interval && !builders.has(topic)) {
-          const b = new BarBuilder(p.interval, anchorFor(inst));
+          const b = new BarBuilder(p.interval, anchorFor(inst), inst);
           builders.set(topic, b);
           startSeed(topic, inst, p.interval, b);
         }

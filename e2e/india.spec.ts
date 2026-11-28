@@ -79,9 +79,9 @@ test.describe("Indian markets without access", () => {
     await expect(cell(page)).not.toContainText(/connect|Failed to load/i);
     await expect(legend(page)).toHaveCount(0);
 
-    // Dhan has no 4H bars: the button stays in place, disabled.
+    // Dhan serves 4H (built from its 60-minute bars, aligned to the session): the button is live.
     const tf = page.getByRole("group", { name: "Timeframe" });
-    await expect(tf.getByRole("button", { name: "4H" })).toBeDisabled();
+    await expect(tf.getByRole("button", { name: "4H" })).toBeEnabled();
     await expect(tf.getByRole("button", { name: "1H" })).toBeEnabled();
 
     // Charts only: paper trading refuses the symbol.

@@ -100,19 +100,20 @@ describe("Indian symbol ids round-trip", () => {
 
 describe("interval gating", () => {
   it("knows Dhan's intervals before and after the server's list arrives", () => {
-    expect(intervalsFor("DHAN:NIFTY")).toEqual(["1m", "5m", "15m", "1h", "1d", "1w", "1M"]);
-    expect(supportsInterval("DHAN:NIFTY", "4h")).toBe(false);
+    expect(intervalsFor("DHAN:NIFTY")).toEqual(["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"]);
+    for (const iv of ["3m", "30m", "2h", "4h"] as const) expect(supportsInterval("DHAN:NIFTY", iv)).toBe(true);
+    expect(supportsInterval("DHAN:NIFTY", "6h")).toBe(false);
+    expect(supportsInterval("DHAN:NIFTY", "12h")).toBe(false);
+    expect(supportsInterval("DHAN:NIFTY", "3d")).toBe(false);
     expect(supportsInterval("BTCUSDT", "4h")).toBe(true);
     setVenues(venuesFromRows([{ exchange: "dhan", market: "spot", intervals: ["1m", "1d", "bogus"], provider: { prefix: "DHAN" } }]));
     expect(intervalsFor("DHAN:NIFTY")).toEqual(["1m", "1d"]);
   });
 
-  it("falls back to the closest served interval (4h → 1h) and leaves served ones alone", () => {
-    expect(fallbackInterval("DHAN:NIFTY", "4h")).toBe("1h");
-    expect(fallbackInterval("DHAN:NIFTY", "2h")).toBe("1h");
-    expect(fallbackInterval("DHAN:NIFTY", "30m")).toBe("15m");
-    expect(fallbackInterval("DHAN:NIFTY", "3m")).toBe("5m");
+  it("falls back to the closest served interval (6h → 4h) and leaves served ones alone", () => {
+    expect(fallbackInterval("DHAN:NIFTY", "6h")).toBe("4h");
     expect(fallbackInterval("DHAN:NIFTY", "12h")).toBe("1d");
+    for (const iv of ["3m", "30m", "2h", "4h"] as const) expect(fallbackInterval("DHAN:NIFTY", iv)).toBe(iv);
     expect(fallbackInterval("DHAN:NIFTY", "3d")).toBe("1w");
     expect(fallbackInterval("DHAN:NIFTY", "15m")).toBe("15m");
     expect(fallbackInterval("BTCUSDT", "4h")).toBe("4h");

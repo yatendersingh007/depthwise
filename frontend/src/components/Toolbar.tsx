@@ -138,7 +138,7 @@ export default function Toolbar(p: Props) {
 
 const GROUPS = ["Minutes", "Hours", "Days"] as const;
 
-/** Why a timeframe button is disabled: the chart's venue has no bars at that interval (e.g. Dhan has no 4H). */
+/** Why a timeframe button is disabled: the chart's venue has no bars at that interval (e.g. Dhan has no 6H). */
 const unservedTitle = (symbol: string) => `${exchangeLabel(parseSymbol(symbol).exchange)} has no bars at this timeframe`;
 
 function IntervalPicker({ symbol, value, onChange }: { symbol: string; value: Interval; onChange: (i: Interval) => void }) {

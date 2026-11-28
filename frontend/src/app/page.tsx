@@ -185,7 +185,7 @@ export default function Home() {
     });
   }, []);
 
-  // A venue that doesn't serve a chart's interval (Dhan has no 4h): move that chart to the closest one it does.
+  // A venue that doesn't serve a chart's interval (Dhan has no 6h): move that chart to the closest one it does.
   useEffect(() => {
     setCharts((cs) => {
       let changed = false;

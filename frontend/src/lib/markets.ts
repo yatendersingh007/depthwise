@@ -103,8 +103,8 @@ export const ALL_EXCHANGES: readonly ExchangeInfo[] = [
 
 const truthy = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";
 
-/** Dhan's bar intervals (backend/src/brokers/dhan/history.ts DHAN_INTERVALS). */
-export const DHAN_INTERVALS: readonly Interval[] = ["1m", "5m", "15m", "1h", "1d", "1w", "1M"];
+/** Dhan's bar intervals (backend/src/brokers/dhan/history.ts DHAN_INTERVALS): 3m, 30m, 2h and 4h are built server-side, aligned to the session. */
+export const DHAN_INTERVALS: readonly Interval[] = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"];
 
 /**
  * Broker venues the client can name before the server's list arrives, so their ids parse, are not

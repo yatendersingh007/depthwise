@@ -3,6 +3,7 @@ import type { Candle, StreamMessage } from "../../exchanges/types.js";
 import { TEST_INSTRUMENTS } from "../../test/dhanFakes.js";
 import { disconnectPacket, fullPacket, prevClosePacket, quotePacket, tickerPacket } from "../../test/dhanPackets.js";
 import { BarBuilder, createDhanFeed } from "./feed.js";
+import { aggregate } from "./sessionBars.js";
 import type { DhanInstrument } from "./instruments.js";
 import { SEGMENTS } from "./packets.js";
 
@@ -134,5 +135,78 @@ describe("Dhan feed protocol", () => {
     const msgs = p.parseBinary!(Buffer.concat([prevClosePacket(SEGMENTS.NSE_EQ, 2885, 1400), quotePacket(SEGMENTS.NSE_EQ, 2885, { ltp: 1351 })]));
     const rel = msgs.find((m) => m.type === "ticker") as Extract<StreamMessage, { type: "ticker" }>;
     expect(rel.ticker.changePct).toBeCloseTo(((1351 - 1400) / 1400) * 100, 10);
+  });
+});
+
+const IST = (t: string) => Date.parse(`${t}+05:30`);
+const hmIst = (sec: number) => new Date(sec * 1000 + 19_800_000).toISOString().slice(0, 16).replace("T", " ");
+
+describe("live bars for the built intervals (3m, 30m, 2h, 4h)", () => {
+  const NIFTY = TEST_INSTRUMENTS[0];
+  const GIFT = TEST_INSTRUMENTS[1];
+  const bucketAt = (iv: "3m" | "30m" | "2h" | "4h", t: string, inst = NIFTY) => hmIst(new BarBuilder(iv, 1704080700, inst).bucket(IST(t) / 1000));
+
+  it("buckets ticks from the NSE session open, not a UTC grid", () => {
+    expect(bucketAt("2h", "2026-11-23T09:15:00")).toBe("2026-11-23 09:15");
+    expect(bucketAt("2h", "2026-11-23T11:14:59")).toBe("2026-11-23 09:15");
+    expect(bucketAt("2h", "2026-11-23T12:00:00")).toBe("2026-11-23 11:15");
+    expect(bucketAt("2h", "2026-11-23T15:20:00")).toBe("2026-11-23 15:15");
+    expect(bucketAt("4h", "2026-11-23T12:59:00")).toBe("2026-11-23 09:15");
+    expect(bucketAt("4h", "2026-11-23T14:00:00")).toBe("2026-11-23 13:15");
+    expect(bucketAt("30m", "2026-11-23T09:50:00")).toBe("2026-11-23 09:45");
+    expect(bucketAt("30m", "2026-11-23T15:29:00")).toBe("2026-11-23 15:15");
+    expect(bucketAt("3m", "2026-11-23T09:20:00")).toBe("2026-11-23 09:18");
+    // The next day starts again at 09:15, across the holiday on the 24th.
+    expect(bucketAt("4h", "2026-11-25T09:16:00")).toBe("2026-11-25 09:15");
+  });
+
+  it("puts every tick in the same bucket as the REST bar built from the minute bars", () => {
+    // A minute bar opening at t is what Dhan would send for t; its REST bucket must equal the live one.
+    const start = IST("2026-11-23T09:15:00") / 1000;
+    for (let m = 0; m < 375; m++) {
+      const t = start + m * 60;
+      const bar = { time: t, open: 1, high: 1, low: 1, close: 1, volume: 1 };
+      for (const iv of ["3m", "30m", "2h", "4h"] as const) {
+        expect(new BarBuilder(iv, 1704080700, NIFTY).bucket(t + 30), `${iv} at ${hmIst(t)}`).toBe(aggregate([bar], NIFTY, iv)[0].time);
+      }
+    }
+  });
+
+  it("uses a fixed UTC grid for GIFT NIFTY (no session)", () => {
+    const b = new BarBuilder("4h", 1704080700, GIFT);
+    expect(new Date(b.bucket(Date.parse("2026-11-23T05:10:00Z") / 1000) * 1000).toISOString()).toBe("2026-11-23T04:00:00.000Z");
+    expect(new Date(b.bucket(Date.parse("2026-11-22T23:59:00Z") / 1000) * 1000).toISOString()).toBe("2026-11-22T20:00:00.000Z");
+  });
+
+  it("opens a new 4h bar at 13:15 IST (closing the 09:15 one) and builds nothing after the close", async () => {
+    const { p, at } = feed();
+    p.subscribe(["k|NIFTY|4h"], 1);
+    await settle(); // the (null) seed answers
+    at(IST("2026-11-23T10:00:20"));
+    let k = klines(p.parseBinary!(quotePacket(SEGMENTS.IDX_I, 13, { ltp: 24100, volume: 100 })));
+    expect(k.map((m) => [m.closed, hmIst(m.candle.time), m.candle.open])).toEqual([[false, "2026-11-23 09:15", 24100]]);
+    at(IST("2026-11-23T12:59:00"));
+    k = klines(p.parseBinary!(quotePacket(SEGMENTS.IDX_I, 13, { ltp: 24180, volume: 160 })));
+    expect(k.map((m) => [m.closed, m.candle.high, m.candle.close])).toEqual([[false, 24180, 24180]]);
+    at(IST("2026-11-23T13:20:00"));
+    k = klines(p.parseBinary!(quotePacket(SEGMENTS.IDX_I, 13, { ltp: 24150, volume: 200 })));
+    expect(k.map((m) => [m.closed, hmIst(m.candle.time)])).toEqual([[true, "2026-11-23 09:15"], [false, "2026-11-23 13:15"]]);
+    // 15:45: NSE indices keep ticking after the close, no bar may move.
+    at(IST("2026-11-23T15:45:00"));
+    expect(klines(p.parseBinary!(quotePacket(SEGMENTS.IDX_I, 13, { ltp: 24500, volume: 210 })))).toEqual([]);
+    // The next session (25 Nov, after the 24th's holiday) opens its own 09:15 bar.
+    at(IST("2026-11-25T09:16:00"));
+    k = klines(p.parseBinary!(quotePacket(SEGMENTS.IDX_I, 13, { ltp: 24300, volume: 5 })));
+    expect(k.map((m) => [m.closed, hmIst(m.candle.time)])).toEqual([[true, "2026-11-23 13:15"], [false, "2026-11-25 09:15"]]);
+  });
+
+  it("merges the REST bar in progress (the seed) into the session-aligned live bar", async () => {
+    const seedBar: Candle = { time: IST("2026-11-23T09:15:00") / 1000, open: 24000, high: 24090, low: 23980, close: 24050, volume: 900 };
+    const { p, at } = feed(TEST_INSTRUMENTS, async (_i, iv) => (iv === "2h" ? seedBar : null));
+    p.subscribe(["k|NIFTY|2h"], 1);
+    await settle();
+    at(IST("2026-11-23T10:00:20"));
+    const k = klines(p.parseBinary!(quotePacket(SEGMENTS.IDX_I, 13, { ltp: 24120, volume: 1000 })));
+    expect(k.map((m) => m.candle)).toEqual([{ time: seedBar.time, open: 24000, high: 24120, low: 23980, close: 24120, volume: 900 }]);
   });
 });

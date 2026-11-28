@@ -5,6 +5,7 @@ import type { Candle, Depth, KlineQuery, Ticker } from "../../exchanges/types.js
 import type { DhanInstrument } from "./instruments.js";
 import type { Segment } from "./packets.js";
 import type { DhanSession } from "./session.js";
+import { aggregate, AGGREGATED, isAggregated } from "./sessionBars.js";
 import { addDays, IST_OFFSET_MS, istDate, istDateTime, istMidnightMs, parseIstLocal } from "./time.js";
 
 /**
@@ -13,6 +14,7 @@ import { addDays, IST_OFFSET_MS, istDate, istDateTime, istMidnightMs, parseIstLo
  *     00:00 IST. Weeks (Monday 00:00 IST) and months (the 1st, 00:00 IST) are built from them.
  *   - Intraday: POST /charts/intraday with interval 1 / 5 / 15 / 60 minutes, at most 90 days per
  *     call, 5 years back; 60-minute bars open at the session's own times (09:15, 10:15 ... on NSE).
+ *     3m, 30m, 2h and 4h are built from those (sessionBars.ts), aligned to the session open.
  *   - Quotes and books: POST /marketfeed/quote (up to 1000 ids per call, 1 call/s per account).
  *   - Today's daily bar: /charts/historical has it only after the end-of-day run (seen live: at
  *     21:45 IST the latest daily bar was the previous session's), so the latest daily, weekly and
@@ -20,8 +22,12 @@ import { addDays, IST_OFFSET_MS, istDate, istDateTime, istMidnightMs, parseIstLo
  * Bars are returned oldest first with the KlineQuery meaning every adapter has (exchanges/types.ts).
  */
 
-/** Intervals Dhan serves, and how. Others (3m, 30m, 2h, 4h ...) are not offered. */
-export const DHAN_INTERVALS = ["1m", "5m", "15m", "1h", "1d", "1w", "1M"] as const satisfies readonly Interval[];
+/**
+ * Intervals offered for Dhan symbols: those Dhan serves (1m 5m 15m 1h 1d) and those built here (3m
+ * 30m 2h 4h from 1m / 15m / 60m, see sessionBars.ts; 1w and 1M from daily bars). 6h, 12h and 3d
+ * are not offered. Mirrored by the frontend's DHAN_INTERVALS (lib/markets.ts).
+ */
+export const DHAN_INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"] as const satisfies readonly Interval[];
 export type DhanInterval = (typeof DHAN_INTERVALS)[number];
 export const isDhanInterval = (v: Interval): v is DhanInterval => (DHAN_INTERVALS as readonly string[]).includes(v);
 
@@ -126,6 +132,7 @@ async function intraday(session: DhanSession, inst: DhanInstrument, code: string
 export async function fetchKlines(session: DhanSession, inst: DhanInstrument, interval: Interval, q: KlineQuery, now = Date.now()): Promise<Candle[]> {
   const iv = INTRADAY[interval];
   if (iv) return fetchIntraday(session, inst, iv, q, now);
+  if (isAggregated(interval)) return fetchAggregated(session, inst, interval, q, now);
   if (interval !== "1d" && interval !== "1w" && interval !== "1M") throw new Error(`Dhan has no ${interval} candles`);
   // Calendar days that hold `limit` bars, with room for weekends and holidays.
   const perBar = interval === "1d" ? 1.5 : interval === "1w" ? 7.3 : 31;
@@ -153,6 +160,29 @@ export async function fetchKlines(session: DhanSession, inst: DhanInstrument, in
     if (today) bars.push(today);
   }
   return pick(interval === "1d" ? bars : resample(bars, interval), q);
+}
+
+/**
+ * 3m / 30m / 2h / 4h bars: the base bars (1m / 15m / 60m) read with the same paging, then rolled up
+ * (sessionBars.ts). One bucket more than asked for is read, so a bucket cut by the read's own
+ * `limit` (the oldest when reading the latest bars, the newest when reading forwards from
+ * `startTime`) is dropped instead of being returned half built. A bucket that is short only
+ * because the session ended, or still in progress, is real and kept.
+ */
+async function fetchAggregated(session: DhanSession, inst: DhanInstrument, interval: keyof typeof AGGREGATED, q: KlineQuery, now: number): Promise<Candle[]> {
+  const { base, minutes } = AGGREGATED[interval];
+  const baseIv = INTRADAY[base]!;
+  const ratio = Math.ceil(minutes / baseIv.minutes);
+  const baseLimit = (q.limit + 1) * ratio;
+  // A bucket opening at or before endTime may hold base bars after it.
+  const baseQuery: KlineQuery = { limit: baseLimit, ...(q.startTime != null ? { startTime: q.startTime } : {}), ...(q.endTime != null ? { endTime: q.endTime + minutes * 60_000 } : {}) };
+  const bars = await fetchIntraday(session, inst, baseIv, baseQuery, now);
+  const buckets = aggregate(bars, inst, interval);
+  if (bars.length >= baseLimit) {
+    if (q.startTime != null) buckets.pop();
+    else buckets.shift();
+  }
+  return pick(buckets, q);
 }
 
 async function fetchIntraday(session: DhanSession, inst: DhanInstrument, iv: { code: string; minutes: number }, q: KlineQuery, now: number): Promise<Candle[]> {

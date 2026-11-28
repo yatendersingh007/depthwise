@@ -132,7 +132,11 @@ describe("Dhan REST access, isolation and the licence switch", () => {
     expect(tick.headers.get("cache-control")).toBe("private, no-store");
     expect((await owner.get("/api/depth?symbol=DHAN:RELIANCE")).body).toMatchObject({ source: "dhan" });
     // Intervals Dhan has no candles for are refused up front.
-    expect((await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=4h")).status).toBe(400);
+    expect((await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=6h")).status).toBe(400);
+    // 4h is built from Dhan's 60-minute bars; it goes the same per-user, never-cached way.
+    const four = await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=4h&limit=3");
+    expect(four.status).toBe(200);
+    expect(four.headers.get("x-cache")).toBe("bypass");
     expect(closes((await owner.get("/api/klines?symbol=DHAN:NIFTY&interval=1m&limit=2")).body)).toEqual([300, 300]);
   });
 
@@ -157,7 +161,7 @@ describe("Dhan REST access, isolation and the licence switch", () => {
   it("lists Dhan on /api/markets/exchanges with its per-user flag and intervals", async () => {
     const list = (await anon.get("/api/markets/exchanges")).body as { exchange: string; intervals: string[]; provider: Record<string, unknown> }[];
     const d = list.find((v) => v.exchange === "dhan")!;
-    expect(d.intervals).toEqual(["1m", "5m", "15m", "1h", "1d", "1w", "1M"]);
+    expect(d.intervals).toEqual(["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"]);
     expect(d.provider).toMatchObject({ prefix: "DHAN", perUser: true, chartsOnly: true, defaultQuote: "INR", timezone: "Asia/Kolkata", calendarId: "XNSE", assetClasses: ["index", "stock", "etf", "commodity"] });
   });
 });
