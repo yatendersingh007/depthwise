@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 /** The e2e backend (playwright.config.ts starts it with NODE_ENV=test). */
-export const API_URL = "http://localhost:4100";
+export const API_URL = `http://localhost:${process.env.E2E_API_PORT ?? 4100}`;
 
 /** Where the QA screenshots go: ../qa-shots/v6 next to the repo, or E2E_SHOTS_DIR. */
 export const SHOTS_DIR = process.env.E2E_SHOTS_DIR ?? path.resolve(__dirname, "../../qa-shots/v6");

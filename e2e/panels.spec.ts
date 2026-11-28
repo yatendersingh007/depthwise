@@ -161,6 +161,42 @@ test.describe("panels", () => {
     await expect(panel.locator(".wl-row").filter({ hasText: "NVDA" })).toBeVisible();
   });
 
+  test("the Markets category strip reaches F&O and hints at hidden tabs; a chip goes back to All on a new category", async ({ page }) => {
+    await mockUsStockPerpetuals(page);
+    await openSidebarTab(page, /^Markets/);
+    const panel = page.locator("#side-panel-markets");
+    const cats = panel.getByRole("tablist", { name: "Market categories" });
+    const chips = panel.getByRole("group", { name: "Show" });
+
+    // The tabs do not all fit: the strip scrolls, and the edge that hides more is faded.
+    await cats.getByRole("tab", { name: "US stocks" }).click();
+    expect(await cats.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(cats).toHaveAttribute("data-fade", /^(start|end|both)$/);
+
+    // A Gainers chip is for the list it was chosen on.
+    await chips.getByRole("button", { name: "Gainers" }).click();
+    await expect(chips.getByRole("button", { name: "Gainers" })).toHaveAttribute("aria-pressed", "true");
+    await cats.getByRole("tab", { name: "Commodities" }).click();
+    await expect(chips.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    await expect(chips.getByRole("button", { name: "Gainers" })).toHaveAttribute("aria-pressed", "false");
+
+    // F&O is the last tab: the keyboard gets there and scrolls it fully into the strip.
+    await cats.getByRole("tab", { name: "Commodities" }).focus();
+    await page.keyboard.press("End");
+    const fno = cats.getByRole("tab", { name: "F&O" });
+    await expect(fno).toHaveAttribute("aria-selected", "true");
+    const inside = async () => {
+      const [t, strip] = await Promise.all([fno.boundingBox(), cats.boundingBox()]);
+      return !!t && !!strip && t.x >= strip.x - 1 && t.x + t.width <= strip.x + strip.width + 1;
+    };
+    await expect.poll(inside).toBe(true);
+    // The first tabs are scrolled out now, and the strip says so at its start.
+    await expect(cats).toHaveAttribute("data-fade", /^(start|both)$/);
+    // Home comes back to the Watchlist at the other end.
+    await page.keyboard.press("Home");
+    await expect(cats.getByRole("tab", { name: "Watchlist" })).toHaveAttribute("aria-selected", "true");
+  });
+
   test("a link naming a venue we do not serve (NSE:) never becomes a chart symbol", async ({ page }) => {
     await page.goto("/?symbol=NSE:RELIANCE");
     await expect(legend(page)).toBeVisible({ timeout: 90_000 });

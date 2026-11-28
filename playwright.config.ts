@@ -12,8 +12,10 @@ import { defineConfig } from "@playwright/test";
  * - The backend runs with NODE_ENV=test: account mail is also kept for GET /api/test/mail, and the
  *   auth rate limits are relaxed. Its database lives in e2e/.data (gitignored).
  */
-const API_PORT = 4100;
-const WEB_PORT = 3100;
+// Several worktrees can run the suite side by side: give each its own ports (E2E_API_PORT / E2E_WEB_PORT)
+// and build with NEXT_PUBLIC_API_URL=http://localhost:<api port>; otherwise one run reuses another's servers.
+const API_PORT = Number(process.env.E2E_API_PORT ?? 4100);
+const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 3100);
 const API_URL = `http://localhost:${API_PORT}`;
 const WEB_URL = `http://localhost:${WEB_PORT}`;
 const CI = !!process.env.CI;

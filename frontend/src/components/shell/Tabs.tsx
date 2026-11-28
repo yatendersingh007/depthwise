@@ -42,7 +42,7 @@ const FADE_PX = 28;
  * lets a vertical wheel scroll it sideways. `onClipped` hears which tabs are out of view
  * (a tab under an edge fade counts as out of view).
  */
-function useOverflowFade(ref: RefObject<HTMLElement | null>, itemCount: number, onClipped?: (ids: string[]) => void) {
+export function useOverflowFade(ref: RefObject<HTMLElement | null>, itemCount: number, onClipped?: (ids: string[]) => void) {
   const report = useRef(onClipped);
   report.current = onClipped;
   useEffect(() => {

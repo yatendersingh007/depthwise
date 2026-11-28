@@ -195,16 +195,46 @@ export interface ListingRow {
   expiry?: string;
 }
 
+/** Which rows of a venue's listing: asset classes (comma list), listing exchange, futures only ("future") or none ("none"). */
+export interface ListingFilter {
+  assetClass?: string;
+  listing?: string;
+  contract?: "future" | "none";
+}
+
+const filterQuery = (o: ListingFilter) =>
+  `${o.assetClass ? `&assetClass=${encodeURIComponent(o.assetClass)}` : ""}${o.listing ? `&listing=${o.listing}` : ""}${o.contract ? `&contract=${o.contract}` : ""}`;
+
 /**
- * A venue's listing in compact rows, filtered on the server: asset classes (comma list), listing
- * exchange, and futures only ("future") or none ("none"). Listings carry no prices, so they are
+ * A venue's listing in compact rows, filtered on the server. Listings carry no prices, so they are
  * cached by the browser for ten minutes.
  */
-export const fetchListing = (exchange: string, o: { assetClass?: string; listing?: string; contract?: "future" | "none" } = {}, signal?: AbortSignal) =>
-  get<ListingRow[]>(
-    `/api/symbols?exchange=${encodeURIComponent(exchange)}&compact=1${o.assetClass ? `&assetClass=${encodeURIComponent(o.assetClass)}` : ""}${o.listing ? `&listing=${o.listing}` : ""}${o.contract ? `&contract=${o.contract}` : ""}`,
-    signal,
-  );
+export const fetchListing = (exchange: string, o: ListingFilter = {}, signal?: AbortSignal) =>
+  get<ListingRow[]>(`/api/symbols?exchange=${encodeURIComponent(exchange)}&compact=1${filterQuery(o)}`, signal);
+
+/** One row of a listing snapshot: `changePct` is null while the previous close is unknown. */
+export interface SnapshotRow {
+  symbol: string;
+  price: number;
+  changePct: number | null;
+  volume: number;
+}
+
+/** Prices and day change for a whole listing: `pending` rows still have their previous close being read. */
+export interface ListingSnapshot {
+  total: number;
+  pending: number;
+  rows: SnapshotRow[];
+}
+
+/**
+ * GET /api/tickers/snapshot: every row of a listing (the same filters as fetchListing) in one
+ * request, so a list that sorts by change has a complete set to sort once.
+ */
+export async function fetchListingSnapshot(exchange: string, o: ListingFilter, signal?: AbortSignal): Promise<ListingSnapshot> {
+  const raw = await get<{ total: number; pending: number; rows: [string, number, number | null, number][] }>(`/api/tickers/snapshot?exchange=${encodeURIComponent(exchange)}${filterQuery(o)}`, signal);
+  return { total: raw.total, pending: raw.pending, rows: raw.rows.map(([symbol, price, changePct, volume]) => ({ symbol, price, changePct, volume })) };
+}
 
 export const fetchTrades = (symbol: string, limit = 60, signal?: AbortSignal) =>
   get<MarketTrade[]>(`/api/trades?symbol=${encodeURIComponent(symbol)}&limit=${limit}`, signal);

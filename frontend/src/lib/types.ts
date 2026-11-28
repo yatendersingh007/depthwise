@@ -52,12 +52,10 @@ export interface Ticker {
   open: number;
   high: number;
   low: number;
-  changePct: number;
+  /** Day change in %; null when the previous close is not known (Indian markets), shown as a dash. */
+  changePct: number | null;
   quoteVolume: number;
-  /**
-   * The server does not know the previous close yet (a big batch of Indian rows, filled in the
-   * background): `changePct` reads 0 but should be shown as unknown.
-   */
+  /** `changePct` is null now but the previous close is being read and will come. */
   changePending?: boolean;
 }
 

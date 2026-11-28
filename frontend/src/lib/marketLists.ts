@@ -13,6 +13,8 @@
  *   futures      NSE (or BSE) index and stock futures (Dhan)
  */
 
+import type { ListingFilter } from "./api";
+
 export type CategoryId = "watchlist" | "crypto" | "indices" | "india" | "us" | "commodities" | "futures";
 
 export interface Category {
@@ -73,8 +75,13 @@ export const categoriesFor = (hasIndia: boolean): readonly Category[] => CATEGOR
 export interface ListRow {
   /** Market id used everywhere else (BTCUSDT, BINANCE:NVDAUSDT.P, DHAN:RELIANCE). */
   symbol: string;
-  /** Bold first line ("BTC", "NVDA", "RELIANCE", "NIFTY DEC FUT"). */
+  /** Bold first line ("BTC", "NVDA", "RELIANCE", "NIFTY"). */
   code: string;
+  /**
+   * Futures: the expiry month ("DEC26") shown after the code. It never shrinks, so a long underlying
+   * ("MIDCPNIFTY") is cut short instead of hiding which contract the row is.
+   */
+  suffix?: string;
   /** Second line ("NVIDIA perpetual", "Reliance Industries", "Expires 30 Dec 2026"). */
   name: string;
   /** Quote shown after the code ("USDT" for crypto pairs); empty for INR markets. */
@@ -102,13 +109,28 @@ export function binanceRow(s: { symbol: string; baseAsset: string; quoteAsset: s
   return { symbol: s.symbol, code: s.baseAsset, name: s.name ?? "", quote: s.quoteAsset };
 }
 
+/** "2026-12-30" -> "DEC26" (the contract month of a future), or null for anything else. */
+export function expiryMonth(date: string): string | null {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(date);
+  return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 ? `${MONTHS[Number(m[2]) - 1].toUpperCase()}${m[1].slice(2)}` : null;
+}
+
+/** What a row is called in one piece ("BANKNIFTY DEC26", "RELIANCE"): search, labels and tooltips. */
+export const rowLabel = (r: Pick<ListRow, "code" | "suffix">) => (r.suffix ? `${r.code} ${r.suffix}` : r.code);
+
 /** A compact Dhan listing row (GET /api/symbols?exchange=dhan&compact=1) as a list row. */
 export function dhanRow(r: { symbol: string; name?: string; listing?: string; expiry?: string }): ListRow {
   const sym = r.symbol.replace(/^DHAN:/, "");
   if (r.expiry) {
-    // Futures: Dhan's own name without " FUT" ("NIFTY DEC"; the tab already says futures), the expiry underneath.
+    // Futures: Dhan's own name without " FUT" and its month word ("NIFTY DEC" -> "NIFTY"; the tab already says
+    // futures), the contract month and year after it ("DEC26"), the full expiry underneath.
     const listing = r.listing && r.listing !== "NSE" ? ` · ${r.listing}` : "";
-    return { symbol: r.symbol, code: (r.name || sym).replace(/\s+FUT$/, ""), name: `Exp ${expiryLabel(r.expiry)}${listing}`, quote: "" };
+    const base = (r.name || sym).replace(/\s+FUT$/, "");
+    const month = expiryMonth(r.expiry);
+    // Dhan names a future "NIFTY DEC FUT": the month word is dropped when it is the expiry's own month (the suffix says it).
+    const monthWord = month ? ` ${month.slice(0, 3)}` : "";
+    const code = monthWord && base.toUpperCase().endsWith(monthWord) ? base.slice(0, base.length - monthWord.length) : base;
+    return { symbol: r.symbol, code, ...(month ? { suffix: month } : {}), name: `Exp ${expiryLabel(r.expiry)}${listing}`, quote: "" };
   }
   return { symbol: r.symbol, code: sym.replace(/\.BSE$/, ""), name: r.name && r.name.toUpperCase() !== sym ? r.name : "", quote: "" };
 }
@@ -174,13 +196,81 @@ export function searchRows(rows: readonly ListRow[], query: string): readonly Li
   const contains: ListRow[] = [];
   for (const r of rows) {
     const code = r.code.toUpperCase();
-    if (code.startsWith(q) || `${code}${r.quote}`.startsWith(q)) starts.push(r);
-    else if (code.includes(q) || r.name.toUpperCase().includes(q) || r.symbol.toUpperCase().includes(q)) contains.push(r);
+    // A future is found by its month too ("BANKNIFTY D", "NIFTY DEC26").
+    const full = rowLabel(r).toUpperCase();
+    if (code.startsWith(q) || `${code}${r.quote}`.startsWith(q) || full.startsWith(q)) starts.push(r);
+    else if (full.includes(q) || r.name.toUpperCase().includes(q) || r.symbol.toUpperCase().includes(q)) contains.push(r);
   }
   return [...starts, ...contains];
 }
 
+/**
+ * The listing a category's Indian rows come from (the filters of /api/symbols and of the price
+ * snapshot, which must match so the snapshot covers exactly the rows listed), or null for a
+ * category with no Indian rows. Commodities mix Binance rows with MCX ones: the snapshot covers MCX.
+ */
+export function indianListing(cat: CategoryId, variant: string): ListingFilter | null {
+  switch (cat) {
+    case "indices":
+      return { assetClass: "index", contract: "none" };
+    case "india":
+      return { assetClass: "stock,etf", listing: variant === "BSE" ? "BSE" : "NSE", contract: "none" };
+    case "futures":
+      return { assetClass: "index,stock", listing: variant === "BSE" ? "BSE" : "NSE", contract: "future" };
+    case "commodities":
+      return { listing: "MCX", contract: "future" };
+    default:
+      return null;
+  }
+}
+
+/**
+ * A snapshot is complete enough to sort once this share of its rows still has no change: the last
+ * few (a contract that never traded, a close Dhan can't give) must not hold the whole list back;
+ * they sort last.
+ */
+export const SNAPSHOT_PENDING_TOLERANCE = 0.01;
+
+/** How far a snapshot has got: `ready` rows have a change (or a settled "none"), of `total`. Null while there is no snapshot. */
+export interface Progress {
+  ready: number;
+  total: number;
+  complete: boolean;
+}
+
+export function snapshotProgress(snapshot: { total: number; pending: number } | null | undefined): Progress | null {
+  if (!snapshot) return null;
+  const total = Math.max(0, snapshot.total);
+  const ready = Math.max(0, total - Math.max(0, snapshot.pending));
+  return { ready, total, complete: total === 0 || snapshot.pending / total <= SNAPSHOT_PENDING_TOLERANCE };
+}
+
+/** "Loading 1,204 / 2,958" for a list whose changes are still being read. */
+export const loadingText = (p: Progress) => `Loading changes ${p.ready.toLocaleString("en-US")} / ${p.total.toLocaleString("en-US")}`;
+
+/**
+ * What an empty list says, by cause: no matches for the search, changes still being read (the
+ * Gainers / Losers chip needs them), or a chip with nothing to show once everything is known.
+ */
+export function emptyListMessage(o: { query: string; matched: number; chip: Chip; progress: Progress | null }): string {
+  const q = o.query.trim();
+  if (q && o.matched === 0) return `No markets match “${q}”`;
+  if (o.chip !== "all") {
+    if (o.progress && !o.progress.complete) return `${o.chip === "gainers" ? "Gainers" : "Losers"} appear once changes have loaded (${o.progress.ready.toLocaleString("en-US")} of ${o.progress.total.toLocaleString("en-US")})`;
+    const word = o.chip === "gainers" ? "rising" : "falling";
+    return q ? `No ${word} markets match “${q}”` : `No ${word} markets right now`;
+  }
+  return "Nothing listed here";
+}
+
 export type Chip = "all" | "gainers" | "losers";
+
+/**
+ * What changes when the user switches category: the category itself, and the Gainers / Losers chip
+ * goes back to All (a chip belongs to the list it was chosen on, and would otherwise filter the next
+ * one by values that have not loaded). The sort and the exchange variants are kept.
+ */
+export const categoryPatch = (id: CategoryId): { cat: CategoryId; chip: Chip } => ({ cat: id, chip: "all" });
 export type SortKey = "name" | "price" | "change";
 export interface Sort {
   key: SortKey;
@@ -230,8 +320,11 @@ export function arrangeRows(rows: readonly ListRow[], quotes: ReadonlyMap<string
     .map((x) => x.r);
 }
 
-/** "+1.23%" / "-0.40%"; a dash when the change is not known yet. */
-export const changeText = (pct: number | null | undefined) => (pct == null || !Number.isFinite(pct) ? "—" : `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`);
+/** Colour class of a change: "" for an unknown one (a dash, never a green or red 0%). */
+export const changeDir = (pct: number | null | undefined): "up" | "down" | "" => (pct == null || !Number.isFinite(pct) ? "" : pct >= 0 ? "up" : "down");
+
+/** "+1.23%" / "-0.40%"; "--" when the change is not known yet. */
+export const changeText = (pct: number | null | undefined) => (pct == null || !Number.isFinite(pct) ? "--" : `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`);
 
 /** Fixed-size windowing: the slice of rows to render for a scroll position. */
 export function windowOf(count: number, rowHeight: number, scrollTop: number, viewport: number, overscan = 8): { start: number; end: number } {

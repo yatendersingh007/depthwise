@@ -57,6 +57,16 @@
 .cats::-webkit-scrollbar {
   display: none;
 }
+/* Fade the edge(s) that hide more tabs (data-fade is set by useOverflowFade, as on the sidebar's tab strip). */
+.cats[data-fade="end"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.cats[data-fade="start"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+.cats[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
 .cat {
   position: relative;
   flex: none;
@@ -251,12 +261,26 @@
   line-height: 1.25;
 }
 .code {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
   overflow: hidden;
   font-size: var(--fs-md);
   font-weight: 700;
   white-space: nowrap;
-  text-overflow: ellipsis;
   color: var(--text);
+}
+.codeText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.codeSuffix {
+  flex: none;
+  margin-left: 5px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
 }
 .code small {
   margin-left: 1px;
