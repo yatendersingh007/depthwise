@@ -81,3 +81,14 @@ export function checkCredentials(mode: "signin" | "register" | "forgot", email: 
   if (fields.password === "At least 8 characters") return { message: "Use at least 8 characters for your password.", fields };
   return { message: `${fields[keys[0]]}.`, fields };
 }
+
+/**
+ * Whether the sign-in dialog may move focus to Email when its mode-switch animation ends. Not while the
+ * person is already typing in a field (a display name, a password): the animation takes about a second, and
+ * moving focus then sends what they type into Email. A button or nothing focused (the usual case right
+ * after pressing a switch link) is fine.
+ */
+export const mayFocusEmail = (active: { tagName?: string } | null | undefined): boolean => {
+  const tag = active?.tagName?.toUpperCase();
+  return tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT";
+};

@@ -36,6 +36,23 @@ test.describe("account", () => {
     await expect(dialog.getByText("Use at least 8 characters for your password.")).toBeVisible();
   });
 
+  test("the mode-switch animation does not steal focus from a field the person is already typing in", async ({ page }) => {
+    await openApp(page);
+    const dialog = await openSignIn(page);
+    await dialog.getByRole("button", { name: "Create a free account" }).click();
+    const name = dialog.getByLabel("Display name");
+    // The field appears while the animation is still running (the submit button stays disabled until it ends).
+    await expect(name).toBeVisible();
+    await name.click();
+    await name.pressSequentially("Ada");
+    // The animation ends (the submit button is enabled again) and used to move focus to Email.
+    await expect(dialog.getByRole("button", { name: "Create account" })).toBeEnabled();
+    await page.waitForTimeout(300);
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue("Ada");
+    await expect(dialog.getByLabel("Email")).toHaveValue("");
+  });
+
   test("sign up, confirm the email, forget and reset the password", async ({ page, browser, request }) => {
     const email = uniqueEmail("signup");
     await openApp(page);

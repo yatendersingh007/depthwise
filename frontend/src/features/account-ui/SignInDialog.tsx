@@ -8,7 +8,7 @@ import { fetchProviders, googleSignInUrl } from "@/lib/auth";
 import type { OverlayProps } from "@/lib/registry";
 import { useWorkspace } from "@/lib/workspace";
 import { requestPasswordReset, toFormError, type FormError } from "./api";
-import { checkCredentials, PASSWORD_SCORE_LABEL, passwordScore } from "./format";
+import { checkCredentials, mayFocusEmail, PASSWORD_SCORE_LABEL, passwordScore } from "./format";
 import { useFocusTrap, useNow, useReducedMotion } from "./hooks";
 import Field, { PasswordToggle } from "./Field";
 import { AccountIcon } from "./icons";
@@ -134,7 +134,9 @@ export default function SignInDialog({ data, close }: OverlayProps) {
         later(MOVE_MS, () => {
           setPhase("idle");
           setSpark(false);
-          emailRef.current?.focus();
+          // Hand focus to Email, unless the person is already typing in a field: the animation takes about a
+          // second, and stealing focus then sends what they type (a display name, a password) into Email.
+          if (mayFocusEmail(document.activeElement)) emailRef.current?.focus();
         });
       });
     });

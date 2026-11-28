@@ -472,3 +472,9 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 - Phone: the alert editor footer is solid with a top border (a fade let rows overprint the quota text); the swatch row has padding for the selected swatch's ring.
 - Go to shows a time box only for intraday bars (`hasTimeOfDay`; `timeStep` caps at an hour, so the old test was always true).
 - Tests: `e2e/polish.spec.ts` (the equity sweep did not fail on the old code in e2e, so `valueAtOrBefore` unit tests carry that fix), `controller.test.ts`, `backtest.test.ts`, `chart-p2.test.ts`.
+
+## Sign-in dialog stole focus from the field being typed in (found through a flaky e2e)
+
+- The task 8 "every Settings tab is reachable" e2e failed about 2 in 30 runs. Not the tab strip: its sign-up step registered the account without the display name. At the end of the mode-switch animation (about a second after "Create a free account") the dialog moved focus to Email, so text typed or filled into Display name or Password in that window went into Email (the email field held "address" plus "password"); or the submit saw empty fields.
+- Fix: `mayFocusEmail` (features/account-ui/format.ts): focus moves to Email only when no input is focused. A 60-iteration repro loop (fill, then read the register request): 5 to 6 bad runs before, 0 of 80 after. The Settings test passes 30/30 under CPU load. Tests: `mayFocusEmail` unit test, e2e in `account.spec.ts` (a weak guard against the timing: it caught the old code 1 time in 12).
+- Note: repeating the full "sign up, confirm, reset" e2e many times trips the mail rate limit (5 reset mails per 15 minutes per IP), which looks like a failure but is not one.

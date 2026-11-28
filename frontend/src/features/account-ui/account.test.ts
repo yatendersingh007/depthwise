@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { grants, inQuietHours, type NotificationPrefs } from "../../lib/account";
 import type { PlanLimits } from "../../lib/auth";
-import { checkCredentials, initials, passwordScore, syncLabel, timeAgo } from "./format";
+import { checkCredentials, initials, mayFocusEmail, passwordScore, syncLabel, timeAgo } from "./format";
 import { planRows } from "./planCopy";
 
 const prefs = (enabled: boolean, start: string, end: string): NotificationPrefs => ({ sound: true, quietHours: { enabled, start, end } });
@@ -119,5 +119,17 @@ describe("sign-in errors", () => {
     const out = toFormError(new ApiError(429, "Too many attempts. Try again later."));
     expect(out.message).toBe("Too many attempts. Wait a few minutes and try again.");
     expect(out.message).not.toMatch(/a minute/);
+  });
+});
+
+describe("mayFocusEmail (the sign-in animation must not steal focus from a field being typed in)", () => {
+  it("allows it from a button, the page or nothing, never from a text field", () => {
+    expect(mayFocusEmail(null)).toBe(true);
+    expect(mayFocusEmail(undefined)).toBe(true);
+    expect(mayFocusEmail({ tagName: "BUTTON" })).toBe(true);
+    expect(mayFocusEmail({ tagName: "BODY" })).toBe(true);
+    expect(mayFocusEmail({ tagName: "INPUT" })).toBe(false);
+    expect(mayFocusEmail({ tagName: "input" })).toBe(false);
+    expect(mayFocusEmail({ tagName: "TEXTAREA" })).toBe(false);
   });
 });
