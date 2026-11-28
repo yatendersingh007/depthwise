@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const backendDir = fileURLToPath(new URL("../..", import.meta.url));
@@ -26,7 +26,7 @@ interface Running {
 }
 
 /** A real server on an isolated data dir. DHAN_* are blank unless `dhan` is set (fake values: no login is ever made). */
-async function startServer(dataDir: string, o: { dhan?: boolean; db?: string } = {}): Promise<Running> {
+async function startServer(dataDir: string, o: { dhan?: boolean; db?: string; preload?: string } = {}): Promise<Running> {
   const port = await freePort();
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH,
@@ -45,7 +45,7 @@ async function startServer(dataDir: string, o: { dhan?: boolean; db?: string } =
     MAIL_PROVIDER: "off",
     ENABLE_NONCOMMERCIAL_VENUES: "",
   };
-  const child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], { cwd: backendDir, env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, ["--import", "tsx", ...(o.preload ? ["--import", o.preload] : []), "src/index.ts"], { cwd: backendDir, env, stdio: ["ignore", "pipe", "pipe"] });
   let buf = "";
   child.stdout!.on("data", (d) => (buf += d));
   child.stderr!.on("data", (d) => (buf += d));
@@ -109,4 +109,37 @@ describe("server process (SIGTERM, Dhan lock)", () => {
     expect(await first.exit).toEqual({ code: 0, signal: null });
     expect(existsSync(path.join(dir, "dhan.lock"))).toBe(false);
   }, 60_000);
+
+  /** A script run before the server that fails 1.5 s later (a stand-in for a bug in a background chain). */
+  function failLater(kind: "reject" | "throw"): string {
+    const file = path.join(dir, `fail-${kind}.mjs`);
+    const body = kind === "reject" ? "Promise.reject(new Error('test rejection'))" : "(() => { throw new Error('test exception'); })()";
+    writeFileSync(file, `setTimeout(() => { ${body}; }, 1500);\n`);
+    return pathToFileURL(file).href;
+  }
+
+  it("an unhandled rejection is logged as one JSON line and does not stop the server", async () => {
+    const s = await startServer(dir, { preload: failLater("reject") });
+    running.push(s);
+    await s.ready;
+    const port = /http:\/\/localhost:(\d+)/.exec(s.out())![1];
+    await new Promise((r) => setTimeout(r, 2500));
+    const line = s.out().split("\n").find((l) => l.includes('"unhandledRejection"'));
+    expect(JSON.parse(line!)).toMatchObject({ level: "error", event: "unhandledRejection", message: "test rejection" });
+    expect(s.child.exitCode).toBeNull();
+    expect((await fetch(`http://127.0.0.1:${port}/health`)).ok).toBe(true);
+    s.child.kill("SIGTERM");
+    expect(await s.exit).toEqual({ code: 0, signal: null });
+  }, 30_000);
+
+  it("an uncaught exception is logged, shuts down gracefully and exits non-zero", async () => {
+    const s = await startServer(dir, { preload: failLater("throw") });
+    running.push(s);
+    await s.ready;
+    const r = await s.exit;
+    expect(r.code).toBe(1);
+    const line = s.out().split("\n").find((l) => l.includes('"uncaughtException"'));
+    expect(JSON.parse(line!)).toMatchObject({ level: "fatal", event: "uncaughtException", message: "test exception" });
+    expect(s.out()).toContain("uncaughtException: shutting down");
+  }, 30_000);
 });

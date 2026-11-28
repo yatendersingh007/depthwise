@@ -192,13 +192,27 @@ function shutdown(signal: string, exitCode = 0) {
   setTimeout(() => server.closeAllConnections(), 3000).unref();
 }
 
-/** One JSON line, an optional webhook ping, then a graceful shutdown that exits non-zero. */
-function crash(event: "unhandledRejection" | "uncaughtException", reason: unknown) {
+function fatalLine(level: "fatal" | "error", event: "unhandledRejection" | "uncaughtException", reason: unknown) {
   const err = reason instanceof Error ? reason : new Error(String(reason));
-  console.error(JSON.stringify({ level: "fatal", event, message: err.message, stack: err.stack, at: new Date().toISOString() }));
-  void reportError("crash", { event, message: err.message }, true).finally(() => shutdown(event, 1));
+  console.error(JSON.stringify({ level, event, message: err.message, stack: err.stack, at: new Date().toISOString() }));
+  return err;
 }
-process.on("unhandledRejection", (reason) => crash("unhandledRejection", reason));
-process.on("uncaughtException", (err) => crash("uncaughtException", err));
+
+/**
+ * An uncaught exception leaves the process in an unknown state: one JSON line, an optional webhook
+ * ping, then a graceful shutdown that exits non-zero (the supervisor restarts it).
+ */
+process.on("uncaughtException", (reason) => {
+  const err = fatalLine("fatal", "uncaughtException", reason);
+  void reportError("crash", { event: "uncaughtException", message: err.message }, true).finally(() => shutdown("uncaughtException", 1));
+});
+/**
+ * An unhandled rejection is logged (one JSON line) and sent to the webhook, but the process keeps
+ * running: one failed background chain must not take every visitor's live feed down.
+ */
+process.on("unhandledRejection", (reason) => {
+  const err = fatalLine("error", "unhandledRejection", reason);
+  void reportError("unhandled_rejection", { event: "unhandledRejection", message: err.message });
+});
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
