@@ -19,6 +19,21 @@ export type { Timeframe } from "./rows.js";
 const TIMEFRAMES: readonly Timeframe[] = [...CORE_TIMEFRAMES, ...EXTRA_TIMEFRAMES];
 /** Order in which missing candles are loaded: the always-on timeframes first. */
 const TF_RANK: Record<Timeframe, number> = { "1h": 0, "4h": 1, "15m": 2, "1d": 3 };
+/**
+ * The most traded pairs (the rows a client sees first, the table sorts by volume) get every served
+ * timeframe before the rest of the universe gets any, so their 4h columns and sparklines fill in
+ * seconds instead of waiting for a full 1h pass over the whole market.
+ */
+export const FIRST_SCREEN_SYMBOLS = 80;
+
+/**
+ * Sort key for a candle series that has no data yet; the lowest key is loaded first. Tier 0 (the
+ * first screen) beats tier 1 (everything else); inside a tier the timeframe rank decides, then the
+ * traded volume.
+ */
+export function missingKlineKey(tier: 0 | 1, tfRank: number, quoteVolume: number): number {
+  return (tier * 4 + tfRank) * 1e18 - quoteVolume;
+}
 const TF_MS = (tf: Timeframe) => TF_SEC[tf] * 1000;
 /**
  * A timeframe's cache is refreshed at least this often, and whenever a new bar opens. Values use
@@ -41,7 +56,7 @@ const RETRY_MS = 60_000;
 const TICKER_RETRY_MS = 15_000;
 /** With no requests for this long the refresher stops; the next request restarts it. */
 const IDLE_MS = 10 * 60_000;
-const MAX_INFLIGHT = 4;
+const MAX_INFLIGHT = 8;
 
 /** Quote currency of the screened pairs, and bases that are pegged (nothing to screen). */
 const QUOTE = "USDT";
@@ -234,6 +249,11 @@ export class ScreenerService {
     }
     // Klines are ordered by traded volume, so they wait for the first prices.
     if (this.tickers.size === 0) return;
+    this.pumpKlines(now);
+  }
+
+  /** Starts kline requests up to MAX_INFLIGHT while the budget allows. */
+  private pumpKlines(now: number) {
     while (this.inflight.size < MAX_INFLIGHT) {
       const task = this.nextKlineTask(now);
       if (!task || !this.budget.tryTake(KLINE_WEIGHT)) break;
@@ -301,10 +321,17 @@ export class ScreenerService {
     return now - slot.fetchedAt >= REFRESH_MS[tf] || Math.floor(now / period) > Math.floor(slot.fetchedAt / period);
   }
 
-  /** Missing data first (1h, 4h, then the extras; most traded first), then the stalest cache. */
+  /** The traded volume of the FIRST_SCREEN_SYMBOLS-th pair: pairs at or above it are the first screen. */
+  private firstScreenVolume(): number {
+    const volumes = [...this.tickers.values()].map((t) => t.quoteVolume).sort((a, b) => b - a);
+    return volumes[Math.min(FIRST_SCREEN_SYMBOLS, volumes.length) - 1] ?? 0;
+  }
+
+  /** Missing data first (first screen, then the rest; 1h, 4h, then the extras; most traded first), then the stalest cache. */
   private nextKlineTask(now: number): { symbol: string; tf: Timeframe } | null {
     let best: { symbol: string; tf: Timeframe; missing: boolean; key: number } | null = null;
     const served = TIMEFRAMES.filter((tf) => this.isActive(tf));
+    const firstScreenVolume = this.firstScreenVolume();
     for (const symbol of this.universe.keys()) {
       for (const tf of served) {
         if (this.inflight.has(`${tf}:${symbol}`)) continue;
@@ -312,7 +339,8 @@ export class ScreenerService {
         if (!this.isDue(slot, tf, now)) continue;
         const missing = !slot?.candles.length;
         // Lower key wins: missing → by timeframe rank, then by -volume; stale → by last fetch time.
-        const key = missing ? TF_RANK[tf] * 1e18 - (this.tickers.get(symbol)?.quoteVolume ?? 0) : (slot?.fetchedAt ?? 0);
+        const volume = this.tickers.get(symbol)?.quoteVolume ?? 0;
+        const key = missing ? missingKlineKey(volume >= firstScreenVolume ? 0 : 1, TF_RANK[tf], volume) : (slot?.fetchedAt ?? 0);
         if (!best || (missing && !best.missing) || (missing === best.missing && key < best.key)) best = { symbol, tf, missing, key };
       }
     }
@@ -346,6 +374,8 @@ export class ScreenerService {
       if (!(err instanceof UpstreamError && err.status === 400)) this.fail(err);
     } finally {
       this.inflight.delete(id);
+      // Refill the slot now instead of waiting for the next tick (up to TICK_MS of idle per request).
+      if (this.timer) this.pumpKlines(this.now());
     }
   }
 }

@@ -76,7 +76,7 @@ export const MAX_RETRY_MS = 5 * 60_000;
 /** While the server is still loading its first prices (503) and nothing is on screen yet. */
 export const WARMING_RETRY_MS = 4000;
 /** While indicators are still being computed (coverage incomplete), poll this often to show progress. */
-export const WARMUP_POLL_MS = 10_000;
+export const WARMUP_POLL_MS = 3_000;
 /** Share of pairs with candles at which a timeframe counts as loaded (a few pairs never get any). */
 export const COVERAGE_DONE = 0.98;
 

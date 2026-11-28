@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RawKline } from "../binance/rest.js";
 import { WeightBudget } from "./budget.js";
 import { requestedTimeframes, screenerRouter } from "./routes.js";
-import { ScreenerService } from "./service.js";
+import { FIRST_SCREEN_SYMBOLS, missingKlineKey, ScreenerService } from "./service.js";
 import { UpstreamError } from "./upstream.js";
 
 const HOUR_MS = 3600_000;
@@ -191,6 +191,16 @@ async function simulate(m: ReturnType<typeof market>, ms: number, onPoll?: () =>
 
 const complete = (row: Record<string, unknown>) => FULL_FIELDS.every((f) => row[f] != null) && (row.spark as number[]).length === 24;
 
+describe("missingKlineKey", () => {
+  it("loads the first screen on every timeframe before the rest, then by timeframe rank and volume", () => {
+    const firstScreen4h = missingKlineKey(0, 1, 1e3);
+    const rest1h = missingKlineKey(1, 0, 1e9);
+    expect(firstScreen4h).toBeLessThan(rest1h);
+    expect(missingKlineKey(0, 0, 5)).toBeLessThan(missingKlineKey(0, 1, 1e12));
+    expect(missingKlineKey(0, 0, 900)).toBeLessThan(missingKlineKey(0, 0, 100));
+  });
+});
+
 describe("ScreenerService on a full market", () => {
   it("fills every field for at least 95% of pairs after a full pass", async () => {
     const m = market(120, 900, 2);
@@ -217,6 +227,18 @@ describe("ScreenerService on a full market", () => {
     expect(worst).toBeLessThanOrEqual(perMinute);
     // And the budget was actually used: 200 pairs × 2 timeframes fit in 10 minutes.
     expect(m.service.snapshot().snapshot.coverage).toMatchObject({ ready1h: 200, ready4h: 200 });
+  }, 30_000);
+
+  it("fills the 4h columns and sparklines of the first screen in seconds, before the rest of the market", async () => {
+    const m = market(300, 600);
+    current = m.service;
+    await simulate(m, 5_000);
+    const rows = m.service.snapshot().snapshot.rows; // sorted by traded volume
+    const first = rows.slice(0, FIRST_SCREEN_SYMBOLS);
+    expect(first.every((r) => r.rsi4h != null && r.trend4h != null && r.rsi1h != null && r.spark.length === 24)).toBe(true);
+    // The budget only covers part of the market in that time: the tail waits.
+    expect(rows.slice(FIRST_SCREEN_SYMBOLS).some((r) => r.rsi4h == null)).toBe(true);
+    expect(m.service.snapshot().snapshot.coverage.ready4h).toBeLessThan(300);
   }, 30_000);
 
   it("answers GET /api/screener from the cache with p95 under 200 ms", async () => {
