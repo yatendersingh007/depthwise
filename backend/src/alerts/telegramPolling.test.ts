@@ -143,7 +143,7 @@ describe("polling and the webhook share one handler", () => {
     const app = await startTestApp({}, { settings: { telegramBotToken: TOKEN, telegramBotName: "depthwise_bot", smtpFrom: "x" }, transports: { telegramFetch: async () => ({ ok: true, status: 200, json: async () => ({}) }) } });
     try {
       const c = app.client();
-      await c.register();
+      app.ctx.repos.users.markEmailVerified((await c.register()).body.user.id);
       const code = (await c.post("/api/alerts/telegram/link-code")).body.code as string;
       const api = fakeApi((m, n) => {
         if (m === "getWebhookInfo") return { body: { ok: true, result: { url: "" } } };

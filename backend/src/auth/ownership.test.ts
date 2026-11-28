@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emailConfirmToken } from "../alerts/emailConfirm.js";
+import { alertService } from "../alerts/service.js";
 import { linkTelegramChat, startTestApp, type TestClient } from "../test/harness.js";
 import { findOrCreate } from "./google.js";
 
@@ -50,6 +51,9 @@ async function squat(): Promise<{ attacker: TestClient; id: string }> {
     .prepare("INSERT INTO ai_byok_keys (user_id, provider, label, key_enc, key_last4, active, created_at) VALUES (?, 'openai', 'Evil', 'x', 'abcd', 1, ?)")
     .run(id, Date.now());
   app.ctx.db.prepare("INSERT INTO ai_byok_prefs (user_id, always_use) VALUES (?, 1)").run(id);
+  // A pending Telegram link code the squatter holds (made straight on the service: the route refuses unverified accounts).
+  expect("code" in alertService(app.ctx).telegram.links.create(id)).toBe(true);
+  expect(count("telegram_link_codes", id)).toBe(1);
   expect(count("alert_push_subscriptions", id)).toBe(1);
   expect(count("alert_channels", id)).toBe(1);
   expect(count("alerts", id)).toBe(1);
@@ -63,6 +67,7 @@ function expectNothingPlanted(id: string) {
   expect(count("alerts", id)).toBe(0);
   expect(count("ai_byok_keys", id)).toBe(0);
   expect(count("ai_byok_prefs", id)).toBe(0);
+  expect(count("telegram_link_codes", id)).toBe(0);
 }
 
 describe("confirming the emailed link", () => {
@@ -178,5 +183,34 @@ describe("claiming an unconfirmed account", () => {
     const alertId = (app.ctx.db.prepare("SELECT id FROM alerts WHERE user_id = ?").get(id) as { id: string }).id;
     findOrCreate(app.ctx, google());
     expect(remove).toHaveBeenCalledWith(alertId);
+  });
+});
+
+describe("a pending Telegram link code (SEC2)", () => {
+  /** A verified owner with a live link code, as the route would have made it. */
+  async function ownerWithCode() {
+    const owner = app.client();
+    const reg = await owner.register(EMAIL, "owner password 1");
+    const id: string = reg.body.user.id;
+    app.ctx.repos.users.markEmailVerified(id);
+    expect("code" in alertService(app.ctx).telegram.links.create(id)).toBe(true);
+    expect(count("telegram_link_codes", id)).toBe(1);
+    return { owner, id };
+  }
+
+  it("is dropped when the password is changed in settings", async () => {
+    const { owner, id } = await ownerWithCode();
+    const res = await owner.post("/api/account/password", { currentPassword: "owner password 1", newPassword: "a brand new password" });
+    expect(res.status).toBe(204);
+    expect(count("telegram_link_codes", id)).toBe(0);
+  });
+
+  it("is dropped when the password is reset from the emailed link", async () => {
+    const { id } = await ownerWithCode();
+    await app.client().post("/api/auth/forgot", { email: EMAIL });
+    await settle();
+    const res = await app.client().post("/api/auth/reset", { token: lastToken(/password/i), password: "the real owner" });
+    expect(res.status).toBe(200);
+    expect(count("telegram_link_codes", id)).toBe(0);
   });
 });

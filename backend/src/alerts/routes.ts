@@ -316,6 +316,11 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       res.status(400).json({ error: "The telegram channel is not configured on this server" });
       return;
     }
+    // A code proves a chat belongs to this account, so it is only made once the account's email is proven.
+    if (!user.emailVerified) {
+      res.status(403).json({ error: "Confirm your email address before linking Telegram. Use the link in the account menu to send a confirmation email.", code: "email_unverified" });
+      return;
+    }
     const made = telegram.links.create(user.id);
     if ("retryAfterMs" in made) {
       res.set("Retry-After", String(Math.ceil(made.retryAfterMs / 1000)));

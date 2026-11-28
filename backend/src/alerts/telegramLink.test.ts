@@ -63,6 +63,8 @@ async function setup(over: { botName?: string; hang?: boolean; secret?: string |
   );
   const c = app.client();
   const reg = await c.register();
+  // Link codes are only made for accounts whose email is proven (SEC2).
+  app.ctx.repos.users.markEmailVerified(reg.body.user.id);
   return { c, userId: reg.body.user.id as string, tg };
 }
 
@@ -95,13 +97,26 @@ describe("a pasted chat id (the finding)", () => {
 });
 
 describe("POST /api/alerts/telegram/link-code", () => {
+  it("is refused with 403 email_unverified while the account email is unproven, and makes no code (SEC2)", async () => {
+    const { c, userId } = await setup();
+    app.ctx.db.prepare("UPDATE users SET email_verified_at = NULL WHERE id = ?").run(userId);
+    const res = await c.post("/api/alerts/telegram/link-code");
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("email_unverified");
+    expect(res.body.error).toMatch(/confirm your email/i);
+    expect(res.body.error).not.toMatch(/[\u2013\u2014]/);
+    expect(app.ctx.db.prepare("SELECT count(*) AS n FROM telegram_link_codes").get()).toEqual({ n: 0 });
+    app.ctx.repos.users.markEmailVerified(userId);
+    expect((await c.post("/api/alerts/telegram/link-code")).status).toBe(200);
+  });
+
   it("needs a signed-in user and a configured bot", async () => {
     const { c } = await setup();
     expect((await app.client().post("/api/alerts/telegram/link-code")).status).toBe(401);
     await app.close();
     app = await startTestApp({}, { settings: { smtpFrom: "x" } });
     const other = app.client();
-    await other.register();
+    app.ctx.repos.users.markEmailVerified((await other.register()).body.user.id);
     expect((await other.post("/api/alerts/telegram/link-code")).status).toBe(400);
     void c;
   });
@@ -134,7 +149,7 @@ describe("POST /api/alerts/telegram/link-code", () => {
     expect(res.status).toBe(429);
     expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
     const second = app.client();
-    await second.register("second@example.com", "correct horse battery");
+    app.ctx.repos.users.markEmailVerified((await second.register("second@example.com", "correct horse battery")).body.user.id);
     expect((await second.post("/api/alerts/telegram/link-code")).status).toBe(200);
   });
 

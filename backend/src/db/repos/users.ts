@@ -55,6 +55,7 @@ export const PLANTED_TABLES = [
   "ai_byok_prefs",
   "api_keys",
   "execution_settings",
+  "telegram_link_codes",
 ] as const;
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();

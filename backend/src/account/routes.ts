@@ -84,6 +84,8 @@ export function accountRouter(ctx: AppContext): Router {
     // Every session ends, this one too: whoever held a session before the change (a stolen cookie
     // included) must not outlive it. The requester gets a fresh one and stays signed in.
     repo.endAllSessions(user.id);
+    // A pending Telegram link code was made before the change; it must not outlive it either.
+    alertService(ctx).telegram.links.discard(user.id);
     startSession(ctx, req, res, user);
     sessionsRevoked(user.id);
     res.status(204).end();

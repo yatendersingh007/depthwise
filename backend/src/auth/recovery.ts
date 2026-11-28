@@ -1,6 +1,7 @@
 import type { Request, RequestHandler, Response, Router } from "express";
 import { z } from "zod";
 import { accountRepo } from "../account/repo.js";
+import { alertService } from "../alerts/service.js";
 import { slidingWindow } from "../ai/rateLimit.js";
 import type { AppContext, RateLimitSettings } from "../context.js";
 import { normalizeEmail, type User } from "../db/repos/users.js";
@@ -142,6 +143,8 @@ export function recoveryRoutes(ctx: AppContext) {
       tokens.revokeAll(user.id, "verify");
     }
     accounts.endAllSessions(user.id);
+    // A pending Telegram link code was made before the reset; it must not outlive it.
+    alertService(ctx).telegram.links.discard(user.id);
     sessionsRevoked(user.id);
     clearSessionCookie(res, ctx.auth);
     res.json({ ok: true, email: user.email });
