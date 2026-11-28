@@ -79,14 +79,23 @@ test.describe("chart", () => {
     await expect(time).toHaveAttribute("placeholder", "HH:MM");
     const day = picker.getByLabel("Start date (YYYY-MM-DD, UTC)");
     await expect(day).toHaveAttribute("type", "text");
+    const start = picker.getByRole("button", { name: "Start" });
+    // A day the pattern accepts but the calendar does not, a blank day, or a future day never starts.
     await day.fill("2025-02-30");
     await expect(day).toHaveAttribute("aria-invalid", "true");
+    await expect(start).toBeDisabled();
+    await day.fill("   ");
+    await expect(start).toBeDisabled();
+    await day.fill("2999-01-01");
+    await expect(day).toHaveAttribute("aria-invalid", "true");
+    await expect(start).toBeDisabled();
     await day.fill("2025-06-15");
+    await expect(start).toBeEnabled();
     await time.fill("2:05 PM");
     await expect(time).toHaveAttribute("aria-invalid", "true");
-    await expect(picker.getByRole("button", { name: "Start" })).toBeDisabled();
+    await expect(start).toBeDisabled();
     await time.fill("14:05");
-    await expect(picker.getByRole("button", { name: "Start" })).toBeEnabled();
+    await expect(start).toBeEnabled();
     // Escape from a start field cancels the rewind, and from the chart too once one is running.
     await time.press("Escape");
     await expect(picker).toBeHidden();

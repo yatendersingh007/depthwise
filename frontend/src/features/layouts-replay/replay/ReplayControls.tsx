@@ -13,7 +13,7 @@ import { FIcon } from "../icons";
 import { SPEEDS } from "./engine";
 import { clampDrag, reclampDrag, snapDock, type DragOffset } from "./drag";
 import { rewindReserve } from "./reserve";
-import { parseClock, parseDay, typedStart } from "./start";
+import { parseClock, parseDay, startAt } from "./start";
 import {
   armReplay,
   getReplay,
@@ -192,13 +192,14 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
   const zone = timezoneOf(session.symbol);
   const zoneName = zoneLabel(zone, Date.now());
   const timeBad = time.trim() !== "" && parseClock(time) == null;
-  const dateBad = date.trim() !== "" && parseDay(date) == null;
+  // A real, non-blank day, and not in the future: the native picker's max did this before it became a text field.
+  const at = startAt(date, time, session.interval, zone, Date.now() / 1000);
+  const dateBad = date.trim() !== "" && (parseDay(date) == null || (at == null && !timeBad));
 
   const startFromDate = (e: FormEvent) => {
     e.preventDefault();
-    if (timeBad || dateBad) return;
-    const at = typedStart(date, time, session.interval, zone);
-    if (at != null) void startReplayAt(at);
+    if (at == null) return;
+    void startReplayAt(at);
   };
 
   const cls = `lr-replay ${docked ? "" : "undocked"}`;
@@ -234,7 +235,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
             onChange={(e) => setDate(e.target.value)}
             aria-invalid={dateBad || undefined}
             aria-label={`Start date (YYYY-MM-DD, ${zoneName})`}
-            title={`Date as YYYY-MM-DD in ${zoneName}`}
+            title={`Date as YYYY-MM-DD in ${zoneName}, not after today`}
           />
           {intraday && (
             <input
@@ -252,7 +253,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
               title={`24-hour time in ${zoneName}. Snaps to the open of the ${intervalLabel(session.interval)} bar`}
             />
           )}
-          <button type="submit" className="btn small" disabled={!date || dateBad || timeBad}>
+          <button type="submit" className="btn small" disabled={at == null}>
             Start
           </button>
         </form>

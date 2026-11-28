@@ -9,7 +9,8 @@ import { clampDrag, snapDock } from "./replay/drag";
 import { SPEEDS, nextSpeed } from "./replay/engine";
 import { keysHint } from "./replay/ReplayButton";
 import { rewindKeyAction } from "./replay/ReplayControls";
-import { closedBy, escapeExitsRewind, lockstepTargets, parseClock, parseDay, randomStartTime, randomWindow, typedStart } from "./replay/start";
+import { gotoDraftBad } from "./chart/goto";
+import { closedBy, escapeExitsRewind, lockstepTargets, parseClock, parseDay, randomStartTime, randomWindow, startAt, typedStart } from "./replay/start";
 import * as rewind from "./replay/store";
 
 const api = vi.hoisted(() => ({ fetchKlines: vi.fn() }));
@@ -309,5 +310,35 @@ describe("typed Rewind and go-to dates (24-hour text fields, no native picker)",
   it("a day typed with single digits starts the same bar as the padded one, and a bad day starts nothing", () => {
     expect(typedStart("2026-1-5", "9:15", "1h", "Asia/Kolkata")).toBe(typedStart("2026-01-05", "09:15", "1h", "Asia/Kolkata"));
     expect(typedStart("2026-02-30", "09:15", "1h", "Asia/Kolkata")).toBeNull();
+  });
+
+  it("a start must be a real, non-blank day that is not in the future (the old native max)", () => {
+    const now = Date.UTC(2026, 10, 28, 12) / 1000;
+    expect(startAt("2026-11-27", "09:15", "1h", "UTC", now)).toBe(Date.UTC(2026, 10, 27, 9) / 1000);
+    expect(startAt("2026-11-28", "09:15", "1h", "UTC", now)).toBe(Date.UTC(2026, 10, 28, 9) / 1000);
+    // A time later today, or any later day, is refused: Start stays disabled.
+    expect(startAt("2026-11-28", "13:15", "1h", "UTC", now)).toBeNull();
+    expect(startAt("2026-11-29", "", "1h", "UTC", now)).toBeNull();
+    expect(startAt("2026-02-30", "09:15", "1h", "UTC", now)).toBeNull();
+    expect(startAt("   ", "09:15", "1h", "UTC", now)).toBeNull();
+    expect(startAt("2026-11-27", "25:00", "1h", "UTC", now)).toBeNull();
+    expect(startAt("2026-11-28", "", "1d", "UTC", now)).toBe(Date.UTC(2026, 10, 28) / 1000);
+  });
+
+  it("judges the day in the chart's zone, not UTC: an NSE morning is still a startable day", () => {
+    // 02:00 IST on 28 Nov is 20:30 UTC on 27 Nov: 28 Nov is IST today, not a future day.
+    const now = Date.UTC(2026, 10, 27, 20, 30) / 1000;
+    expect(startAt("2026-11-28", "01:00", "1h", "Asia/Kolkata", now)).toBe(Date.UTC(2026, 10, 27, 19) / 1000);
+    expect(startAt("2026-11-28", "03:00", "1h", "Asia/Kolkata", now)).toBeNull();
+    expect(startAt("2026-11-29", "01:00", "1h", "Asia/Kolkata", now)).toBeNull();
+  });
+
+  it("blocks Go on a half-typed date or time instead of submitting the last valid value", () => {
+    expect(gotoDraftBad("2026-02-30", null)).toBe(true);
+    expect(gotoDraftBad("2026-1-5", null)).toBe(false);
+    expect(gotoDraftBad(null, "2:05 PM")).toBe(true);
+    expect(gotoDraftBad(null, "14:05")).toBe(false);
+    expect(gotoDraftBad("", "")).toBe(false);
+    expect(gotoDraftBad(null, null)).toBe(false); // untouched: the text field is the source
   });
 });

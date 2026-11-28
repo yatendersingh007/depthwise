@@ -63,6 +63,17 @@ export function typedStart(date: string, time: string, interval: Interval, timeZ
   return Number.isFinite(t) ? barOpenAt(t, interval) : null;
 }
 
+/**
+ * A start the Rewind may take: a real, non-blank day, a blank or valid 24-hour time, and no later
+ * than `now` (unix seconds), in the chart axis's zone. Null otherwise, so Start stays disabled
+ * instead of quietly stepping back to the last valid day.
+ */
+export function startAt(date: string, time: string, interval: Interval, timeZone = "UTC", now: number = Date.now() / 1000): number | null {
+  if (time.trim() !== "" && parseClock(time) == null) return null;
+  const at = typedStart(date, time, interval, timeZone);
+  return at != null && at <= now ? at : null;
+}
+
 /** Escape leaves Rewind unless a field, panel or open menu owns the key, or a drawing tool is armed (its Escape goes first). */
 export function escapeExitsRewind(e: { key: string; defaultPrevented: boolean }, active: boolean, blocked: boolean, toolArmed: boolean): boolean {
   return active && e.key === "Escape" && !e.defaultPrevented && !blocked && !toolArmed;

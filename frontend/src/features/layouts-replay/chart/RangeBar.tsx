@@ -15,7 +15,7 @@ import { useRewindKeys } from "../replay/ReplayControls";
 import { parseClock, parseDay } from "../replay/start";
 import { FIcon } from "../icons";
 import { useDismiss } from "../ui";
-import { formatGoTo, intervalForSpan, parseGoTo, parseRange, timeStep } from "./goto";
+import { formatGoTo, gotoDraftBad, intervalForSpan, parseGoTo, parseRange, timeStep } from "./goto";
 import { RANGES, RANGE_LABELS, barAtOrBefore, intervalToReach, rangeInterval, rangeStart, rangeTip, type RangeKey } from "./time";
 import { popView, recordView, subscribeViews, viewDepth, viewKey, type ViewEntry } from "./viewHistory";
 
@@ -399,6 +399,9 @@ function GoToPanel({
   // What the date and time fields hold while being typed (null: show the value the text field parsed to).
   const [dayText, setDayText] = useState<string | null>(null);
   const [timeText, setTimeText] = useState<string | null>(null);
+  const dayDraftBad = dayText != null && dayText.trim() !== "" && parseDay(dayText) == null;
+  const timeDraftBad = timeText != null && timeText.trim() !== "" && parseClock(timeText) == null;
+  const draftBad = gotoDraftBad(dayText, timeText);
   const pick = (date: string, time: string) => {
     if (!date) return;
     setText(intraday && time ? `${date} ${time}` : date);
@@ -407,6 +410,8 @@ function GoToPanel({
 
   const submitDate = (e: FormEvent) => {
     e.preventDefault();
+    // An invalid draft must not submit the last valid target the text field still holds.
+    if (draftBad) return setError("Fix the date and time fields, or clear them.");
     const r = parseGoTo(text, nowSec());
     if (!r.ok) return setError(r.error);
     onDate(r.time);
@@ -498,8 +503,11 @@ function GoToPanel({
                 const day = parseDay(e.target.value);
                 if (day) pick(day, pickTime ?? "");
               }}
-              onBlur={() => setDayText(null)}
-              aria-invalid={dayText != null && dayText.trim() !== "" && parseDay(dayText) == null ? true : undefined}
+              onBlur={() => {
+                // Keep an invalid draft on screen (and Go blocked) instead of snapping back to the last valid day.
+                if (!dayDraftBad) setDayText(null);
+              }}
+              aria-invalid={dayDraftBad || undefined}
               aria-label="Pick a date (YYYY-MM-DD)"
             />
             {intraday && (
@@ -517,8 +525,10 @@ function GoToPanel({
                   const clock = parseClock(e.target.value);
                   if (clock) pick(pickDate || new Date().toISOString().slice(0, 10), clock);
                 }}
-                onBlur={() => setTimeText(null)}
-                aria-invalid={timeText != null && timeText.trim() !== "" && parseClock(timeText) == null ? true : undefined}
+                onBlur={() => {
+                  if (!timeDraftBad) setTimeText(null);
+                }}
+                aria-invalid={timeDraftBad || undefined}
                 aria-label={`Pick a time (24-hour HH:MM, ${intervalLabel(cell.interval)} bars)`}
               />
             )}
@@ -526,7 +536,7 @@ function GoToPanel({
           <p id="lr-goto-help" className={`lr-note ${error ? "lr-error" : ""}`} aria-live="polite">
             {error ?? (parsed?.ok ? `Goes to the ${intervalLabel(cell.interval)} bar at ${formatGoTo(parsed.time, cell.interval)} UTC` : "Also: -12h, -2w, -6mo, yesterday")}
           </p>
-          <button type="submit" className="btn small primary" disabled={!text.trim()}>
+          <button type="submit" className="btn small primary" disabled={!text.trim() || draftBad}>
             Go
           </button>
         </form>

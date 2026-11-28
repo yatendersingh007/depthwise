@@ -4,6 +4,7 @@
  * "-12h", "-90m", "-2w", "-6mo", "-1y", "3 days ago") and a few words ("now", "today", "yesterday").
  */
 import { INTERVAL_SECONDS, TIMEFRAMES, type Interval } from "../../../lib/types";
+import { parseClock, parseDay } from "../replay/start";
 import { RANGE_MAX_BARS, RANGE_MIN_BARS, barOpenAt } from "./time";
 
 export type Parsed = { ok: true; time: number } | { ok: false; error: string };
@@ -65,6 +66,15 @@ function absolute(text: string): Parsed | null {
   const zoned = /(z|utc|gmt|[+-]\d{2}:?\d{2})$/i.test(text);
   const t = Date.parse(zoned ? text : `${text} UTC`);
   return Number.isFinite(t) ? { ok: true, time: Math.floor(t / 1000) } : null;
+}
+
+/**
+ * True when a Go to date or time field holds a half-typed or impossible value. Go must be blocked
+ * then: the text field still holds the last valid target, so submitting would jump somewhere the
+ * user has just typed over (2025-02-30 matches the pattern but is not a day).
+ */
+export function gotoDraftBad(day: string | null, time: string | null): boolean {
+  return (day != null && day.trim() !== "" && parseDay(day) == null) || (time != null && time.trim() !== "" && parseClock(time) == null);
 }
 
 /** Reads a go-to target. Never returns a time after `now` (unix seconds). */
