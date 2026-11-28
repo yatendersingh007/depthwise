@@ -86,7 +86,7 @@ export default function LiveTicket({ symbol, last, rules, balances, mode }: Prop
           ["Type", KINDS.find((k) => k.id === kind)!.label],
           ...(stopPrice ? ([["Stop", stopPrice]] as [string, string][]) : []),
           ["Price", limit ?? "Market"],
-          ["Est. value", notional != null ? `≈ ${formatMoney(notional)} ${quote}` : "—"],
+          ["Est. value", notional != null ? `≈ ${formatMoney(notional)} ${quote}` : "--"],
         ],
         confirmLabel: `${verb} on mainnet`,
         live,
@@ -110,7 +110,7 @@ export default function LiveTicket({ symbol, last, rules, balances, mode }: Prop
     <form className="ticket" onSubmit={(e) => void submit(e)} aria-label="Live order ticket">
       <div className="ticket-head">
         <b>{symbol}</b>
-        <span className="muted num">{last != null ? formatPrice(last) : "—"}</span>
+        <span className="muted num">{last != null ? formatPrice(last) : "--"}</span>
       </div>
       <div className={`exec-banner ${mode}`}>
         <ModeTag mode={mode} />
@@ -172,7 +172,7 @@ export default function LiveTicket({ symbol, last, rules, balances, mode }: Prop
         </div>
       )}
       <button type="submit" className={`btn place ${side === "BUY" ? "buy" : "sell"}`} disabled={busy}>
-        {busy ? "Sending…" : `${verb} ${qtyN > 0 ? qty : ""} ${base} ${kind === "market" ? "at market" : `${kind === "limit" ? "limit" : "stop-limit"} ${price || "—"}`}`}
+        {busy ? "Sending…" : `${verb} ${qtyN > 0 ? qty : ""} ${base} ${kind === "market" ? "at market" : `${kind === "limit" ? "limit" : "stop-limit"} ${price || "--"}`}`}
       </button>
       <div aria-live="polite">
         {error && (

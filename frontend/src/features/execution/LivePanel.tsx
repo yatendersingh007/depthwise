@@ -269,7 +269,7 @@ function OpenOrders({ s, onSelectSymbol }: { s: ExecState; onSelectSymbol: (sym:
               <td className="num-col">
                 <span className="exec-filled">{trim(o.executedQty)}</span> / {trim(o.origQty)}
               </td>
-              <td className="num-col">{stop ? <PriceInput value={trim(o.stopPrice)} label={`${o.symbol} stop price`} disabled={busy} onCommit={(v) => void move(o, "stopPrice", v)} /> : "—"}</td>
+              <td className="num-col">{stop ? <PriceInput value={trim(o.stopPrice)} label={`${o.symbol} stop price`} disabled={busy} onCommit={(v) => void move(o, "stopPrice", v)} /> : "--"}</td>
               <td className="num-col">
                 <PriceInput value={trim(o.price)} label={`${o.symbol} limit price`} disabled={busy} onCommit={(v) => void move(o, "price", v)} />
               </td>
@@ -357,8 +357,8 @@ function History({ symbol, version, mode }: { symbol: string; version: number; m
               <td className="num-col">
                 {trim(o.executedQty)} / {trim(o.origQty)}
               </td>
-              <td className="num-col">{filled > 0 ? trim((Number(o.cumQuote) / filled).toFixed(8)) : "—"}</td>
-              <td className="num-col">{Number(o.price) > 0 ? trim(o.price) : "—"}</td>
+              <td className="num-col">{filled > 0 ? trim((Number(o.cumQuote) / filled).toFixed(8)) : "--"}</td>
+              <td className="num-col">{Number(o.price) > 0 ? trim(o.price) : "--"}</td>
               <td>{o.status.replace(/_/g, " ").toLowerCase()}</td>
             </tr>
           );

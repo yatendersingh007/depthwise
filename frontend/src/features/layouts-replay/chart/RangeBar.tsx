@@ -455,7 +455,7 @@ function GoToPanel({
               setError(null);
             }}
           >
-            {m === "date" ? "Date" : "From – to"}
+            {m === "date" ? "Date" : "Range"}
           </button>
         ))}
       </div>

@@ -388,8 +388,8 @@ export const SORTS: AlertSort[] = ["newest", "oldest", "symbol", "name", "fired"
 export const SORT_LABEL: Record<AlertSort, string> = {
   newest: "Newest first",
   oldest: "Oldest first",
-  symbol: "Symbol A–Z",
-  name: "Name A–Z",
+  symbol: "Symbol A to Z",
+  name: "Name A to Z",
   fired: "Last fired",
 };
 

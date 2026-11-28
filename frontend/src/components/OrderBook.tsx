@@ -136,7 +136,7 @@ export default function OrderBook({ symbol, onPickPrice }: Props) {
         {askRows.map((r) => level(r, "ask"))}
       </div>
       <div className="ob-mid">
-        <b className={last ? (last.sell ? "down" : "up") : ""}>{last ? formatPrice(last.price) : "—"}</b>
+        <b className={last ? (last.sell ? "down" : "up") : ""}>{last ? formatPrice(last.price) : "--"}</b>
         {spread != null && bestAsk != null && (
           <span className="muted">
             Spread {spread.toFixed(pricePrecisionFor(symbol, bestAsk))} ({((spread / bestAsk) * 100).toFixed(3)}%)

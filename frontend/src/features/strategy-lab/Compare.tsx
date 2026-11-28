@@ -11,15 +11,15 @@ import ResultChart from "./ResultChart";
 import { pinRun, type PinnedRun } from "./store";
 
 const show = (r: CompareRow, v: number | null) => {
-  if (v == null) return "—";
+  if (v == null) return "--";
   if (r.key === "profitFactor") return profitFactorText(v);
   if (r.format === "pct") return formatPct(v, r.key !== "winRate" && r.key !== "exposurePct" && r.key !== "maxDrawdownPct" && r.key !== "costs");
   if (r.format === "count") return v.toLocaleString();
-  return Number.isFinite(v) ? v.toFixed(2) : "—";
+  return Number.isFinite(v) ? v.toFixed(2) : "--";
 };
 
 const showDiff = (r: CompareRow) => {
-  if (r.diff == null) return "—";
+  if (r.diff == null) return "--";
   if (r.format === "pct") return `${r.diff > 0 ? "+" : ""}${r.diff.toFixed(2)} pts`;
   if (r.format === "count") return `${r.diff > 0 ? "+" : ""}${r.diff.toLocaleString()}`;
   return `${r.diff > 0 ? "+" : ""}${r.diff.toFixed(2)}`;

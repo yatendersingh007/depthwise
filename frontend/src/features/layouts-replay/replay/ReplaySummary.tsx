@@ -72,10 +72,10 @@ export default function ReplaySummary({ data, close }: OverlayProps) {
       )}
       <div className="stats">
         <Stat label="Trades" value={String(s.trades)} hint={`${s.wins} won · ${s.losses} lost`} />
-        <Stat label="Win rate" value={Number.isFinite(s.winRate) ? `${s.winRate.toFixed(1)}%` : "—"} />
+        <Stat label="Win rate" value={Number.isFinite(s.winRate) ? `${s.winRate.toFixed(1)}%` : "--"} />
         <Stat label="Max drawdown" value={drawdownText(s.maxDrawdownPct)} tone={Number(Math.abs(s.maxDrawdownPct).toFixed(2)) > 0 ? -1 : 0} />
-        <Stat label="Best trade" value={s.best != null ? formatSignedMoney(s.best) : "—"} tone={s.best ?? undefined} />
-        <Stat label="Worst trade" value={s.worst != null ? formatSignedMoney(s.worst) : "—"} tone={s.worst ?? undefined} />
+        <Stat label="Best trade" value={s.best != null ? formatSignedMoney(s.best) : "--"} tone={s.best ?? undefined} />
+        <Stat label="Worst trade" value={s.worst != null ? formatSignedMoney(s.worst) : "--"} tone={s.worst ?? undefined} />
         <Stat label="Fees paid" value={formatMoney(s.fees)} />
         <Stat label="Start" value={formatMoney(s.startBalance)} />
         <Stat label="End equity" value={formatMoney(s.endEquity)} tone={s.endEquity - s.startBalance} />
