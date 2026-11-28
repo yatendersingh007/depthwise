@@ -4,6 +4,7 @@ import { UpstreamError } from "../../exchanges/http.js";
 import { BudgetExhaustedError, RateBudget, type Priority } from "../../providers/budget.js";
 import { DhanApiError, DhanLoginError, dhanApi, fetchProfile, generateAccessToken, type DhanFetch, type DhanProfile } from "./client.js";
 import { safeMessage } from "./redact.js";
+import type { PrevCloseStore } from "./prevCloseStore.js";
 import { parseIstLocal } from "./time.js";
 
 /** A Dhan login: client ID + PIN + TOTP secret (signs in by itself every day) or a pasted 24 h token. */
@@ -32,6 +33,8 @@ export interface SessionDeps {
   savedToken?: { token: string; expiresAt: number } | null;
   /** Called with each new token (to keep it, encrypted, across restarts). */
   onToken?: (t: { token: string; expiresAt: number }) => void;
+  /** Where this login's previous closes are kept across restarts (history.ts previousClose). */
+  prevStore?: PrevCloseStore | null;
 }
 
 /** Renew this long before the token's expiry. */
@@ -79,19 +82,22 @@ export class DhanSession {
   private nextLoginAt = 0;
   private lastError: string | null = null;
   private expired = false;
-  private readonly now: () => number;
+  readonly now: () => number;
   private readonly dataPace: Pacer;
   private readonly quotePace: Pacer;
   readonly dataBudget: RateBudget;
   readonly quoteBudget: RateBudget;
   /** Number of logins made (diagnostics and tests). */
   logins = 0;
+  /** Persistent previous closes for this login (null: kept in memory only, per process). */
+  readonly prevStore: PrevCloseStore | null;
 
   constructor(
     readonly cred: DhanCredential,
     private readonly deps: SessionDeps,
   ) {
     this.fingerprint = fingerprintOf(cred);
+    this.prevStore = deps.prevStore ?? null;
     this.now = deps.now ?? Date.now;
     const pace = deps.paceMs ?? { data: 210, quote: 1050 };
     this.dataPace = new Pacer(pace.data, this.now);

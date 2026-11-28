@@ -1,4 +1,4 @@
-import { getCalendar, isOpen, sessionOn } from "../../calendar/calendar.js";
+import { getCalendar, isOpen, sessionAt, sessionOn } from "../../calendar/calendar.js";
 import type { Interval } from "../../config.js";
 import type { Priority } from "../../providers/budget.js";
 import type { Candle, Depth, KlineQuery, Ticker } from "../../exchanges/types.js";
@@ -268,7 +268,56 @@ export async function fetchQuotes(session: DhanSession, list: DhanInstrument[]):
     const row = res.data?.[i.segment]?.[i.securityId];
     if (row) out.set(i, row);
   }
+  capturePrevCloses(session, out);
   return out;
+}
+
+const instrumentKey = (inst: Pick<DhanInstrument, "segment" | "securityId">) => `${inst.segment}:${inst.securityId}`;
+const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
+
+/**
+ * The previous close hidden in a quote answered while the instrument's session is open, with the
+ * session it belongs to; null when the quote can't say. Dhan's `ohlc.close` is the previous close
+ * only while the session is open (after the close it is today's close, which is why history.ts
+ * quoteTicker never trusts it), and `net_change` is last_price minus the previous close. A value is
+ * taken only when the two agree (or, with no change, when the close equals the price), the
+ * instrument has traded in this session (its last trade time is after the open), and the market has
+ * a session (NSE and BSE; the 24x7 instruments have none and use history reads).
+ */
+export function prevCloseFromQuote(inst: DhanInstrument, q: QuoteRow, now: number): { date: string; value: number } | null {
+  if (inst.calendarId === "24x7") return null;
+  const session = sessionAt(getCalendar(inst.calendarId), now);
+  if (!session) return null;
+  const ltt = parseIstLocal(q.last_trade_time);
+  if (!Number.isFinite(ltt) || ltt < session.open || ltt > now + 60_000) return null;
+  const price = num(q.last_price);
+  if (!(price > 0)) return null;
+  const net = num(q.net_change);
+  const close = num(q.ohlc?.close);
+  const agrees = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.011, b * 1e-4);
+  const derived = net !== 0 ? price - net : 0;
+  let value = 0;
+  if (derived > 0 && close > 0) value = agrees(derived, close) ? close : 0;
+  else if (derived > 0) value = round4(derived);
+  else if (net === 0 && close > 0 && agrees(price, close)) value = close;
+  return value > 0 ? { date: session.date, value } : null;
+}
+
+/** Keeps the previous closes quotes carry while the session is open (a free by-product of every quote call). */
+function capturePrevCloses(session: DhanSession, quotes: Map<DhanInstrument, QuoteRow>): void {
+  const store = session.prevStore;
+  if (!store) return;
+  const now = session.now();
+  const byDate = new Map<string, [string, number][]>();
+  for (const [inst, q] of quotes) {
+    const got = prevCloseFromQuote(inst, q, now);
+    if (got) (byDate.get(got.date) ?? byDate.set(got.date, []).get(got.date)!).push([instrumentKey(inst), got.value]);
+  }
+  try {
+    for (const [date, rows] of byDate) store.putMany(session.fingerprint, date, rows, "quote");
+  } catch {
+    // A full disk must not fail a quote: the close is read from history instead.
+  }
 }
 
 /**
@@ -332,6 +381,9 @@ const PREV_RETRY_MS = 60_000;
  * Dhan has no earlier bar or can't be reached.
  */
 export function previousClose(session: DhanSession, inst: DhanInstrument, sessionDate: string, now = Date.now(), priority: Priority = "interactive"): Promise<number | null> {
+  // Known from an earlier run or from a quote captured in the session: no call at all.
+  const kept = session.prevStore?.get(session.fingerprint, instrumentKey(inst), sessionDate);
+  if (kept !== undefined) return Promise.resolve(kept);
   const key = prevKey(session, inst, sessionDate);
   const hit = prevCloses.get(key);
   if (hit && (now - hit.at < PREV_RETRY_MS || hit.value !== FAILED)) return hit.value;
@@ -339,7 +391,17 @@ export function previousClose(session: DhanSession, inst: DhanInstrument, sessio
   const entry: { at: number; value: Promise<number | null>; settled?: number | null } = { at: now, value: FAILED };
   const before = istMidnightMs(sessionDate) / 1000;
   entry.value = daily(session, inst, addDays(sessionDate, -14), sessionDate, priority).then(
-    (bars) => (entry.settled = bars.filter((b) => b.time < before && b.close > 0).at(-1)?.close ?? null),
+    (bars) => {
+      const close = bars.filter((b) => b.time < before && b.close > 0).at(-1)?.close ?? null;
+      if (close !== null) {
+        try {
+          session.prevStore?.put(session.fingerprint, instrumentKey(inst), sessionDate, close, "history");
+        } catch {
+          // Not kept: read again after a restart.
+        }
+      }
+      return (entry.settled = close);
+    },
     () => {
       entry.value = FAILED;
       return null;
@@ -356,7 +418,7 @@ const FAILED: Promise<number | null> = Promise.resolve(null);
  * instead of previousClose, so listing a hundred rows never costs a hundred history calls.
  */
 export function knownPreviousClose(session: DhanSession, inst: DhanInstrument, sessionDate: string): number | null | undefined {
-  return prevCloses.get(prevKey(session, inst, sessionDate))?.settled;
+  return session.prevStore?.get(session.fingerprint, instrumentKey(inst), sessionDate) ?? prevCloses.get(prevKey(session, inst, sessionDate))?.settled;
 }
 
 /** Tests: forget cached previous closes. */

@@ -15,6 +15,7 @@ import { AUTH_DISCONNECTS } from "./packets.js";
 import { dhanPublicFeedActive } from "./provider.js";
 import { safeMessage } from "./redact.js";
 import { DhanSession, fingerprintOf, type DhanCredential, type SessionDeps } from "./session.js";
+import { PrevCloseStore } from "./prevCloseStore.js";
 
 /**
  * Who gets which Dhan feed, and the sessions and live sockets behind them.
@@ -71,6 +72,8 @@ export interface DhanServiceDeps {
   instruments?: DhanInstruments;
   /** Builds the live upstream (tests pass a fake). */
   upstream?: (protocol: ReturnType<typeof createDhanFeed>) => FeedSource;
+  /** Keep the whole universe's previous closes ready in the background (default true; tests that count calls turn it off). */
+  prevCloseKeeper?: boolean;
 }
 
 /** A live feed source the service can restart or stop. */
@@ -93,6 +96,10 @@ export class DhanService {
   private readonly emails: ((userId: string) => { email: string; verified: boolean } | null) | null;
   private readonly box: SecretBox | null;
   private readonly dataDir: string | null;
+  /** Previous closes kept in SQLite (a restart must not read them again from Dhan). */
+  readonly prevCloses: PrevCloseStore;
+  /** Whether ticker requests start the background sweep / backfill of previous closes. */
+  readonly keepPrevCloses: boolean;
 
   constructor(private readonly deps: DhanServiceDeps = {}) {
     this.fetch = deps.fetch ?? (globalThis.fetch as unknown as DhanFetch);
@@ -100,6 +107,8 @@ export class DhanService {
     this.instruments =
       deps.instruments ?? new DhanInstruments({ fetch: deps.masterFetch, dataDir: deps.dataDir === undefined ? DATA_DIR : deps.dataDir, now: this.now });
     const db = deps.db ?? null;
+    this.prevCloses = new PrevCloseStore(db, this.now);
+    this.keepPrevCloses = deps.prevCloseKeeper !== false;
     const box = createSecretBox("encryptionSecret" in deps ? deps.encryptionSecret : process.env.KEY_ENCRYPTION_SECRET);
     this.box = box;
     this.dataDir = deps.dataDir === undefined ? DATA_DIR : deps.dataDir;
@@ -160,6 +169,7 @@ export class DhanService {
       paceMs: this.deps.paceMs,
       savedToken: this.readOwnerToken(cred.clientId),
       onToken: (t) => this.writeOwnerToken(cred.clientId, t),
+      prevStore: this.prevCloses,
     });
     this.sessions.set(cred.key, session);
     return session;

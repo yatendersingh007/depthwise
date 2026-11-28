@@ -3,6 +3,7 @@ import type { ExchangeAdapter, MarketSymbol, StreamTopic, Ticker } from "../../e
 import { topicOf } from "./feed.js";
 import { DHAN_INTERVALS, fetchKlines, fetchQuotes, isDhanInterval, knownPreviousClose, previousClose, quoteDepth, quoteSessionDate, quoteTicker } from "./history.js";
 import type { DhanInstrument } from "./instruments.js";
+import { PrevCloseKeeper } from "./prevCloseKeeper.js";
 import { PrevCloseFiller, QuoteBatcher } from "./quotes.js";
 import type { DhanSession } from "./session.js";
 import { dhanService } from "./service.js";
@@ -25,15 +26,28 @@ export const MAX_TICKER_SYMBOLS = 1000;
 export const PREV_CLOSE_FETCH_MAX = 20;
 
 /** One batcher and previous-close filler per Dhan login: every visitor of the public feed shares them. */
-const perLogin = new Map<string, { session: DhanSession; batcher: QuoteBatcher; filler: PrevCloseFiller }>();
+const perLogin = new Map<string, { session: DhanSession; batcher: QuoteBatcher; filler: PrevCloseFiller; keeper: PrevCloseKeeper }>();
 let fillGapMs: number | undefined;
+/**
+ * Background previous-close reads: one per this long, so at most 2 a second (120 a minute) against
+ * the data budget's background share of 180 a minute: a whole NSE universe (about 3,000) backfills
+ * in about 25 minutes the first time and never again (the closes are kept in SQLite).
+ */
+export const PREV_FILL_GAP_MS = 500;
+/** Most closes waiting for the background filler (a whole NSE universe plus the visible rows). */
+const PREV_FILL_QUEUE_MAX = 8000;
 function forLogin(session: DhanSession) {
   const have = perLogin.get(session.fingerprint);
   if (have && have.session === session) return have;
-  const made = { session, batcher: new QuoteBatcher((list) => fetchQuotes(session, list)), filler: new PrevCloseFiller({ gapMs: fillGapMs, backoffMs: fillGapMs }) };
+  const batcher = new QuoteBatcher((list) => fetchQuotes(session, list));
+  const filler = new PrevCloseFiller({ gapMs: fillGapMs ?? PREV_FILL_GAP_MS, backoffMs: fillGapMs, max: PREV_FILL_QUEUE_MAX });
+  const keeper = new PrevCloseKeeper(session, batcher, filler, () => dhanService().instruments.all());
+  const made = { session, batcher, filler, keeper };
   perLogin.set(session.fingerprint, made);
   return made;
 }
+/** The login's previous-close keeper (tests read its stats). */
+export const prevCloseKeeperFor = (session: DhanSession): PrevCloseKeeper => forLogin(session).keeper;
 export const quoteBatcherFor = (session: DhanSession): QuoteBatcher => forLogin(session).batcher;
 /** Tests: the gap between background previous-close reads (default 1 s). */
 export const setPrevCloseFillGap = (ms: number | undefined) => {
@@ -88,6 +102,8 @@ export const dhanAdapter: ExchangeAdapter = {
     if (!insts.length) return [];
     const now = Date.now();
     const login = forLogin(feed.session);
+    // Whole-universe previous closes are kept ready in the background; this request never waits for them.
+    if (svc.keepPrevCloses) login.keeper.poke();
     const quotes = await login.batcher.get(insts);
     const fetchPrev = insts.length <= PREV_CLOSE_FETCH_MAX;
     // The change is measured from the previous session's close (cached per instrument per day).
