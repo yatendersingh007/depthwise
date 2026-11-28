@@ -67,7 +67,7 @@ describe("Dhan feed protocol", () => {
     const msgs = p.parseBinary!(frame);
     expect(msgs).toEqual([
       { type: "ticker", stream: "t|GIFTNIFTY", ticker: { symbol: "GIFTNIFTY", price: 24240, open: 24000, high: 24240, low: 24000, changePct: 1, quoteVolume: 0 } },
-      { type: "ticker", stream: "t|NIFTY", ticker: { symbol: "NIFTY", price: 24100, open: 24050, high: 24150, low: 24000, changePct: 0, quoteVolume: 0 } },
+      { type: "ticker", stream: "t|NIFTY", ticker: { symbol: "NIFTY", price: 24100, open: 24050, high: 24150, low: 24000, changePct: null, quoteVolume: 0 } },
     ]);
   });
 

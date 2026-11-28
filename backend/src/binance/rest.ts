@@ -30,12 +30,13 @@ export interface Ticker {
   open: number;
   high: number;
   low: number;
-  changePct: number;
-  quoteVolume: number;
   /**
-   * The previous close the change is measured from is not known yet (a big Dhan batch, filled in the
-   * background): `changePct` is 0 and should be shown as unknown, not as unchanged.
+   * Day change in %. Null when the previous close is not known (Dhan markets): never 0, which would
+   * read as "unchanged". A market that has not traded, or one whose close is still being read.
    */
+  changePct: number | null;
+  quoteVolume: number;
+  /** `changePct` is null now but the previous close is being read and will come (a big Dhan batch). */
   changePending?: boolean;
 }
 
@@ -170,7 +171,8 @@ export interface Raw24h {
   quoteVolume: string;
 }
 
-export const toTicker = (t: Raw24h): Ticker => ({
+/** Binance always knows its 24h change: the number type is kept for the screener. */
+export const toTicker = (t: Raw24h): Ticker & { changePct: number } => ({
   symbol: t.symbol,
   price: +t.lastPrice,
   open: +t.openPrice,

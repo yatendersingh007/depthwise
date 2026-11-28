@@ -2,17 +2,23 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Watchlist from "@/components/Watchlist";
+import { useOverflowFade } from "@/components/shell/Tabs";
 import { useAuth } from "@/hooks/useAuth";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
-import { formatPrice } from "@/lib/format";
 import { INDIA_UNAVAILABLE, isIndianSymbol } from "@/lib/indianData";
 import {
   arrangeRows,
   categoriesFor,
+  categoryPatch,
+  changeDir,
   changeText,
+  emptyListMessage,
+  indianListing,
   isCategoryId,
+  loadingText,
   nextSort,
   regionUnavailable,
+  rowLabel,
   searchRows,
   windowOf,
   type CategoryId,
@@ -21,10 +27,11 @@ import {
   type Sort,
   type SortKey,
 } from "@/lib/marketLists";
+import { formatPriceFor } from "@/lib/markets";
 import { loadJson, saveJson } from "@/lib/storage";
 import { useVenues } from "@/lib/useVenues";
 import { useWorkspace } from "@/lib/workspace";
-import { useCategoryRows, useRowQuotes } from "./useMarketList";
+import { PREFETCH_ROWS, useCategoryRows, useRowQuotes } from "./useMarketList";
 import styles from "./MarketsPanel.module.css";
 
 /**
@@ -85,6 +92,13 @@ export default function MarketsPanel({ active, onSelect, shown }: { active: stri
   const cat = cats.find((c) => c.id === prefs.cat) ?? cats[0];
   const variant = cat.variants ? (cat.variants.find((v) => v.id === prefs.variants[cat.id])?.id ?? cat.variants[0].id) : "";
 
+  // A category starts with every market shown: a Gainers / Losers chip belongs to the list it was chosen on.
+  const selectCat = useCallback((id: CategoryId) => update(categoryPatch(id)), [update]);
+
+  // The strip scrolls sideways when the tabs don't fit: fade the edge that hides more, and let the wheel scroll it.
+  const catsRef = useRef<HTMLDivElement>(null);
+  useOverflowFade(catsRef, cats.length);
+
   // Arrow keys move between category tabs (roving tabindex).
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -93,7 +107,7 @@ export default function MarketsPanel({ active, onSelect, shown }: { active: stri
     if (to === null) return;
     e.preventDefault();
     const j = (to + cats.length) % cats.length;
-    update({ cat: cats[j].id });
+    selectCat(cats[j].id);
     tabRefs.current[j]?.focus();
   };
   useEffect(() => {
@@ -118,7 +132,7 @@ export default function MarketsPanel({ active, onSelect, shown }: { active: stri
             spellCheck={false}
           />
         </label>
-        <div className={styles.cats} role="tablist" aria-label="Market categories" onKeyDown={onTabKey}>
+        <div ref={catsRef} className={styles.cats} role="tablist" aria-label="Market categories" onKeyDown={onTabKey}>
           {cats.map((c, i) => {
             const on = c.id === cat.id;
             return (
@@ -135,7 +149,7 @@ export default function MarketsPanel({ active, onSelect, shown }: { active: stri
                 tabIndex={on ? 0 : -1}
                 title={c.title}
                 className={`${styles.cat} ${on ? styles.catOn : ""}`}
-                onClick={() => update({ cat: c.id })}
+                onClick={() => selectCat(c.id)}
               >
                 {c.id === "watchlist" ? (
                   <>
@@ -244,25 +258,44 @@ function MarketList({ cat, label, variant, india, query, chip, sort, onSort, act
 
   const matched = useMemo(() => searchRows(rows, query), [rows, query]);
   // Prices: every Indian row is needed only when the order or the chip depends on values.
-  const wantAll = chip !== "all" || sort?.key === "price" || sort?.key === "change";
+  const needsChange = chip !== "all" || sort?.key === "change";
+  const wantAll = needsChange || sort?.key === "price";
   const [visible, setVisible] = useState<string[]>([]);
-  const { quotes, refused } = useRowQuotes(matched, visible, { shown, wantAll });
+  const [prefetch, setPrefetch] = useState<string[]>([]);
+  const snapshotFilter = india ? indianListing(cat, variant) : null;
+  const { quotes, orderQuotes, progress, snapshotFailed, refused } = useRowQuotes(matched, visible, { shown, wantAll, prefetch, snapshot: snapshotFilter });
   const byVolume = cat === "crypto" || cat === "us";
-  const list = useMemo(() => arrangeRows(matched, quotes, chip, sort, byVolume), [matched, quotes, chip, sort, byVolume]);
+  // A list with a snapshot is ordered by it once it is complete (a change order) or has arrived (a price
+  // order); until then it keeps its default order and says how far loading has got, instead of jumping
+  // as rows arrive.
+  const hasSnapshot = snapshotFilter != null && !snapshotFailed && !refused;
+  const holding = wantAll && hasSnapshot && (needsChange ? !progress?.complete : !progress);
+  const list = useMemo(
+    () => (holding ? arrangeRows(matched, quotes, "all", sort?.key === "name" ? sort : null, byVolume) : arrangeRows(matched, orderQuotes, chip, sort, byVolume)),
+    [holding, matched, quotes, orderQuotes, chip, sort, byVolume],
+  );
   const { start, end } = windowOf(list.length, rowH, view.top, view.height);
   const slice = list.slice(start, end);
-  const visibleKey = list
-    .slice(Math.floor(view.top / rowH), Math.ceil((view.top + view.height) / rowH) + 1)
-    .map((r) => r.symbol)
-    .join(",");
+  const firstRow = Math.floor(view.top / rowH);
+  const lastRow = Math.ceil((view.top + view.height) / rowH) + 1;
+  const symbolsOf = (from: number, to: number) =>
+    list
+      .slice(Math.max(0, from), to)
+      .map((r) => r.symbol)
+      .join(",");
+  const visibleKey = symbolsOf(firstRow, lastRow);
+  // Prices are fetched for a page above and below too, so a scroll finds its rows already filled.
+  const prefetchKey = symbolsOf(firstRow - PREFETCH_ROWS, lastRow + PREFETCH_ROWS);
   useEffect(() => setVisible(visibleKey ? visibleKey.split(",") : []), [visibleKey]);
+  useEffect(() => setPrefetch(prefetchKey ? prefetchKey.split(",") : []), [prefetchKey]);
 
   // A new search, chip or sort starts at the top.
   useEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [query, chip, sort]);
 
-  const pending = slice.some((r) => quotes.get(r.symbol)?.changePct === null);
+  // Rows whose previous close is still being read (a list without a snapshot shows it for the rows on screen).
+  const pending = !holding && (hasSnapshot ? progress != null && !progress.complete : slice.some((r) => quotes.get(r.symbol)?.changePct === null));
   const sortBtn = (key: SortKey, text: string) => {
     const on = sort?.key === key;
     const dir = on ? sort!.dir : null;
@@ -316,9 +349,7 @@ function MarketList({ cat, label, variant, india, query, chip, sort, onSort, act
           </div>
         )}
         {state.status === "ready" && list.length === 0 && (
-          <div className="empty-state">
-            {query.trim() ? `No markets match “${query.trim()}”` : chip === "gainers" ? "No rising markets with a known change yet" : chip === "losers" ? "No falling markets with a known change yet" : "Nothing listed here"}
-          </div>
+          <div className="empty-state">{emptyListMessage({ query, matched: matched.length, chip, progress: hasSnapshot ? progress : null })}</div>
         )}
         {list.length > 0 && (
           <div role="list" aria-label={label} className={styles.track} style={{ height: list.length * rowH }}>
@@ -326,7 +357,7 @@ function MarketList({ cat, label, variant, india, query, chip, sort, onSort, act
               const i = start + k;
               const q = quotes.get(r.symbol);
               const watched = ws.watchlist.includes(r.symbol);
-              const dir = q?.changePct == null ? "" : q.changePct >= 0 ? "up" : "down";
+              const dir = changeDir(q?.changePct);
               const na = !q && refused && isIndianSymbol(r.symbol);
               return (
                 <div
@@ -341,22 +372,24 @@ function MarketList({ cat, label, variant, india, query, chip, sort, onSort, act
                     type="button"
                     className={`${styles.star} ${watched ? styles.starOn : ""}`}
                     aria-pressed={watched}
-                    aria-label={`${watched ? "Remove" : "Add"} ${r.code} ${watched ? "from" : "to"} watchlist`}
+                    aria-label={`${watched ? "Remove" : "Add"} ${rowLabel(r)} ${watched ? "from" : "to"} watchlist`}
                     title={watched ? "Remove from watchlist" : "Add to watchlist"}
                     onClick={() => ws.toggleWatch(r.symbol)}
                   >
                     {watched ? "★" : "☆"}
                   </button>
-                  <button type="button" className={styles.main} aria-current={r.symbol === active ? "true" : undefined} onClick={() => onSelect(r.symbol)} title={r.name ? `${r.code} · ${r.name}` : r.code}>
+                  <button type="button" className={styles.main} aria-current={r.symbol === active ? "true" : undefined} onClick={() => onSelect(r.symbol)} title={r.name ? `${rowLabel(r)} · ${r.name}` : rowLabel(r)}>
                     <span className={styles.names}>
                       <span className={styles.code}>
-                        {r.code}
+                        <span className={styles.codeText}>{r.code}</span>
+                        {/* A future's month never shrinks: a long underlying is cut short, not the contract month. */}
+                        {r.suffix && <span className={styles.codeSuffix}>{r.suffix}</span>}
                         {r.quote && <small>/{r.quote}</small>}
                       </span>
                       {r.name && <span className={styles.name}>{r.name}</span>}
                     </span>
                     <span className={`${styles.price} num`} title={na ? INDIA_UNAVAILABLE : undefined}>
-                      {q ? formatPrice(q.price) : "—"}
+                      {q ? formatPriceFor(r.symbol, q.price) : "--"}
                     </span>
                     <span className={`${styles.chg} num ${dir ? styles[dir] : ""}`}>{changeText(q?.changePct)}</span>
                   </button>
@@ -366,8 +399,8 @@ function MarketList({ cat, label, variant, india, query, chip, sort, onSort, act
           </div>
         )}
       </div>
-      {(refused || pending) && (
-        <p className={styles.note}>
+      {(refused || holding || pending) && (
+        <p className={styles.note} role="status">
           {refused ? (
             <>
               {INDIA_UNAVAILABLE}.
@@ -377,8 +410,10 @@ function MarketList({ cat, label, variant, india, query, chip, sort, onSort, act
                 </button>
               )}
             </>
+          ) : holding ? (
+            `${progress ? loadingText(progress) : "Loading changes"}: the order and Gainers / Losers apply once they are in.`
           ) : (
-            "A dash in Chg % fills in once the previous close has loaded."
+            "Chg % shows -- until the previous close has loaded."
           )}
         </p>
       )}

@@ -92,7 +92,7 @@ test.describe("account", () => {
     await guest.close();
 
     // --- The new password works and the old one does not ---------------------------------------
-    const oldLogin = await request.post(`${API_URL}/api/auth/login`, { data: { email, password: PASSWORD }, headers: { origin: "http://localhost:3100" } });
+    const oldLogin = await request.post(`${API_URL}/api/auth/login`, { data: { email, password: PASSWORD }, headers: { origin: `http://localhost:${process.env.E2E_WEB_PORT ?? 3100}` } });
     expect(oldLogin.status()).toBe(401);
 
     const fresh = await browser.newContext();

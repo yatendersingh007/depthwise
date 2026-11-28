@@ -26,6 +26,7 @@ import { useInstrument, useVenues } from "@/lib/useVenues";
 import { fetchTickers } from "@/lib/api";
 import { formatPct } from "@/lib/format";
 import { fallbackInterval, feedMetaOf, formatPriceFor, toOfferedVenue, type FeedMeta } from "@/lib/markets";
+import { changeDir } from "@/lib/marketLists";
 import { DEFAULT_INDICATORS, migrateIndicators } from "@/lib/indicatorModel";
 import { chartLines } from "@/lib/paper";
 import type { OrderLine } from "@/lib/drawings";
@@ -437,12 +438,13 @@ export default function Home() {
               {quote ? (
                 <>
                   <span className="quote-price num">{formatPriceFor(symbol, quote.price)}</span>
-                  <span className={`badge ${quote.changePct >= 0 ? "badge-up" : "badge-down"}`}>{formatPct(quote.changePct)}</span>
+                  {/* Indian markets whose previous close is not known yet: "--", never a green 0%. */}
+                  <span className={`badge ${changeDir(quote.changePct) ? `badge-${changeDir(quote.changePct)}` : ""}`}>{quote.changePct == null ? "--" : formatPct(quote.changePct)}</span>
                   <FeedBadge symbol={symbol} feed={quoteFeed?.symbol === symbol ? quoteFeed.meta : null} />
                 </>
               ) : quoteRefused === symbol ? (
                 <span className="quote-price num quote-na" title={INDIA_UNAVAILABLE}>
-                  —<span className="sr-only">{INDIA_UNAVAILABLE}</span>
+                  --<span className="sr-only">{INDIA_UNAVAILABLE}</span>
                 </span>
               ) : (
                 <span className="skeleton skeleton-text quote-skeleton" />

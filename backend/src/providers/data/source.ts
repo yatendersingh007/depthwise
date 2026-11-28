@@ -113,6 +113,19 @@ const DEFAULT_TIMEOUT_MS = 12_000;
 const DEFAULT_429_MS = 60_000;
 
 /**
+ * Whether a failed fetch ran out of time rather than being refused: our own deadline (TimeoutError)
+ * or the connection never completing (undici's 10 s connect timeout, which also covers the TLS
+ * handshake, e.g. through a TLS-inspecting proxy). Anything else (DNS, refused, certificate) is
+ * "unreachable".
+ */
+export function isTimeout(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "TimeoutError") return true;
+  const code = (err.cause as { code?: string } | undefined)?.code;
+  return code === "UND_ERR_CONNECT_TIMEOUT" || code === "UND_ERR_HEADERS_TIMEOUT" || code === "ETIMEDOUT";
+}
+
+/**
  * GET a source's text. Spends `weight` from the budget first (BudgetExhaustedError when it does
  * not fit), pauses the budget on 429 for Retry-After (or a minute), and maps every failure to an
  * UpstreamError whose message never contains the URL (some sources take the key in the query).
@@ -125,8 +138,7 @@ export async function fetchText(source: string, url: string, opts: RequestOption
   try {
     res = await doFetch(url, { signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS), headers: { accept: "application/json, text/xml, */*", ...opts.headers } });
   } catch (err) {
-    const reason = err instanceof Error && err.name === "TimeoutError" ? "timed out" : "is unreachable";
-    throw new UpstreamError(source, 504, `${source} ${reason}`);
+    throw new UpstreamError(source, 504, `${source} ${isTimeout(err) ? "timed out" : "is unreachable"}`);
   }
   const body = await res.text().catch(() => "");
   if (res.ok) return body;

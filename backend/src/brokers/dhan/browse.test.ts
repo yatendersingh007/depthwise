@@ -31,6 +31,10 @@ const stock = (n: number): DhanInstrument => ({
 const MANY = Array.from({ length: 60 }, (_, i) => stock(i));
 /** A list nobody else in this file touches, for the restart test. */
 const FRESH = Array.from({ length: 30 }, (_, i) => stock(200 + i));
+/** Three instruments in a class no list or snapshot test covers, for the small-batch test (one already stored would need no call). */
+const SMALL = Array.from({ length: 3 }, (_, i) => ({ ...stock(600 + i), symbol: `SMALL${i}`, assetClass: "commodity" as const }));
+/** ETFs for the snapshot tests: the listing "NSE ETFs" holds only these and NIFTYBEES. */
+const SNAP = Array.from({ length: 40 }, (_, i) => ({ ...stock(400 + i), symbol: `ETF${i}`, assetClass: "etf" as const }));
 const EXTRA: DhanInstrument[] = [
   { symbol: "RELIANCE.BSE", segment: "BSE_EQ", securityId: "500325", instrument: "EQUITY", exchange: "BSE", name: "Reliance Industries", underlying: "RELIANCE", assetClass: "stock", tickSize: 0.05, lotSize: 1, calendarId: "XBOM" },
   { symbol: "NIFTYBEES", segment: "NSE_EQ", securityId: "10576", instrument: "EQUITY", exchange: "NSE", name: "Nippon Nifty BeES", underlying: "NIFTYBEES", assetClass: "etf", tickSize: 0.01, lotSize: 1, calendarId: "XNSE" },
@@ -48,7 +52,7 @@ describe("Browsing Indian markets", () => {
     setPrevCloseFillGap(0);
     Object.assign(process.env, { DHAN_CLIENT_ID: OWNER.id, DHAN_PIN: OWNER.pin, DHAN_TOTP_SECRET: OWNER.secret, DHAN_OWNER_EMAILS: "owner@example.com", DHAN_PUBLIC_FEED_LICENSED: "true" });
     const instruments = new DhanInstruments({ dataDir: null });
-    instruments.set([...TEST_INSTRUMENTS, ...EXTRA, ...MANY, ...FRESH]);
+    instruments.set([...TEST_INSTRUMENTS, ...EXTRA, ...MANY, ...FRESH, ...SNAP, ...SMALL]);
     app = await startTestApp(undefined, undefined, { dhan: { fetch: dhan.fetch, instruments, dataDir: null, paceMs: { data: 0, quote: 0 }, prevCloseKeeper: false } });
     anon = app.client();
   });
@@ -70,7 +74,7 @@ describe("Browsing Indian markets", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toBe("public, max-age=600");
     const rows = r.body as Record<string, unknown>[];
-    expect(rows).toHaveLength(2 + MANY.length + FRESH.length);
+    expect(rows).toHaveLength(2 + MANY.length + FRESH.length + SNAP.length);
     expect(rows[0]).toEqual({ symbol: "DHAN:RELIANCE", name: "Reliance Industries", assetClass: "stock", listing: "NSE" });
     expect(rows.find((x) => x.symbol === "DHAN:NIFTYBEES")).toMatchObject({ assetClass: "etf" });
     expect(rows.some((x) => String(x.symbol).includes("-FUT") || String(x.symbol).endsWith(".BSE"))).toBe(false);
@@ -96,7 +100,7 @@ describe("Browsing Indian markets", () => {
     expect(callsTo("/marketfeed/quote")).toHaveLength(1);
     expect((callsTo("/marketfeed/quote")[0].body as { NSE_EQ: number[] }).NSE_EQ).toHaveLength(40);
     // No previous close is known yet and the fake's quote has no net change: marked pending, not 0%.
-    expect(rows[0]).toMatchObject({ changePct: 0, changePending: true });
+    expect(rows[0]).toMatchObject({ changePct: null, changePending: true });
 
     // The filler reads them one by one in the background (paced; here with no gap).
     await vi.waitFor(() => expect(callsTo("/charts/historical")).toHaveLength(40), { timeout: 3000 });
@@ -125,8 +129,61 @@ describe("Browsing Indian markets", () => {
     expect(callsTo("/marketfeed/quote")).toHaveLength(1);
   }, 15_000);
 
+  describe("the whole-listing snapshot (GET /api/tickers/snapshot)", () => {
+    type Snap = { total: number; pending: number; rows: [string, number, number | null, number][] };
+    const url = "/api/tickers/snapshot?exchange=dhan&assetClass=etf&listing=NSE&contract=none";
+    const snap = async () => (await anon.get(url)).body as Snap;
+
+    it("answers every row of the listing in one request: one quote call, no history call inside it, changes pending until read", async () => {
+      const r = await anon.get(url);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cache-control")).toMatch(/^public, max-age=\d+$/); // public feed here; a per-user feed would be "private, no-store"
+      const body = r.body as Snap;
+      expect(body.total).toBe(SNAP.length + 1); // + NIFTYBEES
+      expect(body.rows).toHaveLength(body.total);
+      expect(callsTo("/marketfeed/quote")).toHaveLength(1);
+      expect((callsTo("/marketfeed/quote")[0].body as { NSE_EQ: number[] }).NSE_EQ).toHaveLength(body.total);
+      // Nothing is known for the new ETFs (the fake's quote has no net change): null and pending, never 0%.
+      // (An earlier test already read NIFTYBEES, so that one is known.)
+      expect(body.pending).toBeGreaterThanOrEqual(SNAP.length);
+      expect(body.rows.filter((row) => row[2] === null)).toHaveLength(body.pending);
+      expect(body.rows.find((row) => row[0] === "DHAN:ETF0")).toEqual(["DHAN:ETF0", 300, null, expect.any(Number)]);
+    });
+
+    it("completes as the background filler reads the closes (each once), then stays complete from the store", async () => {
+      await snap();
+      await vi.waitFor(async () => expect((await snap()).pending).toBe(0), { timeout: 3000 });
+      const done = await snap();
+      expect(done.rows.every((row) => typeof row[2] === "number")).toBe(true);
+      expect(done.rows.every((row) => row[2] === 0)).toBe(true); // fake: last 300, previous close 300: a real 0%
+      // At most one read per instrument however many polls it took (some were read before this test started).
+      expect(callsTo("/charts/historical").length).toBeLessThanOrEqual(done.total);
+      // A restart: memory is gone, the database is not: complete at once, no history call.
+      clearPreviousCloses();
+      dhan.calls.length = 0;
+      await new Promise((r) => setTimeout(r, 4100));
+      expect((await snap()).pending).toBe(0);
+      expect(callsTo("/charts/historical")).toHaveLength(0);
+    }, 20_000);
+
+    it("keeps the filters of /api/symbols: other classes, exchanges and contracts are not in it", async () => {
+      const stocksUrl = "/api/tickers/snapshot?exchange=dhan&assetClass=stock&listing=NSE&contract=none";
+      const stocks = (await anon.get(stocksUrl)).body as Snap;
+      expect(stocks.rows.some((row) => row[0].includes("ETF") || row[0].includes("-FUT") || row[0].endsWith(".BSE"))).toBe(false);
+      // Let the background filler finish what this asked for, so it does not leak into the next test's call counts.
+      await vi.waitFor(async () => expect(((await anon.get(stocksUrl)).body as Snap).pending).toBe(0), { timeout: 3000 });
+      const fut = (await anon.get("/api/tickers/snapshot?exchange=dhan&listing=MCX&contract=future")).body as Snap;
+      expect(fut.rows.map((row) => row[0])).toEqual(["DHAN:CRUDEOIL-DEC26-FUT"]);
+    });
+
+    it("refuses a venue with no snapshot and a missing exchange", async () => {
+      expect((await anon.get("/api/tickers/snapshot?exchange=binance")).status).toBe(400);
+      expect((await anon.get("/api/tickers/snapshot")).status).toBe(400);
+    });
+  });
+
   it("still reads the previous close for a small batch (header quote, watchlist)", async () => {
-    const ids = MANY.slice(50, 50 + Math.min(3, PREV_CLOSE_FETCH_MAX)).map((i) => `DHAN:${i.symbol}`);
+    const ids = SMALL.slice(0, Math.min(3, PREV_CLOSE_FETCH_MAX)).map((i) => `DHAN:${i.symbol}`);
     await anon.get(`/api/tickers?symbols=${ids.join(",")}`);
     expect(callsTo("/charts/historical")).toHaveLength(3);
   });

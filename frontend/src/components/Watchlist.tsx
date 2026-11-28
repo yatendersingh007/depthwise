@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useIndiaStatus, useIndiaVersion } from "@/hooks/useIndiaData";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { accessOfError, INDIA_DEFAULTS, INDIA_UNAVAILABLE, isIndianSymbol, refusedInBatch } from "@/lib/indianData";
+import { changeDir, changeText } from "@/lib/marketLists";
 import { useWorkspace } from "@/lib/workspace";
 import { baseOf, feedMetaOf, formatPriceFor, quoteOf, sessionFeedBadge, type FeedMeta } from "@/lib/markets";
 import MarketBadges from "./MarketBadges";
@@ -110,8 +111,9 @@ export default function Watchlist({ symbols, active, onSelect, onRemove, query =
   const row = (s: string, group: "mine" | "india") => {
     const t = tickers[s];
     // A big batch of Indian rows may not know the previous close yet: the change is a dash, not 0%.
-    const known = t && !t.changePending && Number.isFinite(t.changePct);
-    const dir = known ? (t.changePct >= 0 ? "up" : "down") : "";
+    const pct = t && !t.changePending ? t.changePct : null;
+    const dir = changeDir(pct);
+    const known = dir !== "";
     const indian = s.startsWith("DHAN:");
     const na = !t && refused.has(s);
     return (
@@ -137,7 +139,7 @@ export default function Watchlist({ symbols, active, onSelect, onRemove, query =
             {t ? formatPriceFor(s, t.price) : "--"}
             {na && <span className="sr-only">{INDIA_UNAVAILABLE}</span>}
           </span>
-          <span className={`wl-chg num ${dir}`}>{known ? `${t.changePct >= 0 ? "+" : ""}${t.changePct.toFixed(2)}%` : "—"}</span>
+          <span className={`wl-chg num ${dir}`}>{known ? changeText(pct) : "--"}</span>
         </button>
       </div>
     );

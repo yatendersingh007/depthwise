@@ -253,6 +253,48 @@ export function marketRouter(ctx: AppContext) {
     }
   });
 
+  // GET /api/tickers/snapshot?exchange=dhan[&assetClass=stock,etf][&listing=NSE][&contract=future|none]
+  // Prices and day change for a whole listing (the same filters as /api/symbols), so a list that sorts
+  // by change or filters to gainers and losers gets a complete set in one request instead of
+  // thousands of symbols in chunks. Built from the shared quote cache and the stored previous closes
+  // (brokers/dhan/prevCloseStore.ts); a row whose close is still being read has `changePending`
+  // and is counted in `pending`. Answers {total, pending, rows: [[symbol, price, changePct|null, volume]]}.
+  market.get("/tickers/snapshot", async (req: Request, res: Response) => {
+    const exchange = typeof req.query.exchange === "string" ? req.query.exchange.toLowerCase() : "";
+    if (!isExchange(exchange) || !isVenueEnabled(exchange) || !hasAdapter(exchange, "spot")) {
+      res.status(400).json({ error: "Invalid exchange" });
+      return;
+    }
+    const adapter = getAdapter(exchange, "spot");
+    if (!adapter.snapshot) {
+      res.status(400).json({ error: `${PROVIDERS[exchange].label} has no snapshot` });
+      return;
+    }
+    if (!allow(req, res, exchange, "tickers")) return;
+    try {
+      const assetClasses = typeof req.query.assetClass === "string" ? new Set(req.query.assetClass.split(",")) : null;
+      const listing = typeof req.query.listing === "string" ? req.query.listing.toUpperCase() : undefined;
+      const contract = req.query.contract === "future" || req.query.contract === "none" ? req.query.contract : undefined;
+      let list = await adapter.symbols();
+      if (assetClasses) list = list.filter((s) => assetClasses.has(s.assetClass ?? PROVIDERS[exchange].assetClasses[0]));
+      if (listing) list = list.filter((s) => s.listing === listing);
+      if (contract) list = list.filter((s) => (s.contract === "future") === (contract === "future"));
+      const snap = await adapter.snapshot(
+        list.map((s) => s.symbol),
+        who(req, exchange),
+      );
+      if (personal(exchange)) res.set("Cache-Control", PRIVATE);
+      else res.set("Cache-Control", `public, max-age=${liveAge(exchange)}`);
+      res.json({
+        total: list.length,
+        pending: snap.pending,
+        rows: snap.tickers.map((t) => [qualify({ exchange, market: "spot", symbol: t.symbol }), t.price, t.changePct, t.quoteVolume]),
+      });
+    } catch (err) {
+      sendUpstreamError(res, err);
+    }
+  });
+
   // GET /api/trades?symbol=BTCUSDT&limit=50  (recent trades, oldest first)
   market.get("/trades", async (req: Request, res: Response) => {
     const ref = requireRef(req, res);

@@ -1,3 +1,4 @@
+import type { Priority } from "../../providers/budget.js";
 import type { DhanInstrument } from "./instruments.js";
 import type { QuoteRow } from "./history.js";
 
@@ -7,6 +8,11 @@ import type { QuoteRow } from "./history.js";
  * batcher: answers younger than `ttlMs` come from its cache, and everything else joins a queue that
  * a single loop drains in calls of at most `maxBatch` instruments, one call at a time (the session
  * paces them a second apart). Fifty visitors scrolling the same list cost one call per few seconds.
+ *
+ * Callers say how urgent their rows are. Each call is built from the most urgent waiting rows first
+ * (an interactive request's rows go out in the very next call, ahead of a background sweep of the
+ * whole universe, which only fills what room is left), and a row someone interactive wants is
+ * upgraded even when a sweep queued it first. The call itself is spent at the best priority in it.
  */
 export interface QuoteBatcherOptions {
   ttlMs?: number;
@@ -15,6 +21,7 @@ export interface QuoteBatcherOptions {
 }
 
 type Waiter = { resolve: (row: QuoteRow | null) => void; reject: (err: unknown) => void };
+const RANK: Record<Priority, number> = { interactive: 0, alerts: 1, background: 2 };
 
 export const QUOTE_TTL_MS = 4000;
 export const MAX_QUOTE_BATCH = 1000;
@@ -23,7 +30,7 @@ const keyOf = (i: DhanInstrument) => `${i.segment}:${i.securityId}`;
 
 export class QuoteBatcher {
   private readonly cache = new Map<string, { at: number; row: QuoteRow | null }>();
-  private readonly pending = new Map<string, { inst: DhanInstrument; waiters: Waiter[] }>();
+  private readonly pending = new Map<string, { inst: DhanInstrument; waiters: Waiter[]; priority: Priority }>();
   private running = false;
   private readonly ttlMs: number;
   private readonly maxBatch: number;
@@ -32,7 +39,7 @@ export class QuoteBatcher {
   calls = 0;
 
   constructor(
-    private readonly fetchQuotes: (list: DhanInstrument[]) => Promise<Map<DhanInstrument, QuoteRow>>,
+    private readonly fetchQuotes: (list: DhanInstrument[], priority: Priority) => Promise<Map<DhanInstrument, QuoteRow>>,
     opts: QuoteBatcherOptions = {},
   ) {
     this.ttlMs = opts.ttlMs ?? QUOTE_TTL_MS;
@@ -41,7 +48,7 @@ export class QuoteBatcher {
   }
 
   /** Quotes for `list` (instruments Dhan returned nothing for are left out). */
-  async get(list: readonly DhanInstrument[]): Promise<Map<DhanInstrument, QuoteRow>> {
+  async get(list: readonly DhanInstrument[], priority: Priority = "interactive"): Promise<Map<DhanInstrument, QuoteRow>> {
     const now = this.now();
     const out = new Map<DhanInstrument, QuoteRow>();
     const waits: Promise<void>[] = [];
@@ -54,9 +61,9 @@ export class QuoteBatcher {
       }
       let entry = this.pending.get(key);
       if (!entry) {
-        entry = { inst, waiters: [] };
+        entry = { inst, waiters: [], priority };
         this.pending.set(key, entry);
-      }
+      } else if (RANK[priority] < RANK[entry.priority]) entry.priority = priority;
       const waiters = entry.waiters;
       waits.push(
         new Promise<QuoteRow | null>((resolve, reject) => waiters.push({ resolve, reject })).then((row) => {
@@ -75,11 +82,16 @@ export class QuoteBatcher {
     this.running = true;
     try {
       while (this.pending.size) {
-        const batch = [...this.pending.entries()].slice(0, this.maxBatch);
+        // Most urgent first (the sort is stable: arrival order within a priority).
+        const batch = [...this.pending.entries()].sort((a, b) => RANK[a[1].priority] - RANK[b[1].priority]).slice(0, this.maxBatch);
         for (const [key] of batch) this.pending.delete(key);
+        const best = batch.reduce<Priority>((p, [, e]) => (RANK[e.priority] < RANK[p] ? e.priority : p), "background");
         try {
           this.calls++;
-          const res = await this.fetchQuotes(batch.map(([, e]) => e.inst));
+          const res = await this.fetchQuotes(
+            batch.map(([, e]) => e.inst),
+            best,
+          );
           const at = this.now();
           for (const [key, e] of batch) {
             const row = res.get(e.inst) ?? null;

@@ -23,6 +23,32 @@ export class BrokerAccessError extends Error {
   }
 }
 
+/** One log line per venue and failure per this long (a source that is down fails on every request). */
+export const UPSTREAM_LOG_WINDOW_MS = 60_000;
+const upstreamLogged = new Map<string, { at: number; suppressed: number }>();
+
+/**
+ * Logs an upstream failure as one line (no stack: the message names the venue and says why), at most
+ * once per UPSTREAM_LOG_WINDOW_MS for the same failure, with how many more were left out. Returns
+ * whether it logged. A source being down is an environment condition, not a bug to trace.
+ */
+export function logUpstreamFailure(err: UpstreamError, now = Date.now(), log: (line: string) => void = console.warn): boolean {
+  const key = `${err.venue}|${err.status}|${err.message}`;
+  const seen = upstreamLogged.get(key);
+  if (seen && now - seen.at < UPSTREAM_LOG_WINDOW_MS) {
+    seen.suppressed++;
+    return false;
+  }
+  log(`[upstream] ${err.venue}: ${err.message} (HTTP ${err.status})${seen?.suppressed ? `; ${seen.suppressed} more like it in the last minute` : ""}`);
+  upstreamLogged.delete(key);
+  upstreamLogged.set(key, { at: now, suppressed: 0 });
+  while (upstreamLogged.size > 200) upstreamLogged.delete(upstreamLogged.keys().next().value as string);
+  return true;
+}
+
+/** Tests: forget what was logged. */
+export const resetUpstreamLog = () => upstreamLogged.clear();
+
 /**
  * Responds to a failed upstream call: 401/403 with the BrokerAccessError's code when the requester has
  * no feed of their own for a per-user provider, 451 + code "region_blocked" when the venue refuses this
@@ -56,6 +82,8 @@ export function sendUpstreamError(res: Response, err: unknown) {
       return;
     }
   }
-  console.error(err);
+  // A venue that is down or unreachable is logged as one line per window; anything else is a bug: full stack.
+  if (err instanceof UpstreamError) logUpstreamFailure(err);
+  else console.error(err);
   res.status(502).json({ error: err instanceof Error ? err.message : "Upstream error" });
 }

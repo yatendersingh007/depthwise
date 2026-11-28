@@ -235,6 +235,13 @@ export interface ExchangeAdapter {
   /** The venue's listing. Reference data only (no prices), the same for every caller. */
   symbols(ctx?: MarketContext): Promise<MarketSymbol[]>;
   tickers(symbols: string[], ctx?: MarketContext): Promise<Ticker[]>;
+  /**
+   * Prices for a whole listing at once (thousands of symbols), for lists that sort by change: from
+   * the venue's shared quote cache and what is already known of previous closes, never one call per
+   * symbol. `pending` counts rows whose change is still being read (they come back with
+   * `changePending`). Only venues with big listings and previous closes to read (Dhan) offer it.
+   */
+  snapshot?(symbols: string[], ctx?: MarketContext): Promise<{ tickers: Ticker[]; pending: number }>;
   /** Base-asset quantities, best price first. */
   depth(symbol: string, limit: number, ctx?: MarketContext): Promise<Depth>;
   /** Oldest first. */
