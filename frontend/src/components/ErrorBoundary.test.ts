@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import ErrorBoundary, { isChunkLoadError } from "./ErrorBoundary";
+import ErrorBoundary, { isChunkLoadError, resetKeysChanged } from "./ErrorBoundary";
 
 /** A panel whose render throws, and one that renders fine. */
 const Broken = () => {
@@ -78,5 +78,52 @@ describe("ErrorBoundary", () => {
     expect(isChunkLoadError(new Error("boom"))).toBe(false);
     expect(isChunkLoadError(null)).toBe(false);
     expect(isChunkLoadError("ChunkLoadError")).toBe(false);
+  });
+});
+
+describe("ErrorBoundary resetKeys", () => {
+  const stub = (boundary: ErrorBoundary) =>
+    vi.spyOn(boundary, "setState").mockImplementation((s) => void Object.assign(boundary.state, s));
+
+  it("resetKeysChanged compares shallowly", () => {
+    expect(resetKeysChanged(["BTC", "1h"], ["BTC", "1h"])).toBe(false);
+    expect(resetKeysChanged(["BTC", "1h"], ["BTC", "5m"])).toBe(true);
+    expect(resetKeysChanged(["BTC", "1h"], ["ETH", "1h"])).toBe(true);
+    expect(resetKeysChanged(["a"], ["a", "b"])).toBe(true);
+    expect(resetKeysChanged(undefined, undefined)).toBe(false);
+    expect(resetKeysChanged(undefined, [])).toBe(false);
+    expect(resetKeysChanged(undefined, ["a"])).toBe(true);
+  });
+
+  it("clears the error when a key changes while in error state", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const props = { resetKeys: ["BTC", "1h"], children: createElement(Healthy, { name: "c" }) };
+    const boundary = crashedBoundary(props, new Error("boom"));
+    const setState = stub(boundary);
+    Object.assign(boundary, { props: { ...props, resetKeys: ["BTC", "5m"] } });
+    boundary.componentDidUpdate(props);
+    expect(setState).toHaveBeenCalledWith({ error: null });
+    expect(renderToStaticMarkup(boundary.render() as never)).toBe("<p>c ok</p>");
+    log.mockRestore();
+  });
+
+  it("keeps the fallback when the keys are unchanged", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const props = { resetKeys: ["BTC", "1h"] };
+    const boundary = crashedBoundary(props, new Error("boom"));
+    const setState = stub(boundary);
+    Object.assign(boundary, { props: { resetKeys: ["BTC", "1h"] } });
+    boundary.componentDidUpdate(props);
+    expect(setState).not.toHaveBeenCalled();
+    expect(boundary.state.error).not.toBeNull();
+    log.mockRestore();
+  });
+
+  it("does nothing on a key change while healthy", () => {
+    const boundary = new ErrorBoundary({ resetKeys: ["a"] });
+    const setState = stub(boundary);
+    Object.assign(boundary, { props: { resetKeys: ["b"] } });
+    boundary.componentDidUpdate({ resetKeys: ["a"] });
+    expect(setState).not.toHaveBeenCalled();
   });
 });

@@ -18,6 +18,19 @@ export interface TabItem {
   keepMounted?: boolean;
 }
 
+/**
+ * Renders a tab's icon or badge inside a boundary that falls back to nothing, so a throwing badge or
+ * icon drops out of the tab instead of taking the workspace down. The boundary adds no markup.
+ */
+export function tabAdornment(node: ReactNode, label: string): ReactNode {
+  if (node == null || node === false) return node;
+  return (
+    <ErrorBoundary label={label} fallback={null}>
+      {node}
+    </ErrorBoundary>
+  );
+}
+
 /** Adapts registered panel tabs to tab items. */
 export const fromRegistry = (tabs: readonly PanelTab[]): TabItem[] =>
   tabs.map(({ id, title, icon, badge: Badge, component: Panel, keepMounted }) => ({
@@ -149,9 +162,9 @@ export function TabStrip({
             className={`pill-tab ${on ? "active" : ""}`}
             onClick={() => onSelect(toggle && on ? null : t.id)}
           >
-            {t.icon}
+            {tabAdornment(t.icon, `${scope} tab ${t.id} icon`)}
             <span className="pill-tab-title">{t.title}</span>
-            {t.badge}
+            {tabAdornment(t.badge, `${scope} tab ${t.id} badge`)}
           </button>
         );
       })}
@@ -250,9 +263,9 @@ function TabOverflowMenu({
                 onPick(t.id);
               }}
             >
-              {t.icon}
+              {tabAdornment(t.icon, `tab menu ${t.id} icon`)}
               <span className="pill-tab-title">{t.title}</span>
-              {t.badge}
+              {tabAdornment(t.badge, `tab menu ${t.id} badge`)}
             </button>
           ))}
         </div>

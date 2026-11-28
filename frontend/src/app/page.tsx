@@ -510,7 +510,7 @@ export default function Home() {
                   className={`chart-cell ${count > 1 && i === focus ? "active" : ""}`}
                   onPointerDownCapture={() => i !== focus && setActive(i)}
                 >
-                  <ErrorBoundary label={`chart ${i + 1}`}>
+                  <ErrorBoundary label={`chart ${i + 1}`} resetKeys={[c.symbol, c.interval]}>
                     <Chart
                       symbol={c.symbol}
                       interval={c.interval}
