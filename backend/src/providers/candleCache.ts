@@ -191,7 +191,7 @@ export interface SqliteCandleStore extends CandleStore {
   evict(key: CandleKey, chunkRows?: number, yieldNow?: () => Promise<void>): Promise<number>;
 }
 
-/** A CandleStore on the app database (tables from 007_candles.sql and 052_candle_reads.sql). */
+/** A CandleStore on the app database (tables from 007_candles.sql and 053_candle_reads.sql). */
 export function sqliteCandleStore(db: DatabaseSync, now: () => number = Date.now): SqliteCandleStore {
   const oldest = db.prepare(
     `SELECT time, open, high, low, close, volume FROM candles

@@ -333,7 +333,7 @@ with per-minute and per-day windows and priority classes; a call that does not f
 SQLite candle cache (migration `007_candles.sql`): closed bars are stored once and served from the database
 (`Cache-Control: immutable`), and a request for the latest bars asks the venue only for the tail. Only symbols the venue lists are cached,
 and the cache is capped at `CANDLE_CACHE_MAX_ROWS` bars by a background sweep (`candleCacheSweep.ts`) that evicts the
-least recently read keys (bookkeeping in `candle_reads`, migration `052`).
+least recently read keys (bookkeeping in `candle_reads`, migration `053`).
 Every venue declares its attribution, freshness (`feed`, `delaySec`) and whether commercial use is allowed
 (`exchanges/types.ts`). Plans carry per-source entitlements (`plans.ts`, `entitled()`). Two switches gate
 venues at runtime: `ENABLE_NONCOMMERCIAL_VENUES` (Bybit and OKX, off by default) and the `DISABLED_SOURCES`
