@@ -6,6 +6,8 @@ interface Slot<T> {
   item: T;
   refs: number;
   lastUsed: number;
+  /** When the item last became REST-only: created, or its last subscriber left. */
+  restSince: number;
 }
 
 export interface PoolOptions {
@@ -17,6 +19,12 @@ export interface PoolOptions {
    * symbols cannot keep displacing trackers that other users are actively polling. Default 0.
    */
   evictAfterMs?: number;
+  /**
+   * When full, an item nobody holds (only REST touches keep it) may be displaced once it has been
+   * in that state this long, however recently it was touched, so one client re-touching a few
+   * symbols cannot keep the slots from everyone else. Default 0 = off.
+   */
+  restLifeMs?: number;
   now?: () => number;
 }
 
@@ -46,7 +54,7 @@ export class TrackerPool<T extends Disposable> {
     let slot = this.slots.get(symbol);
     if (!slot) {
       if (this.slots.size >= this.opts.max && !this.evictOne()) return null;
-      slot = { item: this.create(symbol), refs: 0, lastUsed: this.now() };
+      slot = { item: this.create(symbol), refs: 0, lastUsed: this.now(), restSince: this.now() };
       this.slots.set(symbol, slot);
       this.timer ??= setInterval(() => this.sweep(), Math.min(60_000, this.opts.idleMs)).unref();
     }
@@ -72,6 +80,7 @@ export class TrackerPool<T extends Disposable> {
     if (!slot || slot.refs === 0) return;
     slot.refs--;
     slot.lastUsed = this.now();
+    if (slot.refs === 0) slot.restSince = slot.lastUsed;
   }
 
   /** Disposes idle trackers past `idleMs`. */
@@ -87,11 +96,14 @@ export class TrackerPool<T extends Disposable> {
   }
 
   private evictOne(): boolean {
-    const cutoff = this.now() - (this.opts.evictAfterMs ?? 0);
+    const now = this.now();
+    const cutoff = now - (this.opts.evictAfterMs ?? 0);
+    const restLife = this.opts.restLifeMs ?? 0;
     let victim: [string, Slot<T>] | null = null;
     for (const entry of this.slots) {
       const [, slot] = entry;
-      if (slot.refs === 0 && slot.lastUsed <= cutoff && (!victim || slot.lastUsed < victim[1].lastUsed)) victim = entry;
+      const displaceable = slot.lastUsed <= cutoff || (restLife > 0 && now - slot.restSince >= restLife);
+      if (slot.refs === 0 && displaceable && (!victim || slot.lastUsed < victim[1].lastUsed)) victim = entry;
     }
     if (victim) this.drop(...victim);
     return victim != null;

@@ -11,8 +11,8 @@ class Item {
 
 let now = 0;
 const pools: TrackerPool<Item>[] = [];
-const makePool = (max = 2, evictAfterMs?: number) => {
-  const pool = new TrackerPool((s) => new Item(s), { max, idleMs: 1000, evictAfterMs, now: () => now });
+const makePool = (max = 2, evictAfterMs?: number, restLifeMs?: number) => {
+  const pool = new TrackerPool((s) => new Item(s), { max, idleMs: 1000, evictAfterMs, restLifeMs, now: () => now });
   pools.push(pool);
   return pool;
 };
@@ -69,5 +69,43 @@ describe("TrackerPool", () => {
     now = 300;
     expect(pool.touch("BBBUSDT")).not.toBeNull();
     expect(a.disposed).toBe(true);
+  });
+
+  describe("a tracker only touched over REST cannot be kept forever", () => {
+    it("lets a new symbol take the slot once it has been REST-only for restLifeMs, however often it is touched", () => {
+      const pool = makePool(1, 300, 1000);
+      const a = pool.touch("AAAUSDT")!;
+      for (now = 100; now <= 900; now += 100) {
+        expect(pool.touch("AAAUSDT")).toBe(a);
+        expect(pool.touch("BBBUSDT")).toBeNull();
+      }
+      now = 1000;
+      expect(pool.touch("AAAUSDT")).toBe(a);
+      expect(pool.touch("BBBUSDT")).not.toBeNull();
+      expect(a.disposed).toBe(true);
+    });
+
+    it("never evicts a tracker a WebSocket subscriber holds, and starts its REST-only clock when the last one leaves", () => {
+      const pool = makePool(1, 300, 1000);
+      const a = pool.acquire("AAAUSDT")!;
+      now = 5000;
+      expect(pool.touch("BBBUSDT")).toBeNull();
+      pool.release("AAAUSDT");
+      now = 5200;
+      pool.touch("AAAUSDT");
+      expect(pool.touch("BBBUSDT")).toBeNull();
+      now = 6000;
+      pool.touch("AAAUSDT");
+      expect(pool.touch("BBBUSDT")).not.toBeNull();
+      expect(a.disposed).toBe(true);
+    });
+
+    it("leaves a popular symbol alone while nobody else wants the slot", () => {
+      const pool = makePool(2, 300, 1000);
+      const a = pool.touch("AAAUSDT")!;
+      for (now = 100; now <= 5000; now += 100) pool.touch("AAAUSDT");
+      expect(a.disposed).toBe(false);
+      expect(pool.size).toBe(1);
+    });
   });
 });

@@ -34,7 +34,7 @@ export const streamRouter: StreamRouter = {
 const heatmapKey = (symbol: string) => `of:heatmap:${symbol}`;
 const footprintKey = (symbol: string) => `of:footprint:${symbol}`;
 
-const poolOptions = { max: ORDERFLOW.maxSymbols, idleMs: ORDERFLOW.idleMs, evictAfterMs: ORDERFLOW.evictAfterMs };
+const poolOptions = { max: ORDERFLOW.maxSymbols, idleMs: ORDERFLOW.idleMs, evictAfterMs: ORDERFLOW.evictAfterMs, restLifeMs: ORDERFLOW.restLifeMs };
 
 export const heatmaps = new TrackerPool(
   (symbol) =>
