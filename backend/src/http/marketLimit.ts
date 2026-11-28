@@ -8,7 +8,8 @@ const PAGE = 1000;
 /** Budget units a market-data request uses: one per upstream page a kline/delta read may trigger. */
 export function marketCost(req: Request): number {
   const limit = Number(req.query.limit);
-  if (!/\/(klines|delta)$/.test(req.path) || !Number.isFinite(limit)) return 1;
+  // Express matches routes case-insensitively and ignores a trailing slash, so this must too.
+  if (!/\/(klines|delta)\/*$/i.test(req.path) || !Number.isFinite(limit)) return 1;
   return Math.max(1, Math.ceil(limit / PAGE));
 }
 
