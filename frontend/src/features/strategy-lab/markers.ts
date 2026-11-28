@@ -11,7 +11,7 @@ import type {
 import type { ChartPlugin, ChartPluginContext } from "@/lib/registry";
 import { formatPct, formatQty } from "@/lib/format";
 import type { ChartPalette } from "@/lib/theme";
-import { getLabState, selectTrade, subscribeLab, tradeKey } from "./store";
+import { getLabState, selectTrade, subscribeLab, tradeKey, type LabState } from "./store";
 
 const ID_PREFIX = "lab-trade:";
 
@@ -127,6 +127,15 @@ export function buildLabMarkers(
     if (op.symbol === symbol) entry(op, true);
   }
   return out.sort((a, b) => a.time - b.time);
+}
+
+/**
+ * The finished backtest whose trades the chart should draw, or null: markers are off while no Lab
+ * view is on screen, when the user switched them off, on another timeframe, or in an unfocused cell.
+ */
+export function markerRun(lab: Pick<LabState, "backtest" | "prefs" | "viewers">, active: boolean, interval: string) {
+  const { backtest, prefs, viewers } = lab;
+  return backtest.status === "done" && prefs.showMarkers && viewers > 0 && active && backtest.context.interval === interval ? backtest : null;
 }
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
@@ -291,8 +300,9 @@ export const labMarkersPlugin: ChartPlugin = {
     let jumped: string | null = null;
 
     const draw = (force = false) => {
-      const { backtest, prefs, selected } = getLabState();
-      const run = backtest.status === "done" && prefs.showMarkers && ctx.active && backtest.context.interval === ctx.interval ? backtest : null;
+      const lab = getLabState();
+      const selected = lab.selected;
+      const run = markerRun(lab, ctx.active, ctx.interval);
       const sel = selected?.key ?? null;
       if (!force && run?.value === shown && sel === shownSelection) return;
       shown = run?.value ?? null;

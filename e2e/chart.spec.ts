@@ -69,6 +69,36 @@ test.describe("chart", () => {
     await expect(drawingsTab).toHaveText(/Drawings\s*1/);
   });
 
+  test("Rewind's start time is a 24-hour field and Escape exits Rewind", async ({ page }) => {
+    await page.locator(".topbar").getByRole("button", { name: "Rewind", exact: true }).click();
+    const picker = page.getByRole("region", { name: "Rewind: pick a start" });
+    await expect(picker).toBeVisible();
+    // A text field with an explicit HH:MM format (not the browser's 12-hour picker), in the axis's zone.
+    const time = picker.getByLabel(/^Start time \(24-hour HH:MM, UTC/);
+    await expect(time).toHaveAttribute("type", "text");
+    await expect(time).toHaveAttribute("placeholder", "HH:MM");
+    await picker.getByLabel("Start date (UTC)").fill("2025-06-15");
+    await time.fill("2:05 PM");
+    await expect(time).toHaveAttribute("aria-invalid", "true");
+    await expect(picker.getByRole("button", { name: "Start" })).toBeDisabled();
+    await time.fill("14:05");
+    await expect(picker.getByRole("button", { name: "Start" })).toBeEnabled();
+    // Escape from a start field cancels the rewind, and from the chart too once one is running.
+    await time.press("Escape");
+    await expect(picker).toBeHidden();
+
+    await page.locator(".topbar").getByRole("button", { name: "Rewind", exact: true }).click();
+    await page.getByRole("region", { name: "Rewind: pick a start" }).getByRole("group", { name: "Start bars back" }).getByRole("button").first().click();
+    const controls = page.getByRole("region", { name: "Rewind controls" });
+    await expect(controls).toBeVisible({ timeout: 30_000 });
+    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("Escape");
+    const results = page.getByRole("dialog").filter({ hasText: /Rewind results|Fills used replayed prices/ });
+    if (await results.isVisible().catch(() => false)) await page.keyboard.press("Escape");
+    await expect(controls).toBeHidden();
+    await expect(cell(page)).not.toHaveAttribute("data-rewind", "true");
+  });
+
   test("Rewind starts, steps and exits back to live", async ({ page }) => {
     await expect(legendFeedBadge(page)).toContainText("LIVE");
     await page.locator(".topbar").getByRole("button", { name: "Rewind", exact: true }).click();

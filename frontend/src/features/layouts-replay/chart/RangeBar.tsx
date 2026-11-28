@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import type { Time } from "lightweight-charts";
 import { useChartInstance, type ChartInstance } from "@/lib/chartPluginHost";
 import { formatTime } from "@/lib/format";
+import { timezoneOf } from "@/lib/markets";
 import { intervalLabel, type Interval } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { chartKeysBlocked } from "../../drawings/coords";
@@ -578,7 +579,7 @@ function TargetMarker({ cell, time, onDone }: { cell: ChartInstance; time: numbe
   if (!box) return null;
   return (
     <div className="lr-target" style={{ left: box.x, height: box.height }} aria-hidden>
-      <span className="lr-target-chip num">{formatTime(time)}</span>
+      <span className="lr-target-chip num">{formatTime(time, timezoneOf(cell.symbol))}</span>
     </div>
   );
 }

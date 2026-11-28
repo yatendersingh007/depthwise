@@ -491,10 +491,12 @@
   color: var(--text-3);
   white-space: nowrap;
 }
+/* A long label ("Max drawdown") wraps to a second line instead of being cut to "MAX DRAWDOW…". */
 .lab-stats dt > span:first-child {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.25;
 }
 .lab-stats dd {
   margin: 0;

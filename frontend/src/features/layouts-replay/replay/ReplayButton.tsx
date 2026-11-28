@@ -10,7 +10,7 @@ import { chartKeysBlocked } from "../../drawings/coords";
 import { resolveKeymap } from "../../drawings/shortcuts";
 import { getDrawingsState } from "../../drawings/store";
 import { replayShortcut, useRewindKeys } from "./ReplayControls";
-import { lockstepTargets } from "./start";
+import { escapeExitsRewind, lockstepTargets } from "./start";
 import { armReplay, changeInterval, setLockstep, setReplayNotifier, useReplay } from "./store";
 import { useExitReplay } from "./useExitReplay";
 
@@ -67,10 +67,18 @@ export default function ReplayButton() {
     setLockstep(lockstepTargets(owner, a.links, a.sync.time, charts, gridCount(gridLayout)));
   }, [owner, charts, gridLayout, layouts]);
 
+  const activeRef = useRef(false);
+  activeRef.current = session != null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Same gate as the other chart keys: never while typing or working in a panel, dialog or menu.
       if (e.defaultPrevented || chartKeysBlocked(e.target)) return;
+      // Escape leaves Rewind (a drawing tool in hand gets the first Escape).
+      if (escapeExitsRewind(e, activeRef.current, false, getDrawingsState().tool !== "cursor")) {
+        e.preventDefault();
+        exitRef.current();
+        return;
+      }
       if (replayShortcut(e, resolveKeymap(getDrawingsState().prefs.keymap))) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
@@ -90,7 +98,7 @@ export default function ReplayButton() {
       onClick={toggle}
       disabled={!grid}
       aria-keyshortcuts={shortcuts || undefined}
-      title={on ? `Exit rewind${hint ? ` · ${hint}` : ""}` : `Rewind: step through past bars${hint ? ` · while it runs: ${hint}` : ""}`}
+      title={on ? `Exit rewind (Esc)${hint ? ` · ${hint}` : ""}` : `Rewind: step through past bars${hint ? ` · while it runs: ${hint}` : ""}`}
     >
       <FIcon name="replay" size={16} />
       <span>{on ? "Exit rewind" : "Rewind"}</span>

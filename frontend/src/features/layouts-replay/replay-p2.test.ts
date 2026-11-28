@@ -9,7 +9,7 @@ import { clampDrag, snapDock } from "./replay/drag";
 import { SPEEDS, nextSpeed } from "./replay/engine";
 import { keysHint } from "./replay/ReplayButton";
 import { rewindKeyAction } from "./replay/ReplayControls";
-import { closedBy, lockstepTargets, randomStartTime, randomWindow, typedStart } from "./replay/start";
+import { closedBy, escapeExitsRewind, lockstepTargets, parseClock, randomStartTime, randomWindow, typedStart } from "./replay/start";
 import * as rewind from "./replay/store";
 
 const api = vi.hoisted(() => ({ fetchKlines: vi.fn() }));
@@ -79,6 +79,34 @@ describe("start picking", () => {
     expect(typedStart("2024-03-12", "", "1h")).toBe(Date.UTC(2024, 2, 12) / 1000);
     expect(typedStart("2024-03-12", "9:05", "1h")).toBe(Date.UTC(2024, 2, 12, 9) / 1000);
     expect(typedStart("bad", "", "1h")).toBeNull();
+  });
+
+  it("reads the typed time in the chart axis's zone, 24-hour", () => {
+    // 09:15 in Mumbai is 03:45 UTC.
+    expect(typedStart("2026-11-23", "09:15", "15m", "Asia/Kolkata")).toBe(Date.UTC(2026, 10, 23, 3, 45) / 1000);
+    expect(typedStart("2026-11-23", "15:30", "1h", "Asia/Kolkata")).toBe(Date.UTC(2026, 10, 23, 10) / 1000);
+    expect(typedStart("2026-11-23", "09:15", "15m", "UTC")).toBe(Date.UTC(2026, 10, 23, 9, 15) / 1000);
+  });
+
+  it("takes only 24-hour HH:MM text", () => {
+    expect(parseClock("14:05")).toBe("14:05");
+    expect(parseClock("9:05")).toBe("09:05");
+    expect(parseClock("0905")).toBe("09:05");
+    expect(parseClock(" 23:59 ")).toBe("23:59");
+    expect(parseClock("24:00")).toBeNull();
+    expect(parseClock("12:60")).toBeNull();
+    expect(parseClock("2:05 PM")).toBeNull();
+    expect(parseClock("")).toBeNull();
+  });
+
+  it("Escape exits Rewind unless something else owns the key", () => {
+    const esc = { key: "Escape", defaultPrevented: false };
+    expect(escapeExitsRewind(esc, true, false, false)).toBe(true);
+    expect(escapeExitsRewind(esc, false, false, false)).toBe(false); // no rewind running
+    expect(escapeExitsRewind(esc, true, true, false)).toBe(false); // typing or a panel/menu
+    expect(escapeExitsRewind(esc, true, false, true)).toBe(false); // a drawing tool in hand takes the first one
+    expect(escapeExitsRewind({ ...esc, defaultPrevented: true }, true, false, false)).toBe(false);
+    expect(escapeExitsRewind({ key: "Enter", defaultPrevented: false }, true, false, false)).toBe(false);
   });
 });
 

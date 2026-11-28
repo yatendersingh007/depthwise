@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { fetchKlines } from "@/lib/api";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { formatTime } from "@/lib/format";
+import { timezoneOf } from "@/lib/markets";
 import * as paper from "@/lib/paper";
 import { loadJson, saveJson } from "@/lib/storage";
 import { INTERVAL_SECONDS, type Candle, type Interval } from "@/lib/types";
@@ -576,7 +577,7 @@ export function rewindBadgeText(s: ReplaySession): string | null {
   if (s.phase !== "active") return null;
   const bar = s.bars[s.cursor];
   if (!bar) return null;
-  return s.blind ? `Rewind · blind · bar ${s.cursor - s.startIndex}` : `Rewind · ${formatTime(bar.time)}`;
+  return s.blind ? `Rewind · blind · bar ${s.cursor - s.startIndex}` : `Rewind · ${formatTime(bar.time, timezoneOf(s.symbol))}`;
 }
 
 /** Badge text on a lockstep follower ("Rewind · linked · 15 Jun 25, 00:00 UTC"). */
@@ -588,7 +589,7 @@ export function followerBadgeText(s: ReplaySession, cell: number): string | null
   const shown = peerBars(s, cell);
   const bar = shown?.at(-1);
   if (!bar) return "Rewind · linked · no bars yet";
-  return s.blind ? "Rewind · linked · blind" : `Rewind · linked · ${formatTime(bar.time)}`;
+  return s.blind ? "Rewind · linked · blind" : `Rewind · linked · ${formatTime(bar.time, timezoneOf(p.symbol))}`;
 }
 
 /** What exiting shows: the results card whenever any bar was played (even with no trades), else a short note. */

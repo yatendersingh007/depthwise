@@ -2,17 +2,18 @@
 
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type RefObject, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { formatPrice, formatTime } from "@/lib/format";
+import { timezoneOf } from "@/lib/markets";
+import { zoneLabel } from "@/lib/calendarFormat";
 import { INTERVAL_SECONDS, intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { actionFor, resolveKeymap, type ResolvedKeymap } from "../../drawings/shortcuts";
 import { getDrawingsState, subscribeDrawings } from "../../drawings/store";
 import { shortcutLabel } from "../../drawings/tools";
-import { timeStep } from "../chart/goto";
 import { FIcon } from "../icons";
 import { SPEEDS } from "./engine";
 import { clampDrag, reclampDrag, snapDock, type DragOffset } from "./drag";
 import { rewindReserve } from "./reserve";
-import { typedStart } from "./start";
+import { parseClock, typedStart } from "./start";
 import {
   armReplay,
   getReplay,
@@ -187,9 +188,15 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
   useReclampOnResize(room, reclamp, session.phase);
   const intraday = INTERVAL_SECONDS[session.interval] < 86_400;
 
+  // The start date and time are read in the chart axis's zone (UTC for crypto, IST for NSE), 24-hour.
+  const zone = timezoneOf(session.symbol);
+  const zoneName = zoneLabel(zone, Date.now());
+  const timeBad = time.trim() !== "" && parseClock(time) == null;
+
   const startFromDate = (e: FormEvent) => {
     e.preventDefault();
-    const at = typedStart(date, time, session.interval);
+    if (timeBad) return;
+    const at = typedStart(date, time, session.interval, zone);
     if (at != null) void startReplayAt(at);
   };
 
@@ -203,20 +210,35 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
         <span className="lr-replay-hint">
           <FIcon name="replay" size={16} /> Click a bar to start from
         </span>
-        <form className="lr-row" onSubmit={startFromDate}>
-          <input className="input lr-replay-date" type="date" value={date} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setDate(e.target.value)} aria-label="Start date (UTC)" />
+        <form
+          className="lr-row"
+          onSubmit={startFromDate}
+          onKeyDown={(e) => {
+            // Escape inside the start fields cancels the rewind too (the global key ignores typing).
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            e.stopPropagation();
+            exit();
+          }}
+        >
+          <input className="input lr-replay-date" type="date" value={date} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setDate(e.target.value)} aria-label={`Start date (${zoneName})`} />
           {intraday && (
             <input
-              className="input lr-replay-time"
-              type="time"
-              step={timeStep(session.interval)}
+              className="input lr-replay-time num"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="HH:MM"
+              pattern="([01]?[0-9]|2[0-3]):?[0-5][0-9]"
               value={time}
               onChange={(e) => setTime(e.target.value)}
-              aria-label={`Start time (UTC, snaps to the ${intervalLabel(session.interval)} bar)`}
-              title={`Snaps to the open of the ${intervalLabel(session.interval)} bar`}
+              aria-invalid={timeBad || undefined}
+              aria-label={`Start time (24-hour HH:MM, ${zoneName}, snaps to the ${intervalLabel(session.interval)} bar)`}
+              title={`24-hour time in ${zoneName}. Snaps to the open of the ${intervalLabel(session.interval)} bar`}
             />
           )}
-          <button type="submit" className="btn small" disabled={!date}>
+          <button type="submit" className="btn small" disabled={!date || timeBad}>
             Start
           </button>
         </form>
@@ -316,7 +338,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
         ))}
       </div>
       <span className="lr-replay-clock num" aria-live="off">
-        {session.blind ? `Bar ${session.cursor - session.startIndex}` : formatTime(bar.time)} · {formatPrice(bar.close)}
+        {session.blind ? `Bar ${session.cursor - session.startIndex}` : formatTime(bar.time, timezoneOf(session.symbol))} · {formatPrice(bar.close)}
       </span>
       {followers > 0 && (
         <span className="badge" title="Charts linked with a shared visible range replay along, each on its own symbol and timeframe">

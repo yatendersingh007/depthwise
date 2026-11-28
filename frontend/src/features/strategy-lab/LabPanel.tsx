@@ -20,7 +20,7 @@ import RuleBuilder from "./RuleBuilder";
 import ScriptEditor from "./ScriptEditor";
 import SettingsPanel from "./SettingsPanel";
 import { ShareButton } from "./Share";
-import { currentSource, pinRun, selectTrade, updatePrefs, useLab, type LabState } from "./store";
+import { currentSource, pinRun, selectTrade, setLabViewing, updatePrefs, useLab, type LabState } from "./store";
 import WalkForwardPanel from "./WalkForwardPanel";
 
 type View = "scorecard" | "trades" | "monthly" | "compare" | "optimize" | "walk" | "log";
@@ -45,21 +45,32 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
   const [zone, setZone] = useState<Zone>("build");
   const buildRef = useRef<HTMLElement>(null);
   const symbols = useMemo(() => symbolsFor(prefs.settings, ws.symbol), [prefs.settings, ws.symbol]);
-  const run = () => runBacktest(symbols, ws.interval, { announce: true });
+  // The chart draws trade markers only while a Lab view is on screen (see markerRun).
+  useEffect(() => {
+    setLabViewing(1);
+    return () => setLabViewing(-1);
+  }, []);
+
+  const autoKey = prefs.mode === "rules" ? JSON.stringify([prefs.spec, prefs.settings, symbols, ws.interval]) : "";
+  const run = () => {
+    lastAutoRun = autoKey; // what Run just tested is not tested again by the auto-run below
+    return runBacktest(symbols, ws.interval, { announce: true });
+  };
 
   // Finished runs report through the app's toasts.
   useEffect(() => setLabNotifier(ws.notify), [ws.notify]);
 
-  // Rule strategies rerun as you edit (debounced, without a toast); scripts run on demand.
-  const autoKey = prefs.mode === "rules" ? JSON.stringify([prefs.spec, prefs.settings, symbols, ws.interval]) : "";
+  // Once Run has produced a result, rule strategies rerun as you edit (debounced, without a toast);
+  // nothing runs, and no scorecard shows, before Run is pressed. Scripts run on demand.
+  const hasRun = backtest.status !== "idle";
   useEffect(() => {
-    if (!autoKey || autoKey === lastAutoRun) return;
+    if (!autoKey || !hasRun || autoKey === lastAutoRun) return;
     const t = window.setTimeout(() => {
       lastAutoRun = autoKey;
       runBacktest(symbols, ws.interval);
     }, 450);
     return () => window.clearTimeout(t);
-  }, [autoKey]); // symbols and interval are part of autoKey
+  }, [autoKey, hasRun]); // symbols and interval are part of autoKey
 
   // A marker clicked on the chart opens the trade log at that trade.
   useEffect(() => {

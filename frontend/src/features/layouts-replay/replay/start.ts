@@ -1,5 +1,6 @@
 /** Where a Rewind starts and which linked cells follow it (pure, unit tested). */
 import { INTERVAL_SECONDS, type Candle, type ChartConfig, type Interval } from "../../../lib/types";
+import { zonedInstant } from "../../../lib/calendar";
 import { barCloseTime, barOpenAt } from "../chart/time";
 import { linkedCells, type LinkGroup } from "../layouts/model";
 
@@ -29,11 +30,30 @@ export function randomStartTime(interval: Interval, now: number, rand: () => num
   return barOpenAt(now - back * INTERVAL_SECONDS[interval], interval);
 }
 
-/** A typed start (a UTC day and an optional time), snapped to the open of the bar it falls in. */
-export function typedStart(date: string, time: string, interval: Interval): number | null {
+/** The "HH:MM" a start-time field takes: 24-hour, whatever the browser's locale. Null when it is not one. */
+export function parseClock(text: string): string | null {
+  const m = /^(\d{1,2})[:.]?(\d{2})$/.exec(text.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  return h <= 23 && mi <= 59 ? `${String(h).padStart(2, "0")}:${m[2]}` : null;
+}
+
+/**
+ * A typed start (a day and an optional 24-hour time in the chart axis's zone, UTC unless said
+ * otherwise), snapped to the open of the bar it falls in.
+ */
+export function typedStart(date: string, time: string, interval: Interval, timeZone = "UTC"): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  const t = Date.parse(`${date}T${/^\d{1,2}:\d{2}$/.test(time) ? time.padStart(5, "0") : "00:00"}:00Z`) / 1000;
+  const clock = parseClock(time) ?? "00:00";
+  const minutes = Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+  const t = zonedInstant(date, minutes, timeZone) / 1000;
   return Number.isFinite(t) ? barOpenAt(t, interval) : null;
+}
+
+/** Escape leaves Rewind unless a field, panel or open menu owns the key, or a drawing tool is armed (its Escape goes first). */
+export function escapeExitsRewind(e: { key: string; defaultPrevented: boolean }, active: boolean, blocked: boolean, toolArmed: boolean): boolean {
+  return active && e.key === "Escape" && !e.defaultPrevented && !blocked && !toolArmed;
 }
 
 /** One chart that replays in lockstep with the Rewind cell. */

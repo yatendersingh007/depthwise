@@ -113,6 +113,36 @@ test.describe("panels", () => {
     await expect(rows.first()).toBeVisible();
   });
 
+  test("Strategy Lab shows no scorecard before Run, and its long metric names are not cut off", async ({ page }) => {
+    await openDockTab(page, "Strategy Lab");
+    const lab = page.getByRole("region", { name: "Strategy Lab" });
+    await expect(lab).toBeVisible();
+    await expect(lab.getByText("No backtest yet")).toBeVisible();
+    // The old auto-run fired about half a second after opening: give it time to (not) happen.
+    await page.waitForTimeout(1500);
+    await expect(lab.getByText("No backtest yet")).toBeVisible();
+    await expect(lab.locator(".lab-stats")).toHaveCount(0);
+
+    await lab.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(lab.locator(".lab-stats").first()).toBeVisible({ timeout: 60_000 });
+    const drawdown = lab.locator(".lab-stats dt > span:first-child").filter({ hasText: /^Max drawdown$/i }).first();
+    await expect(drawdown).toBeVisible();
+    const cut = await lab.locator(".lab-stats dt > span:first-child").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent));
+    expect(cut, "metric names clipped").toEqual([]);
+
+    // Leaving the tab and coming back keeps the result (the chart's markers are cleared and restored with it).
+    await openDockTab(page, "Paper Trading");
+    await openDockTab(page, "Strategy Lab");
+    await expect(lab.locator(".lab-stats").first()).toBeVisible();
+  });
+
+  test("Ask AI tells users it is unavailable, without developer instructions", async ({ page }) => {
+    await openSidebarTab(page, /^AI/);
+    const note = page.getByTestId("ai-unavailable");
+    await expect(note).toContainText("Ask AI isn\u2019t available right now.");
+    await expect(page.locator("body")).not.toContainText(/ANTHROPIC_API_KEY|backend environment/);
+  });
+
   test("Strategy Lab runs a backtest and shows the trade log", async ({ page }) => {
     await openDockTab(page, "Strategy Lab");
     const lab = page.getByRole("region", { name: "Strategy Lab" });

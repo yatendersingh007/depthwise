@@ -35,7 +35,7 @@ import { getDrawingsState } from "../drawings/store";
 import { requestIndicatorAlert } from "./alertHandoff";
 import InstanceEditor from "./InstanceEditor";
 import { legendKey } from "./legendKeys";
-import { legendStartsCollapsed } from "./legendLayout";
+import { legendAfterResize, type LegendCollapse } from "./legendLayout";
 import { safely } from "./safely";
 import { requestAnchor, toggleFavorite, useIndicatorPrefs } from "./store";
 
@@ -74,8 +74,8 @@ export default function IndicatorLegend() {
   const popoverRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  /** Set once the legend has picked its starting state, or the user toggled it. */
-  const sized = useRef(false);
+  /** Why the legend is folded or open (cell size vs the user's own toggle); see legendAfterResize. */
+  const collapseRef = useRef<LegendCollapse>({ collapsed: false, auto: false, manual: false });
   const returnFocus = useRef<HTMLElement | null>(null);
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   /** The instance as it was when its settings opened: Cancel / Esc restore it exactly. */
@@ -106,13 +106,23 @@ export default function IndicatorLegend() {
   }, [count, hoverIndex]);
 
   // Small cells (phones, dense grids) start with the legend collapsed so it does not cover the chart.
+  // It follows the cell afterwards too: opening a bottom panel shortens the chart, and the legend
+  // folds so its rows do not sit over the candles (until the user toggles it themselves).
   const shownOnce = count > 0;
   useEffect(() => {
-    if (sized.current || !shownOnce) return;
+    if (!shownOnce) return;
     const host = rootRef.current?.parentElement;
     if (!host) return;
-    sized.current = true;
-    if (legendStartsCollapsed(host.clientWidth, host.clientHeight)) setCollapsed(true);
+    const apply = () => {
+      const next = legendAfterResize(collapseRef.current, host.clientWidth, host.clientHeight);
+      if (next === collapseRef.current) return;
+      collapseRef.current = next;
+      setCollapsed(next.collapsed);
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(host);
+    return () => ro.disconnect();
   }, [shownOnce]);
 
   // The "indicators" chart key (Shift+I by default, rebindable in the shortcuts sheet) opens the picker for the focused chart.
@@ -270,8 +280,9 @@ export default function IndicatorLegend() {
           className="ix-legend-toggle"
           aria-expanded={!collapsed}
           onClick={() => {
-            sized.current = true;
-            setCollapsed((c) => !c);
+            const next = { collapsed: !collapseRef.current.collapsed, auto: false, manual: true };
+            collapseRef.current = next;
+            setCollapsed(next.collapsed);
           }}
           title={collapsed ? "Show indicator legend" : "Hide indicator legend"}
         >

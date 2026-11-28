@@ -219,6 +219,8 @@ export interface LabState {
   walk: Task<WalkForwardResult>;
   selected: TradeSelection | null;
   pinned: PinnedRun | null;
+  /** How many Strategy Lab views (the dock tab, the expanded view) are on screen. The chart's trade markers show only while one is. */
+  viewers: number;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -265,6 +267,7 @@ function get(): LabState {
       walk: { status: "idle" },
       selected: null,
       pinned: null,
+      viewers: 0,
     };
     if (typeof window !== "undefined" && !syncHooked) {
       syncHooked = true;
@@ -304,6 +307,12 @@ export function setTask<K extends "backtest" | "optimize" | "walk">(key: K, task
   // A new backtest result drops the selection, whose trade may no longer exist.
   set({ [key]: task, ...(key === "backtest" && task.status === "done" ? { selected: null } : {}) } as Partial<LabState>, false);
 }
+
+/**
+ * A Strategy Lab view mounted (+1) or left (-1). The result stays in the store, but the chart's
+ * trade markers are drawn only while a view is on screen: leaving the tab clears them, returning restores them.
+ */
+export const setLabViewing = (delta: 1 | -1) => set({ viewers: Math.max(0, get().viewers + delta) }, false);
 
 /** Selects a trade (or clears with null). */
 export const selectTrade = (selected: TradeSelection | null) => set({ selected }, false);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildLabMarkers } from "./markers";
+import { buildLabMarkers, markerRun } from "./markers";
+import { getLabState, setLabViewing, setTask, updatePrefs } from "./store";
 
 const candles = [100, 200, 300, 400].map((time) => ({ time }));
 const trade = (entryTime: number, exitTime: number, pnl = 1) => ({ symbol: "BTCUSDT", side: "long" as const, entryTime, exitTime, pnl, pnlPct: pnl, qty: 0.5 });
@@ -34,5 +35,50 @@ describe("buildLabMarkers", () => {
 
   it("returns nothing without candles", () => {
     expect(buildLabMarkers({ trades: [trade(1, 2)] }, "BTCUSDT", [], null)).toEqual([]);
+  });
+});
+
+describe("marker lifecycle (leaving the Strategy Lab tab clears the chart's markers)", () => {
+  const done = { status: "done", value: { result: { trades: [] } }, context: { interval: "1h" } } as unknown as Parameters<typeof setTask<"backtest">>[1];
+
+  it("draws a finished run only while a Lab view is on screen, and again when it returns", () => {
+    updatePrefs({ showMarkers: true });
+    setTask("backtest", done);
+    expect(getLabState().viewers).toBe(0);
+    expect(markerRun(getLabState(), true, "1h")).toBeNull(); // result exists, tab not open: no markers
+
+    setLabViewing(1); // the Lab tab opens
+    expect(markerRun(getLabState(), true, "1h")).not.toBeNull();
+
+    setLabViewing(-1); // the user leaves the tab
+    expect(markerRun(getLabState(), true, "1h")).toBeNull();
+
+    setLabViewing(1); // and comes back: restored without a new run
+    expect(markerRun(getLabState(), true, "1h")).toBe(getLabState().backtest);
+    setLabViewing(-1);
+  });
+
+  it("stays on while either the dock tab or the expanded view is open", () => {
+    setLabViewing(1);
+    setLabViewing(1);
+    setLabViewing(-1);
+    expect(markerRun(getLabState(), true, "1h")).not.toBeNull();
+    setLabViewing(-1);
+    expect(markerRun(getLabState(), true, "1h")).toBeNull();
+    expect(getLabState().viewers).toBe(0);
+    setLabViewing(-1); // never negative
+    expect(getLabState().viewers).toBe(0);
+  });
+
+  it("still honours the Markers switch, the timeframe and the focused cell", () => {
+    setLabViewing(1);
+    expect(markerRun(getLabState(), false, "1h")).toBeNull();
+    expect(markerRun(getLabState(), true, "4h")).toBeNull();
+    updatePrefs({ showMarkers: false });
+    expect(markerRun(getLabState(), true, "1h")).toBeNull();
+    updatePrefs({ showMarkers: true });
+    setTask("backtest", { status: "idle" });
+    expect(markerRun(getLabState(), true, "1h")).toBeNull(); // no scorecard or markers before Run
+    setLabViewing(-1);
   });
 });
