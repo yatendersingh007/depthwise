@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { uid } from "@/lib/drawings";
 import { loadJson, saveJson } from "@/lib/storage";
+import { DRAWINGS_UI_KEY } from "@/lib/storageKeys";
 import { DEFAULT_QTY_DECIMALS } from "./geometry";
 import {
   DRAWING_TYPES,
@@ -43,7 +44,7 @@ import type { Interval } from "@/lib/types";
  */
 
 export const DRAWINGS_KEY = "tradeview:drawings";
-export const PREFS_KEY = "tradeview:drawings-ui";
+export const PREFS_KEY = DRAWINGS_UI_KEY;
 const UNDO_LIMIT = 100;
 
 /** Snap strength: off, soft (only when the pointer is near a bar's open, high, low or close) or hard (always). */

@@ -14,7 +14,6 @@ import {
   changeText,
   emptyListMessage,
   indianListing,
-  isCategoryId,
   loadingText,
   nextSort,
   regionUnavailable,
@@ -28,9 +27,9 @@ import {
   type SortKey,
 } from "@/lib/marketLists";
 import { formatPriceFor } from "@/lib/markets";
-import { loadJson, saveJson } from "@/lib/storage";
 import { useVenues } from "@/lib/useVenues";
 import { useWorkspace } from "@/lib/workspace";
+import { DEFAULT_PREFS, readMarketsListPrefs, writeMarketsListPrefs, type Prefs } from "./prefs";
 import { PREFETCH_ROWS, useCategoryRows, useRowQuotes } from "./useMarketList";
 import styles from "./MarketsPanel.module.css";
 
@@ -42,26 +41,6 @@ import styles from "./MarketsPanel.module.css";
  * Long lists (thousands of NSE equities) are windowed: only the rows on screen are rendered, and
  * only their prices are fetched (useMarketList.ts).
  */
-
-const PREFS_KEY = "tradeview:markets";
-interface Prefs {
-  cat: CategoryId;
-  variants: Partial<Record<CategoryId, string>>;
-  sort: Sort | null;
-  chip: Chip;
-}
-const DEFAULT_PREFS: Prefs = { cat: "watchlist", variants: {}, sort: null, chip: "all" };
-
-function readPrefs(): Prefs {
-  const p = loadJson<Partial<Prefs>>(PREFS_KEY, {});
-  const sortOk = p.sort && ["name", "price", "change"].includes(p.sort.key) && ["asc", "desc"].includes(p.sort.dir);
-  return {
-    cat: isCategoryId(p.cat) ? p.cat : "watchlist",
-    variants: p.variants && typeof p.variants === "object" ? p.variants : {},
-    sort: sortOk ? p.sort! : null,
-    chip: p.chip === "gainers" || p.chip === "losers" ? p.chip : "all",
-  };
-}
 
 const CHIPS: { id: Chip; label: string }[] = [
   { id: "all", label: "All" },
@@ -80,11 +59,11 @@ export default function MarketsPanel({ active, onSelect, shown }: { active: stri
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   const [query, setQuery] = useState("");
   // Saved choices load after mount (no SSR mismatch), and are kept per browser.
-  useEffect(() => setPrefs(readPrefs()), []);
+  useEffect(() => setPrefs(readMarketsListPrefs()), []);
   const update = useCallback((patch: Partial<Prefs>) => {
     setPrefs((p) => {
       const next = { ...p, ...patch };
-      saveJson(PREFS_KEY, next);
+      writeMarketsListPrefs(next);
       return next;
     });
   }, []);

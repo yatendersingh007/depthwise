@@ -4,7 +4,7 @@ import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { formatTime } from "@/lib/format";
 import { timezoneOf } from "@/lib/markets";
 import * as paper from "@/lib/paper";
-import { loadJson, saveJson } from "@/lib/storage";
+import { isObject, loadJson, saveJson } from "@/lib/storage";
 import { INTERVAL_SECONDS, type Candle, type Interval } from "@/lib/types";
 import { barAtOrBefore, barCloseTime } from "../chart/time";
 import { REPLAY_BALANCE, SPEEDS, downsample, mergeCandles, nextSpeed, replayStats, runBar, type EquityPoint, type ReplayStats, type Speed } from "./engine";
@@ -114,9 +114,21 @@ export const getReplay = () => session;
 export const subscribeReplay = subscribe;
 export const useReplay = () => useSyncExternalStore(subscribe, getReplay, () => null);
 
+/** Pure: turns any stored value into valid replay preferences (anything unusable falls back to the defaults). */
+export function parseReplayPrefs(stored: unknown): Prefs {
+  const raw: Record<string, unknown> = isObject(stored) ? stored : {};
+  return {
+    speed: SPEEDS.includes(raw.speed as Speed) ? (raw.speed as Speed) : 1,
+    blind: raw.blind === true,
+    results: Array.isArray(raw.results)
+      ? (raw.results as ReplayResult[]).filter((r) => isObject(r) && typeof r.id === "string" && r.stats).slice(0, MAX_RESULTS)
+      : [],
+  };
+}
+
 let remoteOff: (() => void) | null = null;
 
-function getPrefs(): Prefs {
+export function getPrefs(): Prefs {
   if (prefs) return prefs;
   // Drop the cache when cloud sync replaces it, so setPrefs never saves stale results over the pulled ones.
   if (typeof window !== "undefined")
@@ -125,12 +137,7 @@ function getPrefs(): Prefs {
       prefs = null;
       emit();
     });
-  const raw = loadJson<Partial<Prefs>>(REPLAY_KEY, {});
-  prefs = {
-    speed: SPEEDS.includes(raw.speed as Speed) ? (raw.speed as Speed) : 1,
-    blind: raw.blind === true,
-    results: Array.isArray(raw.results) ? raw.results.filter((r) => r && typeof r.id === "string" && r.stats).slice(0, MAX_RESULTS) : [],
-  };
+  prefs = parseReplayPrefs(loadJson<unknown>(REPLAY_KEY, null));
   return prefs;
 }
 

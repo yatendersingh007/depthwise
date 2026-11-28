@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore, type ComponentType } from "react";
 import type { PlanLimits } from "./auth";
 import { onRemoteStateApplied } from "./cloudSync";
-import { loadJson, saveJson } from "./storage";
+import { isObject, loadJson, saveJson } from "./storage";
 
 /**
  * Public API of the account feature for other features: overlay ids, plan feature labels,
@@ -96,9 +96,25 @@ const DEFAULT_PREFS: NotificationPrefs = { sound: true, quietHours: { enabled: f
 let prefs: NotificationPrefs | null = null;
 const prefListeners = new Set<() => void>();
 
+const HHMM = /^\d{2}:\d{2}$/;
+
+/** Pure: turns any stored value into valid preferences (a field of the wrong type falls back to its default). */
+export function parseNotificationPrefs(raw: unknown): NotificationPrefs {
+  const stored = isObject(raw) ? raw : {};
+  const q = isObject(stored.quietHours) ? stored.quietHours : {};
+  const d = DEFAULT_PREFS.quietHours;
+  return {
+    sound: typeof stored.sound === "boolean" ? stored.sound : DEFAULT_PREFS.sound,
+    quietHours: {
+      enabled: typeof q.enabled === "boolean" ? q.enabled : d.enabled,
+      start: typeof q.start === "string" && HHMM.test(q.start) ? q.start : d.start,
+      end: typeof q.end === "string" && HHMM.test(q.end) ? q.end : d.end,
+    },
+  };
+}
+
 function readPrefs(): NotificationPrefs {
-  const stored = loadJson<Partial<NotificationPrefs>>(NOTIFICATION_PREFS_KEY, {});
-  return { ...DEFAULT_PREFS, ...stored, quietHours: { ...DEFAULT_PREFS.quietHours, ...stored.quietHours } };
+  return parseNotificationPrefs(loadJson<unknown>(NOTIFICATION_PREFS_KEY, null));
 }
 
 /** Current preferences (read lazily from storage; safe to call outside React). */

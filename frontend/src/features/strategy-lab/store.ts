@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { loadJson, saveJson } from "@/lib/storage";
+import { AI_STRATEGIES_KEY } from "@/lib/storageKeys";
 import type { BacktestOutput, StrategySource } from "@/lib/strategy/job";
 import { RANK_METRICS, type RankMetric } from "@/lib/strategy/metrics";
 import type { ParamRange } from "@/lib/strategy/optimizer";
@@ -320,8 +321,7 @@ export const selectTrade = (selected: TradeSelection | null) => set({ selected }
 /** Pins a run as "A" (or clears with null). */
 export const pinRun = (pinned: PinnedRun | null) => set({ pinned }, false);
 
-/** Strategies the AI analyst saved (written by features/ai-analyst; read here to open them in the Lab). */
-export const AI_STRATEGIES_KEY = "tradeview:ai-strategies";
+/** Strategies the AI analyst saved (written by features/ai-analyst; read here to open them in the Lab). Key: AI_STRATEGIES_KEY. */
 
 /** Presets the AI analyst saved that are still valid. */
 export function readAiStrategies(): LegacyPreset[] {

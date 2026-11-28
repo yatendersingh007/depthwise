@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
-import { loadJson, saveJson } from "@/lib/storage";
+import { isObject, loadJson, saveJson } from "@/lib/storage";
+import { MARKETS_SETTINGS_KEY } from "@/lib/storageKeys";
 
 /** Markets feature preferences (synced to the account like every tradeview:* key). */
 export interface MarketsSettings {
@@ -14,20 +15,25 @@ export interface MarketsSettings {
   liqMin: number;
 }
 
-const KEY = "tradeview:markets";
+const KEY = MARKETS_SETTINGS_KEY;
 const DEFAULTS: MarketsSettings = { fundingPane: false, oiPane: false, liqScope: "all", liqMin: 0 };
 
 let state: MarketsSettings | null = null;
 const listeners = new Set<() => void>();
 
-function read(): MarketsSettings {
-  const raw = loadJson<Partial<MarketsSettings>>(KEY, {});
+/** Pure: turns any stored value into valid settings (anything unusable falls back to the defaults). */
+export function parseMarketsSettings(stored: unknown): MarketsSettings {
+  const raw: Record<string, unknown> = isObject(stored) ? stored : {};
   return {
     fundingPane: typeof raw.fundingPane === "boolean" ? raw.fundingPane : DEFAULTS.fundingPane,
     oiPane: typeof raw.oiPane === "boolean" ? raw.oiPane : DEFAULTS.oiPane,
     liqScope: raw.liqScope === "pair" ? "pair" : "all",
     liqMin: typeof raw.liqMin === "number" && raw.liqMin >= 0 ? raw.liqMin : DEFAULTS.liqMin,
   };
+}
+
+function read(): MarketsSettings {
+  return parseMarketsSettings(loadJson<unknown>(KEY, null));
 }
 
 export function getMarketsSettings(): MarketsSettings {

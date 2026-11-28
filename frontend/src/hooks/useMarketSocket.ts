@@ -5,6 +5,7 @@ import { WS_URL } from "@/lib/api";
 import { closed, connecting, graceLeftMs, indicatorText, initialConn, nextRetry, opened, quickRetry, type ConnState, type SocketStatus } from "@/lib/connection";
 import { accessOfFrame, type IndiaAccess } from "@/lib/indianData";
 import { feedMetaOf, parseSymbol, type FeedMeta } from "@/lib/markets";
+import { callAll, parseFrame } from "@/lib/socketDispatch";
 import type { BookLevel, Candle, Interval, MarketTrade, ServerMessage, Ticker } from "@/lib/types";
 
 type Status = SocketStatus;
@@ -112,12 +113,19 @@ class MarketSocket {
       for (const { sub } of this.listeners.values()) this.send("sub", sub);
     };
     ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data) as ServerMessage;
-      if (this.routeAccess(msg)) return;
-      // Feature channels get their own refusals; stream listeners only ever see their message types.
-      const err = featureError(msg);
-      const key = err ? `${err.channel}:${err.symbol}` : messageKey(msg);
-      this.listeners.get(key)?.fns.forEach((fn) => fn(msg));
+      // A malformed or unexpected frame must never take the socket (or the other listeners) down.
+      const msg = parseFrame(ev.data) as ServerMessage | null;
+      if (msg == null) return;
+      try {
+        if (this.routeAccess(msg)) return;
+        // Feature channels get their own refusals; stream listeners only ever see their message types.
+        const err = featureError(msg);
+        const key = err ? `${err.channel}:${err.symbol}` : messageKey(msg);
+        const entry = this.listeners.get(key);
+        if (entry) callAll(entry.fns, msg);
+      } catch (e) {
+        console.error("Dropped a malformed socket frame", e);
+      }
     };
     ws.onclose = () => {
       this.ws = null;
@@ -132,7 +140,8 @@ class MarketSocket {
     const m = msg as { type?: unknown; channel?: unknown; symbol?: unknown; exchange?: unknown };
     if (m.type === "error" && typeof m.channel === "string" && STREAM_CHANNELS.has(m.channel) && typeof m.symbol === "string") {
       const code = accessOfFrame(msg, m.symbol);
-      if (code) this.accessListeners.get(`${m.channel}:${m.symbol}`)?.forEach((fn) => fn(code));
+      const fns = this.accessListeners.get(`${m.channel}:${m.symbol}`);
+      if (code && fns) callAll(fns, code);
       return true;
     }
     if (m.type === "upstream" && typeof m.exchange === "string") {
@@ -140,7 +149,7 @@ class MarketSocket {
         const symbol = key.slice(key.indexOf(":") + 1);
         if (parseSymbol(symbol).exchange !== m.exchange) continue;
         const code = accessOfFrame(msg, symbol);
-        if (code) fns.forEach((fn) => fn(code));
+        if (code) callAll(fns, code);
       }
       return true;
     }

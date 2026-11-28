@@ -1,4 +1,5 @@
 import { formatPrice } from "@/lib/format";
+import { isArray, isObject } from "@/lib/storage";
 import type { Interval, PriceAlert } from "@/lib/types";
 import { describeCondition, isRangeOp, previewMessage } from "./describe";
 import { directionFor } from "./level";
@@ -41,6 +42,14 @@ export type LocalAlert = PriceAlert & {
   lastFiredAt?: number;
   fireCount?: number;
 };
+
+/** Pure: keeps the stored entries that look like a device alert (an object with a string id, a string symbol and a number price). */
+export function parseLocalAlerts(raw: unknown): LocalAlert[] {
+  if (!isArray(raw)) return [];
+  return raw.filter(
+    (a): a is LocalAlert => isObject(a) && typeof a.id === "string" && typeof a.symbol === "string" && typeof a.price === "number",
+  );
+}
 
 /** Floor between two firings of a repeating device alert, whatever its cooldown (as on the server). */
 export const LOCAL_MIN_REFIRE_MS = 5_000;

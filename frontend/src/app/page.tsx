@@ -39,7 +39,7 @@ import GridResize from "@/features/layouts-replay/layouts/GridResize";
 import { useDockTabs, useRailGroups, useSidebarTabs, useTopBarActions } from "@/lib/registry";
 import { getCanvasModes, indicatorsEditable, shownOrderLines, useCanvasModes } from "@/lib/canvasModes";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
-import { loadJson, saveJson } from "@/lib/storage";
+import { loadJson, onSaveFailed, saveJson } from "@/lib/storage";
 import { setTheme, useTheme } from "@/lib/theme";
 import { clampFocus, restoreLayoutFocus, storedObject } from "./workspace";
 import { WorkspaceProvider, type ChartHandle, type Workspace } from "@/lib/workspace";
@@ -220,6 +220,20 @@ export default function Home() {
       return changed ? next : cs;
     });
   }, [charts, venues]);
+
+  // Storage full or blocked: say so once in a while (the key makes repeats replace the earlier toast).
+  useEffect(
+    () =>
+      onSaveFailed(() =>
+        toasts.push({
+          kind: "error",
+          key: "save-failed",
+          title: "Could not save settings on this device",
+          body: "Storage is full or blocked, so recent changes may be lost.",
+        }),
+      ),
+    [toasts.push],
+  );
 
   useEffect(() => {
     if (hydrated) saveJson(STORAGE_KEY, { charts, layout, active, watchlist, sideTab, bottom });

@@ -135,6 +135,9 @@ export function dhanRow(r: { symbol: string; name?: string; listing?: string; ex
   return { symbol: r.symbol, code: sym.replace(/\.BSE$/, ""), name: r.name && r.name.toUpperCase() !== sym ? r.name : "", quote: "" };
 }
 
+/** The same rows with a quote asset marker (MCX contracts are priced in INR, which Dhan's listing does not say). */
+export const withQuote = (rows: readonly ListRow[], quote: string): ListRow[] => rows.map((r) => ({ ...r, quote }));
+
 // ---- Default orders ----------------------------------------------------------------------------
 
 /** Indian indices in the order traders look for them; the rest follow alphabetically. */

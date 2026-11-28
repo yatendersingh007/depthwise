@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { onRemoteStateApplied } from "./cloudSync";
 import { loadJson, saveJson } from "./storage";
+import { DRAWINGS_UI_KEY } from "./storageKeys";
 
 /**
  * Canvas-wide hide and lock switches, each with its own scope. Drawings,
@@ -11,7 +12,7 @@ import { loadJson, saveJson } from "./storage";
 
 export const CANVAS_MODES_KEY = "tradeview:canvas-modes";
 /** Where the drawing flags lived before scopes existed; read once as a fallback. */
-const LEGACY_PREFS_KEY = "tradeview:drawings-ui";
+const LEGACY_PREFS_KEY = DRAWINGS_UI_KEY;
 
 export const HIDE_SCOPES = ["drawings", "indicators", "positions"] as const;
 export const LOCK_SCOPES = ["drawings", "indicators"] as const;

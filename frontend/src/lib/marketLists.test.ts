@@ -22,6 +22,7 @@ import {
   underlyingOf,
   US_PERP_REGION_BLOCKED,
   windowOf,
+  withQuote,
   type ListRow,
   type RowQuote,
 } from "./marketLists";
@@ -292,3 +293,16 @@ describe("switching category", () => {
   });
 });
 
+
+describe("withQuote", () => {
+  it("marks MCX rows with their quote asset without touching the other fields", () => {
+    const base = dhanRow({ symbol: "DHAN:GOLD-DEC26-FUT", name: "GOLD DEC FUT", listing: "MCX", expiry: "2026-12-04" });
+    const [marked] = withQuote([base], "INR");
+    expect(marked.quote).toBe("INR");
+    expect(marked.suffix).toBe(base.suffix);
+    expect(marked.name).toBe(base.name);
+    expect(marked.code).toBe(base.code);
+    // dhanRow itself still leaves the quote empty (NSE, index and future rows rely on it).
+    expect(base.quote).toBe("");
+  });
+});

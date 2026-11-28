@@ -17,6 +17,7 @@ import {
   snapshotProgress,
   underlyingOf,
   US_PRIORITY,
+  withQuote,
   type CategoryId,
   type ListRow,
   type Progress,
@@ -102,7 +103,7 @@ export function loadCategory(cat: CategoryId, variant: string, india: boolean): 
       return once(`commodities:${india}`, async () => {
         const [perps, mcx] = await Promise.all([binanceListing("perp"), india ? fetchListing("dhan", indianListing("commodities", variant)!) : Promise.resolve([])]);
         const binance = prioritized(perps.filter((s) => s.assetClass === "commodity").map(binanceRow), BINANCE_COMMODITY_PRIORITY);
-        const indian = prioritized(dhanRows(mcx), MCX_PRIORITY, (r) => underlyingOf(r.symbol), (a, b) => underlyingOf(a.symbol).localeCompare(underlyingOf(b.symbol)));
+        const indian = prioritized(withQuote(dhanRows(mcx), "INR"), MCX_PRIORITY, (r) => underlyingOf(r.symbol), (a, b) => underlyingOf(a.symbol).localeCompare(underlyingOf(b.symbol)));
         return [...binance, ...indian];
       });
     case "indices":

@@ -9,6 +9,7 @@ import {
   localMet,
   localNotice,
   markLocalFired,
+  parseLocalAlerts,
   ruleMet,
   shouldFireLocal,
   type LocalAlert,
@@ -143,5 +144,23 @@ describe("price-scale bell placement", () => {
     expect(bellPlacement({ ...base, last: null, lastY: null })).toBeNull();
     expect(bellPlacement({ ...base, hover: { y: 5, price: 105 } })).toBeNull();
     expect(bellPlacement({ ...base, hover: { y: 100, price: -1 } })).toBeNull();
+  });
+});
+
+describe("parseLocalAlerts", () => {
+  const good = { id: "a1", symbol: "BTCUSDT", price: 100, direction: "above", createdAt: 1 };
+
+  it.each([
+    ["null", null],
+    ["an object", {}],
+    ["a string", "x"],
+    ["a number", 7],
+  ])("returns an empty list for %s", (_name, raw) => {
+    expect(parseLocalAlerts(raw)).toEqual([]);
+  });
+
+  it("keeps well-formed entries and drops null and wrong-typed ones", () => {
+    const raw = [good, null, 5, "x", [], { ...good, id: 3 }, { ...good, symbol: null }, { ...good, price: "100" }, { ...good, id: "a2" }];
+    expect(parseLocalAlerts(raw).map((a) => a.id)).toEqual(["a1", "a2"]);
   });
 });

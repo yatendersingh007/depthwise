@@ -5,18 +5,16 @@ import { addDrawings, clearGhost, removeDrawings, showGhost, useDrawings } from 
 import { fetchKlines, fetchTickers } from "@/lib/api";
 import { runBacktest, type BacktestStats } from "@/lib/backtest";
 import { formatPct, formatPrice } from "@/lib/format";
-import { loadJson, saveJson } from "@/lib/storage";
 import { openInStrategyLab } from "@/features/strategy-lab/store";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { Icon } from "@/components/shell/Icon";
+import { saveStrategy } from "./savedStrategies";
 import { KIND_LABELS, pricesOf, proposalDrawings } from "./drawingProposal";
 import { describeParams, strategyLabel, toBacktestSettings, type AlertProposal, type DrawingProposal, type StrategySpec } from "./spec";
 import type { ProposalItem } from "./useCopilot";
 import styles from "./ai.module.css";
 
-/** Strategies saved from the copilot (cloud-synced like every tradeview:* key). */
-export const SAVED_STRATEGIES_KEY = "tradeview:ai-strategies";
 const PREVIEW_BARS = 1000;
 
 type CardState = ProposalItem["state"];
@@ -115,8 +113,7 @@ export function StrategyCard({ spec, state, onState }: { spec: StrategySpec; sta
   };
 
   const save = () => {
-    const saved = loadJson<StrategySpec[]>(SAVED_STRATEGIES_KEY, []).filter((s) => s.name !== spec.name);
-    saveJson(SAVED_STRATEGIES_KEY, [...saved, spec]);
+    saveStrategy(spec);
     ws.notify({ kind: "fill", title: "Strategy saved", body: spec.name });
     onState("accepted");
   };

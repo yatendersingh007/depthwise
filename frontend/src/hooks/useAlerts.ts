@@ -11,7 +11,7 @@ import { fetchTickers } from "@/lib/api";
 import type { PriceAlert } from "@/lib/types";
 import { addPriceAlert, freshStreamedPrice, type AddAlertOptions, type AddedTo, type LocalAlert, type StreamedPrice } from "@/features/server-alerts/addAlert";
 import { firingFeedback } from "@/features/server-alerts/describe";
-import { localExpired, localMet, localNotice, markLocalFired, shouldFireLocal } from "@/features/server-alerts/local";
+import { localExpired, localMet, localNotice, markLocalFired, parseLocalAlerts, shouldFireLocal } from "@/features/server-alerts/local";
 import { noteFirings } from "@/features/server-alerts/unseen";
 import { useSession } from "@/features/server-alerts/session";
 import {
@@ -77,7 +77,7 @@ export function useAlerts(notify: Notify) {
 
   useEffect(() => {
     const restore = () => {
-      const list = loadJson<LocalAlert[]>(STORAGE_KEY, []);
+      const list = parseLocalAlerts(loadJson<unknown>(STORAGE_KEY, []));
       localRef.current = list;
       setLocal(list);
     };

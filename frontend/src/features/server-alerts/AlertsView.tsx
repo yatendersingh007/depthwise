@@ -26,6 +26,7 @@ import {
 } from "./describe";
 import { EDITOR_OVERLAY_ID, editorTitle, type EditorData } from "./editorData";
 import { AlertIcon } from "./icons";
+import { DEFAULT_LIST_PREFS, LIST_PREFS_KEY, readListPrefs, type ListPrefs } from "./listPrefs";
 import { describeLocal, type LocalAlert } from "./local";
 import QuickAdd, { focusQuickAdd } from "./QuickAdd";
 import ServerAlertCard from "./ServerAlertCard";
@@ -34,14 +35,6 @@ import type { BulkAction } from "./types";
 import s from "./alerts.module.css";
 
 const PREPROMPT_KEY = "tradeview:alerts.notify-preprompt-dismissed";
-/** Sort order and the current-symbol filter, remembered in this browser. */
-const LIST_PREFS_KEY = "tradeview:alerts.list-prefs";
-
-interface ListPrefs {
-  sort: AlertSort;
-  thisSymbol: boolean;
-}
-
 const BULK_LABEL: Record<BulkAction, string> = { pause: "Pause", resume: "Resume", delete_inactive: "Delete inactive" };
 
 export default function AlertsView({ p, signedIn }: { p: ManagerProps; signedIn: boolean }) {
@@ -51,14 +44,13 @@ export default function AlertsView({ p, signedIn }: { p: ManagerProps; signedIn:
   const sortId = useId();
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
-  const [prefs, setPrefs] = useState<ListPrefs>({ sort: "newest", thisSymbol: false });
+  const [prefs, setPrefs] = useState<ListPrefs>(DEFAULT_LIST_PREFS);
   const [prepromptDismissed, setPrepromptDismissed] = useState(true);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => {
-    setPrepromptDismissed(loadJson<boolean>(PREPROMPT_KEY, false));
-    const saved = loadJson<Partial<ListPrefs>>(LIST_PREFS_KEY, {});
-    setPrefs((cur) => ({ sort: SORTS.includes(saved.sort as AlertSort) ? (saved.sort as AlertSort) : cur.sort, thisSymbol: saved.thisSymbol === true }));
+    setPrepromptDismissed(loadJson<unknown>(PREPROMPT_KEY, false) === true);
+    setPrefs(readListPrefs());
   }, []);
   const setPref = (patch: Partial<ListPrefs>) =>
     setPrefs((cur) => {
