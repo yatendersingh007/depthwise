@@ -1,3 +1,4 @@
+import { PROD_LOGIN_LIMIT, PROD_REGISTER_LIMIT } from "./auth/rateLimit.js";
 import { createServer } from "node:http";
 import type { Request } from "express";
 import { startAlertEngine } from "./alerts/service.js";
@@ -59,8 +60,8 @@ const ctx: AppContext = {
     sessionTtlMs: 30 * 24 * 3600_000,
     cookieSecure: IS_PROD,
     bcryptRounds: 12,
-    loginLimit: E2E ? e2eLimit : { windowMs: 15 * 60_000, max: 10 },
-    registerLimit: E2E ? e2eLimit : { windowMs: 60 * 60_000, max: 5 },
+    loginLimit: E2E ? e2eLimit : PROD_LOGIN_LIMIT,
+    registerLimit: E2E ? e2eLimit : PROD_REGISTER_LIMIT,
     ...(E2E ? { mailLimit: e2eLimit, accountMailLimit: e2eLimit, takenEmailLimit: e2eLimit } : {}),
   },
   frontendOrigins: FRONTEND_ORIGINS,

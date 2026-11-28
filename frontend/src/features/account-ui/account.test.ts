@@ -111,3 +111,13 @@ describe("checkCredentials (noValidate sign-in and register)", () => {
     expect(checkCredentials("signin", "a@b.co", "short")).toBeNull(); // sign-in has no length rule
   });
 });
+
+describe("sign-in errors", () => {
+  it("a rate-limited attempt (429) says to wait a few minutes, matching the server's 15 minute window", async () => {
+    const { ApiError } = await import("@/lib/api");
+    const { toFormError } = await import("./api");
+    const out = toFormError(new ApiError(429, "Too many attempts. Try again later."));
+    expect(out.message).toBe("Too many attempts. Wait a few minutes and try again.");
+    expect(out.message).not.toMatch(/a minute/);
+  });
+});

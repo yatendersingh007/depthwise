@@ -3,6 +3,10 @@ import type { RateLimitSettings } from "../context.js";
 
 const SWEEP_AT = 5000;
 
+/** What production runs with (index.ts); a test holds the real login limit to these values. */
+export const PROD_LOGIN_LIMIT: RateLimitSettings = { windowMs: 15 * 60_000, max: 10 };
+export const PROD_REGISTER_LIMIT: RateLimitSettings = { windowMs: 60 * 60_000, max: 5 };
+
 export interface RateLimitOptions {
   /** How many units of the budget a request uses (default 1), e.g. upstream pages it can trigger. */
   cost?: (req: Request) => number;

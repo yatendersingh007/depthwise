@@ -1,3 +1,4 @@
+import { PROD_LOGIN_LIMIT } from "./rateLimit.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startTestApp, TEST_ORIGIN } from "../test/harness.js";
 
@@ -89,6 +90,19 @@ describe("auth", () => {
     const limited = await attempt();
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  it("with the production login limit, the 11th wrong password in 15 minutes is a 429 with a readable message", async () => {
+    await app.close();
+    app = await startTestApp({ loginLimit: PROD_LOGIN_LIMIT });
+    const c = app.client();
+    const attempt = () => c.post("/api/auth/login", { email: "a@example.com", password: "whatever1" });
+    for (let i = 0; i < PROD_LOGIN_LIMIT.max; i++) expect((await attempt()).status).toBe(401);
+    const limited = await attempt();
+    expect(limited.status).toBe(429);
+    expect(limited.body).toEqual({ error: "Too many attempts. Try again later." });
+    expect(Number(limited.headers.get("retry-after"))).toBeLessThanOrEqual(15 * 60);
+    expect(PROD_LOGIN_LIMIT).toEqual({ windowMs: 15 * 60_000, max: 10 });
   });
 
   it("blocks state-changing requests from foreign origins but allows the frontend", async () => {

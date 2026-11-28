@@ -52,7 +52,7 @@ export function toFormError(err: unknown): FormError {
     const fields: Record<string, string> = {};
     const issues = (err.body as { issues?: { path: string; message: string }[] } | undefined)?.issues;
     for (const i of issues ?? []) fields[i.path] ??= i.message;
-    if (err.status === 429) return { message: "Too many attempts. Wait a minute and try again.", fields };
+    if (err.status === 429) return { message: "Too many attempts. Wait a few minutes and try again.", fields };
     if (err.status >= 500) return { message: "The server had a problem. Try again in a moment.", fields };
     return { message: err.message, fields };
   }
