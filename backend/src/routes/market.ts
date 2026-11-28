@@ -2,6 +2,8 @@ import { Router, type Request, type Response } from "express";
 import { readSession } from "../auth/session.js";
 import { isInterval } from "../config.js";
 import type { AppContext } from "../context.js";
+import { newScope, runInScope } from "../brokers/dhan/caller.js";
+import { dhanService } from "../brokers/dhan/service.js";
 import { getCalendar } from "../calendar/calendar.js";
 import { openCacheSeconds } from "../calendar/index.js";
 import { feedStamp, getAdapter, hasAdapter, instrumentOf, isExchange, isVenueEnabled, PROVIDERS } from "../exchanges/index.js";
@@ -54,6 +56,16 @@ function rememberListing(list: object, key: string, body: string) {
 
 export function marketRouter(ctx: AppContext) {
   const market = Router();
+
+  // Who is asking, for the shared Dhan budgets (brokers/dhan/caller.ts): anonymous visitors may use only part of them,
+  // and the upstream calls the request makes are counted for the per IP limiter. Worked out only if a Dhan call needs it.
+  market.use((req, _res, next) => {
+    const scope = newScope(() => {
+      const user = readSession(ctx, req)?.user;
+      return !user ? "anonymous" : dhanService().isOwner(user.id) ? "owner" : "member";
+    });
+    runInScope(req, scope, next);
+  });
 
   /** The caller's plan covers `capability` from `exchange`; otherwise answers 403 not_entitled. */
   function allow(req: Request, res: Response, exchange: ExchangeId, capability: Capability): boolean {

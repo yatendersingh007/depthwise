@@ -43,7 +43,7 @@ import { createMailer, mailerFromEnv, mailSettingsFromEnv, transportFor } from "
 import { createTestOutbox } from "./mail/testOutbox.js";
 import { clientIpResolver } from "./http/clientIp.js";
 import { DhanLock, keepDhanLock } from "./brokers/dhan/lock.js";
-import { stopPrevCloseKeepers } from "./brokers/dhan/adapter.js";
+import { stopPrevCloseKeepers, stopQuoteSnapshots } from "./brokers/dhan/adapter.js";
 import { startPlanWatch } from "./brokers/dhan/planWatch.js";
 import { dhanService } from "./brokers/dhan/service.js";
 import { startDataJobs } from "./providers/data/services.js";
@@ -213,6 +213,7 @@ function shutdown(signal: string, exitCode = 0) {
     ["candle cache sweep", stopCandleCacheSweep],
     ["screener", stopScreener],
     ["previous-close keepers", stopPrevCloseKeepers],
+    ["dhan quote snapshots", stopQuoteSnapshots],
     ["dhan feeds", () => dhanService().close()],
     // Early, so a replacement process can take the Dhan login while this one drains its connections.
     ["dhan lock", () => {

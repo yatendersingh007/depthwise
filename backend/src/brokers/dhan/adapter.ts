@@ -1,9 +1,12 @@
 import { UpstreamError } from "../../exchanges/http.js";
 import type { ExchangeAdapter, MarketSymbol, StreamTopic, Ticker } from "../../exchanges/types.js";
+import { currentCaller } from "./caller.js";
 import { topicOf } from "./feed.js";
 import { DHAN_INTERVALS, fetchKlines, fetchQuotes, isDhanInterval, knownPreviousClose, previousClose, quoteDepth, quoteSessionDate, quoteTicker, type QuoteRow } from "./history.js";
 import type { DhanInstrument } from "./instruments.js";
 import { PrevCloseKeeper } from "./prevCloseKeeper.js";
+import { dhanPublicFeedActive } from "./provider.js";
+import { QuoteSnapshots } from "./quoteSnapshot.js";
 import { PrevCloseFiller, QuoteBatcher } from "./quotes.js";
 import type { DhanSession } from "./session.js";
 import { dhanService } from "./service.js";
@@ -28,7 +31,7 @@ export const PREV_CLOSE_FETCH_MAX = 20;
 export const MAX_SNAPSHOT_SYMBOLS = 10_000;
 
 /** One batcher and previous-close filler per Dhan login: every visitor of the public feed shares them. */
-const perLogin = new Map<string, { session: DhanSession; batcher: QuoteBatcher; filler: PrevCloseFiller; keeper: PrevCloseKeeper }>();
+const perLogin = new Map<string, { session: DhanSession; batcher: QuoteBatcher; filler: PrevCloseFiller; keeper: PrevCloseKeeper; snapshots: QuoteSnapshots }>();
 let fillGapMs: number | undefined;
 /**
  * Background previous-close reads: one per this long, so at most 2 a second (120 a minute) against
@@ -41,10 +44,17 @@ const PREV_FILL_QUEUE_MAX = 8000;
 function forLogin(session: DhanSession) {
   const have = perLogin.get(session.fingerprint);
   if (have && have.session === session) return have;
-  const batcher = new QuoteBatcher((list, priority) => fetchQuotes(session, list, priority));
+  const batcher = new QuoteBatcher((list, priority, caller) => fetchQuotes(session, list, priority, caller));
   const filler = new PrevCloseFiller({ gapMs: fillGapMs ?? PREV_FILL_GAP_MS, backoffMs: fillGapMs, max: PREV_FILL_QUEUE_MAX });
   const keeper = new PrevCloseKeeper(session, batcher, filler, () => dhanService().instruments.all());
-  const made = { session, batcher, filler, keeper };
+  // The licensed public feed's list quotes: refreshed by the server on its own clock, read by every visitor.
+  const snapshots = new QuoteSnapshots({
+    quotes: (list, priority, caller) => batcher.get(list, priority, caller),
+    now: () => session.now(),
+    active: dhanPublicFeedActive,
+    ...snapshotTiming,
+  });
+  const made = { session, batcher, filler, keeper, snapshots };
   perLogin.set(session.fingerprint, made);
   return made;
 }
@@ -55,12 +65,26 @@ export function stopPrevCloseKeepers(): void {
     l.filler.stop();
   }
 }
+/** Shutdown: stops every login's periodic quote snapshot refresh (the timer and the lists it keeps). */
+export function stopQuoteSnapshots(): void {
+  for (const l of perLogin.values()) l.snapshots.stop();
+}
+/** Tests: periods of the shared quote snapshot refresh (default 5 s open, 60 s closed) for logins made after this. */
+let snapshotTiming: { openMs?: number; closedMs?: number } = {};
+export const setQuoteSnapshotTiming = (t: { openMs?: number; closedMs?: number } | undefined) => {
+  stopQuoteSnapshots();
+  snapshotTiming = t ?? {};
+  perLogin.clear();
+};
+/** The login's shared quote snapshots (tests read their state). */
+export const quoteSnapshotsFor = (session: DhanSession): QuoteSnapshots => forLogin(session).snapshots;
 /** The login's previous-close keeper (tests read its stats). */
 export const prevCloseKeeperFor = (session: DhanSession): PrevCloseKeeper => forLogin(session).keeper;
 export const quoteBatcherFor = (session: DhanSession): QuoteBatcher => forLogin(session).batcher;
 /** Tests: the gap between background previous-close reads (default 1 s). */
 export const setPrevCloseFillGap = (ms: number | undefined) => {
   fillGapMs = ms;
+  stopQuoteSnapshots();
   perLogin.clear();
 };
 
@@ -127,7 +151,11 @@ export const dhanAdapter: ExchangeAdapter = {
     const login = forLogin(feed.session);
     // Whole-universe previous closes are kept ready in the background; this request never waits for them.
     if (svc.keepPrevCloses) login.keeper.poke();
-    const quotes = await login.batcher.get(insts);
+    // Public feed: rows the shared refresh already holds are read as they are; only the rest is asked of Dhan.
+    const held = feed.shared ? login.snapshots.peek(insts) : null;
+    const rest = held?.size ? insts.filter((i) => !held.has(i)) : insts;
+    const fetched = rest.length ? await login.batcher.get(rest) : null;
+    const quotes = held?.size ? new Map([...held, ...(fetched ?? [])]) : fetched!;
     const fetchPrev = insts.length <= PREV_CLOSE_FETCH_MAX;
     // The change is measured from the previous session's close (cached per instrument per day).
     const rows = await Promise.all(
@@ -144,13 +172,25 @@ export const dhanAdapter: ExchangeAdapter = {
   async snapshot(symbols, ctx) {
     const svc = dhanService();
     const feed = svc.resolve(ctx?.userId);
-    const insts = (await Promise.all(symbols.slice(0, MAX_SNAPSHOT_SYMBOLS).map((s) => svc.instruments.get(s)))).filter((i): i is DhanInstrument => !!i);
-    if (!insts.length) return { tickers: [], pending: 0 };
+    const wanted = symbols.slice(0, MAX_SNAPSHOT_SYMBOLS);
+    const resolve = async () => (await Promise.all(wanted.map((s) => svc.instruments.get(s)))).filter((i): i is DhanInstrument => !!i);
     const login = forLogin(feed.session);
     if (svc.keepPrevCloses) login.keeper.poke();
+    let insts: DhanInstrument[];
+    let quotes: Map<DhanInstrument, QuoteRow>;
+    if (feed.shared) {
+      // Public feed: every visitor reads the list the server refreshes on its own clock (quoteSnapshot.ts); a visitor's read never
+      // asks Dhan again, so the quote calls spent do not grow with the visitors. Only the first read of a list fills it.
+      if (!wanted.length) return { tickers: [], pending: 0 };
+      ({ insts, quotes } = await login.snapshots.read(wanted, resolve, currentCaller()));
+    } else {
+      insts = await resolve();
+      if (!insts.length) return { tickers: [], pending: 0 };
+      // The whole listing in the shared batcher: calls of 1000, interactive first, rows younger than its TTL served from cache.
+      quotes = await login.batcher.get(insts);
+    }
+    if (!insts.length) return { tickers: [], pending: 0 };
     const now = Date.now();
-    // The whole listing in the shared batcher: calls of 1000, interactive first, rows younger than its TTL served from cache.
-    const quotes = await login.batcher.get(insts);
     const tickers: Ticker[] = [];
     let pending = 0;
     // Newest request is read first by the filler: queue from the bottom of the list up, so its top comes first.

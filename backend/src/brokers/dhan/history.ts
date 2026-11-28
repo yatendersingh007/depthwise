@@ -3,6 +3,7 @@ import type { Interval } from "../../config.js";
 import type { Priority } from "../../providers/budget.js";
 import type { Candle, Depth, KlineQuery, Ticker } from "../../exchanges/types.js";
 import type { DhanInstrument } from "./instruments.js";
+import type { Caller } from "./caller.js";
 import type { Segment } from "./packets.js";
 import type { DhanSession } from "./session.js";
 import { aggregate, AGGREGATED, isAggregated } from "./sessionBars.js";
@@ -261,10 +262,10 @@ export function quoteTicker(symbol: string, q: QuoteRow, prevClose: number | nul
 }
 
 /** Full quotes for many instruments in one call (at most 1000). */
-export async function fetchQuotes(session: DhanSession, list: DhanInstrument[], priority: Priority = "interactive"): Promise<Map<DhanInstrument, QuoteRow>> {
+export async function fetchQuotes(session: DhanSession, list: DhanInstrument[], priority: Priority = "interactive", caller?: Caller): Promise<Map<DhanInstrument, QuoteRow>> {
   const body: Partial<Record<Segment, number[]>> = {};
   for (const i of list) (body[i.segment] ??= []).push(Number(i.securityId));
-  const res = await session.api<QuoteAnswer>("quote", "POST", "/marketfeed/quote", body, priority);
+  const res = await session.api<QuoteAnswer>("quote", "POST", "/marketfeed/quote", body, priority, caller);
   const out = new Map<DhanInstrument, QuoteRow>();
   for (const i of list) {
     const row = res.data?.[i.segment]?.[i.securityId];

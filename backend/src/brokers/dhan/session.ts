@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { BrokerAccessError } from "../../exchanges/errors.js";
 import { UpstreamError } from "../../exchanges/http.js";
 import { BudgetExhaustedError, RateBudget, type Priority } from "../../providers/budget.js";
+import { ANONYMOUS_SHARE, chargeUpstream, currentCaller, type Caller } from "./caller.js";
 import { DhanApiError, DhanLoginError, dhanApi, fetchProfile, generateAccessToken, type DhanFetch, type DhanProfile } from "./client.js";
 import { safeMessage } from "./redact.js";
 import type { PrevCloseStore } from "./prevCloseStore.js";
@@ -155,6 +156,12 @@ export class DhanSession {
   private readonly quotePace: Pacer;
   readonly dataBudget: RateBudget;
   readonly quoteBudget: RateBudget;
+  /**
+   * What anonymous visitors may spend together: ANONYMOUS_SHARE of each budget. Their calls count here
+   * and in the budget above, so the other half is always left for signed-in users and the owner.
+   */
+  readonly anonData: RateBudget;
+  readonly anonQuote: RateBudget;
   /** Number of logins made (diagnostics and tests). */
   logins = 0;
   /** Epoch ms of the last sign-in this session made itself (null when the token came from the saved token file). */
@@ -174,6 +181,8 @@ export class DhanSession {
     this.quotePace = new Pacer(pace.quote, this.now);
     this.dataBudget = new RateBudget("Dhan", { perMinute: 300, perDay: 100_000 }, this.now);
     this.quoteBudget = new RateBudget("Dhan quotes", { perMinute: 60 }, this.now);
+    this.anonData = new RateBudget("Dhan (anonymous visitors)", { perMinute: 300 * ANONYMOUS_SHARE, perDay: 100_000 * ANONYMOUS_SHARE }, this.now);
+    this.anonQuote = new RateBudget("Dhan quotes (anonymous visitors)", { perMinute: 60 * ANONYMOUS_SHARE }, this.now);
     if (cred.mode === "token" && cred.accessToken) {
       this.current = { token: cred.accessToken, expiresAt: cred.tokenExpiresAt ?? Number.POSITIVE_INFINITY };
     } else if (deps.savedToken && deps.savedToken.expiresAt - this.now() > RENEW_BEFORE_MS) {
@@ -257,11 +266,23 @@ export class DhanSession {
   /**
    * One REST call. `kind` picks the budget and pacing (Data APIs 5/s, Quote APIs 1/s). A call
    * refused for a bad token signs in again and is retried once (TOTP mode).
+   *
+   * `caller` says whose request this is (default: the request being served, else the server itself).
+   * An anonymous interactive call must fit the anonymous share as well as the budget; the owner's, a
+   * signed-in user's and the server's own calls are never counted against that share. A call made
+   * with no `caller` also counts toward the request's upstream calls (the per IP limiter bills them).
    */
-  async api<T>(kind: "data" | "quote", method: "GET" | "POST", path: string, body?: unknown, priority: Priority = "interactive"): Promise<T> {
+  async api<T>(kind: "data" | "quote", method: "GET" | "POST", path: string, body?: unknown, priority: Priority = "interactive", caller?: Caller): Promise<T> {
     const budget = kind === "quote" ? this.quoteBudget : this.dataBudget;
     const pace = kind === "quote" ? this.quotePace : this.dataPace;
+    const anon = priority === "interactive" && (caller ?? currentCaller()) === "anonymous" ? (kind === "quote" ? this.anonQuote : this.anonData) : null;
+    if (anon) {
+      const { waitMs, window } = anon.check(1, priority);
+      if (waitMs > 0) throw new BudgetExhaustedError(anon.name, waitMs, window ?? "minute");
+    }
     budget.take(1, priority);
+    anon?.record(1);
+    if (caller === undefined && priority === "interactive") chargeUpstream(1);
     await pace.wait(priority);
     const started = this.now();
     for (let attempt = 0; ; attempt++) {

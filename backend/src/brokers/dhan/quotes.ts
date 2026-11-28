@@ -1,5 +1,6 @@
 import { UpstreamError } from "../../exchanges/http.js";
 import type { Priority } from "../../providers/budget.js";
+import { chargeUpstream, currentCaller, type Caller } from "./caller.js";
 import type { DhanInstrument } from "./instruments.js";
 import type { QuoteRow } from "./history.js";
 
@@ -21,6 +22,8 @@ export interface QuoteBatcherOptions {
   now?: () => number;
 }
 
+/** `anon`: every requester at the entry's best priority is an anonymous visitor (its call is billed to their share). */
+type Entry = { inst: DhanInstrument; waiters: Waiter[]; priority: Priority; anon: boolean };
 type Waiter = { resolve: (row: QuoteRow | null) => void; reject: (err: unknown) => void };
 const RANK: Record<Priority, number> = { interactive: 0, alerts: 1, background: 2 };
 
@@ -39,7 +42,7 @@ const keyOf = (i: DhanInstrument) => `${i.segment}:${i.securityId}`;
 
 export class QuoteBatcher {
   private readonly cache = new Map<string, { at: number; row: QuoteRow | null }>();
-  private readonly pending = new Map<string, { inst: DhanInstrument; waiters: Waiter[]; priority: Priority }>();
+  private readonly pending = new Map<string, Entry>();
   private running = false;
   private readonly ttlMs: number;
   private readonly maxBatch: number;
@@ -61,7 +64,7 @@ export class QuoteBatcher {
   }
 
   constructor(
-    private readonly fetchQuotes: (list: DhanInstrument[], priority: Priority) => Promise<Map<DhanInstrument, QuoteRow>>,
+    private readonly fetchQuotes: (list: DhanInstrument[], priority: Priority, caller: Caller) => Promise<Map<DhanInstrument, QuoteRow>>,
     opts: QuoteBatcherOptions = {},
   ) {
     this.ttlMs = opts.ttlMs ?? QUOTE_TTL_MS;
@@ -73,21 +76,26 @@ export class QuoteBatcher {
    * Quotes for `list` (instruments Dhan returned nothing for are left out). The answer is shared with
    * any caller that asks for the same list at the same priority while it is still being fetched, so
    * the result must be read, not changed.
+   *
+   * `caller` is whose request it is (default: the request being served; the server's own for anything
+   * below interactive priority). An anonymous visitor's rows are fetched against the anonymous share
+   * of the quote budget (session.ts), and the upstream calls the request needs are counted against it.
    */
-  get(list: readonly DhanInstrument[], priority: Priority = "interactive"): Promise<Map<DhanInstrument, QuoteRow>> {
+  get(list: readonly DhanInstrument[], priority: Priority = "interactive", caller: Caller = priority === "interactive" ? currentCaller() : "system"): Promise<Map<DhanInstrument, QuoteRow>> {
     // Short lists are cheap to wait for and are not worth keying; the big ones are what pile up.
-    if (list.length < COALESCE_FROM) return this.load(list, priority);
-    const key = `${priority}|${list.length}|${list.map(keyOf).join(",")}`;
+    if (list.length < COALESCE_FROM) return this.load(list, priority, caller);
+    // An anonymous visitor does not share a pending request with a signed-in one: the call is billed to one or the other.
+    const key = `${priority}|${caller === "anonymous"}|${list.length}|${list.map(keyOf).join(",")}`;
     const running = this.inflight.get(key);
     if (running) return running;
-    const started = this.load(list, priority);
+    const started = this.load(list, priority, caller);
     this.inflight.set(key, started);
     const done = () => this.inflight.delete(key);
     started.then(done, done);
     return started;
   }
 
-  private async load(list: readonly DhanInstrument[], priority: Priority): Promise<Map<DhanInstrument, QuoteRow>> {
+  private async load(list: readonly DhanInstrument[], priority: Priority, caller: Caller): Promise<Map<DhanInstrument, QuoteRow>> {
     const now = this.now();
     const out = new Map<DhanInstrument, QuoteRow>();
     const waits: Promise<void>[] = [];
@@ -102,6 +110,9 @@ export class QuoteBatcher {
       const retryMs = Math.min(60_000, Math.ceil(this.waitingCount / this.maxBatch) * 1100);
       throw new UpstreamError("Dhan", 503, `Dhan quotes are busy; try again in ${Math.ceil(retryMs / 1000)} s`, false, retryMs);
     }
+    // The calls this request will need (the per IP limiter bills a request by what it spends upstream).
+    if (missing && priority === "interactive" && caller !== "system") chargeUpstream(Math.ceil(missing / this.maxBatch));
+    const anon = caller === "anonymous";
     for (const inst of list) {
       const key = keyOf(inst);
       const hit = fresh(key);
@@ -111,9 +122,12 @@ export class QuoteBatcher {
       }
       let entry = this.pending.get(key);
       if (!entry) {
-        entry = { inst, waiters: [], priority };
+        entry = { inst, waiters: [], priority, anon };
         this.pending.set(key, entry);
-      } else if (RANK[priority] < RANK[entry.priority]) entry.priority = priority;
+      } else if (RANK[priority] < RANK[entry.priority]) {
+        entry.priority = priority;
+        entry.anon = anon;
+      } else if (priority === entry.priority) entry.anon &&= anon;
       const waiters = entry.waiters;
       this.waitingCount++;
       waits.push(
@@ -145,11 +159,14 @@ export class QuoteBatcher {
         const batch = [...this.pending.entries()].sort((a, b) => RANK[a[1].priority] - RANK[b[1].priority]).slice(0, this.maxBatch);
         for (const [key] of batch) this.pending.delete(key);
         const best = batch.reduce<Priority>((p, [, e]) => (RANK[e.priority] < RANK[p] ? e.priority : p), "background");
+        // The call is billed to the anonymous share only when every row that made it urgent was an anonymous visitor's.
+        const who: Caller = best !== "interactive" ? "system" : batch.every(([, e]) => RANK[e.priority] > RANK[best] || e.anon) ? "anonymous" : "member";
         try {
           this.calls++;
           const res = await this.fetchQuotes(
             batch.map(([, e]) => e.inst),
             best,
+            who,
           );
           const at = this.now();
           for (const [key, e] of batch) {
