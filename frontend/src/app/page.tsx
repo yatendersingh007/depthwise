@@ -19,7 +19,7 @@ import TopBarMore from "@/components/shell/TopBarMore";
 import { useAlerts } from "@/hooks/useAlerts";
 import { usePaperTrading } from "@/hooks/usePaperTrading";
 import { useToasts } from "@/hooks/useToasts";
-import { onStreamAccess, useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
+import { onStreamAccess, useReconnecting, useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
 import { useIndiaAccessSync, useIndiaVersion } from "@/hooks/useIndiaData";
 import { accessOfError, INDIA_UNAVAILABLE, isIndianSymbol, refusedInBatch } from "@/lib/indianData";
 import { useInstrument, useVenues } from "@/lib/useVenues";
@@ -138,6 +138,7 @@ export default function Home() {
   const topBarActions = useTopBarActions();
   const railGroups = useRailGroups();
   const status = useSocketStatus();
+  const reconnecting = useReconnecting();
   const toasts = useToasts();
   const alerts = useAlerts(toasts.push);
   const unseenFirings = useUnseen();
@@ -434,7 +435,7 @@ export default function Home() {
             onLayout={setLayout}
           />
           <div className="topbar-end">
-            <div className="quote">
+            <div className="quote" data-stale={reconnecting ? "" : undefined}>
               {quote ? (
                 <>
                   <span className="quote-price num">{formatPriceFor(symbol, quote.price)}</span>
@@ -448,6 +449,11 @@ export default function Home() {
                 </span>
               ) : (
                 <span className="skeleton skeleton-text quote-skeleton" />
+              )}
+              {reconnecting && (
+                <span className="badge badge-warn conn-pill" role="status" title="The live connection dropped. Prices shown are the last ones received.">
+                  {reconnecting}
+                </span>
               )}
             </div>
             <TopBarMore>

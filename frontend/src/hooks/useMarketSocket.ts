@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { WS_URL } from "@/lib/api";
+import { closed, connecting, graceLeftMs, indicatorText, initialConn, nextRetry, opened, quickRetry, type ConnState, type SocketStatus } from "@/lib/connection";
 import { accessOfFrame, type IndiaAccess } from "@/lib/indianData";
 import { feedMetaOf, parseSymbol, type FeedMeta } from "@/lib/markets";
 import type { BookLevel, Candle, Interval, MarketTrade, ServerMessage, Ticker } from "@/lib/types";
 
-type Status = "connecting" | "open" | "closed";
+type Status = SocketStatus;
 /** `symbol` is a market id (see lib/markets.ts); mark/liquidations take the plain Binance USD-M symbol or "ALL". */
 export type StreamSub =
   | { channel: "kline"; symbol: string; interval: Interval }
@@ -64,14 +65,36 @@ class MarketSocket {
   private ws: WebSocket | null = null;
   private listeners = new Map<string, { sub: Sub; fns: Set<Listener> }>();
   private statusListeners = new Set<() => void>();
-  private retry = 1000;
+  /** Connection state (grace period, backoff): the rules live in lib/connection.ts. */
+  private conn: ConnState = initialConn(Date.now());
+  private graceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** "Reconnecting..." once the socket has been down past the grace period, else null. */
+  pill: string | null = null;
   /** Access refusals per stream key (`channel:symbol`, intervals ignored: a refusal covers them all). */
   private accessListeners = new Map<string, Set<AccessListener>>();
-  status: Status = "connecting";
 
-  private setStatus(s: Status) {
-    this.status = s;
+  get status(): Status {
+    return this.conn.status;
+  }
+
+  private setConn(next: ConnState) {
+    this.conn = next;
+    this.refreshPill();
     this.statusListeners.forEach((fn) => fn());
+  }
+
+  /** Shows the indicator once the grace period has passed; a timer brings that moment about. */
+  private refreshPill() {
+    if (this.graceTimer) clearTimeout(this.graceTimer);
+    this.graceTimer = null;
+    const now = Date.now();
+    const text = indicatorText(this.conn, now);
+    if (text !== this.pill) {
+      this.pill = text;
+      this.statusListeners.forEach((fn) => fn());
+    }
+    const left = graceLeftMs(this.conn, now);
+    if (left != null) this.graceTimer = setTimeout(() => this.refreshPill(), left + 1);
   }
 
   onStatus = (fn: () => void) => {
@@ -81,12 +104,11 @@ class MarketSocket {
 
   private connect() {
     if (this.ws) return;
-    this.setStatus("connecting");
+    this.setConn(connecting(this.conn));
     const ws = new WebSocket(WS_URL);
     this.ws = ws;
     ws.onopen = () => {
-      this.retry = 1000;
-      this.setStatus("open");
+      this.setConn(opened());
       for (const { sub } of this.listeners.values()) this.send("sub", sub);
     };
     ws.onmessage = (ev) => {
@@ -99,9 +121,9 @@ class MarketSocket {
     };
     ws.onclose = () => {
       this.ws = null;
-      this.setStatus("closed");
-      setTimeout(() => this.connect(), this.retry);
-      this.retry = Math.min(this.retry * 2, 15_000);
+      const { delayMs, state } = nextRetry(closed(this.conn, Date.now()));
+      this.setConn(state);
+      setTimeout(() => this.connect(), delayMs);
     };
   }
 
@@ -143,7 +165,7 @@ class MarketSocket {
   restart() {
     const ws = this.ws;
     if (!ws) return;
-    this.retry = 250;
+    this.conn = quickRetry(this.conn);
     ws.close();
   }
 
@@ -212,6 +234,18 @@ export function useSocketStatus(): Status {
     (fn) => getSocket().onStatus(fn),
     () => getSocket().status,
     () => "connecting",
+  );
+}
+
+/**
+ * "Reconnecting..." while the backend socket has been down longer than a short grace period, else null.
+ * Prices already on screen stay put meanwhile; this only says why they stopped moving.
+ */
+export function useReconnecting(): string | null {
+  return useSyncExternalStore(
+    (fn) => getSocket().onStatus(fn),
+    () => getSocket().pill,
+    () => null,
   );
 }
 
