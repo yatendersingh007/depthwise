@@ -24,6 +24,13 @@ const TIMEOUT_MS = 15_000;
 /** Dhan error codes that mean the access token is bad or expired (sign in again). */
 const AUTH_CODES = new Set(["DH-901", "807", "808", "809"]);
 
+/** Plain-language prefixes for codes whose Dhan text says little ("Invalid Access"). */
+const CODE_TEXT: Record<string, string> = { "DH-902": "Dhan Data API plan is not active for this account" };
+
+/** `head` ("Dhan" or "Dhan DH-xxx"), or the plain-language text of a known code, then the redacted Dhan detail. */
+const failureMessage = (head: string, code: string | null, detail: string, secrets: string[]) =>
+  `${(code && CODE_TEXT[code]) || head}: ${redactDhan(detail, secrets).slice(0, 200)}`;
+
 export interface LoginCredentials {
   clientId: string;
   pin: string;
@@ -154,14 +161,14 @@ export async function dhanApi<T>(fetch: DhanFetch, method: "GET" | "POST", path:
     if (j && typeof j === "object" && (j.status === "failure" || j.status === "error")) {
       const info = errorInfo(text);
       const authFailed = info.code !== null && AUTH_CODES.has(info.code);
-      throw new DhanApiError(authFailed ? 401 : 400, `Dhan: ${redactDhan(info.message ?? "request failed", secrets).slice(0, 200)}`, info.code, authFailed);
+      throw new DhanApiError(authFailed ? 401 : 400, failureMessage("Dhan", info.code, info.message ?? "request failed", secrets), info.code, authFailed);
     }
     return json as T;
   }
   const info = errorInfo(text);
   if (res.status === 429) throw new UpstreamError(VENUE, 503, "Dhan is rate-limiting this account; try again in a few seconds", false, 2000);
   const authFailed = res.status === 401 || (info.code !== null && AUTH_CODES.has(info.code)) || /invalid_authentication/i.test(text);
-  const msg = `Dhan${info.code ? ` ${info.code}` : ` ${res.status}`}: ${redactDhan(info.message ?? `HTTP ${res.status}`, secrets).slice(0, 200)}`;
+  const msg = failureMessage(`Dhan${info.code ? ` ${info.code}` : ` ${res.status}`}`, info.code, info.message ?? `HTTP ${res.status}`, secrets);
   throw new DhanApiError(authFailed ? 401 : res.status >= 500 ? 502 : 400, msg, info.code, authFailed);
 }
 

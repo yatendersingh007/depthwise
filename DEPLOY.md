@@ -492,6 +492,39 @@ same volume as the database, so they are not off-site. A failing hook keeps the 
   server at start instead of running with an unknown schema.
 - Keep `JWT_SECRET` in your secret store; without it every session is invalid (accounts survive).
 
+## 5b. Monitoring, limits and retention
+
+- **Uptime target:** point the monitor at `GET /api/health/feeds`. It answers 200 with `status: "ok"`
+  or `"degraded"` (the Binance stream is down, or the Dhan owner session has an error) and 503 only when
+  the database is down. The body has `db`, `uptime`, `binance: { ok, blocked }`, `alerts: { streams }`
+  and `dhan: { lock, tokenExpiresInMs, loginAgeMs, error }`. It carries no client id, token, PIN or error
+  text. `loginAgeMs` is `null` when the running token came from the saved token file. It is not rate
+  limited and it never signs in to Dhan.
+- **Container healthcheck:** `/health` (and `/api/health`) stay the cheap database-only check that the
+  Dockerfile healthcheck uses. Do not point the healthcheck at `/api/health/feeds`.
+- **Dhan lock in the response:** `dhan.lock` is only `held` (this process has the owner login), `blocked`
+  (another process holds it, which is normal on a second instance) or `off` (no `DHAN_*` login here).
+  The pid and the lock path are never shown.
+- **Per-IP backstop limiter:** `API_RATE_LIMIT_PER_MIN` (default 1200) is one shared per-IP budget for
+  `/api/state`, `/api/alerts`, `/api/screener` and `/api/brokers`. Billing webhooks and the health routes
+  are not limited. Set `TRUST_PROXY` before relying on it: without it the limiter sees the proxy's
+  address, so every user shares one budget.
+- **Dhan plan warning:** one minute after start and then daily, the process that holds the Dhan owner
+  login logs one `[dhan] ...` warning line when the Data API plan ends within 7 days, has ended, or the
+  profile cannot be read (an inactive plan answers DH-902). Lines carry the days left or the Dhan code
+  only. The first check signs in like the normal feed login does. The owner also sees a notice in the app.
+- **Retention:** every 6 hours the server deletes finished (`done` or `failed`) `order_requests` rows
+  older than `ORDER_REQUESTS_RETENTION_DAYS` (default 90). `pending` rows are never pruned, because
+  replaying an id with an unknown outcome could double an order. The setting takes positive integers only;
+  0 or a non-number falls back to 90, so the sweep cannot be switched off. `candles` and `billing_events`
+  are never pruned.
+- **Disk sizing for `candles`:** the table (`007_candles.sql`) is `WITHOUT ROWID` with 4 key columns
+  and 5 `REAL` values per bar. As an estimate, plan on roughly 100 bytes per bar including the index
+  overhead; the real figure depends on the data. For example, one symbol of 1 minute bars is about 525,000
+  bars a year, so roughly 50 MB a year per symbol and interval by this estimate. Nothing prunes it: it grows
+  with use. Measure the real size on a restored backup copy (section 5), not on production, and size the
+  volume with headroom for the backups that also sit there.
+
 ## 6. Security checklist
 
 - [ ] `NODE_ENV=production` and a random `JWT_SECRET` of at least 32 characters, stored as a secret.

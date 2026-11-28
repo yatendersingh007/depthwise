@@ -122,6 +122,21 @@ export class DhanService {
     } else this.emails = null;
   }
 
+  /**
+   * The owner session's state for health checks: no network call and no sign-in. Null when the owner
+   * session was never created (no login yet, or no DHAN_* login in this process).
+   */
+  ownerSnapshot(): { tokenExpiresAt: number | null; error: boolean; lastLoginAt: number | null } | null {
+    const s = this.sessions.get("owner");
+    return s ? { tokenExpiresAt: s.tokenExpiresAt, error: s.error !== null, lastLoginAt: s.lastLoginAt } : null;
+  }
+
+  /** The owner login's profile (cached for 5 minutes), or null when this process has no owner login. */
+  ownerProfile(): Promise<DhanProfile | null> {
+    const cred = this.ownerCredential();
+    return cred ? this.profile(this.sessionFor(cred)) : Promise.resolve(null);
+  }
+
   /** Whether `userId` is the account holder of the env login (verified email in DHAN_OWNER_EMAILS). */
   isOwner(userId: string | undefined): boolean {
     if (!userId || !this.emails || !dhanOwnerCredentials()) return false;

@@ -8,6 +8,7 @@ import {
   accessOfError,
   accessOfFrame,
   INDIA_DEFAULTS,
+  indiaNotice,
   INDIA_UNAVAILABLE,
   isIndianSymbol,
   listingOf,
@@ -16,6 +17,7 @@ import {
   refusedInBatch,
   searchRowOf,
   unavailableView,
+  type IndiaStatus,
 } from "./indianData";
 import {
   calendarIdOf,
@@ -161,10 +163,69 @@ describe("refusals: REST errors and socket frames", () => {
       dataPlan: "Active",
       dataValidity: "2027-06-30",
       publicFeed: false,
+      error: null,
+      errorCode: null,
+      tokenValidity: null,
+    });
+    expect(parseIndiaStatus({ connected: true, mode: "owner", error: "Dhan DH-902: x", errorCode: "broker_error", tokenValidity: "01/01/2099 09:00" })).toMatchObject({
+      error: "Dhan DH-902: x",
+      errorCode: "broker_error",
+      tokenValidity: "01/01/2099 09:00",
     });
     expect(parseIndiaStatus({ connected: true, mode: "totp" }).mode).toBeNull();
     expect(parseIndiaStatus(null)).toEqual(NO_INDIA);
     expect(INDIA_DEFAULTS).toContain("DHAN:GIFTNIFTY");
+  });
+});
+
+describe("India data plan notice", () => {
+  const DAY = 86_400_000;
+  /** 2027-06-30 00:00 IST. */
+  const END = Date.parse("2027-06-29T18:30:00Z");
+  const owner = (over: Partial<IndiaStatus> = {}): IndiaStatus => ({ ...NO_INDIA, connected: true, mode: "owner", dataPlan: "Active", dataValidity: "2027-06-30 00:00:00.0", ...over });
+
+  it("shows a notice with 7 days or fewer left, and none with 8 or more", () => {
+    expect(indiaNotice(owner(), END - 3 * DAY)?.body).toBe("Your Dhan data plan ends in 3 days. Renew it to keep Indian market data live.");
+    expect(indiaNotice(owner(), END - 7 * DAY)).not.toBeNull();
+    expect(indiaNotice(owner(), END - 8 * DAY)).toBeNull();
+    expect(indiaNotice(owner(), END - 30 * DAY)).toBeNull();
+    expect(indiaNotice(owner(), END - DAY / 2)?.body).toContain("1 day.");
+  });
+
+  it("shows a notice once the plan has ended", () => {
+    expect(indiaNotice(owner(), END)?.title).toBe("Dhan data plan ended");
+    expect(indiaNotice(owner(), END + DAY)).not.toBeNull();
+  });
+
+  it("reads the date formats Dhan sends, and a date alone as midnight IST", () => {
+    expect(indiaNotice(owner({ dataValidity: "30/06/2027 00:00" }), END - 3 * DAY)).not.toBeNull();
+    expect(indiaNotice(owner({ dataValidity: "2027-06-30" }), END - 3 * DAY)).not.toBeNull();
+    expect(indiaNotice(owner({ dataValidity: "2027-06-30T00:00:00.5" }), END - 8 * DAY)).toBeNull();
+    expect(indiaNotice(owner({ dataValidity: "garbage" }), END)).toBeNull();
+    expect(indiaNotice(owner({ dataValidity: null }), END)).toBeNull();
+  });
+
+  it("is for the owner only", () => {
+    expect(indiaNotice(owner({ mode: "public" }), END - DAY)).toBeNull();
+    expect(indiaNotice(owner({ mode: null }), END - DAY)).toBeNull();
+    expect(indiaNotice(NO_INDIA, END)).toBeNull();
+  });
+
+  it("shows a fixed notice for a login problem, even with a healthy plan, never the server text", () => {
+    const n = indiaNotice(owner({ error: "Dhan sign-in failed (pin 123456 \u2013 token eyJabc)", errorCode: "broker_error" }), END - 100 * DAY);
+    expect(n?.body).toBe("Indian market data may be interrupted. Check the Dhan login on the server.");
+    expect(JSON.stringify(n)).not.toContain("123456");
+    expect(JSON.stringify(n)).not.toContain("eyJabc");
+  });
+
+  it("uses no en or em dashes", () => {
+    const all = [
+      indiaNotice(owner(), END - 3 * DAY),
+      indiaNotice(owner(), END - DAY / 2),
+      indiaNotice(owner(), END + DAY),
+      indiaNotice(owner({ error: "x" }), END - 100 * DAY),
+    ];
+    for (const n of all) expect(`${n?.title} ${n?.body}`).not.toMatch(/[\u2013\u2014]/);
   });
 });
 

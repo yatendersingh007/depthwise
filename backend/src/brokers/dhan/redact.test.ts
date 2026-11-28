@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../../db/index.js";
 import { UpstreamError } from "../../exchanges/http.js";
 import { fakeDhan, fakeJwt, SECRET_A, TEST_INSTRUMENTS } from "../../test/dhanFakes.js";
-import { dhanApi, generateAccessToken } from "./client.js";
+import { dhanApi, DhanApiError, generateAccessToken } from "./client.js";
 import { DhanInstruments } from "./instruments.js";
 import { redactDhan } from "./redact.js";
 import { DhanService } from "./service.js";
@@ -71,6 +71,17 @@ describe("Dhan secret redaction", () => {
     const fetch = async () => new Response(JSON.stringify({ errorCode: "DH-905", errorMessage: `bad request for token ${TOKEN}` }), { status: 400 });
     const err = await dhanApi(fetch, "POST", "/charts/historical", { token: TOKEN, clientId: "1" }, {}).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UpstreamError);
+    expectClean(surface(err));
+  });
+
+  it("says in plain words that the Data API plan is not active (DH-902)", async () => {
+    const fetch = async () => new Response(JSON.stringify({ errorCode: "DH-902", errorMessage: "Invalid Access" }), { status: 403 });
+    const err = await dhanApi(fetch, "GET", "/profile", { token: TOKEN, clientId: "1" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DhanApiError);
+    const e = err as DhanApiError;
+    expect(e.message).toContain("Data API plan");
+    expect(e.dhanCode).toBe("DH-902");
+    expect(e.authFailed).toBe(false);
     expectClean(surface(err));
   });
 

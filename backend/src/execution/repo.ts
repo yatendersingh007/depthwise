@@ -73,6 +73,7 @@ export function executionRepo(db: DatabaseSync, box: SecretBox | null) {
   );
   const finishRequest = db.prepare("UPDATE order_requests SET status = ?, response = ? WHERE user_id = ? AND client_order_id = ?");
   const releaseRequest = db.prepare("DELETE FROM order_requests WHERE user_id = ? AND client_order_id = ? AND status = 'pending'");
+  const pruneRequests = db.prepare("DELETE FROM order_requests WHERE created_at < ? AND status IN ('done', 'failed')");
 
   return {
     listKeys: (userId: string) => (listKeys.all(userId) as unknown as ApiKeyRow[]).map(toSummary),
@@ -130,6 +131,11 @@ export function executionRepo(db: DatabaseSync, box: SecretBox | null) {
       void finishRequest.run(status, JSON.stringify(response), userId, clientOrderId),
     /** Frees an id whose outcome is known to be "not placed", so the client may retry with it. */
     releaseOrderRequest: (userId: string, clientOrderId: string) => void releaseRequest.run(userId, clientOrderId),
+    /**
+     * Deletes finished (done or failed) order requests created before `olderThanMs` (epoch ms) and
+     * returns how many. A pending row is never deleted: replaying its id with an unknown outcome could double an order.
+     */
+    pruneOrderRequests: (olderThanMs: number) => Number(pruneRequests.run(olderThanMs).changes),
   };
 }
 

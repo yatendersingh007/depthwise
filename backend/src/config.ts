@@ -114,6 +114,15 @@ export const WS_REQUIRE_AUTH = env.WS_REQUIRE_AUTH === "1" || env.WS_REQUIRE_AUT
 /** Per-IP requests per minute to the public market-data and order-flow proxies (kline pages count separately). */
 export const MARKET_RATE_LIMIT_PER_MIN = envInt(env.MARKET_RATE_LIMIT_PER_MIN, 600);
 
+/** Per-IP requests per minute across /api/state, /api/alerts, /api/screener and /api/brokers (one shared budget; a backstop, not a tight limit). */
+export const API_RATE_LIMIT_PER_MIN = envInt(env.API_RATE_LIMIT_PER_MIN, 1200);
+
+/**
+ * Finished (done or failed) order_requests rows older than this many days are deleted every few hours.
+ * envInt accepts only positive integers, so 0 or garbage falls back to 90: the sweep cannot be switched off.
+ */
+export const ORDER_REQUESTS_RETENTION_DAYS = envInt(env.ORDER_REQUESTS_RETENTION_DAYS, 90);
+
 // ---- Data licensing ----
 
 const truthy = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";

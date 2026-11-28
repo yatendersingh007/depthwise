@@ -7,13 +7,16 @@ import { authRouter } from "./auth/routes.js";
 import { billingRouter } from "./billing/routes.js";
 import { brokersRouter } from "./brokers/dhan/routes.js";
 import { DhanService, installDhanService } from "./brokers/dhan/service.js";
+import { alertService } from "./alerts/service.js";
+import { binanceStream } from "./binance/stream.js";
+import { dhanOwnerCredentials, dhanOwnerFeedBlockedReason } from "./config.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
 import { executionRouter } from "./execution/index.js";
 import { errorHandler, notFound } from "./http/errors.js";
 import { requireCapability, requireSourceEnabled } from "./http/entitlement.js";
 import { limitRequestSize } from "./http/limits.js";
-import { marketLimit } from "./http/marketLimit.js";
+import { apiBackstop, marketLimit } from "./http/marketLimit.js";
 import { requireAllowedOrigin } from "./http/origin.js";
 import { requestContext } from "./http/requestLog.js";
 import { securityHeaders } from "./http/security.js";
@@ -48,18 +51,51 @@ export function createApp(ctx: AppContext) {
   app.get("/health", health);
   app.get("/api/health", health);
 
+  // Readiness for uptime monitors: 503 only when the database is down; "degraded" when a feed is. It
+  // never exposes the Dhan lock reason (pid and path), a token or an error text. Not rate limited.
+  app.get("/api/health/feeds", (_req, res) => {
+    const db = isDatabaseHealthy(ctx.db);
+    const uptime = Math.round(process.uptime());
+    // Check the database first: with it closed, alertService() could throw while preparing statements.
+    if (!db) {
+      res.status(503).json({ ok: false, status: "down", db: "error", uptime });
+      return;
+    }
+    const binance = binanceStream.status;
+    const owner = dhan.ownerSnapshot();
+    const now = Date.now();
+    const lock = dhanOwnerFeedBlockedReason() !== null ? "blocked" : dhanOwnerCredentials() === null ? "off" : "held";
+    const degraded = !binance.ok || owner?.error === true;
+    res.json({
+      ok: true,
+      status: degraded ? "degraded" : "ok",
+      db: "ok",
+      uptime,
+      binance: { ok: binance.ok, blocked: binance.ok ? false : binance.blocked },
+      alerts: { streams: alertService(ctx).engine.streamCount },
+      dhan: {
+        lock,
+        tokenExpiresInMs: owner?.tokenExpiresAt != null ? owner.tokenExpiresAt - now : null,
+        loginAgeMs: owner?.lastLoginAt != null ? now - owner.lastLoginAt : null,
+        error: owner?.error === true,
+      },
+    });
+  });
+
   app.use("/api/auth", authRouter(ctx));
   app.use("/api/account", accountRouter(ctx));
-  app.use("/api/state", stateRouter(ctx));
-  app.use("/api/alerts", alertsRouter(ctx));
+  // One shared per-IP backstop for the routes below (not billing webhooks, not health).
+  const backstop = apiBackstop(http.backstopLimit);
+  app.use("/api/state", backstop, stateRouter(ctx));
+  app.use("/api/alerts", backstop, alertsRouter(ctx));
   app.use("/api/plans", plansRouter());
-  app.use("/api/screener", requireSourceEnabled("binance"), screenerRouter());
+  app.use("/api/screener", backstop, requireSourceEnabled("binance"), screenerRouter());
   app.use("/api/ai", aiRouter(ctx));
   app.use("/api/execution", executionRouter(ctx));
   app.use("/api/strategy", strategyRouter(ctx));
   // Dhan (Indian markets through a user's own broker login): the adapter and hub use this service.
   const dhan = installDhanService(new DhanService({ ...ctx.dhan, db: ctx.db }));
-  app.use("/api/brokers", brokersRouter(ctx, dhan));
+  app.use("/api/brokers", backstop, brokersRouter(ctx, dhan));
   if (ctx.devBilling) app.use("/api/billing", devBillingRouter(ctx));
   // Razorpay / Paddle checkout, webhooks (raw body, parsed per route) and subscription management.
   app.use("/api/billing", billingRouter(ctx));

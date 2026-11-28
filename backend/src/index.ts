@@ -7,6 +7,7 @@ import { billingFor, billingSettingsFromEnv, startBillingJobs } from "./billing/
 import { resolveJwtSecret } from "./auth/secret.js";
 import { readSession } from "./auth/session.js";
 import {
+  API_RATE_LIMIT_PER_MIN,
   blockDhanOwnerFeed,
   unblockDhanOwnerFeed,
   BINANCE_REST,
@@ -20,6 +21,7 @@ import {
   JWT_SECRET,
   LOG_REQUESTS,
   MARKET_RATE_LIMIT_PER_MIN,
+  ORDER_REQUESTS_RETENTION_DAYS,
   PORT,
   PUBLIC_API_URL,
   TRUST_PROXY,
@@ -33,11 +35,13 @@ import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { openDatabase } from "./db/index.js";
 import { createRepos } from "./db/repos/index.js";
 import { executionChannel } from "./execution/index.js";
+import { startExecutionRetention } from "./execution/retention.js";
 import { createMailer, mailerFromEnv, mailSettingsFromEnv, transportFor } from "./mail/index.js";
 import { createTestOutbox } from "./mail/testOutbox.js";
 import { clientIpResolver } from "./http/clientIp.js";
 import { DhanLock, keepDhanLock } from "./brokers/dhan/lock.js";
 import { stopPrevCloseKeepers } from "./brokers/dhan/adapter.js";
+import { startPlanWatch } from "./brokers/dhan/planWatch.js";
 import { dhanService } from "./brokers/dhan/service.js";
 import { startDataJobs } from "./providers/data/services.js";
 import { stopScreener } from "./screener/routes.js";
@@ -126,6 +130,7 @@ const ctx: AppContext = {
     hsts: IS_PROD,
     logRequests: LOG_REQUESTS,
     marketLimit: { windowMs: 60_000, max: E2E ? Math.max(MARKET_RATE_LIMIT_PER_MIN, 10_000) : MARKET_RATE_LIMIT_PER_MIN },
+    backstopLimit: { windowMs: 60_000, max: E2E ? Math.max(API_RATE_LIMIT_PER_MIN, 10_000) : API_RATE_LIMIT_PER_MIN },
   },
 };
 
@@ -157,6 +162,8 @@ const hub = attachHub(server, {
 const stopAlerts = startAlertEngine(ctx);
 const stopDataJobs = startDataJobs(db);
 const stopBilling = startBillingJobs(billingFor(ctx));
+const stopPlanWatch = startPlanWatch(dhanService());
+const stopExecutionRetention = startExecutionRetention(db, { days: ORDER_REQUESTS_RETENTION_DAYS });
 
 server.listen(PORT, () => {
   console.log(`[api] http://localhost:${PORT}  (ws: /ws)`);
@@ -185,6 +192,8 @@ function shutdown(signal: string, exitCode = 0) {
     ["alerts", stopAlerts],
     ["data jobs", stopDataJobs],
     ["billing jobs", stopBilling],
+    ["plan watch", stopPlanWatch],
+    ["execution retention", stopExecutionRetention],
     ["screener", stopScreener],
     ["previous-close keepers", stopPrevCloseKeepers],
     ["dhan feeds", () => dhanService().close()],

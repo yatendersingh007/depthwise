@@ -413,6 +413,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/data/macro/fx` · `/macro/metals` · `/macro/yields` · `/macro/rates` · `/macro/energy` · `/macro/world` | Frankfurter FX, metal reference prices, Treasury par yields, FRED rates, EIA crude (latest and previous value each); World Bank annual indicators per economy (latest and previous year) |
 | `GET /api/data/fundamentals/:ticker` | SEC EDGAR figures (latest year and quarter) and recent filings; 404 `unknown_ticker` for funds |
 | `GET /api/health` | `{ ok, db, uptime }`; 503 when the database is unavailable |
+| `GET /api/health/feeds` | Readiness for uptime monitors: database, Binance stream, alert streams and the Dhan login state (no secrets); 503 only when the database is down |
 | `POST /api/auth/register` | `{ email, password, displayName? }` → `{ user, plan }`, sets the session cookie and mails a confirmation link |
 | `POST /api/auth/login` | `{ email, password }` → `{ user, plan }` (rate-limited per IP) |
 | `POST /api/auth/logout` | Revokes the session, clears the cookie |
@@ -533,6 +534,8 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 | `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
 | `MARKET_RATE_LIMIT_PER_MIN` | `600` requests per minute per client address to the public market-data and order-flow routes (a kline/delta read counts once per 1000 candles) |
+| `API_RATE_LIMIT_PER_MIN` | `1200` requests per minute per client address, one shared budget for `/api/state`, `/api/alerts`, `/api/screener` and `/api/brokers`; behind a proxy set `TRUST_PROXY` so clients are told apart |
+| `ORDER_REQUESTS_RETENTION_DAYS` | `90`: finished (done or failed) order request rows older than this are deleted every 6 hours; pending rows are kept; 0 or a non-number falls back to 90 (it cannot be switched off) |
 | `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS`, `WS_MAX_CLIENTS_PER_IP` | `200` streams per connection, `5000` connections, `20` per client address |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@depthwise.invalid` |
 | `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users store their chat id in the Channels view |

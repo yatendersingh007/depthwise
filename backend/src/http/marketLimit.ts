@@ -14,3 +14,6 @@ export function marketCost(req: Request): number {
 
 export const marketLimit = (settings: RateLimitSettings) =>
   rateLimit(settings, { cost: marketCost, message: "Too many market-data requests. Slow down and try again shortly." });
+
+/** A generous per-IP backstop for the logged-in and broker routes (state, alerts, screener, brokers). */
+export const apiBackstop = (settings: RateLimitSettings) => rateLimit(settings, { message: "Too many requests. Slow down and try again shortly." });

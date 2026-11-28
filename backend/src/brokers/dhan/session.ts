@@ -157,6 +157,8 @@ export class DhanSession {
   readonly quoteBudget: RateBudget;
   /** Number of logins made (diagnostics and tests). */
   logins = 0;
+  /** Epoch ms of the last sign-in this session made itself (null when the token came from the saved token file). */
+  lastLoginAt: number | null = null;
   /** Persistent previous closes for this login (null: kept in memory only, per process). */
   readonly prevStore: PrevCloseStore | null;
 
@@ -222,6 +224,7 @@ export class DhanSession {
       const t = await generateAccessToken(this.deps.fetch, { clientId: this.cred.clientId, pin: this.cred.pin ?? "", totpSecret: this.cred.totpSecret ?? "" }, now);
       this.current = { token: t.token, expiresAt: t.expiresAt };
       this.failures = 0;
+      this.lastLoginAt = now;
       this.lastError = null;
       try {
         this.deps.onToken?.({ ...this.current });

@@ -21,8 +21,8 @@ import { useAlerts } from "@/hooks/useAlerts";
 import { usePaperTrading } from "@/hooks/usePaperTrading";
 import { useToasts } from "@/hooks/useToasts";
 import { onStreamAccess, useReconnecting, useSocketStatus, useTickerStream } from "@/hooks/useMarketSocket";
-import { useIndiaAccessSync, useIndiaVersion } from "@/hooks/useIndiaData";
-import { accessOfError, INDIA_UNAVAILABLE, isIndianSymbol, refusedInBatch } from "@/lib/indianData";
+import { useIndiaAccessSync, useIndiaStatus, useIndiaVersion } from "@/hooks/useIndiaData";
+import { accessOfError, INDIA_UNAVAILABLE, indiaNotice, isIndianSymbol, refusedInBatch } from "@/lib/indianData";
 import { useInstrument, useVenues } from "@/lib/useVenues";
 import { fetchTickers } from "@/lib/api";
 import { formatPct } from "@/lib/format";
@@ -158,6 +158,7 @@ export default function Home() {
   const status = useSocketStatus();
   const reconnecting = useReconnecting();
   const toasts = useToasts();
+  const india = useIndiaStatus();
   const alerts = useAlerts(toasts.push);
   const unseenFirings = useUnseen();
   const rewind = useReplay();
@@ -165,6 +166,14 @@ export default function Home() {
   const venues = useVenues();
   useIndiaAccessSync();
   const indiaVersion = useIndiaVersion();
+  // Owner only: the Dhan data plan ends within 7 days, has ended, or the server's login has a problem.
+  const planNotice = indiaNotice(india, Date.now());
+  const planTitle = planNotice?.title;
+  const planBody = planNotice?.body;
+  const pushToast = toasts.push;
+  useEffect(() => {
+    if (planTitle && planBody) pushToast({ key: "india-plan", kind: "error", title: planTitle, body: planBody, ms: 20_000 });
+  }, [planTitle, planBody, pushToast]);
 
   const count = LAYOUTS.find((l) => l.value === layout)!.count;
   const focus = clampFocus(active, count);

@@ -71,9 +71,22 @@ export interface IndiaStatus {
   dataPlan: string | null;
   dataValidity: string | null;
   publicFeed: boolean;
+  /** Last problem with the server's Dhan login; sent to the owner only (the text is never shown as is). */
+  error: string | null;
+  errorCode: string | null;
+  tokenValidity: string | null;
 }
 
-export const NO_INDIA: IndiaStatus = { connected: false, mode: null, dataPlan: null, dataValidity: null, publicFeed: false };
+export const NO_INDIA: IndiaStatus = {
+  connected: false,
+  mode: null,
+  dataPlan: null,
+  dataValidity: null,
+  publicFeed: false,
+  error: null,
+  errorCode: null,
+  tokenValidity: null,
+};
 
 /** A status body read defensively (an older server may send more modes or fields). */
 export function parseIndiaStatus(body: unknown): IndiaStatus {
@@ -86,7 +99,56 @@ export function parseIndiaStatus(body: unknown): IndiaStatus {
     dataPlan: str(b.dataPlan),
     dataValidity: str(b.dataValidity),
     publicFeed: b.publicFeed === true,
+    error: str(b.error),
+    errorCode: str(b.errorCode),
+    tokenValidity: str(b.tokenValidity),
   };
+}
+
+// ---- Data plan notice (owner only) ----------------------------------------------------------
+
+const IST_OFFSET_MS = 5.5 * 3600_000;
+const DAY_MS = 86_400_000;
+/** Mirrors PLAN_SOON_DAYS in backend/src/brokers/dhan/plan.ts. */
+const PLAN_SOON_DAYS = 7;
+
+/**
+ * Epoch ms of an IST wall-clock time as Dhan sends it ("2027-06-30 00:00:00.0", "30/06/2027 09:00"),
+ * or a date alone ("2027-06-30", read as 00:00 IST). NaN when unreadable. Mirrors parseIstLocal in
+ * backend/src/brokers/dhan/time.ts (UTC+05:30, no daylight saving).
+ */
+function parseIstLocal(raw: string | null): number {
+  const s = (raw ?? "").trim();
+  let m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?$/.exec(s);
+  if (m) {
+    const [, y, mo, d, h = "0", mi = "0", sec = "0", frac = "0"] = m;
+    return Date.UTC(+y, +mo - 1, +d, +h, +mi, +sec, Math.round(Number(`0.${frac}`) * 1000)) - IST_OFFSET_MS;
+  }
+  m = /^(\d{2})\/(\d{2})\/(\d{4})(?: (\d{2}):(\d{2}))?$/.exec(s);
+  if (m) {
+    const [, d, mo, y, h = "0", mi = "0"] = m;
+    return Date.UTC(+y, +mo - 1, +d, +h, +mi) - IST_OFFSET_MS;
+  }
+  return NaN;
+}
+
+/**
+ * A notice for the owner when the Data API plan ends within 7 days (same thresholds as planState in
+ * backend/src/brokers/dhan/plan.ts), has ended, or the server's Dhan login reports a problem. The
+ * text is fixed: the server's error text can hold internals and is never shown. Everyone else gets null.
+ */
+export function indiaNotice(s: IndiaStatus, nowMs: number): { title: string; body: string } | null {
+  if (s.mode !== "owner") return null;
+  const end = parseIstLocal(s.dataValidity);
+  if (!Number.isNaN(end)) {
+    if (nowMs >= end) return { title: "Dhan data plan ended", body: "Your Dhan data plan has ended. Renew it to bring back Indian market data." };
+    const days = Math.ceil((end - nowMs) / DAY_MS);
+    if (days <= PLAN_SOON_DAYS) {
+      return { title: "Dhan data plan ends soon", body: `Your Dhan data plan ends in ${days} ${days === 1 ? "day" : "days"}. Renew it to keep Indian market data live.` };
+    }
+  }
+  if (s.error) return { title: "Indian market data", body: "Indian market data may be interrupted. Check the Dhan login on the server." };
+  return null;
 }
 
 // ---- Search rows ----------------------------------------------------------------------------

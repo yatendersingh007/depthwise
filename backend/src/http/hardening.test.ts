@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { DEFAULT_HTTP_SETTINGS } from "../context.js";
 import { startTestApp, TEST_ORIGIN } from "../test/harness.js";
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
@@ -7,6 +8,7 @@ beforeAll(async () => {
   app = await startTestApp();
 });
 afterAll(() => app.close());
+afterEach(() => vi.unstubAllEnvs());
 
 const raw = (path: string, init: RequestInit = {}) => fetch(app.base + path, init);
 
@@ -65,5 +67,25 @@ describe("HTTP hardening", () => {
     const body = await res.json();
     expect(body.error).toBe("Invalid JSON body");
     expect(typeof body.requestId).toBe("string");
+  });
+
+  it("limits the state, alerts, screener and brokers routes per IP, not health", async () => {
+    // No Dhan login in this test, so the status route stays offline.
+    for (const k of ["DHAN_CLIENT_ID", "DHAN_PIN", "DHAN_TOTP_SECRET"]) vi.stubEnv(k, "");
+    const limited = await startTestApp({}, undefined, { http: { ...DEFAULT_HTTP_SETTINGS, backstopLimit: { windowMs: 60_000, max: 3 } } });
+    try {
+      for (let i = 0; i < 3; i++) expect((await fetch(`${limited.base}/api/brokers/dhan/status`)).status).toBe(200);
+      const res = await fetch(`${limited.base}/api/brokers/dhan/status`);
+      expect(res.status).toBe(429);
+      expect(res.headers.get("retry-after")).toBeTruthy();
+      expect((await res.json()).error).toBe("Too many requests. Slow down and try again shortly.");
+      // One shared budget: another guarded route is refused too, while health and billing stay open.
+      expect((await fetch(`${limited.base}/api/state`)).status).toBe(429);
+      expect((await fetch(`${limited.base}/api/health`)).status).toBe(200);
+      expect((await fetch(`${limited.base}/api/health/feeds`)).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+      await limited.close();
+    }
   });
 });

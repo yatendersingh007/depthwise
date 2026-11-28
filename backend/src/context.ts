@@ -43,6 +43,8 @@ export interface HttpSettings {
   maxUrlLength: number;
   /** Per-IP budget for the anonymous market-data and order-flow proxies (see http/marketLimit.ts). */
   marketLimit: RateLimitSettings;
+  /** One shared per-IP backstop budget for /api/state, /api/alerts, /api/screener and /api/brokers (default 1200 per minute). */
+  backstopLimit: RateLimitSettings;
 }
 
 /** Everything a router needs; built once in index.ts (or per test). */
@@ -77,4 +79,5 @@ export const DEFAULT_HTTP_SETTINGS: HttpSettings = {
   maxBodyBytes: 512 * 1024,
   maxUrlLength: 8 * 1024,
   marketLimit: { windowMs: 60_000, max: 600 },
+  backstopLimit: { windowMs: 60_000, max: 1200 },
 };
