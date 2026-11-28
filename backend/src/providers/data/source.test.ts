@@ -53,6 +53,42 @@ describe("fetchText / fetchJson", () => {
     expect(budget.pausedUntil).toBe(31_000);
   });
 
+  it("pauses until the next UTC day on HTTP 402, with a quota message", async () => {
+    const t = Date.UTC(2026, 10, 29, 15, 30);
+    const budget = new RateBudget("t", { perMinute: 100 }, () => t);
+    const { fetch } = fakeFetch({ "example.com": { status: 402, body: "payment required" } });
+    const err = await fetchText("Test", "https://example.com/a", { fetch, budget, now: () => t }).catch((e) => e);
+    expect(err).toBeInstanceOf(UpstreamError);
+    expect(err.message).toBe("Test quota used up; paused until the next UTC day");
+    expect(budget.pausedUntil).toBe(Date.UTC(2026, 10, 30));
+    expect(err.retryAfterMs).toBe(Date.UTC(2026, 10, 30) - t);
+  });
+
+  it("treats a listed error code in the body as a spent quota, even on HTTP 429", async () => {
+    const t = Date.UTC(2026, 10, 29, 23, 0);
+    const budget = new RateBudget("t", { perMinute: 100 }, () => t);
+    const body = { status: { error_code: 1010, error_message: "monthly limit" } };
+    const { fetch } = fakeFetch({ "example.com": { status: 429, body, headers: { "retry-after": "30" } } });
+    const plain = await fetchText("Test", "https://example.com/a", { fetch, budget, now: () => t }).catch((e) => e);
+    expect(plain.retryAfterMs).toBe(30_000);
+    const quota = new RateBudget("q", { perMinute: 100 }, () => t);
+    const err = await fetchText("Test", "https://example.com/a", { fetch, budget: quota, now: () => t, quotaCodes: [1010] }).catch((e) => e);
+    expect(err.message).toContain("quota used up");
+    expect(quota.pausedUntil).toBe(Date.UTC(2026, 10, 30));
+  });
+
+  it("answers 401 and 403 with neutral copy that says nothing about the key", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const status of [401, 403]) {
+      const { fetch } = fakeFetch({ "example.com": { status, body: "no" } });
+      const err = await fetchText("Test", "https://example.com/a", { fetch }).catch((e) => e);
+      expect(err).toBeInstanceOf(UpstreamError);
+      expect(err.message).toBe("Test data is temporarily unavailable");
+      expect(err.message).not.toMatch(/key|HTTP/);
+    }
+    warn.mockRestore();
+  });
+
   it("never puts the URL (which may hold a key) in errors", async () => {
     const { fetch } = fakeFetch({ "example.com": { status: 500, body: "boom" } });
     const err = await fetchText("Test", "https://example.com/a?api_key=SECRET", { fetch }).catch((e) => e);

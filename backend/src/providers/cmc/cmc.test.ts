@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fakeFetch, freshBudgets, memorySnapshots } from "../data/fakeFetch.js";
 import { SourceUnavailableError } from "../data/source.js";
-import { CmcProvider, parseOverview } from "./index.js";
+import { CMC, CmcProvider, parseOverview } from "./index.js";
 
 const GLOBAL = {
   status: { timestamp: "2026-11-21T10:00:00.000Z", error_code: 0, error_message: null },
@@ -84,6 +84,58 @@ describe("CoinMarketCap overview", () => {
     const stale = await p.overview();
     expect(stale.stale).toBe(true);
     expect(stale.data.btcDominance).toBe(58.21);
+  });
+
+  it("pauses until the next UTC day when CMC answers 402, then stops calling and serves the last overview", async () => {
+    process.env.CMC_API_KEY = "k";
+    let t = Date.UTC(2026, 10, 29, 10, 0);
+    let exhausted = false;
+    const f = fakeFetch({
+      "global-metrics": () => (exhausted ? { status: 402, body: { status: { error_code: 1006, error_message: "Your plan does not allow this." } } } : { body: GLOBAL }),
+      "listings/latest": { body: LISTINGS },
+    });
+    const budget = freshBudgets(() => t);
+    const p = new CmcProvider({ fetch: f.fetch, now: () => t, budget });
+    await p.overview();
+    exhausted = true;
+    t += 11 * 60_000;
+    const stale = await p.overview();
+    expect(stale.stale).toBe(true);
+    expect(stale.error).toBe("CoinMarketCap quota used up; paused until the next UTC day");
+    expect(budget(CMC).pausedUntil).toBe(Date.UTC(2026, 10, 30));
+    const calls = f.calls.length;
+    // Hours later, still before midnight UTC: no request goes out.
+    t += 9 * 3600_000;
+    const still = await p.overview();
+    expect(still.stale).toBe(true);
+    expect(f.calls.length).toBe(calls);
+    // After midnight the source is tried again.
+    exhausted = false;
+    t = Date.UTC(2026, 10, 30, 0, 5);
+    expect((await p.overview()).stale).toBe(false);
+  });
+
+  it.each([1008, 1009, 1010, 1011])("reads error code %i as a spent quota, with the pause and message", async (code) => {
+    process.env.CMC_API_KEY = "k";
+    const t = Date.UTC(2026, 10, 29, 10, 0);
+    const f = fakeFetch({
+      "global-metrics": { status: 429, body: { status: { error_code: code, error_message: "limit" } }, headers: { "retry-after": "30" } },
+      "listings/latest": { body: LISTINGS },
+    });
+    const budget = freshBudgets(() => t);
+    const p = new CmcProvider({ fetch: f.fetch, now: () => t, budget });
+    await expect(p.overview()).rejects.toMatchObject({ message: "CoinMarketCap quota used up; paused until the next UTC day" });
+    expect(budget(CMC).pausedUntil).toBe(Date.UTC(2026, 10, 30));
+  });
+
+  it("reads a quota code in a 200 body too", async () => {
+    process.env.CMC_API_KEY = "k";
+    const t = Date.UTC(2026, 10, 29, 10, 0);
+    const f = fakeFetch({ "global-metrics": { body: { status: { error_code: 1010, error_message: "monthly" } } }, "listings/latest": { body: LISTINGS } });
+    const budget = freshBudgets(() => t);
+    const p = new CmcProvider({ fetch: f.fetch, now: () => t, budget });
+    await expect(p.overview()).rejects.toMatchObject({ message: expect.stringContaining("quota used up") });
+    expect(budget(CMC).pausedUntil).toBe(Date.UTC(2026, 10, 30));
   });
 
   it("honours DISABLED_SOURCES", async () => {

@@ -1,11 +1,12 @@
 import { UpstreamError } from "../../exchanges/http.js";
-import { SOURCE_LIMITS } from "../budget.js";
+import { SOURCE_LIMITS, type RateBudget } from "../budget.js";
 import {
   assertAvailable,
   budgetOf,
   envValue,
   fetchJson,
   num,
+  quotaUsedUp,
   SourceCache,
   type Cached,
   type DataSourceInfo,
@@ -32,6 +33,11 @@ export const CMC: DataSourceInfo = {
 
 const BASE = "https://pro-api.coinmarketcap.com";
 export const TOP_LIMIT = 100;
+/**
+ * CMC error codes that mean the plan's quota is spent: 1008 per-minute plan limit, 1009 daily, 1010
+ * monthly, 1011 per-IP. All pause the source until the next UTC day (HTTP 402 does the same).
+ */
+export const QUOTA_CODES = [1008, 1009, 1010, 1011] as const;
 
 export interface CoinRow {
   rank: number;
@@ -124,7 +130,8 @@ export function parseOverview(global: GlobalResponse, listings: ListingsResponse
 }
 
 /** A CMC body that reports an error in `status` (CMC also uses HTTP status codes, handled in fetchText). */
-function checkStatus(status: CmcStatus | undefined) {
+function checkStatus(status: CmcStatus | undefined, budget: RateBudget, now: () => number) {
+  if (status?.error_code && (QUOTA_CODES as readonly number[]).includes(status.error_code)) throw quotaUsedUp(CMC.label, budget, now());
   if (status?.error_code) throw new UpstreamError(CMC.label, 502, `CoinMarketCap: ${status.error_message ?? `error ${status.error_code}`}`);
 }
 
@@ -143,14 +150,16 @@ export class CmcProvider {
   async overview(): Promise<Cached<CryptoOverview>> {
     assertAvailable(CMC);
     return this.cache.get("global", async () => {
-      const opts = { fetch: this.deps.fetch, now: this.deps.now, budget: budgetOf(CMC, this.deps), headers: { "X-CMC_PRO_API_KEY": envValue("CMC_API_KEY") ?? "" } };
+      const budget = budgetOf(CMC, this.deps);
+      const opts = { fetch: this.deps.fetch, now: this.deps.now, budget, quotaCodes: QUOTA_CODES, headers: { "X-CMC_PRO_API_KEY": envValue("CMC_API_KEY") ?? "" } };
       // listings/latest costs 1 credit per 200 coins, global-metrics 1: two credits per refresh.
       const [global, listings] = await Promise.all([
         fetchJson<GlobalResponse>(CMC.label, `${BASE}/v1/global-metrics/quotes/latest?convert=USD`, opts),
         fetchJson<ListingsResponse>(CMC.label, `${BASE}/v1/cryptocurrency/listings/latest?start=1&limit=${TOP_LIMIT}&convert=USD&sort=market_cap`, opts),
       ]);
-      checkStatus(global.status);
-      checkStatus(listings.status);
+      const now = this.deps.now ?? Date.now;
+      checkStatus(global.status, budget, now);
+      checkStatus(listings.status, budget, now);
       const at = Date.parse(global.data?.quote?.USD?.last_updated ?? global.data?.last_updated ?? global.status?.timestamp ?? "");
       return { data: parseOverview(global, listings), asOf: Number.isFinite(at) ? at : undefined };
     });

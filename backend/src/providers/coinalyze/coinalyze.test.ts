@@ -62,6 +62,16 @@ describe("aggregation", () => {
     expect(agg.venues[0]).toMatchObject({ venue: "Binance", fundingRate: 0.0001 });
   });
 
+  it("reads Coinalyze's funding value as percent: a live BTCUSDT_PERP.A answer matches Binance's settled rate", () => {
+    // Live check 2026-11-29: Coinalyze /funding-rate and /funding-rate-history gave 0.003174, and
+    // Binance fapi /fundingRate for the same 08:00 UTC settlement gave "0.00003174" (a fraction).
+    const picked = pickMarkets(MARKETS, EXCHANGES, "BTC").slice(0, 1);
+    const live = [{ symbol: "BTCUSDT_PERP.A", value: 0.003174, update: 1795895116951 }];
+    const agg = aggregate("BTC", picked, [{ symbol: "BTCUSDT_PERP.A", value: 5854272723.605901 }], live, []);
+    expect(agg.venues[0].fundingRate).toBeCloseTo(0.00003174, 10);
+    expect(agg.fundingRateWeighted).toBeCloseTo(0.00003174, 10);
+  });
+
   it("reports nulls rather than zeros when a venue sent nothing", () => {
     const agg = aggregate("BTC", pickMarkets(MARKETS, EXCHANGES, "BTC").slice(0, 1), [], [], []);
     expect(agg).toMatchObject({ openInterestUsd: null, fundingRateWeighted: null, liquidatedLongsUsd24h: null });

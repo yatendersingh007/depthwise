@@ -1,4 +1,6 @@
 import { Router, type Request, type Response } from "express";
+import { rateLimit } from "../../auth/rateLimit.js";
+import type { RateLimitSettings } from "../../context.js";
 import { sendUpstreamError } from "../../exchanges/errors.js";
 import { BASE_RE } from "../coinalyze/index.js";
 import { UnknownTickerError } from "../sec/index.js";
@@ -13,12 +15,21 @@ export function maxAgeSec(info: DataSourceInfo, c: Cached<unknown>, now = Date.n
 }
 
 /**
+ * Per-IP budget for the two routes that fan out by coin (news, aggregate): each new coin is a fresh
+ * upstream call that spends the shared GDELT or Coinalyze budget, so one visitor cycling through
+ * tickers could starve everyone else. Cached answers still count; 30 a minute is far above what a
+ * person browsing coins does.
+ */
+export const DEFAULT_COIN_LIMIT: RateLimitSettings = { windowMs: 60_000, max: 30 };
+
+/**
  * /api/data: the Tier 0 data panels. Every answer is an envelope with the data, the source's
  * credit line and its freshness (feed, asOf, stale). A source that is switched off or has no key
  * answers 503 with code source_disabled / source_no_key, so the browser hides that panel.
  */
-export function dataRouter(services: DataServices) {
+export function dataRouter(services: DataServices, opts: { coinLimit?: RateLimitSettings } = {}) {
   const r = Router();
+  const coinLimit = rateLimit(opts.coinLimit ?? DEFAULT_COIN_LIMIT, { message: "Too many coin lookups. Slow down and try again shortly." });
 
   const send = async <T>(res: Response, info: DataSourceInfo, load: () => Promise<Cached<T>>) => {
     try {
@@ -53,7 +64,7 @@ export function dataRouter(services: DataServices) {
 
   r.get("/crypto/overview", (_req, res) => send(res, services.cmc.info, () => services.cmc.overview()));
 
-  r.get("/derivs/aggregate", (req, res) => {
+  r.get("/derivs/aggregate", coinLimit, (req, res) => {
     const base = baseOf(req, res);
     if (base) void send(res, services.coinalyze.info, () => services.coinalyze.aggregate(base));
   });
@@ -80,7 +91,7 @@ export function dataRouter(services: DataServices) {
 
   r.get("/sentiment/fear-greed", (_req, res) => send(res, services.fearGreed.info, () => services.fearGreed.latest()));
 
-  r.get("/news", (req, res) => {
+  r.get("/news", coinLimit, (req, res) => {
     const base = baseOf(req, res);
     if (base) void send(res, services.gdelt.info, () => services.gdelt.headlines(base));
   });

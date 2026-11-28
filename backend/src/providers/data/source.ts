@@ -107,6 +107,11 @@ export interface RequestOptions {
   priority?: Priority;
   timeoutMs?: number;
   now?: () => number;
+  /**
+   * Error codes in the body of a failed answer that mean the source's quota is spent (CoinMarketCap's
+   * 1008, 1009, 1010 and 1011). HTTP 402 always means that; both pause the budget until the next UTC day.
+   */
+  quotaCodes?: readonly number[];
 }
 
 const DEFAULT_TIMEOUT_MS = 12_000;
@@ -125,6 +130,33 @@ export function isTimeout(err: unknown): boolean {
   return code === "UND_ERR_CONNECT_TIMEOUT" || code === "UND_ERR_HEADERS_TIMEOUT" || code === "ETIMEDOUT";
 }
 
+const DAY_MS = 24 * 3600_000;
+
+/** The start of the next UTC calendar day (ms), when free-tier quotas count afresh. */
+export const nextUtcDay = (now: number): number => (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+
+/**
+ * The source says its quota is spent: pause its budget until the next UTC day, so nothing calls it
+ * again before then, and return the error to throw (503 with the wait as Retry-After).
+ */
+export function quotaUsedUp(source: string, budget: RateBudget | undefined, now: number): UpstreamError {
+  const until = nextUtcDay(now);
+  budget?.pause(until);
+  return new UpstreamError(source, 503, `${source} quota used up; paused until the next UTC day`, false, until - now);
+}
+
+/** The number in a JSON body's status.error_code (CoinMarketCap's shape), else undefined. */
+function bodyErrorCode(body: string): number | undefined {
+  try {
+    const code = (JSON.parse(body) as { status?: { error_code?: unknown } })?.status?.error_code;
+    return typeof code === "number" ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const keyRefusalLogged = new Set<string>();
+
 /**
  * GET a source's text. Spends `weight` from the budget first (BudgetExhaustedError when it does
  * not fit), pauses the budget on 429 for Retry-After (or a minute), and maps every failure to an
@@ -142,12 +174,20 @@ export async function fetchText(source: string, url: string, opts: RequestOption
   }
   const body = await res.text().catch(() => "");
   if (res.ok) return body;
+  if (res.status === 402 || (opts.quotaCodes?.length && opts.quotaCodes.includes(bodyErrorCode(body) ?? -1))) throw quotaUsedUp(source, opts.budget, now());
   if (res.status === 429) {
     const wait = parseRetryAfter(res.headers.get("retry-after"), now()) ?? DEFAULT_429_MS;
     opts.budget?.pause(now() + wait);
     throw new UpstreamError(source, 503, `${source} is rate-limiting this server; try again in ${Math.ceil(wait / 1000)} s`, false, wait);
   }
-  if (res.status === 401 || res.status === 403) throw new UpstreamError(source, 502, `${source} refused this server's key (HTTP ${res.status})`);
+  if (res.status === 401 || res.status === 403) {
+    // Visitors get neutral copy; the operator sees the cause once per source in the server log (never the key).
+    if (!keyRefusalLogged.has(source)) {
+      keyRefusalLogged.add(source);
+      console.warn(`[upstream] ${source} refused this server's key (HTTP ${res.status}); check the key and the plan`);
+    }
+    throw new UpstreamError(source, 502, `${source} data is temporarily unavailable`);
+  }
   if (res.status === 404) throw new UpstreamError(source, 404, `${source} has no data for this request`);
   throw new UpstreamError(source, 502, `${source} answered HTTP ${res.status}`);
 }

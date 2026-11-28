@@ -8,6 +8,16 @@ import { maxAgeSec, dataRouter } from "./routes.js";
 import { createDataServices, DATA_SOURCES } from "./services.js";
 import type { SourceStatus } from "./services.js";
 
+const CAL_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Calendar Events</title>
+  <item>
+    <title>New Zealand Retail Sales YoY</title>
+    <link>https://www.myfxbook.com/forex-economic-calendar/new-zealand/retail-sales-yoy</link>
+    <pubDate>Sun, 22 Nov 2026 21:45 GMT</pubDate>
+    <description>&#60;table&#62;&#60;tr&#62;&#60;th&#62;Time left&#60;/th&#62;&#60;/tr&#62;&#60;tr&#62;&#60;td&#62;3600 seconds&#60;/td&#62;&#60;td&#62;&#60;span class=&#34;sprite sprite-common sprite-medium-impact&#34;&#62;&#60;/span&#62;&#60;/td&#62;&#60;td&#62;1.2%&#60;/td&#62;&#60;td&#62;1.5%&#60;/td&#62;&#60;td&#62;   &#60;/td&#62;&#60;/tr&#62;&#60;/table&#62;</description>
+  </item>
+</channel></rss>`;
+
 const fng = { data: [{ value: "60", value_classification: "Greed", timestamp: "1763683200" }], metadata: { error: null } };
 
 let server: Server;
@@ -17,6 +27,7 @@ let online = true;
 beforeAll(async () => {
   const f = fakeFetch({
     "alternative.me": () => (online ? { body: fng } : { status: 500, body: "down" }),
+    "forex-economic-calendar-events": { body: CAL_XML },
     "gdeltproject.org": { body: { articles: [{ url: "https://n.example/1", title: "Solana news", seendate: "20261121T000000Z", domain: "n.example" }] } },
   });
   const services = createDataServices({ fetch: f.fetch, budget: freshBudgets(), snapshots: memorySnapshots() });
@@ -33,6 +44,7 @@ afterEach(() => {
   delete process.env.DISABLED_SOURCES;
   delete process.env.CMC_API_KEY;
   delete process.env.COINALYZE_API_KEY;
+  delete process.env.BILLING_ENABLED;
 });
 
 describe("/api/data", () => {
@@ -94,6 +106,19 @@ describe("/api/data", () => {
     expect(await noKey.json()).toMatchObject({ code: "source_no_key" });
   });
 
+  it("serves the forex calendar as an envelope and hides it while paid plans are live (non-commercial feed)", async () => {
+    const res = await fetch(`${base}/fx/calendar`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toMatch(/^public, max-age=\d+$/);
+    const body = await res.json();
+    expect(body).toMatchObject({ source: "myfxbook", stale: false, credit: { url: "https://www.myfxbook.com/" } });
+    expect(body.data[0]).toMatchObject({ title: "New Zealand Retail Sales YoY", country: "New Zealand", impact: "medium", previous: "1.2%", consensus: "1.5%", actual: null });
+    process.env.BILLING_ENABLED = "true";
+    const off = await fetch(`${base}/fx/calendar`);
+    expect(off.status).toBe(503);
+    expect(await off.json()).toMatchObject({ code: "source_disabled", source: "myfxbook" });
+  });
+
   it("keeps the browser cache short for stale answers", () => {
     const info = DATA_SOURCES[0];
     expect(maxAgeSec(info, { data: 1, asOf: 0, fetchedAt: 0, stale: true })).toBe(15);
@@ -111,6 +136,40 @@ describe("mounted in the app", () => {
       expect(((await res.json()) as unknown[]).length).toBe(DATA_SOURCES.length);
     } finally {
       await app.close();
+    }
+  });
+});
+
+describe("per-IP limit on the coin routes", () => {
+  it("shares one small budget between news and aggregate, and leaves other routes alone", async () => {
+    const f = fakeFetch({
+      "alternative.me": { body: fng },
+      "gdeltproject.org": { body: { articles: [{ url: "https://n.example/1", title: "News", seendate: "20261121T000000Z", domain: "n.example" }] } },
+    });
+    const services = createDataServices({ fetch: f.fetch, budget: freshBudgets(), snapshots: memorySnapshots() });
+    const app = express();
+    app.use("/api/data", dataRouter(services, { coinLimit: { windowMs: 60_000, max: 3 } }));
+    const srv = createServer(app);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/data`;
+    try {
+      expect((await fetch(`${url}/news?base=sol`)).status).toBe(200);
+      // No Coinalyze key here: the request is refused, but it still counts against the visitor.
+      expect((await fetch(`${url}/derivs/aggregate?base=BTC`)).status).toBe(503);
+      // A cached answer counts too.
+      expect((await fetch(`${url}/news?base=sol`)).status).toBe(200);
+      const gdeltCalls = f.calls.filter((c) => c.url.includes("gdeltproject.org")).length;
+      expect(gdeltCalls).toBe(1);
+      const over = await fetch(`${url}/news?base=doge`);
+      expect(over.status).toBe(429);
+      expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect((await fetch(`${url}/derivs/aggregate?base=ETH`)).status).toBe(429);
+      expect(f.calls.filter((c) => c.url.includes("gdeltproject.org")).length).toBe(gdeltCalls);
+      // The history read and the other panels are not on this limit.
+      expect((await fetch(`${url}/sentiment/fear-greed`)).status).toBe(200);
+      expect((await fetch(`${url}/sources`)).status).toBe(200);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
     }
   });
 });
