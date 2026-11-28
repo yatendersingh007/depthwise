@@ -726,3 +726,52 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
   - Kept, each with a comment (deliberate negative waits: the assertion is that something does NOT happen, so time has to pass): `reconnect.spec.ts` 1000 ms (no pill inside the grace period) and 2500 ms (no pill after a blip), `account.spec.ts` 300 ms (focus must not be stolen after the animation), `india.spec.ts` 1500 ms (no retry loop), `panels.spec.ts` 1500 ms (no auto-run of the backtest). Together 6.8 s; the removed ones were 7.4 s.
 - Caveats: prices and 24h changes are deterministic functions of the clock, not fixed numbers, so a spec must not assert a particular price (none does). The fake needs `tsx` (a backend dependency, hoisted to the root `node_modules`).
 - **Switching CI** (not done here, to be done once the local runs are accepted): in `.github/workflows/ci.yml`, job `e2e`, add `E2E_BINANCE: fixture` to `env:`. The two mirror lines (`BINANCE_REST: https://data-api.binance.vision`, `BINANCE_WS: wss://data-stream.binance.vision/stream`) and their comment can then be deleted: in fixture mode the config sets those variables itself. `NEXT_PUBLIC_API_URL`, `E2E_PROD` and the other steps stay as they are.
+
+## Security S2: destinations
+
+- Source: `~/my-project/tradeview-research/backlog/brief-SEC.md` (S2) and `~/security-audit-skill/depthwise/run-1/REPORT-consolidated.md`. The audit was static only, so each fix started with a test that fails on the old code.
+- Finding `alerts telegram-chat-id-no-ownership-proof` (medium, two duplicates). Reproduced and fixed. Red: `PUT /api/alerts/channels { telegramChatId: "424242" }` answered 200 and stored someone else's chat id, so alerts could be pointed at a stranger's chat. Test: `alerts/telegramLink.test.ts`.
+- Finding `mail-transport:templates-displayname-third-party-content` (low). Reproduced and fixed. Red: a display name such as `Click http://evil.example to claim` was mailed to the address owner inside the password reset and verification mail, in the text part and (escaped but still readable and auto linked by mail clients) in the html part. Test: `mail/displayName.test.ts`.
+
+### Design as built
+
+- Link flow. `POST /api/alerts/telegram/link-code` (signed in, Telegram configured) returns `{ code, expiresAt, bot }` once. The code is 33 characters of base64url (8 random bytes of selector plus 16 random bytes of secret), valid 10 minutes, at most 5 created per 10 minutes per user (429 with Retry-After), and a newer code replaces the user's older ones. The database keeps only the SHA-256 of the code and the 11 character selector (table `telegram_link_codes`, migration 049, `alerts/telegramLink.ts`). The user sends `/start CODE` to the bot.
+- Where the chat id comes from. Only `handleTelegramUpdate(update, deps)` can store one, and only from a text message in a private chat (`message.chat.type === "private"`, a positive integer `message.chat.id`) that reads `/start CODE` or `/start@botname CODE`. The id is never read from the text. Checks: selector lookup, not expired, SHA-256 compared with `timingSafeEqual`, at most 5 wrong guesses per code (then the code is deleted), at most 10 attempts per chat per 10 minutes (then the bot goes silent for that chat), the code is deleted on use. A reply goes through the existing `sendTelegram`: `Linked to your Depthwise account`, or `That link code is not valid or has expired. Create a new one in Depthwise.` for a wrong code. Anything else (other commands, edited messages, channel posts, groups, supergroups, channels) is ignored without a reply. Neither the code nor the bot token is logged.
+- `PUT /api/alerts/channels` accepts `telegramChatId: null` only (unlink, which also drops the user's pending codes and the notice flag). Any other value answers 400 with code `telegram_link_required` and a message naming the link flow.
+- Receiving updates, one handler. (A) `POST /api/alerts/telegram/webhook`, public, mounted before the auth middleware. It checks `X-Telegram-Bot-Api-Secret-Token` against `TELEGRAM_WEBHOOK_SECRET` in constant time (digests through `timingSafeEqual`) before it parses the body, answers 401 otherwise and always when no secret is configured, then answers 200 at once; the link is stored before the first await of the handler, only the reply message is still in flight. (B) `alerts/telegramPolling.ts`, off unless `TELEGRAM_POLLING=1`: it takes `DATA_DIR/telegram-polling.lock` (the `DhanLock` class from `brokers/dhan/lock.ts`, which got an optional `fileName`), checks `getWebhookInfo` once and refuses to start when a webhook is set or the check fails (one log line says why), then long polls `getUpdates` (messages only), advances the offset past each update, backs off 2 s up to 60 s on errors, stops on a 409 (another consumer) and on a lost lock. It redacts the token from any error text and never logs an update.
+- Bot name. The link hint uses `TELEGRAM_BOT_NAME` when set (a username with or without the @, validated), else `getMe` as before. A failed `getMe` is now retried on the next request instead of cached.
+- Preflight. In production a set `TELEGRAM_BOT_TOKEN` without `TELEGRAM_WEBHOOK_SECRET` logs a warning (users cannot link without a way to receive updates).
+- Mail. `cleanName` in `mail/templates.ts` normalises to NFKC (full width look alikes of `http://` become plain), turns control, invisible and line breaking characters into spaces, drops `<>"'` and backtick and `&`, removes every word that is or contains a URL, a web address or an email address, caps the length at 60 and falls back to `there`. The html escaping stays as a second layer. The subject never contained the name.
+
+### Env vars
+
+- `TELEGRAM_WEBHOOK_SECRET`: required in production with the bot token; 1 to 256 characters from `A-Z a-z 0-9 _ -`.
+- `TELEGRAM_POLLING`: `1` turns on the development polling fallback; unset by default; do not use in production.
+- `TELEGRAM_BOT_NAME`: optional bot username for the hint. All three are in `.env.example`, `README.md` and `DEPLOY.md`.
+
+### Deploy step
+
+Register the webhook once per bot, and again when the API URL or secret changes (full text with placeholders in `DEPLOY.md`, "Telegram alerts (bot webhook)"):
+
+`curl -sS "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" --data-urlencode "url=https://<api host>/api/alerts/telegram/webhook" --data-urlencode "secret_token=<TELEGRAM_WEBHOOK_SECRET>" --data-urlencode 'allowed_updates=["message"]'`
+
+Verify with `getWebhookInfo`. A bot has one consumer: with a webhook set, polling refuses to start.
+
+### Migration behaviour
+
+- 049 creates `telegram_link_codes`. 050 adds `alert_channels.telegram_cleared INTEGER NOT NULL DEFAULT 0`, sets it to 1 for every row that had a chat id, then sets every `telegram_chat_id` to NULL (no ownership proof exists for any of them; the app is not public yet). `GET /api/alerts/channels` returns `config.telegramCleared`. The Telegram card shows `Link Telegram again to keep getting alerts there` while it is true and the chat is not linked; linking again or unlinking resets it. Other channel edits do not.
+- Until a user links again their Telegram deliveries fail with the existing `Add your Telegram chat id first` result.
+
+### Frontend
+
+The Telegram card in `ChannelsView.tsx` replaces the chat id input with a Link Telegram button, a Linked / Not linked line, and Unlink. After the button, `Send /start CODE to @botname` appears with a copy button (the same icon button the webhook secret uses), and the card checks the server every 3 s until the chat is linked or the code expires. Existing classes only. Wording lives in `frontend/src/features/server-alerts/telegram.ts`; `api.ts` gains `createTelegramLinkCode` and `ChannelsPatch.telegramChatId` is `null` only.
+
+### Tests
+
+- `alerts/telegramLink.test.ts` (23): the finding, the endpoint (auth, config, hashing, rate limit, replacement, bot name), the webhook (secret, 200 while the reply hangs, no logging of code or token), the handler (private chat only, other updates, expiry, per code and per chat caps, burn on use), and the cleared notice. `alerts/telegramPolling.test.ts` (8): webhook set, unknown webhook, lock held, stale lock, offset and stop, 409, handler errors with backoff and no token in logs, and the same handler linking a chat from `getUpdates`. `db/telegramClear.test.ts` (1): migration 050 on a database at version 048. `mail/displayName.test.ts` (16). `startup/preflight.test.ts` (+1). `frontend/src/features/server-alerts/telegram.test.ts` (3).
+- Existing tests that typed a chat id now link through the real flow (`linkTelegramChat` in `test/harness.ts`): `auth/ownership.test.ts`, `alerts/delivery/transports.test.ts`, `alerts/routes.test.ts`. The Telegram fake in `transports.test.ts` answers the bot name lookup without counting it.
+- No test touches the network: Telegram is a fake fetch everywhere.
+
+### Needs a live check
+
+A real bot was not available. Check with a real bot and a public HTTPS API: that `setWebhook` with the secret is accepted and `getWebhookInfo` shows no error; that `/start CODE` typed in a private chat links it and the bot replies; that Telegram's own `/start` deep link (`https://t.me/<bot>?start=CODE`) also works (the code uses only characters Telegram allows in a start payload); that a group chat with the bot does not link; and, in development, that `TELEGRAM_POLLING=1` receives the message and refuses to start while a webhook is set.

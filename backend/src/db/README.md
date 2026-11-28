@@ -60,7 +60,8 @@ Use `createAuthMiddleware(ctx).requireAuth` and `currentUser(req)` for signed-in
   firing state (`last_triggered_at`, `last_bar_time`, `trigger_count`). A fired `once` alert is set inactive.
 - `alert_events` — firing history with per-channel delivery results; kept (with `alert_id` NULL) when the
   alert is deleted, pruned to the newest 500 per user.
-- `alert_channels` — per-user Telegram chat id, webhook URL and signing secret, email override.
+- `alert_channels` — per-user Telegram chat id (set only by the bot link flow), webhook URL and signing secret, email override.
+- `telegram_link_codes` — hashed one-time codes that prove a Telegram chat belongs to a user (migration 049).
 - `alert_push_subscriptions` — Web Push subscriptions (endpoint + keys); removed when the push service
   answers 404/410.
 - `alert_settings` — server key/value settings, e.g. the generated VAPID key pair.
