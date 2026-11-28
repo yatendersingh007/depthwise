@@ -86,8 +86,11 @@ export function itemUrl(raw: string | undefined): string | null {
   if (!v) return null;
   const url = safeUrl(v.startsWith("/") ? `${ORIGIN}${v}` : v);
   if (!url) return null;
-  // Only links back to Myfxbook (the feed's own pages).
-  return new URL(url).hostname.endsWith("myfxbook.com") ? url : null;
+  // Only https links back to Myfxbook: the exact host or a true subdomain (dot boundary), so
+  // evilmyfxbook.com and myfxbook.com.evil.com are refused.
+  const u = new URL(url);
+  const host = u.hostname;
+  return u.protocol === "https:" && (host === "myfxbook.com" || host.endsWith(".myfxbook.com")) ? url : null;
 }
 
 /** "Fri, 20 Nov 2026 20:59:51 +0000" or "Sun, 22 Nov 2026 21:45 GMT" → ms. */

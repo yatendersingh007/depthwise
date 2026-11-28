@@ -84,6 +84,27 @@ describe("Myfxbook RSS parsing", () => {
   });
 });
 
+describe("itemUrl host check", () => {
+  it("accepts the exact host and true subdomains, over https", () => {
+    expect(itemUrl("https://myfxbook.com/news/a/1")).toBe("https://myfxbook.com/news/a/1");
+    expect(itemUrl("https://www.myfxbook.com/news/a/1")).toBe("https://www.myfxbook.com/news/a/1");
+    expect(itemUrl("https://cdn.static.myfxbook.com/x")).toBe("https://cdn.static.myfxbook.com/x");
+  });
+
+  it("rejects look-alike hosts that merely end in myfxbook.com", () => {
+    expect(itemUrl("https://evilmyfxbook.com/news")).toBeNull();
+    expect(itemUrl("https://attackermyfxbook.com/news")).toBeNull();
+    expect(itemUrl("https://myfxbook.com.evil.com/news")).toBeNull();
+    expect(itemUrl("https://myfxbook.com@evil.com/news")).toBeNull();
+    expect(itemUrl("https://notmyfxbook.com")).toBeNull();
+  });
+
+  it("keeps a protocol-relative link on the Myfxbook origin and refuses plain http", () => {
+    expect(itemUrl("//evil.com/x")).toBe("https://www.myfxbook.com//evil.com/x");
+    expect(itemUrl("http://www.myfxbook.com/news/a/1")).toBeNull();
+  });
+});
+
 describe("MyfxbookProvider", () => {
   afterEach(() => {
     delete process.env.BILLING_ENABLED;
