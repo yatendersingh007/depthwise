@@ -10,6 +10,7 @@ import { limitsFor } from "../plans.js";
 import { pushEndpointProblem } from "./delivery/push.js";
 import { webhookUrlProblem } from "./delivery/ssrf.js";
 import { telegramBotName } from "./delivery/telegram.js";
+import { secretMatches } from "./telegramLink.js";
 import { emailConfirmToken, readEmailConfirmToken } from "./emailConfirm.js";
 import { WEBHOOK_FORMATS, type ChannelConfig, type Delivery, type WebhookFormat } from "./repo.js";
 import { isExpired } from "./evaluate.js";
@@ -29,8 +30,11 @@ import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schem
  *   GET    /api/alerts/events/since     ?after → { events }         oldest first (polling)
  *   DELETE /api/alerts/events           → 204
  *   GET    /api/alerts/channels         → channel settings, availability, VAPID key
- *   PUT    /api/alerts/channels         { telegramChatId?, webhookUrl?, webhookFormat?, email?, rotateWebhookSecret? }
- *                                        (a new email waits as emailPending until its confirmation link is opened)
+ *   PUT    /api/alerts/channels         { telegramChatId?: null, webhookUrl?, webhookFormat?, email?, rotateWebhookSecret? }
+ *                                        (a new email waits as emailPending until its confirmation link is opened;
+ *                                        telegramChatId can only be null, to unlink: a chat is linked with the code flow)
+ *   POST   /api/alerts/telegram/link-code → { code, expiresAt, bot }  one-time code to send to the bot as "/start CODE"
+ *   POST   /api/alerts/telegram/webhook  Telegram bot updates (public; X-Telegram-Bot-Api-Secret-Token is the proof)
  *   GET    /api/alerts/channels/email/confirm ?token → text page (public; the signed token is the proof)
  *   POST   /api/alerts/channels/test    { channel } → { delivery }
  *   POST   /api/alerts/push             PushSubscription JSON → 204
@@ -39,14 +43,11 @@ import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schem
 
 const idParam = z.string().uuid();
 
+const TELEGRAM_LINK_REQUIRED = "A Telegram chat can only be linked with a link code: use Link Telegram and send the code to the bot";
+
 const channelsBody = z.object({
-  telegramChatId: z
-    .string()
-    .trim()
-    .regex(/^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/, "Telegram chat id is a number (or @channelname)")
-    .nullable()
-    .or(z.literal("").transform(() => null))
-    .optional(),
+  /** Only null is accepted (unlink): a chat id is never taken from the client (see telegramLink.ts). */
+  telegramChatId: z.unknown().optional(),
   webhookUrl: z.string().trim().max(2000).nullable().or(z.literal("").transform(() => null)).optional(),
   email: z.string().trim().email("Enter a valid email").max(254).nullable().or(z.literal("").transform(() => null)).optional(),
   rotateWebhookSecret: z.boolean().optional(),
@@ -122,9 +123,35 @@ function applyEmail(next: ChannelConfig, user: User, requested: string | null): 
 export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Router {
   const router = Router();
   const { requireAuth } = createAuthMiddleware(ctx);
-  const { repo, notifier, engine, settings, knownSymbol } = alertService(ctx, options);
+  const { repo, notifier, engine, settings, transports, telegram, knownSymbol } = alertService(ctx, options);
   const lastTest = new Map<string, number>();
   let botName: Promise<string | null> | null = null;
+
+  /** The bot's @username: TELEGRAM_BOT_NAME when set, else asked from the bot once (a failed lookup is retried). */
+  const botUsername = async (): Promise<string | null> => {
+    if (settings.telegramBotName) return settings.telegramBotName;
+    if (!settings.telegramBotToken) return null;
+    botName ??= telegramBotName(settings.telegramBotToken, transports.telegramFetch);
+    const name = await botName;
+    if (name === null) botName = null;
+    return name;
+  };
+
+  // Telegram calls this with every update sent to the bot. Public, so the secret header is the only
+  // proof; with no TELEGRAM_WEBHOOK_SECRET configured nothing is accepted. It answers at once: the
+  // handler stores a valid link before its first await, only the reply message is still in flight.
+  router.post(
+    "/telegram/webhook",
+    (req, res, next) => {
+      if (secretMatches(req.get("x-telegram-bot-api-secret-token"), settings.telegramWebhookSecret)) return next();
+      res.status(401).json({ error: "Unauthorized" });
+    },
+    express.json({ limit: "64kb" }),
+    (req, res) => {
+      res.status(200).json({ ok: true });
+      telegram.handleUpdate(req.body).catch(() => {});
+    },
+  );
 
   // Opened from the confirmation email, possibly in a browser that isn't signed in.
   router.get("/channels/email/confirm", (req, res) => {
@@ -231,14 +258,13 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
   // ---- Channels ----
 
   const channelsJson = async (user: User) => {
-    if (settings.telegramBotToken) botName ??= telegramBotName(settings.telegramBotToken);
     return {
       config: repo.channels(user.id),
       available: notifier.available(user),
       accountEmail: user.email,
       accountEmailVerified: user.emailVerified,
       vapidPublicKey: notifier.vapidPublicKey(),
-      telegramBot: botName ? await botName : null,
+      telegramBot: await botUsername(),
       pushDevices: repo.pushSubscriptions(user.id).length,
     };
   };
@@ -253,7 +279,14 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     if (!body.success) return validationError(res, body.error);
     const next = { ...repo.channels(user.id) };
     const b = body.data;
-    if (b.telegramChatId !== undefined) next.telegramChatId = b.telegramChatId;
+    if (b.telegramChatId !== undefined && b.telegramChatId !== null) {
+      res.status(400).json({ error: TELEGRAM_LINK_REQUIRED, code: "telegram_link_required", issues: [{ path: "telegramChatId", message: TELEGRAM_LINK_REQUIRED }] });
+      return;
+    }
+    if (b.telegramChatId === null) {
+      next.telegramChatId = null;
+      telegram.links.discard(user.id);
+    }
     const toConfirm = b.email !== undefined ? applyEmail(next, user, b.email) : null;
     if (b.webhookUrl !== undefined) {
       const problem = b.webhookUrl && webhookUrlProblem(b.webhookUrl);
@@ -272,6 +305,21 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       emailConfirmation = await notifier.sendConfirmation(user, toConfirm, link);
     }
     res.json({ ...(await channelsJson(user)), emailConfirmation });
+  });
+
+  router.post("/telegram/link-code", async (req, res) => {
+    const user = currentUser(req);
+    if (!notifier.available(user).telegram) {
+      res.status(400).json({ error: "The telegram channel is not configured on this server" });
+      return;
+    }
+    const made = telegram.links.create(user.id);
+    if ("retryAfterMs" in made) {
+      res.set("Retry-After", String(Math.ceil(made.retryAfterMs / 1000)));
+      res.status(429).json({ error: "Too many link codes. Wait a few minutes and try again." });
+      return;
+    }
+    res.set("Cache-Control", "no-store").json({ code: made.code, expiresAt: made.expiresAt, bot: await botUsername() });
   });
 
   router.post("/channels/test", async (req, res) => {

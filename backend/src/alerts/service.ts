@@ -12,6 +12,8 @@ import { createNotifier, type Notifier, type NotifierDeps } from "./delivery/ind
 import type { WebhookOptions } from "./delivery/webhook.js";
 import { AlertEngine, type EngineDeps } from "./engine.js";
 import { alertsRepo, type AlertsRepo } from "./repo.js";
+import { sendTelegram } from "./delivery/telegram.js";
+import { handleTelegramUpdate, telegramLinks, type TelegramLinks, type UpdateOutcome } from "./telegramLink.js";
 
 /** Everything the alert routes and engine share for one AppContext. */
 export interface AlertService {
@@ -19,6 +21,10 @@ export interface AlertService {
   notifier: Notifier;
   engine: AlertEngine;
   settings: AlertChannelSettings;
+  /** The network transports tests replace (Telegram's fetch, the Web Push sender). */
+  transports: NonNullable<NotifierDeps["transports"]>;
+  /** One-time Telegram link codes, and the handler both the webhook and the dev polling loop feed bot updates to. */
+  telegram: { links: TelegramLinks; handleUpdate: (update: unknown) => Promise<UpdateOutcome> };
   /** Whether Binance spot lists the symbol (fails open while the listing is unavailable). */
   knownSymbol: (symbol: string) => Promise<boolean>;
 }
@@ -56,7 +62,13 @@ export function alertService(ctx: AppContext, options: AlertServiceOptions = {})
     });
     const engine = new AlertEngine({ repo, notifier, ...alertMarket(ctx), ...options.engine });
     const knownSymbol = options.knownSymbol ?? ((symbol: string) => isKnownSymbol(getAdapter("binance", "spot"), symbol));
-    s = { repo, notifier, engine, settings, knownSymbol };
+    const links = telegramLinks(ctx.db, repo);
+    const handleUpdate = (update: unknown) =>
+      handleTelegramUpdate(update, {
+        links,
+        send: (chatId, text) => (settings.telegramBotToken ? sendTelegram(settings.telegramBotToken, chatId, text, options.transports?.telegramFetch) : Promise.resolve()),
+      });
+    s = { repo, notifier, engine, settings, transports: options.transports ?? {}, telegram: { links, handleUpdate }, knownSymbol };
     services.set(ctx, s);
   }
   return s;

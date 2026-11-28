@@ -126,3 +126,15 @@ export function stubFakeGoogle(passThrough: string) {
   });
   return fake;
 }
+
+/**
+ * Links `chatId` to the user through the real flow: a link code is created and "/start CODE" is
+ * delivered as the bot's update would be. Free-form chat ids are refused by the API (security S2).
+ */
+export async function linkTelegramChat(ctx: AppContext, userId: string, chatId: number) {
+  const { telegram } = alertService(ctx);
+  const made = telegram.links.create(userId);
+  if (!("code" in made)) throw new Error("link code rate limited");
+  const outcome = await telegram.handleUpdate({ update_id: 1, message: { text: `/start ${made.code}`, chat: { id: chatId, type: "private" } } });
+  if (outcome.status !== "linked") throw new Error(`Telegram link failed: ${outcome.status}`);
+}

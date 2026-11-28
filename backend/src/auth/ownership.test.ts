@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emailConfirmToken } from "../alerts/emailConfirm.js";
-import { startTestApp, type TestClient } from "../test/harness.js";
+import { linkTelegramChat, startTestApp, type TestClient } from "../test/harness.js";
 import { findOrCreate } from "./google.js";
 
 /**
@@ -40,7 +40,9 @@ async function squat(): Promise<{ attacker: TestClient; id: string }> {
     keys: { p256dh: "attacker-p256dh", auth: "attacker-auth" },
   });
   expect(push.status).toBe(204);
-  expect((await attacker.put("/api/alerts/channels", { telegramChatId: "424242", email: "evil@example.com" })).status).toBe(200);
+  expect((await attacker.put("/api/alerts/channels", { email: "evil@example.com" })).status).toBe(200);
+  await linkTelegramChat(app.ctx, id, 424242);
+  expect((await attacker.get("/api/alerts/channels")).body.config.telegramChatId).toBe("424242");
   expect(
     (await attacker.post("/api/alerts", { name: "x", symbol: "BTCUSDT", interval: "1h", conditions: [{ kind: "price", op: "crosses_above", value: 1 }] })).status,
   ).toBe(201);

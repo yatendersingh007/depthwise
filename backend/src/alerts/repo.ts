@@ -176,6 +176,8 @@ export function alertsRepo(db: DatabaseSync) {
        email_pending = excluded.email_pending, updated_at = excluded.updated_at`,
   );
 
+  const linkTelegram = db.prepare("UPDATE alert_channels SET telegram_chat_id = ?, updated_at = ? WHERE user_id = ?");
+
   const pushByUser = db.prepare("SELECT endpoint, p256dh, auth FROM alert_push_subscriptions WHERE user_id = ?");
   // An endpoint moves to another account only with the browser's own keys (e.g. a second account
   // signing in on the same browser); knowing the endpoint URL alone is not enough.
@@ -312,6 +314,11 @@ export function alertsRepo(db: DatabaseSync) {
       upsertChannels.run(userId, c.telegramChatId, c.webhookUrl, c.webhookSecret, c.webhookFormat, c.email, c.emailPending, Date.now());
     },
     newWebhookSecret: newSecret,
+    /** Stores a chat id proven by the bot link flow (telegramLink.ts); the only way one is ever set. */
+    linkTelegram(userId: string, chatId: string) {
+      channels(userId); // makes sure the row exists
+      linkTelegram.run(chatId, Date.now(), userId);
+    },
 
     pushSubscriptions: (userId: string) => pushByUser.all(userId) as unknown as PushSubscriptionRecord[],
     /** Saves the subscription and keeps only the user's newest MAX_PUSH_SUBSCRIPTIONS. */

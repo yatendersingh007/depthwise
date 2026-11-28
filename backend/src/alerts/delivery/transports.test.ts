@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startTestApp, type TestClient } from "../../test/harness.js";
+import { linkTelegramChat, startTestApp, type TestClient } from "../../test/harness.js";
 import { alertService } from "../service.js";
 import type { PushSender } from "./push.js";
 import type { FetchLike } from "./telegram.js";
@@ -16,6 +16,8 @@ type TelegramCall = { url: string; body: { chat_id: string; text: string } };
 function fakeTelegram(status = 200, description?: string) {
   const calls: TelegramCall[] = [];
   const fetchImpl: FetchLike = async (url, init) => {
+    // The bot's name lookup is not a message.
+    if (url.endsWith("/getMe")) return { ok: true, status: 200, json: async () => ({ ok: true, result: { username: "depthwise_bot" } }) };
     calls.push({ url, body: JSON.parse(String(init.body)) });
     return { ok: status >= 200 && status < 300, status, json: async () => (description ? { ok: false, description } : { ok: true }) };
   };
@@ -48,13 +50,16 @@ async function setup(transports: Parameters<typeof startTestApp>[1]) {
   return c;
 }
 
+const meId = async (c: TestClient): Promise<string> => (await c.get("/api/auth/me")).body.user.id;
+
 const sub = (n: number) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys: { p256dh: `key-${n}`, auth: `auth-${n}` } });
 
 describe("Telegram delivery (fake transport)", () => {
   it("sends the test message to the saved chat through the bot", async () => {
     const tg = fakeTelegram();
     const c = await setup({ settings: { telegramBotToken: "BOT:TOKEN", smtpFrom: "x" }, transports: { telegramFetch: tg.fetchImpl } });
-    expect((await c.put("/api/alerts/channels", { telegramChatId: "424242" })).status).toBe(200);
+    await linkTelegramChat(app!.ctx, await meId(c), 424242);
+    tg.calls.length = 0; // the "Linked" reply is not what this test is about
 
     const r = await c.post("/api/alerts/channels/test", { channel: "telegram" });
     expect(r.body.delivery).toEqual({ ok: true, attempts: 1, status: 200 });
@@ -67,7 +72,7 @@ describe("Telegram delivery (fake transport)", () => {
   it("reports Telegram's own error text and status", async () => {
     const tg = fakeTelegram(400, "Bad Request: chat not found");
     const c = await setup({ settings: { telegramBotToken: "T", smtpFrom: "x" }, transports: { telegramFetch: tg.fetchImpl } });
-    await c.put("/api/alerts/channels", { telegramChatId: "1" });
+    await linkTelegramChat(app!.ctx, await meId(c), 1);
     const r = await c.post("/api/alerts/channels/test", { channel: "telegram" });
     expect(r.body.delivery).toEqual({ ok: false, attempts: 1, status: 400, error: "Bad Request: chat not found" });
   });

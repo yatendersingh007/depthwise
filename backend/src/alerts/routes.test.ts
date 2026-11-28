@@ -113,11 +113,11 @@ describe("alerts API", () => {
     expect(typeof first.body.vapidPublicKey).toBe("string");
     expect((await c.get("/api/alerts/channels")).body.config.webhookSecret).toBe(first.body.config.webhookSecret);
 
-    const saved = await c.put("/api/alerts/channels", { telegramChatId: "123456", webhookUrl: "https://hooks.example.com/x" });
-    expect(saved.body.config).toMatchObject({ telegramChatId: "123456", webhookUrl: "https://hooks.example.com/x" });
+    const saved = await c.put("/api/alerts/channels", { webhookUrl: "https://hooks.example.com/x" });
+    expect(saved.body.config).toMatchObject({ telegramChatId: null, webhookUrl: "https://hooks.example.com/x" });
 
     expect((await c.put("/api/alerts/channels", { webhookUrl: "http://169.254.169.254/latest" })).status).toBe(400);
-    expect((await c.put("/api/alerts/channels", { telegramChatId: "abc" })).status).toBe(400);
+    expect((await c.put("/api/alerts/channels", { telegramChatId: "123456" })).status).toBe(400); // see telegramLink.test.ts
 
     const rotated = await c.put("/api/alerts/channels", { rotateWebhookSecret: true });
     expect(rotated.body.config.webhookSecret).not.toBe(first.body.config.webhookSecret);

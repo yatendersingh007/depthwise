@@ -51,6 +51,11 @@ export function preflight(env: NodeJS.ProcessEnv): PreflightResult {
   if (mailSettingsFromEnv(env).provider === "off") {
     warnings.push("Account mail is off: password reset and e-mail verification links will not be delivered.");
   }
+  if (!blank(env.TELEGRAM_BOT_TOKEN) && blank(env.TELEGRAM_WEBHOOK_SECRET)) {
+    warnings.push(
+      "TELEGRAM_BOT_TOKEN is set but TELEGRAM_WEBHOOK_SECRET is not: the bot webhook accepts nothing without it, so users cannot link Telegram (set it and register the webhook, see DEPLOY.md; TELEGRAM_POLLING=1 is for development only).",
+    );
+  }
   if (truthy(env.DHAN_PUBLIC_FEED_LICENSED)) {
     const missing = ["DHAN_CLIENT_ID", "DHAN_PIN", "DHAN_TOTP_SECRET"].filter((k) => blank(env[k]));
     if (missing.length) warnings.push(`DHAN_PUBLIC_FEED_LICENSED is on but ${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} not set: there is no Dhan feed to serve.`);

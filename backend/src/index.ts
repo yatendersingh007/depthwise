@@ -1,7 +1,8 @@
 import { PROD_LOGIN_LIMIT, PROD_REGISTER_LIMIT } from "./auth/rateLimit.js";
 import { createServer } from "node:http";
 import type { Request } from "express";
-import { startAlertEngine } from "./alerts/service.js";
+import { alertService, startAlertEngine } from "./alerts/service.js";
+import { startTelegramPolling } from "./alerts/telegramPolling.js";
 import { createApp } from "./app.js";
 import { billingFor, billingSettingsFromEnv, startBillingJobs } from "./billing/index.js";
 import { resolveJwtSecret } from "./auth/secret.js";
@@ -160,6 +161,16 @@ const hub = attachHub(server, {
   requireAuth: WS_REQUIRE_AUTH,
 });
 const stopAlerts = startAlertEngine(ctx);
+// Development only: bot updates by long polling instead of the webhook (see DEPLOY.md for production).
+const telegramPolling = process.env.TELEGRAM_POLLING === "1" ? pollTelegram() : null;
+function pollTelegram() {
+  const { settings, telegram } = alertService(ctx);
+  if (!settings.telegramBotToken) {
+    console.warn("[api] TELEGRAM_POLLING is on but TELEGRAM_BOT_TOKEN is not set: nothing to poll");
+    return null;
+  }
+  return startTelegramPolling({ token: settings.telegramBotToken, dataDir: DATA_DIR, handle: telegram.handleUpdate });
+}
 const stopDataJobs = startDataJobs(db);
 const stopBilling = startBillingJobs(billingFor(ctx));
 const stopPlanWatch = startPlanWatch(dhanService());
@@ -190,6 +201,7 @@ function shutdown(signal: string, exitCode = 0) {
   setTimeout(() => process.exit(exitCode || 1), 5000).unref();
   const steps: Array<[string, () => void]> = [
     ["alerts", stopAlerts],
+    ["telegram polling", () => telegramPolling?.stop()],
     ["data jobs", stopDataJobs],
     ["billing jobs", stopBilling],
     ["plan watch", stopPlanWatch],

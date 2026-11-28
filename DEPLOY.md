@@ -33,6 +33,7 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `MAIL_PROVIDER` | backend | `resend`, `http` or `smtp` so password reset and email confirmation links can be sent (see below). Unset in production means no account mail |
 | `MAIL_FROM` | backend | `Depthwise <no-reply@example.com>` on a domain your mail provider has verified |
 | `MAIL_API_KEY` / `MAIL_API_URL` / `MAIL_SMTP_URL` | backend | Credentials for the chosen provider; keep them in your secret store |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_WEBHOOK_SECRET` | backend | Optional Telegram alerts; the secret is **required** with the token (see "Telegram alerts"). Both go in your secret store |
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
 | `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused. Also takes the data-panel ids (see "Data provider keys") |
@@ -53,6 +54,37 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 registrable domain (`app.example.com` + `api.example.com`) so the cookie is first-party. A
 `*.vercel.app` frontend talking to a `*.fly.dev` API is cross-site and browsers that block
 third-party cookies will drop the session; use custom domains for production.
+
+### Telegram alerts (bot webhook)
+
+Users link a Telegram chat from the Channels view: **Link Telegram** shows a one-time code, and the user
+sends `/start CODE` to the bot. The chat id is stored only from that bot message (private chats only), never
+from a form, so the server needs to receive the bot's updates. In production that is a webhook:
+
+1. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` on the backend (secret store). The secret is a random
+   string of 1 to 256 characters from `A-Z a-z 0-9 _ -`, for example `openssl rand -hex 32`. The backend warns at
+   start when the token is set without the secret, and `POST /api/alerts/telegram/webhook` answers 401 to every
+   call that does not carry it.
+2. **Deploy step, once per bot and again whenever the API URL or the secret changes:** register the webhook
+   with Telegram. Run it from your own machine or the deploy job, with the values from your secret store
+   (placeholders below, never paste real values into the repo, a ticket or a shell history you share):
+
+   ```sh
+   curl -sS "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
+     --data-urlencode "url=https://<PUBLIC_API_URL host>/api/alerts/telegram/webhook" \
+     --data-urlencode "secret_token=<TELEGRAM_WEBHOOK_SECRET>" \
+     --data-urlencode 'allowed_updates=["message"]'
+   ```
+
+   Telegram answers `{"ok":true,"result":true,...}`. Check it with
+   `curl -sS "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"` (the `url` must be the one above and
+   `last_error_message` empty). The URL must be public HTTPS on port 443, 80, 88 or 8443.
+3. Optional: `TELEGRAM_BOT_NAME` (the bot's `@username`) skips the `getMe` lookup that fills the hint
+   "Send /start CODE to @botname".
+
+Do not set `TELEGRAM_POLLING=1` in production. It is a development fallback that receives updates with
+`getUpdates` instead; it refuses to start when the bot has a webhook, and when another local process already
+polls (`DATA_DIR/telegram-polling.lock`). A bot has one consumer: a webhook and polling cannot run together.
 
 ### Account email (password reset and confirmation)
 

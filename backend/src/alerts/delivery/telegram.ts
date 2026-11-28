@@ -23,9 +23,9 @@ export async function sendTelegram(token: string, chatId: string, text: string, 
 }
 
 /** The bot's @username, for the "message the bot" hint in the UI; null when it cannot be read. */
-export async function telegramBotName(token: string): Promise<string | null> {
+export async function telegramBotName(token: string, fetchImpl: FetchLike = fetch): Promise<string | null> {
   try {
-    const res = await fetch(`${TELEGRAM_API}/bot${token}/getMe`, { signal: AbortSignal.timeout(5000) });
+    const res = await fetchImpl(`${TELEGRAM_API}/bot${token}/getMe`, { signal: AbortSignal.timeout(5000) });
     const body = (await res.json()) as { ok?: boolean; result?: { username?: string } };
     return body.ok ? (body.result?.username ?? null) : null;
   } catch {

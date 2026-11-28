@@ -447,7 +447,9 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `POST /api/alerts` / `PUT /api/alerts/:id` | Create / replace an alert (`symbol`, `interval`, `conditions[]`, `evaluateOn`, `triggerMode`, `cooldownSec`, `channels[]`, `message`, `expiresAt`, `active`); editing re-arms it |
 | `PATCH /api/alerts/:id` / `DELETE /api/alerts/:id` | `{ active }` to pause/resume; delete |
 | `GET /api/alerts/events?limit&before` | Firing history, newest first (`/events/since?after=id` for polling; `DELETE /events` clears) |
-| `GET` / `PUT /api/alerts/channels` | Telegram chat id, webhook URL + signing secret (`rotateWebhookSecret`), email; VAPID public key |
+| `GET` / `PUT /api/alerts/channels` | Telegram link state (`telegramChatId`), webhook URL + signing secret (`rotateWebhookSecret`), email; VAPID public key. `telegramChatId` can only be set to `null` (unlink) |
+| `POST /api/alerts/telegram/link-code` | Signed in: a one-time code (valid 10 minutes, 5 per 10 minutes per user) to send to the bot as `/start CODE`; links that private chat |
+| `POST /api/alerts/telegram/webhook` | Telegram's bot updates; public, authenticated by `X-Telegram-Bot-Api-Secret-Token` (`TELEGRAM_WEBHOOK_SECRET`) |
 | `POST /api/alerts/channels/test` | `{ channel }` sends a test message |
 | `POST /api/alerts/push` / `POST /api/alerts/push/unsubscribe` | Register / remove this browser's Web Push subscription |
 
@@ -540,7 +542,10 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `ORDER_REQUESTS_RETENTION_DAYS` | `90`: finished (done or failed) order request rows older than this are deleted every 6 hours; pending rows are kept; 0 or a non-number falls back to 90 (it cannot be switched off) |
 | `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS`, `WS_MAX_CLIENTS_PER_IP` | `200` streams per connection, `5000` connections, `20` per client address |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@depthwise.invalid` |
-| `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users store their chat id in the Channels view |
+| `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users link a chat with a one-time code from the Channels view, never by typing a chat id |
+| `TELEGRAM_WEBHOOK_SECRET` | unset; required in production with the token. The secret Telegram echoes in `X-Telegram-Bot-Api-Secret-Token` on webhook calls; the webhook answers 401 without it (register it as a deploy step, see DEPLOY.md) |
+| `TELEGRAM_POLLING` | unset (off); `1` receives bot updates by long polling in development, only when no webhook is set and no other local process polls |
+| `TELEGRAM_BOT_NAME` | unset: read from the bot (getMe); the bot's @username shown in the link hint |
 | `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `Depthwise Alerts <alerts@localhost>` |
 | `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys, users' own AI provider keys and the owner's cached Dhan token (AES-256-GCM). Changing it makes stored keys unreadable |
 | `DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET` | unset; the owner's own Dhan login (all three), used for `DHAN_OWNER_EMAILS` users. `DHAN_API_KEY` / `DHAN_API_SECRET` are read by nothing yet |
@@ -577,7 +582,7 @@ backtests and the screener work out of the box). Set these to turn on the rest:
 | Analyst | `AI_PROVIDER` + `AI_API_KEY` (Novita GLM-5.3); `KEY_ENCRYPTION_SECRET` too for users' own keys |
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | Email alerts / confirmation links | `SMTP_URL`, `SMTP_FROM` |
-| Telegram alerts | `TELEGRAM_BOT_TOKEN` |
+| Telegram alerts | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (and the `setWebhook` deploy step) |
 | Stable Web Push keys across databases | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` |
 | Exchange-key trading | `KEY_ENCRYPTION_SECRET` (and `ALLOW_LIVE_TRADING=true` only if mainnet is wanted) |
 | Keyed data panels | `CMC_API_KEY`, `COINALYZE_API_KEY`, `FRED_API_KEY`, `EIA_API_KEY`, `SEC_USER_AGENT` (see DEPLOY.md "Data provider keys") |

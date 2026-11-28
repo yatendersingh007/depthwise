@@ -65,6 +65,16 @@ describe("startup preflight", () => {
     expect(preflight({ ...good, MAIL_PROVIDER: undefined, MAIL_SMTP_URL: "smtp://u:p@mail.example.com:587" }).warnings).toEqual([]);
   });
 
+  it("warns when the Telegram bot token is set without the webhook secret", () => {
+    const r = preflight({ ...good, TELEGRAM_BOT_TOKEN: "123:abc" });
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([expect.stringMatching(/TELEGRAM_WEBHOOK_SECRET/)]);
+    expect(r.warnings[0]).not.toContain("123:abc");
+    expect(preflight({ ...good, TELEGRAM_BOT_TOKEN: "123:abc", TELEGRAM_WEBHOOK_SECRET: "  " }).warnings).toHaveLength(1);
+    expect(preflight({ ...good, TELEGRAM_BOT_TOKEN: "123:abc", TELEGRAM_WEBHOOK_SECRET: "s3cret" }).warnings).toEqual([]);
+    expect(preflight({ ...good, TELEGRAM_WEBHOOK_SECRET: "s3cret" }).warnings).toEqual([]); // no bot, nothing to protect
+  });
+
   it("warns when the public Dhan feed is on without the full DHAN login", () => {
     const r = preflight({ ...good, DHAN_PUBLIC_FEED_LICENSED: "true", DHAN_CLIENT_ID: "1", DHAN_PIN: "2" });
     expect(r.warnings).toEqual([expect.stringMatching(/DHAN_TOTP_SECRET is not set/)]);

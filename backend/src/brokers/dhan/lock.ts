@@ -42,6 +42,8 @@ export interface LockDeps {
   host?: string;
   now?: () => number;
   alive?: (pid: number) => boolean;
+  /** Lock file name inside the data directory (default dhan.lock); other single-consumer jobs reuse the lock under their own name. */
+  fileName?: string;
 }
 
 /** Whether `pid` is a running process (EPERM means it exists but belongs to someone else). */
@@ -86,7 +88,7 @@ export class DhanLock {
     private readonly dataDir: string,
     deps: LockDeps = {},
   ) {
-    this.file = path.join(dataDir, LOCK_FILE);
+    this.file = path.join(dataDir, deps.fileName ?? LOCK_FILE);
     this.pid = deps.pid ?? process.pid;
     this.host = deps.host ?? os.hostname();
     this.now = deps.now ?? Date.now;
