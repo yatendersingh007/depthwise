@@ -922,3 +922,38 @@ Branch `fix/sec2` from main 20a22e9. Source: the final re-review of 20a22e9 (6 n
 - Run it: `E2E_BINANCE=fixture E2E_API_PORT=4221 E2E_WEB_PORT=3221 E2E_FAKE_BINANCE_PORT=4292 npx playwright test` (use your own ports; the owner's app is on 3100/4100 and FN_EA owns 3000).
 - Result. The whole suite (66 tests: the 54 existing ones plus 12 new) passed three times in a row in fixture mode, 3.2, 3.2 and 3.5 minutes, no retries and no flaky test. The new specs take about 1 minute of each run (the Ask AI sign up is the slowest at 17 s). Root `npm run typecheck` (backend, frontend, `tsc -p e2e`) clean, `npx vitest run` 242 files, 2613 tests green. The alert test depends on the machine clock only through the fake market's price function it reads itself.
 - Two existing specs (`panels.spec.ts` and `polish.spec.ts`, "analyst unavailable") had to stub the AI status because the fixture backend now has a fake model: that is the only effect on old tests.
+
+## 2026-11-29 summary
+
+Executed by the Depthwise Subordinate (Sonnet) session from the Main backlog (`tradeview-research/backlog/BACKLOG-20261129.md`, briefs and `brief-SEC*.md`), each batch as a worktree branch, rebased, tested, merged to `main` and checked in CI before the next push. 88 commits from `48c031a` to the head of the day.
+
+**Batches merged**
+- Hardening: B1 error boundaries, B2 and B2b process safety and Dhan lock, B3 error paths, B4 WebSocket robustness, B5 storage safety, B6 symbol gating, B7 and B7b provider quota (CMC per-minute limit is 60 s), B8 SQLite backup and restore, B9 monitoring and limits (`/api/health/feeds`), B10 CI hardening, B11 security headers, B12 and B13 route and Google OAuth tests, B14 fake Binance for e2e (CI now runs in fixture mode), B15 core-flow e2e, B16 cosmetic chart bugs and guards. B17 stays parked.
+- Security (static audit run-1, 50 verdicts): S1, S1b, S1c account ownership and the confirm page choice, S2 Telegram link flow and mail display name, S3 resource limits, S4 content, the 22 `needs_validation` leads (SV A, B, C: 12 fixed, rest needs decision, blocked or not reproduced), lead 11 candle cache cap, lead 18 anonymous Dhan budget share and snapshot, lead 20 plan downgrade pauses newest alerts, billing checkout intent, API bind and topic cap defaults, SEC2 (final re-review follow-ups).
+
+**Numbers**
+- Unit tests: 2630 (backend and frontend) in 244 files, up from about 1990 at the start of the day. Playwright: 73 (72 pass, 1 deliberately skipped outside the blocked-network mode), in fixture mode.
+- Migrations added: 049 telegram_link_codes, 050 clear_telegram_chat_ids, 051 auth_token_attempts, 052 alert_paused_reason, 053 candle_reads, 054 billing_checkout_intent (the runner allows gaps).
+- CI: every pushed head was green on all four jobs (typecheck/test/build, audit, Docker images, Playwright).
+
+**Known residuals (accepted)**
+- SEC2 item 2: a reconnect re-seed of a Dhan topic whose anonymous mark was dropped runs as the server.
+- Signed-in non-owner accounts are not capped against the Dhan budget (backlog). Per-account login lockout rejected (it lets anyone lock a victim out); IP limits kept (backlog). S3 deferrals: critical-weight accounting against the read budget, per-IP order-flow symbol cap, token usage on aborted AI runs (backlog).
+- Lead 13 (ticker weight) is blocked on Binance's real weight for a 20-symbol `ticker/24hr`; its guard test stays.
+- Not exercised live: real Telegram bot (webhook, `/start CODE`, polling), push removal on sign-out, a real Paddle or Razorpay checkout, Razorpay in e2e (base URL is hard-coded), the "Coming soon" state (only in a production frontend build).
+- Queued for Monday after 09:20 IST: the watchdog under live Dhan ticks (reconnect count over 20 minutes with NIFTY and a quiet stock), `select source,count(*) from dhan_prev_close group by source` (expect about 3,000 or more `quote` rows), and the first live run of the shared quote snapshot refresh.
+
+**Owner decisions still open** (from the backlog, plus items raised today)
+- Production deployment: host, region (bom or sin, never US), domain and TLS, secret store, go-live date; whether to write a release workflow and a host config file.
+- Dhan Data API plan renewal (valid till 2026-12-12) and continued acceptance of the redistribution risk on the public feed (decision of 2026-11-23).
+- Payments go-live (Razorpay and Paddle sandbox runs, `BILLING_SANDBOX=false`, `BILLING_ENABLED=true`), which waits on Binance's written permission. New: check the Paddle dashboard for any active recurring price that is not mapped in `PADDLE_PRICE_*`, and run `SELECT * FROM billing_review WHERE resolved_at IS NULL` after the first real checkout (expect no rows).
+- Licensing: CMC Basic commercial rights only partly verified, Myfxbook RSS is non-commercial, Bybit and OKX stay off; confirm the OKX feed-drop item can be closed (it was a Zscaler TLS issue).
+- Signed-in device and session list in Settings, Security.
+- NSE previous-close source for a cold database (license another close source or accept the 25 minute one-time backfill).
+- Off-site backup destination and retention, plus an error-reporting and uptime vendor (`ERROR_WEBHOOK_URL`, the backup upload hook).
+- Sign-up enumeration policy (`POST /api/auth/register` returns 409 for a taken email).
+- Production keys for keyed sources (COINALYZE_API_KEY, SEC_USER_AGENT, CMC, FRED, EIA) in the production secret store; production values for `TELEGRAM_WEBHOOK_SECRET` and the `setWebhook` deploy step.
+- Whether to swap the up and down price colours for the danger, warn and info tokens on error and status states (the theme is final).
+- Dhan token persistence across restarts (sealed token in DB or `/data`).
+- Feature scope: live trading on Binance USD-M futures, server alerts on Binance perps, order-flow heatmap persistence, an SEC fundamentals card.
+- New: whether port 4000 stays closed or bound locally in production (the compose default is now `127.0.0.1`; `WS_MAX_TOPICS_PER_IP` defaults to 300).
