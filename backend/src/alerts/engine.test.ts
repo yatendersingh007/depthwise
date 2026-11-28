@@ -276,3 +276,51 @@ describe("AlertEngine gap check with market calendars (data-step-3)", () => {
     expect(deliver.mock.calls[0][0].message).toMatch(/ · Data delayed 15 min$/);
   });
 });
+
+describe("AlertEngine history failures", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const engineWithLoader = (loadHistory: () => Promise<Candle[]>) => {
+    engine = new AlertEngine({
+      repo,
+      notifier: { deliver } as unknown as Notifier,
+      subscribe: (stream, fn) => {
+        listeners.set(stream, fn);
+        return () => listeners.delete(stream);
+      },
+      loadHistory,
+      streamName: (s, i) => `${s.toLowerCase()}@kline_${i}`,
+      now: () => now,
+      log: { warn: () => {}, error: () => {} },
+    });
+    return engine;
+  };
+
+  it("does not arm a retry for a stream removed while its history load was in flight", async () => {
+    vi.useFakeTimers();
+    let reject: (e: Error) => void = () => {};
+    const loadHistory = vi.fn(() => new Promise<Candle[]>((_, rej) => { reject = rej; }));
+    engineWithLoader(loadHistory);
+    const a = create({});
+    engine.start();
+    engine.remove(a.id);
+    reject(new Error("x"));
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(loadHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks the alert paused while history fails and clears it when a retry succeeds", async () => {
+    vi.useFakeTimers();
+    const loadHistory = vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValue(history.map((c) => ({ ...c })));
+    engineWithLoader(loadHistory);
+    const a = create({});
+    engine.start();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(loadHistory).toHaveBeenCalledTimes(1);
+    expect(engine.isPaused(a.id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(loadHistory).toHaveBeenCalledTimes(2);
+    expect(engine.isPaused(a.id)).toBe(false);
+    expect(engine.isPaused("unknown-id")).toBe(false);
+  });
+});

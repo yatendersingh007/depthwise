@@ -23,6 +23,10 @@ describe("venue licensing gate", () => {
     expect(getAdapter("binance", "spot").exchange).toBe("binance");
   });
 
+  it("words the Dhan attribution as data via Dhan, not through the reader's own account", () => {
+    expect(PROVIDERS.dhan.attribution.text).toBe("NSE, BSE and MCX data via Dhan");
+  });
+
   it("turns Bybit and OKX on only with the development flag", () => {
     process.env[FLAG] = "1";
     expect(enabledExchanges()).toEqual(["binance", "bybit", "okx", "dhan"]);

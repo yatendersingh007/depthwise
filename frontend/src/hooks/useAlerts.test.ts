@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SPOT_ONLY_NOTE } from "@/lib/markets";
 import { addPriceAlert, freshStreamedPrice, liveRefPrice, STREAM_PRICE_MAX_AGE_MS, type AddAlertDeps, type LocalAlert, type StreamedPrice } from "@/features/server-alerts/addAlert";
 import type { AlertInput } from "@/features/server-alerts/types";
 
@@ -122,5 +123,30 @@ describe("useAlerts add: streamed price cache", () => {
     });
     await addPriceAlert(d, "BTCUSDT", 65_000, 65_000);
     expect(saved[0].direction).toBe("below");
+  });
+});
+
+describe("useAlerts add: symbols the server does not watch", () => {
+  it("a signed-in user on a perp keeps a device alert without a doomed server request", async () => {
+    const { d, saved, created } = deps({ signedIn: true });
+    await expect(addPriceAlert(d, "BINANCE:BTCUSDT.P", 70_000, 65_000)).resolves.toBe("local");
+    expect(created).toHaveLength(0);
+    expect(saved).toHaveLength(1);
+    expect(d.onServerError).toHaveBeenCalledOnce();
+    expect(String((vi.mocked(d.onServerError).mock.calls[0][0] as Error).message)).toContain(SPOT_ONLY_NOTE);
+  });
+
+  it("a spot pair still goes to the server", async () => {
+    const { d, saved, created } = deps({ signedIn: true });
+    await expect(addPriceAlert(d, "BTCUSDT", 70_000, 65_000)).resolves.toBe("server");
+    expect(created).toHaveLength(1);
+    expect(saved).toHaveLength(0);
+  });
+
+  it("signed out, another venue's pair is a quiet device alert", async () => {
+    const { d, saved } = deps();
+    await expect(addPriceAlert(d, "BYBIT:BTCUSDT", 70_000, 65_000)).resolves.toBe("local");
+    expect(saved).toHaveLength(1);
+    expect(d.onServerError).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,7 @@ import { formatTime } from "@/lib/format";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
 import { useOverlays } from "@/lib/registry";
 import { useWorkspace } from "@/lib/workspace";
-import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
+import { CHARTS_ONLY_NOTE, isBinanceSpot, isChartsOnly } from "@/lib/markets";
 import { fetchHistory, type Balance, type ExecOrder } from "./api";
 import LiveTicket from "./LiveTicket";
 import { EXCHANGES_OVERLAY_ID } from "./ModeBadge";
@@ -48,6 +48,18 @@ export default function LivePanel() {
         <div className="empty-state" role="note" data-testid="live-charts-only">
           <b>{CHARTS_ONLY_NOTE}</b>
           Live trading routes orders to a connected crypto exchange. Indian charts are for viewing only.
+        </div>
+      </div>
+    );
+  }
+
+  // Live trading only ever talks to Binance spot: a perp or another venue's pair has no account here.
+  if (!isBinanceSpot(ws.symbol)) {
+    return (
+      <div className="exec-state">
+        <div className="empty-state" role="note" data-testid="live-spot-only">
+          <b>Live trading works on Binance spot pairs only</b>
+          Pick a Binance spot pair like BTCUSDT to trade from here.
         </div>
       </div>
     );

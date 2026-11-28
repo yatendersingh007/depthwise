@@ -3,7 +3,7 @@ import type { Interval } from "@/lib/types";
 import { directionFor } from "./level";
 import type { LocalAlert } from "./local";
 import type { AlertInput } from "./types";
-import { CHARTS_ONLY_NOTE, isChartsOnly, isUnservedSymbol, UNSERVED_NOTE } from "@/lib/markets";
+import { CHARTS_ONLY_NOTE, isBinanceSpot, isChartsOnly, isUnservedSymbol, SPOT_ONLY_NOTE, UNSERVED_NOTE } from "@/lib/markets";
 
 /**
  * How a new price alert is created, kept free of React so it can be tested: the hook in
@@ -104,6 +104,12 @@ export async function addPriceAlert(deps: AddAlertDeps, symbol: string, price: n
   const keepLocal = () => deps.saveLocal({ id: deps.newId(), symbol, price, direction, createdAt: deps.now(), ...(opts.interval ? { interval: opts.interval } : {}) });
   if (!deps.signedIn) {
     keepLocal();
+    return "local";
+  }
+  // The server only watches Binance spot pairs: skip the request it would refuse and keep a device alert.
+  if (!isBinanceSpot(symbol)) {
+    keepLocal();
+    deps.onServerError(new Error(`${SPOT_ONLY_NOTE}.`));
     return "local";
   }
   try {

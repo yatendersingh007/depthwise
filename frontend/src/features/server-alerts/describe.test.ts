@@ -35,6 +35,7 @@ import {
   SORT_LABEL,
   sortAlerts,
   SORTS,
+  sourcePausedText,
   statusCounts,
   STATUS_LABEL,
   testOutcome,
@@ -307,5 +308,14 @@ describe("Rewind blocks new alerts", () => {
     expect(rewindBlocksAlerts({ phase: "error" })).toBe(false);
     expect(rewindBlocksAlerts({ phase: "loading" })).toBe(true);
     expect(rewindBlocksAlerts({ phase: "active" })).toBe(true);
+  });
+});
+
+describe("sourcePausedText", () => {
+  it("speaks only for an active alert whose source is paused", () => {
+    expect(sourcePausedText(true, true)).toBe("Paused: source off");
+    expect(sourcePausedText(true, false)).toBeNull();
+    expect(sourcePausedText(false, true)).toBeNull();
+    expect(sourcePausedText(undefined, true)).toBeNull();
   });
 });

@@ -15,6 +15,7 @@ import {
   extendedExpiry,
   FIRE_LABEL,
   fireModeOf,
+  sourcePausedText,
   STATUS_LABEL,
   type AlertStatus,
 } from "./describe";
@@ -35,7 +36,7 @@ const STATUS_CLASS: Record<AlertStatus, string> = {
 /** Most recent firings listed in a card's timeline. */
 const TIMELINE = 5;
 
-export default function ServerAlertCard({ alert: a, onSelect }: { alert: ServerAlert; onSelect: (symbol: string) => void }) {
+export default function ServerAlertCard({ alert: a, onSelect, paused }: { alert: ServerAlert; onSelect: (symbol: string) => void; paused?: boolean }) {
   const ws = useWorkspace();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -139,6 +140,7 @@ export default function ServerAlertCard({ alert: a, onSelect }: { alert: ServerA
         <span>Fires {FIRE_LABEL[fireModeOf(a)].toLowerCase()}</span>
         {a.channels.length > 0 && <span>{a.channels.map((c) => CHANNEL_LABEL[c]).join(", ")}</span>}
         {a.toast === false && a.sound === false ? <span>Silent in the app</span> : a.toast === false ? <span>No pop-up</span> : a.sound === false ? <span>No chime</span> : null}
+        {sourcePausedText(paused, a.active) && <span>{sourcePausedText(paused, a.active)}</span>}
         {expiry && !soon && status !== "expired" && <span>{expiry}</span>}
         {a.lastTriggeredAt != null && (
           <span className={s.metaFired}>

@@ -117,7 +117,7 @@ export const BROKER_VENUES: readonly ExchangeInfo[] = [
     label: "Dhan",
     short: "DHAN",
     commercialUse: true,
-    attribution: { text: "NSE, BSE and MCX data through your Dhan account", url: "https://dhanhq.co/docs/v2/" },
+    attribution: { text: "NSE, BSE and MCX data via Dhan", url: "https://dhanhq.co/docs/v2/" },
     assetClasses: ["index", "stock", "etf", "commodity"],
     markets: ["spot"],
     timezone: "Asia/Kolkata",
@@ -348,6 +348,17 @@ export function isChartsOnly(id: string): boolean {
 
 /** Why a charts-only market is refused (tooltips, disabled buttons, refusals). */
 export const CHARTS_ONLY_NOTE = "Not available for Indian market data";
+
+/**
+ * True for a plain Binance spot pair (BTCUSDT): the only ids live trading and server alerts accept.
+ * Mirrors the backend's CRYPTO_PAIR_RE (backend/src/config.ts), which execution/routes.ts and
+ * alerts/schema.ts use. Deliberately not built on tryParseSymbol, which also accepts ids the
+ * backend rejects (M&M, BRK.B).
+ */
+export const isBinanceSpot = (id: string): boolean => /^[A-Z0-9]{2,20}$/.test(id);
+
+/** Why server alerts and live trading refuse a symbol that is not a Binance spot pair (same text as the backend). */
+export const SPOT_ONLY_NOTE = "Server alerts work on Binance spot pairs only";
 
 /** The bar intervals a market's venue serves (every TIMEFRAMES value for most venues). */
 export function intervalsFor(id: string): readonly Interval[] {

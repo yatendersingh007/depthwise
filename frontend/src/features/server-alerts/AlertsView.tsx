@@ -312,7 +312,7 @@ export default function AlertsView({ p, signedIn }: { p: ManagerProps; signedIn:
             </div>
           )}
           {shownServer.map((a) => (
-            <ServerAlertCard key={a.id} alert={a} onSelect={p.onSelect} />
+            <ServerAlertCard key={a.id} alert={a} onSelect={p.onSelect} paused={server.pausedIds?.includes(a.id) ?? false} />
           ))}
         </>
       )}

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { addPriceAlert, type AddAlertDeps } from "@/features/server-alerts/addAlert";
-import { feedBadge, isUnservedSymbol, UNSERVED_NOTE } from "./markets";
+import { feedBadge, isBinanceSpot, isUnservedSymbol, UNSERVED_NOTE } from "./markets";
 import { newAccount, placeOrder } from "./paper";
 
 // data-lic-11: symbols on a venue this server has no feed for must never reach
@@ -14,6 +14,17 @@ describe("isUnservedSymbol", () => {
     expect(isUnservedSymbol("BTCUSDT")).toBe(false);
     expect(isUnservedSymbol("BYBIT:BTCUSDT")).toBe(false);
     expect(isUnservedSymbol("okx:ethusdt.p")).toBe(false);
+  });
+});
+
+describe("isBinanceSpot", () => {
+  it("accepts only a plain Binance spot pair, like the backend's CRYPTO_PAIR_RE", () => {
+    expect(isBinanceSpot("BTCUSDT")).toBe(true);
+    expect(isBinanceSpot("BINANCE:BTCUSDT.P")).toBe(false);
+    expect(isBinanceSpot("DHAN:NIFTY")).toBe(false);
+    expect(isBinanceSpot("BTCUSDT.P")).toBe(false);
+    expect(isBinanceSpot("M&M")).toBe(false);
+    expect(isBinanceSpot("")).toBe(false);
   });
 });
 

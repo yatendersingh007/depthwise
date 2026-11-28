@@ -180,6 +180,9 @@ export function alertStatus(a: StatusFields, now = Date.now()): AlertStatus {
   return "paused";
 }
 
+/** Shown on an active server alert whose data source is off or failing, so "Active" is not read as "watching". */
+export const sourcePausedText = (paused: boolean | undefined, active: boolean): string | null => (paused && active ? "Paused: source off" : null);
+
 /** A device alert waits until it fires (a one-off then reads Triggered) or its expiry passes. */
 export const localStatus = (a: { triggeredAt?: number; expiresAt?: number | null }, now = Date.now()): AlertStatus =>
   a.triggeredAt != null ? "triggered" : a.expiresAt != null && a.expiresAt <= now ? "expired" : "active";

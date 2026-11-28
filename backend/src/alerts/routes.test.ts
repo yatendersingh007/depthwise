@@ -60,6 +60,28 @@ describe("alerts API", () => {
     expect((await c.post("/api/alerts", alert({ channels: ["telegram"] }))).status).toBe(400);
   });
 
+  it("says server alerts are spot only for a perp or venue-prefixed symbol", async () => {
+    for (const symbol of ["BINANCE:BTCUSDT.P", "BTCUSDT.P"]) {
+      const r = await c.post("/api/alerts", alert({ symbol }));
+      expect(r.status).toBe(400);
+      expect(r.body.error).toBe("Server alerts work on Binance spot pairs only");
+    }
+    const bad = await c.post("/api/alerts", alert({ symbol: "b" }));
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe("Invalid symbol");
+  });
+
+  it("lists which alerts are paused because their source is off", async () => {
+    const id = (await c.post("/api/alerts", alert())).body.alert.id;
+    expect((await c.get("/api/alerts")).body.pausedIds).toEqual([]);
+    process.env.DISABLED_SOURCES = "binance";
+    try {
+      expect((await c.get("/api/alerts")).body.pausedIds).toEqual([id]);
+    } finally {
+      delete process.env.DISABLED_SOURCES;
+    }
+  });
+
   it("keeps users' alerts apart", async () => {
     const id = (await c.post("/api/alerts", alert())).body.alert.id;
     const other = app.client();

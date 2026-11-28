@@ -94,6 +94,8 @@ export interface AlertsResponse {
   alerts: ServerAlert[];
   usage: { active: number; limit: number };
   available: ChannelAvailability;
+  /** Active alerts that are not being evaluated right now (their data source is off or failing). */
+  pausedIds?: string[];
 }
 
 export interface ChannelConfig {

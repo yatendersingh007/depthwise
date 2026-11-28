@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { ApiError, WS_URL } from "@/lib/api";
-import { CHARTS_ONLY_NOTE, isChartsOnly } from "@/lib/markets";
+import { CHARTS_ONLY_NOTE, isBinanceSpot, isChartsOnly } from "@/lib/markets";
 import type { AuthStatus } from "@/hooks/useAuth";
 import * as api from "./api";
 import type { Balance, Environment, ExecOrder, ExecutionStatus, SymbolRules } from "./api";
@@ -21,6 +21,8 @@ export interface ExecState {
   accountError: string | null;
   stream: { state: StreamState; message?: string };
   rules: Record<string, SymbolRules>;
+  /** Why the last rules fetch for a symbol failed; cleared when it succeeds. Not shown in the UI. */
+  rulesError: Record<string, string>;
   /** Client order ids with a request in flight (their lines and rows show as busy). */
   busy: Record<string, true>;
   /** Bumped when an order closes, so history views refetch. */
@@ -54,6 +56,7 @@ let state: ExecState = {
   accountError: null,
   stream: { state: "idle" },
   rules: {},
+  rulesError: {},
   busy: {},
   historyVersion: 0,
 };
@@ -141,12 +144,14 @@ export async function refreshAccount() {
 
 export async function loadRules(symbol: string): Promise<SymbolRules | null> {
   if (state.rules[symbol]) return state.rules[symbol];
-  if (!isConnected() || isChartsOnly(symbol)) return null;
+  if (!isConnected() || !isBinanceSpot(symbol)) return null;
   try {
     const rules = await api.fetchRules(symbol);
-    set({ rules: { ...state.rules, [symbol]: rules } });
+    const { [symbol]: _cleared, ...rulesError } = state.rulesError;
+    set({ rules: { ...state.rules, [symbol]: rules }, rulesError });
     return rules;
-  } catch {
+  } catch (err) {
+    set({ rulesError: { ...state.rulesError, [symbol]: errorText(err) } });
     return null;
   }
 }
@@ -187,13 +192,13 @@ export async function connect(body: Parameters<typeof api.connectKey>[0]) {
 
 export async function disconnect(id: string) {
   await api.deleteKey(id);
-  set({ rules: {} });
+  set({ rules: {}, rulesError: {} });
   await refreshStatus();
 }
 
 export async function switchMode(mode: Environment, confirm?: string) {
   await api.putMode(mode, confirm);
-  set({ rules: {}, balances: null, orders: null });
+  set({ rules: {}, rulesError: {}, balances: null, orders: null });
   await refreshStatus();
 }
 

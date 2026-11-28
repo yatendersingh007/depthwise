@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import type { AppContext } from "../context.js";
 import { normalizeEmail, type User } from "../db/repos/users.js";
+import { isSourceEnabled } from "../exchanges/index.js";
 import { validationError } from "../http/validation.js";
 import { limitsFor } from "../plans.js";
 import { pushEndpointProblem } from "./delivery/push.js";
@@ -166,7 +167,11 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
 
   router.get("/", (req, res) => {
     const user = currentUser(req);
-    res.json({ alerts: repo.list(user.id), usage: usage(user), available: notifier.available(user) });
+    const alerts = repo.list(user.id);
+    // Alerts that are armed but cannot evaluate: every active one while Binance is switched off, else those whose history load is failing.
+    const sourceOff = !isSourceEnabled("binance");
+    const pausedIds = alerts.filter((a) => a.active && (sourceOff || engine.isPaused(a.id))).map((a) => a.id);
+    res.json({ alerts, usage: usage(user), available: notifier.available(user), pausedIds });
   });
 
   router.post("/", (req, res) => {

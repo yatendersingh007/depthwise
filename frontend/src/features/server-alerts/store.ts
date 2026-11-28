@@ -85,7 +85,7 @@ export async function loadAlerts() {
   alertsStore.set((s) => ({ ...s, phase: s.phase === "ready" ? "ready" : "loading", error: null }));
   try {
     const r = await api.fetchAlerts();
-    alertsStore.set({ phase: "ready", alerts: r.alerts, usage: r.usage, available: r.available, error: null });
+    alertsStore.set({ phase: "ready", alerts: r.alerts, usage: r.usage, available: r.available, pausedIds: r.pausedIds, error: null });
   } catch (err) {
     alertsStore.set((s) => ({ ...s, phase: "error", error: errorMessage(err) }));
   }

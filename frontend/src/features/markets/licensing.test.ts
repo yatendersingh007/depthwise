@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_EXCHANGES,
+  BROKER_VENUES,
   EXCHANGES,
   exchangesFor,
   feedBadge,
@@ -14,6 +15,12 @@ import {
   venuesOf,
 } from "../../lib/markets";
 import { derivsFreshness, MARK_LIVE_MS } from "./format";
+
+describe("Dhan attribution", () => {
+  it("reads as data via Dhan", () => {
+    expect(BROKER_VENUES.find((v) => v.id === "dhan")?.attribution.text).toBe("NSE, BSE and MCX data via Dhan");
+  });
+});
 
 describe("venue gate", () => {
   it("offers only Binance unless the non-commercial flag is set", () => {

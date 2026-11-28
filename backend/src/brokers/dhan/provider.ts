@@ -22,7 +22,7 @@ export const DHAN_PROVIDER: ProviderInfo = {
   exchange: "dhan",
   label: "Dhan",
   prefix: "DHAN",
-  attribution: { text: "NSE, BSE and MCX data through your Dhan account", url: "https://dhanhq.co/docs/v2/" },
+  attribution: { text: "NSE, BSE and MCX data via Dhan", url: "https://dhanhq.co/docs/v2/" },
   feed: "live",
   delaySec: 0,
   // Served to each account holder from their own login (or, with a vendor licence, publicly).

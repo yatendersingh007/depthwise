@@ -56,6 +56,8 @@ interface StreamState {
   alerts: Map<string, Armed>;
   release: () => void;
   retry?: NodeJS.Timeout;
+  /** The last history load failed (alerts on this stream cannot evaluate until a retry succeeds). */
+  failing?: boolean;
 }
 
 interface Armed {
@@ -157,6 +159,12 @@ export class AlertEngine {
     if (this.started) this.disarm(alertId);
   }
 
+  /** True while the alert's stream cannot load history (it is not evaluating until a retry succeeds). */
+  isPaused(alertId: string): boolean {
+    const key = this.byAlert.get(alertId);
+    return !!(key && this.streams.get(key)?.failing);
+  }
+
   /** Number of upstream streams in use (for health/diagnostics and tests). */
   get streamCount() {
     return this.streams.size;
@@ -222,7 +230,11 @@ export class AlertEngine {
       s.candles = candles;
       s.depth = want;
       s.ready = true;
+      s.failing = false;
     } catch (err) {
+      // Removed (or the engine stopped) while the load was in flight: do not arm an orphan retry loop.
+      if (this.streams.get(this.deps.streamName(s.symbol, s.interval)) !== s) return;
+      s.failing = true;
       this.log.warn(`[alerts] history for ${s.symbol} ${s.interval} failed: ${err instanceof Error ? err.message : err}`);
       clearTimeout(s.retry);
       s.retry = setTimeout(() => void this.loadHistory(s), HISTORY_RETRY_MS);
