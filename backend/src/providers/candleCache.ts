@@ -31,7 +31,7 @@ export interface CandleStore {
   rows(key: CandleKey, from: number, to: number, limit: number, newest: boolean): Candle[];
   put(key: CandleKey, candles: readonly Candle[]): void;
   ranges(key: CandleKey): CoveredRange[];
-  /** Records a complete stretch, merging it with overlapping or touching ones. */
+  /** Records a complete stretch, merging it with overlapping or touching ones (at most MAX_RANGES_PER_KEY are kept per key). */
   addRange(key: CandleKey, range: CoveredRange): void;
 }
 
@@ -62,6 +62,14 @@ export function barCloseMs(timeSec: number, interval: Interval): number {
   }
   return timeSec * 1000 + INTERVAL_MS[interval];
 }
+
+/**
+ * Most covered stretches kept per (source, symbol, interval). Every read of a key lists its stretches,
+ * so a caller who scatters one-bar reads across the history (stretches that never touch) must not be
+ * able to grow the list without bound. Past the cap the smallest stretches are forgotten (their bars
+ * stay; a later read of that part just asks the venue again).
+ */
+export const MAX_RANGES_PER_KEY = 256;
 
 /** The tail fetch asks for at most this many bars; a cache older than that is refetched whole. */
 const MAX_TAIL = 1000;
@@ -217,14 +225,24 @@ export function sqliteCandleStore(db: DatabaseSync): CandleStore {
     addRange(k, range) {
       tx(() => {
         let { start, end } = range;
+        const apart: CoveredRange[] = [];
         // Touching = no open time fits between them (a request bound one second from a bar).
         for (const r of ranges(k)) {
-          if (r.start > end + 1 || r.end + 1 < start) continue;
+          if (r.start > end + 1 || r.end + 1 < start) {
+            apart.push(r);
+            continue;
+          }
           start = Math.min(start, r.start);
           end = Math.max(end, r.end);
           deleteRange.run(k.source, k.symbol, k.interval, r.start);
         }
         insertRange.run(k.source, k.symbol, k.interval, start, end);
+        // Over the cap: forget the smallest stretches (oldest first among equals). The one just written stays.
+        const excess = apart.length + 1 - MAX_RANGES_PER_KEY;
+        if (excess > 0) {
+          const forget = [...apart].sort((a, b) => a.end - a.start - (b.end - b.start) || a.start - b.start).slice(0, excess);
+          for (const r of forget) deleteRange.run(k.source, k.symbol, k.interval, r.start);
+        }
       });
     },
   };
