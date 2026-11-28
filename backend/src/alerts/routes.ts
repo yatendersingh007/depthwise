@@ -386,7 +386,9 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
         break;
       case "resume": {
         const waiting = mine.filter((a) => !a.active);
-        let room = Math.max(0, usage(user).limit - usage(user).active);
+        // Read once: a COUNT per waiting row would make the request cost grow with the number of paused alerts.
+        const quota = usage(user);
+        let room = Math.max(0, quota.limit - quota.active);
         // Oldest first, so a partial resume keeps the alerts the user set up first.
         for (const a of [...waiting].sort((x, y) => x.createdAt - y.createdAt)) {
           if (isExpired(a, now)) {
@@ -396,7 +398,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
           }
           if (room === 0) {
             skipped++;
-            reason = `Your plan allows ${usage(user).limit} active server alerts`;
+            reason = `Your plan allows ${quota.limit} active server alerts`;
             continue;
           }
           repo.update(user.id, a.id, { ...inputOf(a), active: true }, true);
