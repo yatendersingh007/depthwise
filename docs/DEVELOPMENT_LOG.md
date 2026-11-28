@@ -457,3 +457,8 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 - Audit: `~/my-project/qa-shots/audit-20261128/round2/REPORT.md` (sign-up, confirm, session across reload and restart, settings, cloud sync across two sessions, alerts including firing, order flow layers, DOM, Paper, Strategy Lab, billing off, phone).
 - Fixed: Settings tab strip has the more-tabs menu (Security was out of reach); in the phone more-panel menus scroll above the bottom bar (Open DOM ladder was covered at 640 px height); the Paper ticket reads "at limit 59,250.59"; the "synced workspace" notice leaves after 8 s. Tests: `e2e/signedin.spec.ts`, `lib/format.test.ts`.
 - Left: a Paper position label on the chart can be overlapped by a strategy marker (cosmetic); Macro and Pulse panels show their upstream-unreachable state in this network.
+
+## Round 3: interactions driven in a browser (layouts, drawings, alerts, Lab, phone sheets, OKX)
+
+- Report: `~/my-project/qa-shots/audit-20261128/round3/REPORT.md`. Fixed: typed Go to and Rewind dates never submitted (a `\\d` in a JSX `pattern` attribute is a literal double backslash; now `[0-9]`), a new layout overwrote the previous one with auto-save off, Duplicate copied the screen instead of the layout, the Go to popup tabs sat under the pane separators, chart keys (Alt+K) died after using the price-scale bell, duplicate layout names on rename, a repeated Compare A/B header. Tests: `e2e/interactions.spec.ts`, `layouts-p2.test.ts`.
+- OKX: enabling it (`ENABLE_NONCOMMERCIAL_VENUES=1`) did not drop the feed in 90 and 170 s runs; behind Zscaler the instrument-list REST call fails the TLS check (needs `NODE_USE_SYSTEM_CA=1`), which answers "OKX is unreachable". Still off by default.

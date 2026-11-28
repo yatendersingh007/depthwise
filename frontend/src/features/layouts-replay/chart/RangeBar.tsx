@@ -496,7 +496,7 @@ function GoToPanel({
               autoComplete="off"
               spellCheck={false}
               placeholder="YYYY-MM-DD"
-              pattern="\\d{4}-\\d{1,2}-\\d{1,2}"
+              pattern="[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}"
               value={dayText ?? pickDate ?? ""}
               onChange={(e) => {
                 setDayText(e.target.value);

@@ -230,7 +230,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
             autoComplete="off"
             spellCheck={false}
             placeholder="YYYY-MM-DD"
-            pattern="\\d{4}-\\d{1,2}-\\d{1,2}"
+            pattern="[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}"
             value={date}
             onChange={(e) => setDate(e.target.value)}
             aria-invalid={dateBad || undefined}

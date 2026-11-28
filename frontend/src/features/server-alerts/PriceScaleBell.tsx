@@ -145,7 +145,10 @@ export default function PriceScaleBell() {
         overBell.current = false;
       }}
       onClick={open}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        // Enter and Space activate the bell only; every other key (Alt+K, drawing keys) still reaches the chart shortcuts.
+        if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+      }}
     >
       <AlertIcon name="bell" size={coarse ? 16 : 13} />
     </button>

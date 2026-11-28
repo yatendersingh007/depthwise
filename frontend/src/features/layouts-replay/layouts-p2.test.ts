@@ -5,6 +5,8 @@ import {
   DEFAULT_SYNC,
   MIN_TRACK,
   allLinked,
+  copyOf,
+  duplicateLayout,
   edgeAt,
   editedAgo,
   equalSizes,
@@ -162,5 +164,38 @@ describe("layout list", () => {
     expect(editedAgo(Date.UTC(2025, 0, 2), now)).toBe("2025-01-02");
     const grid = makeLayout("G", "4", [cfg("BTCUSDT", "4h"), cfg("ETHUSDT"), cfg("SOLUSDT"), cfg("XRPUSDT")], now - 3600_000);
     expect(layoutSubtitle(grid, now)).toBe("BTCUSDT 4h +3 · edited 1 h ago");
+  });
+});
+
+describe("duplicating a layout copies that layout, not the screen (round 3)", () => {
+  const state = (): LayoutsState => {
+    const a = makeLayout("A", "1", [cfg("ETHUSDT")], 1);
+    const b = makeLayout("B", "1", [cfg("SOLUSDT")], 2);
+    return { items: [a, b], activeId: b.id, autosave: true } as unknown as LayoutsState;
+  };
+  const screen = { grid: "1" as const, charts: [cfg("BNBUSDT")] };
+
+  it("a layout that is not active is copied as saved: its own symbol, whatever is on screen", () => {
+    const s = state();
+    const copy = copyOf(s, s.items[0].id, 10, screen)!;
+    expect(copy.charts[0].symbol).toBe("ETHUSDT");
+    expect(copy.name).toBe("A copy");
+    expect(copy.id).not.toBe(s.items[0].id);
+  });
+
+  it("the active layout is copied from the screen (its unsaved edits are what the user means)", () => {
+    const s = state();
+    expect(copyOf(s, s.activeId, 10, screen)!.charts[0].symbol).toBe("BNBUSDT");
+    expect(copyOf(s, s.activeId, 10)!.charts[0].symbol).toBe("SOLUSDT");
+  });
+
+  it("the copy is active and the source is untouched; an unknown id copies nothing", () => {
+    const s = state();
+    const next = duplicateLayout(s, s.items[0].id, 10, screen);
+    expect(next.items).toHaveLength(3);
+    expect(next.activeId).toBe(next.items[2].id);
+    expect(next.items[0].charts[0].symbol).toBe("ETHUSDT");
+    expect(copyOf(s, "nope", 10)).toBeNull();
+    expect(duplicateLayout(s, "nope", 10)).toBe(s);
   });
 });

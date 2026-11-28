@@ -204,17 +204,27 @@ export function addLayout(s: LayoutsState, layout: SavedLayout): LayoutsState {
   return { ...s, items: [...s.items, layout], activeId: layout.id };
 }
 
-export function duplicateLayout(s: LayoutsState, id: string, now: number): LayoutsState {
+/**
+ * A copy of layout `id` (named "<name> copy", unstarred). `screen` is what is on screen right now:
+ * when the source is the active layout its unsaved edits are what the user means to copy; any other
+ * layout is copied as saved, never from the screen.
+ */
+export function copyOf(s: LayoutsState, id: string, now: number, screen?: { grid: SavedLayout["grid"]; charts: SavedLayout["charts"] }): SavedLayout | null {
   const src = s.items.find((l) => l.id === id);
-  if (!src) return s;
-  const copy: SavedLayout = {
-    ...structuredClone(src),
+  if (!src) return null;
+  const from = id === s.activeId && screen ? { ...src, grid: screen.grid, charts: screen.charts } : src;
+  return {
+    ...structuredClone(from),
     id: newId(),
     name: uniqueName(s.items, cleanName(`${src.name} copy`, "Layout copy")),
     updatedAt: now,
     favorite: false,
   };
-  return addLayout(s, copy);
+}
+
+export function duplicateLayout(s: LayoutsState, id: string, now: number, screen?: { grid: SavedLayout["grid"]; charts: SavedLayout["charts"] }): LayoutsState {
+  const copy = copyOf(s, id, now, screen);
+  return copy ? addLayout(s, copy) : s;
 }
 
 /** Removes a layout; the last one can't be removed. The next active one is its neighbour. */

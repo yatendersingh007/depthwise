@@ -891,3 +891,11 @@
     animation: none;
   }
 }
+
+/*
+ * While the Go to popup is open its cell overlay (z-index 7) rises above the chart's pane separators
+ * (z-index 50, inside the chart): below them they swallow clicks on the popup's tabs.
+ */
+.lr-cell:has(.lr-date-pop) {
+  z-index: 60;
+}

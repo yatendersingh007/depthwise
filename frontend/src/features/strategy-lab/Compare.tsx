@@ -5,7 +5,6 @@ import { compareRows, type CompareRow } from "@/lib/strategy/compare";
 import type { EquityPoint } from "@/lib/strategy/engine";
 import type { Metrics } from "@/lib/strategy/metrics";
 import { formatPct, formatTime } from "@/lib/format";
-import { intervalLabel } from "@/lib/types";
 import { AssumptionsCard, profitFactorText } from "./Report";
 import ResultChart from "./ResultChart";
 import { pinRun, type PinnedRun } from "./store";
@@ -38,7 +37,7 @@ export default function CompareView({ pinned, current }: { pinned: PinnedRun; cu
     <div className="lab-compare">
       <div className="lab-compare-head">
         <p className="lab-hint" role="status">
-          <strong>A</strong> {pinned.label} · {pinned.symbols.join(", ")} · {intervalLabel(pinned.interval)} · pinned {formatTime(pinned.pinnedAt)}
+          <strong>A</strong> {pinned.label} · pinned {formatTime(pinned.pinnedAt)}
           <br />
           <strong>B</strong> {current.label} (current run). B is ahead on {wins.b} of {wins.a + wins.b} compared metrics.
         </p>

@@ -14,7 +14,7 @@ import {
   activeLayout,
   addLayout,
   cleanName,
-  duplicateLayout,
+  copyOf,
   gridCount,
   layoutSubtitle,
   listLayouts,
@@ -64,7 +64,8 @@ export default function LayoutsMenu() {
   const shown = listLayouts(layouts.items, query, layouts.sort);
 
   const create = (name: string) => {
-    saveNow();
+    // The old layout keeps what it had unless auto-save is on: with it off, nothing on screen is written to it.
+    if (layouts.autosave !== false) saveNow();
     const l = makeLayout(cleanName(name, uniqueName(layouts.items, "Layout")), grid.layout, grid.charts, now());
     setLayouts((s) => addLayout(s, l));
     setCreating(false);
@@ -72,13 +73,22 @@ export default function LayoutsMenu() {
   };
 
   const rename = (l: SavedLayout, name: string) => {
-    setLayouts((s) => updateLayout(s, l.id, { name: cleanName(name, l.name) }, now()));
+    // Names stay unique, as when creating: another layout already called that gets " 2".
+    const others = layouts.items.filter((x) => x.id !== l.id);
+    setLayouts((s) => updateLayout(s, l.id, { name: uniqueName(others, cleanName(name, l.name)) }, now()));
     setRenaming(null);
   };
 
   const duplicate = (l: SavedLayout) => {
-    saveNow();
-    setLayouts((s) => duplicateLayout(s, l.id, now()));
+    const fromActive = l.id === layouts.activeId;
+    const copy = copyOf(layouts, l.id, now(), grid ? { grid: grid.layout, charts: grid.charts.map((c) => ({ ...c })) } : undefined);
+    if (!copy) return;
+    // The copy becomes the active layout: keep the one being left as it was, as switching does.
+    if (fromActive && layouts.autosave !== false) saveNow();
+    if (!fromActive && dirty && (layouts.autosave !== false || window.confirm(`Save your changes to “${active.name}” before switching?`))) saveNow();
+    setLayouts((s) => addLayout(s, copy));
+    // Copying another layout shows that layout's charts; copying the active one changes nothing on screen.
+    if (!fromActive) apply(copy);
   };
 
   const remove = (l: SavedLayout) => {
