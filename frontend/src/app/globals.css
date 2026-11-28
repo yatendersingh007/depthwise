@@ -919,6 +919,17 @@ input[type="checkbox"] {
   min-width: 110px;
   color: var(--text-3);
 }
+/* The live connection dropped: a quiet pill, and the last price dimmed until it returns. */
+.conn-pill {
+  flex: none;
+}
+/* The pill takes the LIVE badge's place: that badge claims a stream that is not running. */
+.quote[data-stale] [data-feed-badge] {
+  display: none;
+}
+.quote[data-stale] .quote-price {
+  opacity: 0.6;
+}
 .status {
   position: relative;
   flex: none;
@@ -1280,7 +1291,8 @@ input[type="checkbox"] {
   position: absolute;
   top: 8px;
   left: 10px;
-  max-width: calc(100% - 96px);
+  /* Leaves room for the link chip, which sits left of the price axis (--axis-w, set by the chart). */
+  max-width: calc(100% - 56px - var(--axis-w, 40px));
   z-index: 5;
   padding: 2px 8px;
   border-radius: var(--r-sm);

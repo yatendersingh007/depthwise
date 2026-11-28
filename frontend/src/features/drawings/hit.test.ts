@@ -9,6 +9,7 @@ function view(patch: Partial<View> = {}): View {
   return {
     width: 500,
     height: 300,
+    plot: { x: 0, y: 0, w: 500, h: 300 },
     x: (t) => t,
     y: (p) => 300 - p,
     pt: (a) => ({ x: a.time, y: 300 - a.price }),

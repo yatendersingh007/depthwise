@@ -335,7 +335,8 @@
 .lr-link {
   position: absolute;
   top: 6px;
-  right: 6px;
+  /* Left of the price axis (--axis-w, set by the chart) so the chip never hides its top label. */
+  right: calc(var(--axis-w, 0px) + 6px);
 }
 .lr-link .dropdown {
   left: auto;
