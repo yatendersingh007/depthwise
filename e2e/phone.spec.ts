@@ -16,6 +16,42 @@ test.describe("phone (390 px)", () => {
     await expect(nav).toBeInViewport({ ratio: 1 });
   });
 
+  test("the top bar keeps the change % in view, clear of the action buttons", async ({ page }) => {
+    const change = page.locator(".topbar-end .quote .badge-up, .topbar-end .quote .badge-down");
+    await expect(change).toBeVisible();
+    const box = (await change.boundingBox())!;
+    const buttons = await page.locator(".topbar-end > :not(.quote)").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().left).filter((x) => x > 0));
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(Math.min(...buttons) + 0.5);
+    await shot(page, "phone-topbar-btc");
+  });
+
+  test("the symbol search dropdown is opaque", async ({ page }) => {
+    await page.locator(".topbar").getByRole("button", { name: "BTCUSDT", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "Symbol search" });
+    await expect(panel).toBeVisible();
+    await panel.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const bg = await panel.evaluate((el) => getComputedStyle(el).backgroundImage);
+    // The glass token over a solid canvas colour: the last layer is an opaque colour, not transparent.
+    expect(bg).toContain("linear-gradient");
+    const solid = await panel.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(solid).not.toMatch(/rgba\(.*, 0\)|rgba\(.*0\.\d+\)/);
+    await shot(page, "phone-search-opaque");
+  });
+
+  test("Paper Trading's account cards wrap instead of running off the screen", async ({ page }) => {
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: /Trade/ }).click();
+    const tab = page.getByRole("tablist", { name: "Bottom panels" }).getByRole("tab", { name: /Paper Trading/ });
+    if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+    const account = page.locator(".account");
+    await expect(account).toBeVisible();
+    const cards = await account.locator(".stat").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().right));
+    expect(cards.length).toBeGreaterThanOrEqual(3);
+    for (const right of cards) expect(right).toBeLessThanOrEqual(390);
+    expect(await account.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await shot(page, "phone-paper-account");
+  });
+
   test("drawing tools open as a bottom sheet", async ({ page }) => {
     const tools = page.getByRole("group", { name: "Drawing tools" });
     await tools.getByRole("button", { name: "All lines tools" }).click();

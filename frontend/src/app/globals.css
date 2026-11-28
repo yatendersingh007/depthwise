@@ -2316,6 +2316,17 @@ input[type="checkbox"] {
   flex: 1;
   min-width: 108px;
 }
+/* Phones: the account cards wrap into rows instead of running off the right edge. */
+@media (max-width: 640px) {
+  .account {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  .account .stat {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 0;
+  }
+}
 .level-input {
   width: 96px;
   padding: 2px 6px;
@@ -2603,14 +2614,24 @@ input[type="checkbox"] {
     justify-content: flex-end;
     min-width: 0;
   }
+  /* The quote shrinks to the room the buttons leave and wraps instead of clipping: price and change
+     on the first line, a CLOSED / DELAYED badge under them, so the change % is never hidden. */
   .topbar-end .quote {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 2px 6px;
     min-width: 0;
-    overflow: hidden;
-    padding: 0 var(--s-1);
+    padding: 0;
   }
-  /* The feed dot leads the quote so the clipped end is never the only freshness signal. */
+  /* The live dot leads the quote; a text badge (CLOSED, DELAYED, EOD) takes its own line below. */
   .topbar-end .quote [data-feed-badge] {
     order: -1;
+  }
+  .topbar-end .quote [data-feed-badge]:has([data-tone]:not([data-tone="live"])) {
+    order: 1;
+    flex-basis: 100%;
+    display: flex;
+    justify-content: flex-end;
   }
   .topbar-end .pill-btn:has(> .pill-label) {
     justify-content: center;

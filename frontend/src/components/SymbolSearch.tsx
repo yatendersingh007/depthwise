@@ -267,7 +267,7 @@ export default function SymbolSearch({ symbol, watchlist, onSelect, onToggleWatc
         <MarketBadges symbol={symbol} />
       </button>
       {open && (
-        <div className="dropdown search-dropdown" role="dialog" aria-label="Symbol search">
+        <div className={`dropdown search-dropdown ${styles.panel}`} role="dialog" aria-label="Symbol search">
           <input
             ref={inputRef}
             className="search-input"

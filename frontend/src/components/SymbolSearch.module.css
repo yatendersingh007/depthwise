@@ -73,3 +73,14 @@
   flex: none;
   gap: 4px;
 }
+
+/* Phones: the dropdown floats over the chart and the Markets list, so it is an opaque surface (the
+   glass token laid over the solid canvas colour) and nothing behind it shows through. There is no
+   scrim here: the panel lives inside the top bar's backdrop-filter, which would confine one to the bar. */
+@media (max-width: 640px) {
+  :global(.search-dropdown).panel {
+    background: var(--glass-tint), linear-gradient(var(--glass-2), var(--glass-2)), var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
