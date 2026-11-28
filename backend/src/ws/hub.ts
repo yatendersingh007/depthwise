@@ -8,6 +8,7 @@ import { parseMarketRef, PLAIN_SYMBOL_RE, qualify } from "../exchanges/symbols.j
 import type { Channel, ExchangeId, MarketType, StreamMessage, TopicSource, UpstreamStatus } from "../exchanges/types.js";
 import { errorFrame, MAX_CLIENT_MESSAGE_BYTES, parseClientMessage, parseFeatureMessage, parseSocketChannelMessage, type ClientMsg, type FeatureMsg } from "./protocol.js";
 import { entitled, type Capability } from "../plans.js";
+import { ipKey } from "../http/ipKey.js";
 import { TokenBucket } from "./tokenBucket.js";
 
 /** Who opened a socket, read from the upgrade request's session cookie (data-arch-9). */
@@ -37,6 +38,15 @@ export interface HubOptions {
   requireAuth?: boolean;
   /** How often subscriptions on a venue switched off at runtime (DISABLED_SOURCES) are dropped. */
   killSwitchMs?: number;
+  /**
+   * Distinct streams one client address may hold at once, across its sockets; further subs get a
+   * `subscription_limit` error. Off when unset, so one address can hold the whole source cap.
+   */
+  maxTopicsPerIp?: number;
+  /** A socket whose unsent backlog stays above the soft cap this long is dropped, however it answers pings (default 60 s). */
+  stallMs?: number;
+  /** Unsent bytes one client address may hold across its sockets; past it the fattest sockets are dropped (default 64 MiB). */
+  maxBufferedPerIp?: number;
 }
 
 /** Messages a client may send in a burst, then per second; a reconnect re-sends every sub at once. */
@@ -46,6 +56,8 @@ const REFILL_PER_SECOND = 40;
 const MAX_INVALID = 20;
 const POLICY_VIOLATION = 1008;
 const DEFAULT_MAX_CLIENTS_PER_IP = 20;
+const DEFAULT_STALL_MS = 60_000;
+const DEFAULT_MAX_BUFFERED_PER_IP = 64 << 20;
 
 const DERIV_CHANNELS = new Set<Channel>(["mark", "liquidations"]);
 
@@ -85,6 +97,14 @@ interface Client {
   identity: HubIdentity | null;
   /** What each subscribe message resolved to (message id -> entry key), so unsubscribing never needs the venue. */
   resolved: Map<string, string>;
+  /** The streams this socket's address holds across all its sockets (stream key -> sockets), shared by those sockets. */
+  ipTopics: Map<string, number>;
+  /** The client address this socket connected from. */
+  ip: string;
+  /** `maxTopicsPerIp`, when set. */
+  topicBudget: number | undefined;
+  /** When the unsent backlog first went (and has stayed) above the soft cap. */
+  slowSince?: number;
 }
 
 const entries = new Map<string, Entry>();
@@ -400,13 +420,14 @@ export async function resolve(msg: ClientMsg, identity: HubIdentity | null = nul
 }
 
 /** Why add() refused a subscription. */
-type AddRefusal = "full" | "foreign";
+type AddRefusal = "full" | "foreign" | "ip_full";
 
 /** Subscribes the socket; refuses opening a topic on a full source, or crossing users on a per-user source. */
 function add(ws: WebSocket, client: Client, { key, entry: info }: Resolved): AddRefusal | null {
   if (info.userId !== undefined && client.identity?.userId !== info.userId) return "foreign";
   if (!entries.has(key) && !mayUse(info.source, info.userId)) return "foreign";
   if (refCount(key) === 0 && sourceFull(info.source)) return "full";
+  if (client.topicBudget !== undefined && !client.keys.has(key) && !client.ipTopics.has(key) && client.ipTopics.size >= client.topicBudget) return "ip_full";
   let entry = entries.get(key);
   if (!entry) {
     entries.set(key, (entry = { ...info, clients: new Set() }));
@@ -415,6 +436,7 @@ function add(ws: WebSocket, client: Client, { key, entry: info }: Resolved): Add
   if (entry.clients.has(ws)) return null;
   entry.clients.add(ws);
   client.keys.add(key);
+  client.ipTopics.set(key, (client.ipTopics.get(key) ?? 0) + 1);
   attach(entry.source);
   if (refCount(key) === 1) openTopic(entry.source, entry.topic);
   const status = entry.source.status;
@@ -426,6 +448,9 @@ function remove(ws: WebSocket, client: Client, key: string) {
   const entry = entries.get(key);
   if (!entry?.clients.delete(ws)) return;
   client.keys.delete(key);
+  const held = (client.ipTopics.get(key) ?? 1) - 1;
+  if (held > 0) client.ipTopics.set(key, held);
+  else client.ipTopics.delete(key);
   if (entry.clients.size === 0) {
     entries.delete(key);
     unlinkRoute(keyOf(entry.source, entry.topic), key);
@@ -436,8 +461,14 @@ function remove(ws: WebSocket, client: Client, key: string) {
 export function attachHub(server: Server, opts: HubOptions) {
   const origins = opts.allowedOrigins && new Set(opts.allowedOrigins);
   const maxPerIp = opts.maxClientsPerIp ?? DEFAULT_MAX_CLIENTS_PER_IP;
-  const ipOf = opts.clientIp ?? ((req: IncomingMessage) => req.socket.remoteAddress ?? "");
+  // An IPv6 client counts as its /64, so varying the low 64 bits does not mint new per-address budgets.
+  const rawIp = opts.clientIp ?? ((req: IncomingMessage) => req.socket.remoteAddress ?? "");
+  const ipOf = (req: IncomingMessage) => ipKey(rawIp(req));
   const perIp = new Map<string, number>();
+  /** Per client address: the streams it holds (see Client.ipTopics). Dropped with the address's last socket. */
+  const topicsByIp = new Map<string, Map<string, number>>();
+  const stallMs = opts.stallMs ?? DEFAULT_STALL_MS;
+  const maxBufferedPerIp = opts.maxBufferedPerIp ?? DEFAULT_MAX_BUFFERED_PER_IP;
   const wss = new WebSocketServer({
     server,
     path: "/ws",
@@ -469,6 +500,8 @@ export function attachHub(server: Server, opts: HubOptions) {
   wss.on("connection", (ws, req) => {
     const ip = ipOf(req);
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
+    let ipTopics = topicsByIp.get(ip);
+    if (!ipTopics) topicsByIp.set(ip, (ipTopics = new Map()));
     const client: Client = {
       keys: new Set(),
       features: new Set(),
@@ -478,6 +511,9 @@ export function attachHub(server: Server, opts: HubOptions) {
       alive: true,
       identity: identify(req),
       resolved: new Map(),
+      ip,
+      ipTopics,
+      topicBudget: opts.maxTopicsPerIp,
     };
     clients.set(ws, client);
     // Messages resolve asynchronously (OKX looks up instruments); keep each socket's order.
@@ -560,6 +596,9 @@ export function attachHub(server: Server, opts: HubOptions) {
           if (refusal === "full") {
             return send(ws, errorFrame("subscription_limit", "The server is at its live-stream capacity; try again later", where));
           }
+          if (refusal === "ip_full") {
+            return send(ws, errorFrame("subscription_limit", `At most ${opts.maxTopicsPerIp} different streams from this address`, where));
+          }
           if (refusal === "foreign") {
             return send(ws, errorFrame("subscription_failed", "This feed belongs to another account", where));
           }
@@ -584,20 +623,48 @@ export function attachHub(server: Server, opts: HubOptions) {
         for (const stream of [...client.features]) removeFeature(ws, client, stream);
         for (const name of client.sockets) socketChannels.get(name)?.unsubscribe(ws);
         client.sockets.clear();
+        if (client.ipTopics.size === 0 && topicsByIp.get(ip) === client.ipTopics && !perIp.has(ip)) topicsByIp.delete(ip);
       });
     });
   });
 
-  // Heartbeat: a client that missed the previous ping is dead and gets dropped.
+  // Heartbeat: a client that missed the previous ping is dead and gets dropped. The same pass drops
+  // sockets that answer pings but never read (backlog above the soft cap for stallMs) and holds each
+  // address's total backlog to maxBufferedPerIp by dropping its fattest sockets.
   const timer = setInterval(() => {
+    const now = Date.now();
+    const byIp = new Map<string, Array<{ ws: WebSocket; bytes: number }>>();
     for (const ws of wss.clients) {
       const client = clients.get(ws);
       if (!client?.alive) {
         ws.terminate();
         continue;
       }
+      const bytes = ws.bufferedAmount;
+      if (bytes > SOFT_BUFFER_BYTES) {
+        client.slowSince ??= now;
+        if (now - client.slowSince >= stallMs) {
+          ws.terminate();
+          continue;
+        }
+      } else {
+        client.slowSince = undefined;
+      }
+      if (bytes > 0) {
+        const group = byIp.get(client.ip);
+        if (group) group.push({ ws, bytes });
+        else byIp.set(client.ip, [{ ws, bytes }]);
+      }
       client.alive = false;
       ws.ping();
+    }
+    for (const group of byIp.values()) {
+      let total = group.reduce((n, g) => n + g.bytes, 0);
+      for (const { ws, bytes } of group.sort((a, b) => b.bytes - a.bytes)) {
+        if (total <= maxBufferedPerIp) break;
+        ws.terminate();
+        total -= bytes;
+      }
     }
   }, opts.heartbeatMs ?? 30_000);
   const killSwitch = setInterval(enforceKillSwitch, opts.killSwitchMs ?? 30_000);

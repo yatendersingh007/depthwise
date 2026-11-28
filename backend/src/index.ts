@@ -29,6 +29,7 @@ import {
   visionMirrorWarning,
   WS_MAX_CLIENTS,
   WS_MAX_CLIENTS_PER_IP,
+  WS_MAX_TOPICS_PER_IP,
   WS_MAX_SUBSCRIPTIONS,
   WS_REQUIRE_AUTH,
 } from "./config.js";
@@ -146,6 +147,7 @@ const hub = attachHub(server, {
   maxSubscriptions: WS_MAX_SUBSCRIPTIONS,
   maxClients: WS_MAX_CLIENTS,
   maxClientsPerIp: WS_MAX_CLIENTS_PER_IP,
+  maxTopicsPerIp: WS_MAX_TOPICS_PER_IP,
   clientIp: clientIpResolver(app),
   // Only enforced in production so dev works from any local hostname.
   allowedOrigins: IS_PROD ? FRONTEND_ORIGINS : undefined,

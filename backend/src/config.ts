@@ -108,6 +108,9 @@ export const WS_MAX_CLIENTS = envInt(env.WS_MAX_CLIENTS, 5000);
 /** Concurrent WebSocket connections from one client address (one browser opens a single socket). */
 export const WS_MAX_CLIENTS_PER_IP = envInt(env.WS_MAX_CLIENTS_PER_IP, 20);
 
+/** Distinct streams one client address may hold across its sockets; unset = no limit (an address can then fill a source's topic cap). */
+export const WS_MAX_TOPICS_PER_IP = envInt(env.WS_MAX_TOPICS_PER_IP, 0) || undefined;
+
 /** Refuse WebSocket upgrades without a signed-in session ("1"/"true"). Off by default: charts work signed out. */
 export const WS_REQUIRE_AUTH = env.WS_REQUIRE_AUTH === "1" || env.WS_REQUIRE_AUTH === "true";
 
