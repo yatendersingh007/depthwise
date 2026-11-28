@@ -14,15 +14,19 @@ import {
 } from "react";
 import * as authApi from "@/lib/auth";
 import type { Account, Plan, User } from "@/lib/auth";
+import { disablePush } from "@/features/server-alerts/push";
 import {
+  clearSyncedLocalState,
   flushCloudSync,
   getSyncState,
+  hasUnsyncedChanges,
   startCloudSync,
   stopCloudSync,
   subscribeSyncState,
   type SyncState,
 } from "@/lib/cloudSync";
 import { onSessionEnded } from "@/lib/sessionEnd";
+import { signOut } from "@/lib/signOut";
 
 export type AuthStatus = "loading" | "authenticated" | "anonymous";
 
@@ -36,7 +40,10 @@ export interface AuthContextValue {
   /** These reject with ApiError (status + server message) for the UI to show. */
   login(email: string, password: string): Promise<Account>;
   register(email: string, password: string, displayName?: string): Promise<Account>;
-  /** Pushes pending sync changes, then ends the session. Local data stays in the browser. */
+  /**
+   * Pushes pending sync changes, unsubscribes this device from push alerts, ends the session and
+   * clears the account's synced data from this browser (device-only preferences stay).
+   */
   logout(): Promise<void>;
   /** Re-reads the session (e.g. after `?auth=google` or a plan change). */
   refresh(): Promise<void>;
@@ -111,7 +118,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!userId) return;
     // Sync already stopped itself on the 401: no need to ask /me again.
     startCloudSync(userId, { onUnauthorized: () => void endSession(false) });
-    // Leaves localStorage as is; unpushed edits stay newer locally and win at the next pull.
+    // Leaves localStorage as is; unpushed edits stay newer locally and win at the next pull by the
+    // same account. Another account signing in here drops them first (cloudSync.ts).
     return stopCloudSync;
   }, [userId, endSession]);
 
@@ -144,8 +152,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    await flushCloudSync().catch(() => undefined);
-    await authApi.logout();
+    await signOut({
+      flushSync: flushCloudSync,
+      removePush: disablePush,
+      endServerSession: authApi.logout,
+      stopSync: stopCloudSync,
+      hasUnsyncedChanges,
+      clearLocal: clearSyncedLocalState,
+    });
     apply(null);
   }, [apply]);
 

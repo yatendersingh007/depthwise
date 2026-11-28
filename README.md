@@ -281,7 +281,8 @@ npm run dev
   confirmed). Unconfirmed accounts keep every feature; only alert email waits for a confirmed address. A
   session revoked elsewhere signs the tab out with a notice. Signed in, layouts, drawings, indicator
   templates, watchlists, alerts, the paper account, Strategy Lab settings and screener scans sync to the
-  server (see *Accounts and cloud sync*); signed out, everything stays in the browser's localStorage. The
+  server (see *Accounts and cloud sync*); signed out, everything stays in the browser's localStorage, and signing out
+  clears the synced data from the browser (device-only preferences stay). The
   free plan is generous: unlimited indicators (a notice at 25 per chart suggests hiding some, nothing is
   blocked), every layout up to 8 charts, 20 server alerts and 25 AI questions a month. Pro adds portfolio
   backtests, webhooks, longer order-flow history, more alerts and more AI credits. Locked controls show an
@@ -458,8 +459,9 @@ Accounts live in SQLite (`node:sqlite`, `backend/src/db`, migrations documented 
 
 On the frontend, `lib/auth.ts` wraps the auth API, `hooks/useAuth.ts` exports `AuthProvider` /
 `useAuth`, and `lib/cloudSync.ts` mirrors every `tradeview:*` localStorage key to `/api/state` while
-signed in (server wins unless the local edit is newer; offline edits retry). Signed out, everything
-stays in localStorage as before.
+signed in (server wins unless the local edit is newer; offline edits retry). Signing out clears the
+synced keys (the theme stays) once everything is pushed, and a different account signing in never
+receives another account's local state. Signed out, everything works from localStorage as before.
 
 ### AI analyst
 

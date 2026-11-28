@@ -132,7 +132,7 @@ export default function AccountMenu() {
     try {
       await auth.logout();
       setOpen(false);
-      ws.notify({ kind: "fill", title: "Signed out", body: "Your workspace stays on this device." });
+      ws.notify({ kind: "fill", title: "Signed out", body: "Your workspace is saved to your account. Sign in to get it back." });
     } catch (err) {
       ws.notify({ kind: "error", title: "Sign out failed", body: toFormError(err).message });
     } finally {

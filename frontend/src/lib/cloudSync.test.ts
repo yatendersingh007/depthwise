@@ -164,3 +164,84 @@ describe("cloudSync", () => {
     expect(server.puts).toEqual(["tradeview:alerts"]);
   });
 });
+
+describe("cloudSync account isolation", () => {
+  const stored = (key: string) => localStorage.getItem(key);
+
+  it("never uploads one account's local state into a different account", async () => {
+    await signIn("alice");
+    storage.saveJson("tradeview:watchlist", ["ALICE-SECRET"]);
+    await sync.flushCloudSync();
+    storage.saveJson("tradeview:watchlist", ["ALICE-SECRET", "ALICE-UNSYNCED"]); // not pushed yet
+    sync.stopCloudSync(); // the session ended without a clean sign-out (expired, or offline)
+
+    server.items.clear(); // Bob's own account is empty (the fake server holds one account's items)
+    server.puts.length = 0;
+    await signIn("bob");
+    expect(server.puts).toEqual([]);
+    expect(server.items.has("tradeview:watchlist")).toBe(false);
+    expect(local("tradeview:watchlist")).toBeNull();
+    expect(stored("tradeview-sync:meta")).toContain('"userId":"bob"');
+  });
+
+  it("tells views to reload when another account's local state is dropped", async () => {
+    await signIn("alice");
+    storage.saveJson("tradeview:watchlist", ["A"]);
+    await sync.flushCloudSync();
+    sync.stopCloudSync();
+    const applied: string[][] = [];
+    sync.onRemoteStateApplied((keys) => applied.push(keys));
+    await signIn("bob");
+    expect(applied).toContainEqual(["tradeview:watchlist"]);
+  });
+
+  it("keeps the same account's unsynced edits across a session that ended", async () => {
+    await signIn("alice");
+    storage.saveJson("tradeview:watchlist", [1]);
+    await sync.flushCloudSync();
+    storage.saveJson("tradeview:watchlist", [1, 2]);
+    storage.saveJson("tradeview:watchlist", [1, 2, 3]);
+    sync.stopCloudSync();
+    await signIn("alice");
+    expect(server.items.get("tradeview:watchlist")?.value).toEqual([1, 2, 3]);
+  });
+
+  it("still uploads what an anonymous visitor saved on this browser on the first ever sign-in", async () => {
+    storage.saveJson("tradeview:v1", { layout: "2h" });
+    await signIn("alice");
+    expect(server.items.get("tradeview:v1")?.value).toEqual({ layout: "2h" });
+  });
+
+  it("clearSyncedLocalState removes synced keys, journal and meta, keeps device-only preferences, and announces it", async () => {
+    await signIn("alice");
+    storage.saveJson("tradeview:watchlist", [1]);
+    storage.saveJson("tradeview:paper", { cash: 1 });
+    await sync.flushCloudSync();
+    localStorage.setItem("tradeview:theme", "dark"); // device-only, raw string
+    localStorage.setItem("tradeview:strategy-lab-equity-unit", "percent");
+    localStorage.setItem("other-app", "x");
+    sync.stopCloudSync();
+    const applied: string[][] = [];
+    sync.onRemoteStateApplied((keys) => applied.push([...keys].sort()));
+
+    sync.clearSyncedLocalState();
+
+    expect(stored("tradeview:watchlist")).toBeNull();
+    expect(stored("tradeview:paper")).toBeNull();
+    expect(stored("tradeview-sync:journal")).toBeNull();
+    expect(stored("tradeview-sync:meta")).toBeNull();
+    expect(stored("tradeview:theme")).toBe("dark");
+    expect(stored("tradeview:strategy-lab-equity-unit")).toBe("percent");
+    expect(stored("other-app")).toBe("x");
+    expect(applied).toEqual([["tradeview:paper", "tradeview:watchlist"]]);
+  });
+
+  it("hasUnsyncedChanges is true for an edit the server has not seen and false once pushed", async () => {
+    await signIn("alice");
+    expect(sync.hasUnsyncedChanges()).toBe(false);
+    storage.saveJson("tradeview:watchlist", [1]);
+    expect(sync.hasUnsyncedChanges()).toBe(true);
+    await sync.flushCloudSync();
+    expect(sync.hasUnsyncedChanges()).toBe(false);
+  });
+});

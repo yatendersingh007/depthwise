@@ -22,7 +22,10 @@ import { onSave } from "./storage";
  *   stale copy is then pushed over the other device's data.
  *
  * Local edit times are compared with server times, so large clock skew can pick the wrong side.
- * Local data merges into whichever account signs in on this browser.
+ * Local state belongs to the account that last synced it (Meta.userId). A different account signing
+ * in never receives it: it is dropped before the first pull (see SyncSession's constructor) and
+ * signing out clears it (see clearSyncedLocalState). State saved while nobody was ever signed in
+ * on this browser has no owner and is uploaded on the first sign-in, as before.
  */
 
 const SYNC_PREFIX = "tradeview:";
@@ -69,7 +72,13 @@ interface Meta {
   keys: Record<string, KeyMeta>;
 }
 
-const isSyncedKey = (key: string) => key.startsWith(SYNC_PREFIX) && KEY_RE.test(key);
+/**
+ * `tradeview:` keys that belong to this device, not the account: plain strings that are never
+ * JSON, so they are not synced and survive a sign-out (theme, equity chart unit).
+ */
+const DEVICE_ONLY_KEYS: ReadonlySet<string> = new Set(["tradeview:theme", "tradeview:strategy-lab-equity-unit"]);
+
+const isSyncedKey = (key: string) => key.startsWith(SYNC_PREFIX) && KEY_RE.test(key) && !DEVICE_ONLY_KEYS.has(key);
 
 /** FNV-1a plus length; only used to tell whether a value changed. */
 function hash(s: string): string {
@@ -174,7 +183,8 @@ class SyncSession {
     private readonly onUnauthorized?: () => void,
   ) {
     const stored = readObject<Meta>(META_KEY);
-    // Versions from another account's sync are meaningless here.
+    // Another account's synced state must not reach this one (nor its versions mean anything here).
+    if (stored?.userId && stored.userId !== userId) clearSyncedLocalState();
     this.meta = stored?.userId === userId && stored.keys ? stored : { userId, keys: {} };
     this.unsubscribeSave = onSave((key) => {
       if (isSyncedKey(key) && this.pulled) this.schedulePush();
@@ -365,6 +375,29 @@ class SyncSession {
     // Values edited while the requests were in flight.
     if (localKeys().some((key) => this.isDirty(key, readRaw(key) ?? ""))) this.schedulePush();
   }
+}
+
+/**
+ * Removes this browser's copy of the synced state (every synced key, the edit journal and the sync
+ * meta) and tells views to reload, so they fall back to their defaults. Device-only preferences stay.
+ * Call it after sync has stopped: a view saving its defaults must not be pushed to the account.
+ */
+export function clearSyncedLocalState() {
+  const keys = localKeys();
+  for (const key of keys) writeRaw(key, null);
+  writeRaw(JOURNAL_KEY, null);
+  writeRaw(META_KEY, null);
+  if (keys.length > 0) window.dispatchEvent(new CustomEvent<StateSyncDetail>(STATE_SYNC_EVENT, { detail: { keys } }));
+}
+
+/** True when a synced key holds a value the server has not accepted yet (or rejected). */
+export function hasUnsyncedChanges(): boolean {
+  const meta = readObject<Meta>(META_KEY);
+  return localKeys().some((key) => {
+    const raw = readRaw(key);
+    const m = meta?.keys?.[key];
+    return raw != null && (!m || m.version === 0 || hash(raw) !== m.hash);
+  });
 }
 
 let session: SyncSession | null = null;

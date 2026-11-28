@@ -98,14 +98,14 @@ function SessionCard({ close }: { close: () => void }) {
     try {
       await auth.logout();
       close();
-      ws.notify({ kind: "fill", title: "Signed out", body: "Your workspace stays on this device." });
+      ws.notify({ kind: "fill", title: "Signed out", body: "Your workspace is saved to your account. Sign in to get it back." });
     } catch (err) {
       ws.notify({ kind: "error", title: "Sign out failed", body: toFormError(err).message });
       setBusy(false);
     }
   };
   return (
-    <SettingsCard title="This device" description="Signing out keeps your charts and settings in this browser." icon="shield">
+    <SettingsCard title="This device" description="Signing out removes your synced charts and settings from this browser. Sign in to get them back." icon="shield">
       <div className={styles.formFoot}>
         <span className={styles.muted}>Pending changes are synced first.</span>
         <button className="btn small" onClick={signOut} disabled={busy}>
