@@ -81,7 +81,7 @@ export function strategyRouter(ctx: AppContext): Router {
   const router = Router();
   const { requireAuth } = createAuthMiddleware(ctx);
   const repo = reportsRepo(ctx.db);
-  // Creating links is cheap to abuse; reading them is not limited beyond the global guards.
+  // Creating links is cheap to abuse. Reading them is public, so the per IP backstop (app.ts) covers the mount.
   const createLimit = rateLimit({ windowMs: 60 * 60_000, max: 30 }, { message: "Too many shared reports this hour. Try again later." });
 
   router.param("id", (_req, res, next, id: string) => {

@@ -557,7 +557,7 @@ same volume as the database, so they are not off-site. A failing hook keeps the 
   (another process holds it, which is normal on a second instance) or `off` (no `DHAN_*` login here).
   The pid and the lock path are never shown.
 - **Per-IP backstop limiter:** `API_RATE_LIMIT_PER_MIN` (default 1200) is one shared per-IP budget for
-  `/api/state`, `/api/alerts`, `/api/screener` and `/api/brokers`. Billing webhooks and the health routes
+  `/api/state`, `/api/alerts`, `/api/screener`, `/api/brokers` and `/api/strategy`. Billing webhooks and the health routes
   are not limited. Set `TRUST_PROXY` before relying on it: without it the limiter sees the proxy's
   address, so every user shares one budget.
 - **Dhan plan warning:** one minute after start and then daily, the process that holds the Dhan owner

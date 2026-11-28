@@ -92,7 +92,7 @@ export function createApp(ctx: AppContext) {
   app.use("/api/screener", backstop, requireSourceEnabled("binance"), screenerRouter());
   app.use("/api/ai", aiRouter(ctx));
   app.use("/api/execution", executionRouter(ctx));
-  app.use("/api/strategy", strategyRouter(ctx));
+  app.use("/api/strategy", backstop, strategyRouter(ctx));
   // Dhan (Indian markets through a user's own broker login): the adapter and hub use this service.
   const dhan = installDhanService(new DhanService({ ...ctx.dhan, db: ctx.db }));
   app.use("/api/brokers", backstop, brokersRouter(ctx, dhan));
