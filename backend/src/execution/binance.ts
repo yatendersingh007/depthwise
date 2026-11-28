@@ -106,6 +106,8 @@ const TIME_SYNC_MS = 10 * 60_000;
 const rulesCache = new Map<string, { at: number; rules: SymbolRules }>();
 /** Symbols the exchange said it does not list (key -> when), remembered so probing costs nothing upstream. */
 const unknownSymbols = new Map<string, number>();
+/** How long a miss is remembered: short, so a symbol listed a moment later is not denied for long. */
+const UNKNOWN_TTL_MS = 30_000;
 /** Hard cap on remembered misses, since the probed names are caller-chosen. */
 const MAX_UNKNOWN_SYMBOLS = 2000;
 const LISTING_RETRY_MS = 30_000;
@@ -221,7 +223,11 @@ export class SpotClient {
     const hit = rulesCache.get(key);
     if (hit && Date.now() - hit.at < RULES_TTL_MS) return hit.rules;
     const miss = unknownSymbols.get(key);
-    if (miss !== undefined && Date.now() - miss < RULES_TTL_MS) throw unknownSymbol(symbol);
+    if (miss !== undefined && Date.now() - miss < UNKNOWN_TTL_MS) {
+      // A listing refreshed since the miss may now contain the symbol: then the miss is dropped.
+      if (!(await this.knownSymbols())?.has(symbol)) throw unknownSymbol(symbol);
+      unknownSymbols.delete(key);
+    }
     // Nothing weighted goes out for a symbol the exchange does not list: made-up names would
     // otherwise cost a weight-20 exchangeInfo call each, against the budget every user shares.
     const known = await this.knownSymbols();
