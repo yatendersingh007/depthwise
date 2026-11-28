@@ -28,6 +28,8 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `FRONTEND_ORIGIN` | backend | `https://app.example.com` (comma-separate preview domains if needed) |
 | `PUBLIC_API_URL` | backend | `https://api.example.com` (Google OAuth redirect base) |
 | `TRUST_PROXY` | backend | `1` behind one proxy (Fly, Render, nginx) so rate limits see client IPs |
+| `API_BIND` | compose | Host address port 4000 is published on. Default `127.0.0.1` (only a proxy on the same host reaches it). `0.0.0.0` exposes it on every interface; with `TRUST_PROXY` set the backend logs a startup warning |
+| `WS_MAX_TOPICS_PER_IP` | backend | Distinct live streams one client address may hold. Default `300` (offices behind one NAT or Zscaler egress share an address); a positive integer overrides, `0` turns the cap off |
 | `DATA_DIR` | backend | Mount point of the persistent volume, e.g. `/data` (the Docker image's default) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | backend | Optional Google sign-in |
 | `MAIL_PROVIDER` | backend | `resend`, `http` or `smtp` so password reset and email confirmation links can be sent (see below). Unset in production means no account mail |
@@ -441,12 +443,17 @@ location /ws {
 Set `TRUST_PROXY=loopback` (or `1`) when the proxy runs on the same host.
 
 `TRUST_PROXY` with a hop count makes the backend believe the `X-Forwarded-For` header, so it is only
-safe when nothing but your proxy can reach port 4000. The compose file publishes `4000:4000` on every
-interface, and Docker's published ports normally bypass host firewalls such as ufw: either change the
-mapping to `127.0.0.1:4000:4000` in your copy (the local stack still answers on `http://localhost:4000`),
-or close 4000 in the cloud firewall or security group. Behind Docker's bridge the proxy's address is the
-bridge gateway, not loopback, so `1` is the value that works here. Check with `ss -ltnp | grep 4000`
-(it should show `127.0.0.1:4000`) and, from another network, that port 4000 refuses connections.
+safe when nothing but your proxy can reach port 4000. Production sits behind the reverse proxy with port
+4000 closed or bound locally. The compose file publishes `${API_BIND:-127.0.0.1}:4000:4000`, so by default
+the port answers on this host only (the local stack still works on `http://localhost:4000`). Setting
+`API_BIND=0.0.0.0` in `.env` publishes it on every interface, and Docker's published ports normally bypass
+host firewalls such as ufw, so then close 4000 in the cloud firewall or security group. Compose also passes
+`API_BIND` into the backend container, only so the startup preflight can warn (a log line, never a failed
+start) when `NODE_ENV=production`, `TRUST_PROXY` is set and `API_BIND` is `0.0.0.0`; the warning keys on the
+value the operator passes, not on the container's own listen address. Behind Docker's bridge the proxy's
+address is the bridge gateway, not loopback, so `1` is the value that works here. Check with
+`ss -ltnp | grep 4000` (it should show `127.0.0.1:4000`) and, from another network, that port 4000 refuses
+connections.
 
 ## 4. Scaling notes
 
@@ -468,7 +475,8 @@ bridge gateway, not loopback, so `1` is the value that works here. Check with `s
 - **Vertical first.** The hub is light: forwarding JSON to a few thousand sockets fits on one small
   machine. `WS_MAX_CLIENTS` (default 5000) caps connections per instance and `WS_MAX_SUBSCRIPTIONS`
   (default 200) caps streams per connection; `WS_MAX_CLIENTS_PER_IP` (default 20) caps connections
-  per client address, and at most 900 distinct live streams are open upstream at once.
+  per client address, `WS_MAX_TOPICS_PER_IP` (default 300, `0` = no cap) caps distinct streams per
+  client address, and at most 900 distinct live streams are open upstream at once.
 - **SQLite means one writer.** Run exactly one backend instance per database file. Scaling out needs
   either a database server or splitting users across instances; do not mount one volume on two
   machines.
@@ -575,7 +583,8 @@ same volume as the database, so they are not off-site. A failing hook keeps the 
 - [ ] `FRONTEND_ORIGIN` lists only your real frontend origins (CORS, CSRF origin check and the
       WebSocket origin allowlist all derive from it).
 - [ ] `TRUST_PROXY` matches your proxy depth, so login/register rate limits key on real client IPs,
-      and the backend port (4000) is reachable only from that proxy (section 3), or the header can be forged.
+      and the backend port (4000) is reachable only from that proxy (section 3: leave `API_BIND` at `127.0.0.1`
+      or close the port), or the header can be forged.
 - [ ] The data volume is private to the backend machine and backed up off-site; restores tested.
 - [ ] Google OAuth redirect URI registered exactly as `$PUBLIC_API_URL/api/auth/google/callback`.
 - [ ] A mail provider is configured (`MAIL_PROVIDER`, `MAIL_FROM` on a verified domain) and a

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { blockDhanOwnerFeed, dhanOwnerCredentials, dhanOwnerFeedBlockedReason, unblockDhanOwnerFeed as unblockForTests, visionMirrorWarning } from "./config.js";
+import { DEFAULT_WS_MAX_TOPICS_PER_IP, WS_MAX_TOPICS_PER_IP, wsMaxTopicsPerIpFromEnv, blockDhanOwnerFeed, dhanOwnerCredentials, dhanOwnerFeedBlockedReason, unblockDhanOwnerFeed as unblockForTests, visionMirrorWarning } from "./config.js";
 
 describe("Binance Vision mirrors in production", () => {
   const mirrors = ["https://data-api.binance.vision", "wss://data-stream.binance.vision/stream"];
@@ -43,5 +43,29 @@ describe("Dhan owner login", () => {
     blockDhanOwnerFeed("process 99 already holds it");
     expect(dhanOwnerCredentials()).toBeNull();
     expect(dhanOwnerFeedBlockedReason()).toMatch(/99/);
+  });
+});
+
+describe("WS_MAX_TOPICS_PER_IP", () => {
+  it("defaults to 300 when unset, empty or invalid", () => {
+    expect(DEFAULT_WS_MAX_TOPICS_PER_IP).toBe(300);
+    expect(wsMaxTopicsPerIpFromEnv(undefined)).toBe(300);
+    expect(wsMaxTopicsPerIpFromEnv("")).toBe(300);
+    expect(wsMaxTopicsPerIpFromEnv("abc")).toBe(300);
+    expect(wsMaxTopicsPerIpFromEnv("-5")).toBe(300);
+    expect(wsMaxTopicsPerIpFromEnv("1.5")).toBe(300);
+  });
+
+  it("takes a positive integer override", () => {
+    expect(wsMaxTopicsPerIpFromEnv("150")).toBe(150);
+    expect(wsMaxTopicsPerIpFromEnv(" 1000 ")).toBe(1000);
+  });
+
+  it("treats 0 as no limit", () => {
+    expect(wsMaxTopicsPerIpFromEnv("0")).toBeUndefined();
+  });
+
+  it("the exported setting is the default when the test environment does not set it", () => {
+    if (!process.env.WS_MAX_TOPICS_PER_IP) expect(WS_MAX_TOPICS_PER_IP).toBe(300);
   });
 });

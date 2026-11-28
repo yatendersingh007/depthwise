@@ -48,6 +48,11 @@ export function preflight(env: NodeJS.ProcessEnv): PreflightResult {
 
   if (blank(env.KEY_ENCRYPTION_SECRET)) warnings.push("KEY_ENCRYPTION_SECRET is not set: saved broker, AI and exchange keys cannot be stored encrypted.");
   if (blank(env.TRUST_PROXY)) warnings.push("TRUST_PROXY is not set: behind a reverse proxy every visitor shares the proxy's address, which breaks per-IP limits.");
+  if (!blank(env.TRUST_PROXY) && env.API_BIND?.trim() === "0.0.0.0") {
+    warnings.push(
+      "TRUST_PROXY is set and API_BIND is 0.0.0.0: the API port is published on every interface, so anyone who can reach it directly can forge X-Forwarded-For and dodge per-IP limits. Bind it to 127.0.0.1 (the default) or close port 4000 to everything but your reverse proxy.",
+    );
+  }
   if (mailSettingsFromEnv(env).provider === "off") {
     warnings.push("Account mail is off: password reset and e-mail verification links will not be delivered.");
   }

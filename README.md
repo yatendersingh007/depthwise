@@ -541,7 +541,8 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `API_RATE_LIMIT_PER_MIN` | `1200` requests per minute per client address, one shared budget for `/api/state`, `/api/alerts`, `/api/screener` and `/api/brokers`; behind a proxy set `TRUST_PROXY` so clients are told apart |
 | `ORDER_REQUESTS_RETENTION_DAYS` | `90`: finished (done or failed) order request rows older than this are deleted every 6 hours; pending rows are kept; 0 or a non-number falls back to 90 (it cannot be switched off) |
 | `WS_MAX_SUBSCRIPTIONS`, `WS_MAX_CLIENTS`, `WS_MAX_CLIENTS_PER_IP` | `200` streams per connection, `5000` connections, `20` per client address |
-| `WS_MAX_TOPICS_PER_IP` | unset (no limit): distinct streams one client address may hold across its sockets; set it so one address cannot fill a venue's shared topic cap |
+| `WS_MAX_TOPICS_PER_IP` | `300`: distinct streams one client address (an IPv6 /64 counts as one) may hold across its sockets, so one address cannot fill a venue's shared topic cap; a positive integer overrides, `0` means no limit |
+| `API_BIND` (docker compose) | `127.0.0.1`: host address the API port 4000 is published on; `0.0.0.0` exposes it on every interface (a startup warning appears when `TRUST_PROXY` is also set) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | unset: a key pair is generated once and stored in the database; subject `mailto:alerts@depthwise.invalid` |
 | `TELEGRAM_BOT_TOKEN` | unset (Telegram alerts off); users link a chat with a one-time code from the Channels view, never by typing a chat id |
 | `TELEGRAM_WEBHOOK_SECRET` | unset; required in production with the token. The secret Telegram echoes in `X-Telegram-Bot-Api-Secret-Token` on webhook calls; the webhook answers 401 without it (register it as a deploy step, see DEPLOY.md) |

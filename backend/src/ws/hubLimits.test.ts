@@ -189,4 +189,22 @@ describe("per-address caps treat an IPv6 /64 as one address", () => {
     // A different /64 is a different address.
     await connect("2001:db8:1:3::1");
   });
+
+  it("shares one maxTopicsPerIp budget across the addresses of a /64", async () => {
+    (binanceStream as { maxTopics?: number }).maxTopics = 6;
+    await start({ maxSubscriptions: 2, maxTopicsPerIp: 2 });
+    const a = await connect("2001:db8:1:2::1");
+    const b = await connect("2001:db8:1:2:ffff::9");
+    a.ws.send(kline("AAAUSDT", "1m"));
+    a.ws.send(kline("BBBUSDT", "1m"));
+    await until(() => upstream.subscribe.mock.calls.length === 2);
+    b.ws.send(kline("CCCUSDT", "1m"));
+    await until(() => errors(b.frames).length === 1);
+    expect(errors(b.frames)[0]).toMatchObject({ code: "subscription_limit", error: expect.stringContaining("from this address") });
+    // A different /64 has its own budget.
+    const other = await connect("2001:db8:1:3::1");
+    other.ws.send(kline("CCCUSDT", "1m"));
+    await until(() => upstream.subscribe.mock.calls.length === 3);
+    expect(errors(other.frames)).toHaveLength(0);
+  });
 });

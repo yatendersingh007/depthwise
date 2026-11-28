@@ -81,4 +81,29 @@ describe("startup preflight", () => {
     expect(preflight({ ...good, DHAN_PUBLIC_FEED_LICENSED: "true", DHAN_CLIENT_ID: "1", DHAN_PIN: "2", DHAN_TOTP_SECRET: "3" }).warnings).toEqual([]);
     expect(preflight({ ...good, DHAN_CLIENT_ID: "1" }).warnings).toEqual([]);
   });
+
+  describe("API_BIND with TRUST_PROXY", () => {
+    const warns = (r: { warnings: string[] }) => r.warnings.filter((w) => /API_BIND/.test(w));
+
+    it("warns in production when TRUST_PROXY is set and the bind is 0.0.0.0", () => {
+      const r = preflight({ ...good, API_BIND: "0.0.0.0" });
+      expect(r.errors).toEqual([]);
+      expect(warns(r)).toHaveLength(1);
+      expect(warns(r)[0]).toMatch(/X-Forwarded-For/);
+    });
+
+    it("is silent for 127.0.0.1 and when API_BIND is unset", () => {
+      expect(preflight({ ...good, API_BIND: "127.0.0.1" })).toEqual({ errors: [], warnings: [] });
+      expect(preflight(good)).toEqual({ errors: [], warnings: [] });
+    });
+
+    it("is silent when TRUST_PROXY is unset (the header is ignored then)", () => {
+      const { TRUST_PROXY: _unused, ...noProxy } = good;
+      expect(warns(preflight({ ...noProxy, API_BIND: "0.0.0.0" }))).toEqual([]);
+    });
+
+    it("is silent outside production", () => {
+      expect(preflight({ ...good, NODE_ENV: "development", API_BIND: "0.0.0.0" })).toEqual({ errors: [], warnings: [] });
+    });
+  });
 });

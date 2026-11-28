@@ -29,8 +29,13 @@ services:
       DHAN_OWNER_EMAILS: ${DHAN_OWNER_EMAILS:-}
       # Production refuses localhost origins; set to 1 only to run this stack on your own machine.
       ALLOW_LOCALHOST_ORIGINS: ${ALLOW_LOCALHOST_ORIGINS:-}
+      # Read only by the startup preflight (warns when TRUST_PROXY is set and this is 0.0.0.0). The container
+      # still listens on all its own interfaces; the host-side bind is the ports mapping below.
+      API_BIND: ${API_BIND:-127.0.0.1}
     ports:
-      - "4000:4000"
+      # Local only by default: the API is reached through your reverse proxy on the same host. Set API_BIND=0.0.0.0
+      # in .env only when something on another machine must reach port 4000 directly (and then close it to the world).
+      - "${API_BIND:-127.0.0.1}:4000:4000"
     volumes:
       - depthwise-data:/data
     restart: unless-stopped
