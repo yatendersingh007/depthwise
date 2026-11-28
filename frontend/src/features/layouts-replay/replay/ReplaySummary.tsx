@@ -1,6 +1,7 @@
 "use client";
 
 import { formatMoney, formatPct, formatSignedMoney, formatTime } from "@/lib/format";
+import { timezoneOf } from "@/lib/markets";
 import type { OverlayProps } from "@/lib/registry";
 import { intervalLabel } from "@/lib/types";
 import { Stat } from "../ui";
@@ -56,7 +57,7 @@ export default function ReplaySummary({ data, close }: OverlayProps) {
           {data.symbol} · {intervalLabel(data.interval)}
         </b>
         <span className="muted">
-          {formatTime(data.from)} → {formatTime(data.to)} · {s.bars} bars
+          {formatTime(data.from, timezoneOf(data.symbol))} → {formatTime(data.to, timezoneOf(data.symbol))} · {s.bars} bars
         </span>
       </p>
       <div className="lr-summary-hero">

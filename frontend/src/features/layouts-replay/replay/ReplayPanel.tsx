@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { SegTabs, tabPanelProps } from "@/components/shell/Tabs";
 import { formatMoney, formatPct, formatPrice, formatQty, formatSignedMoney, formatTime, precisionFor } from "@/lib/format";
-import { baseOf } from "@/lib/markets";
+import { baseOf, timezoneOf } from "@/lib/markets";
 import { summarize, unrealized, type OrderType, type Side } from "@/lib/paper";
 import { intervalLabel } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -98,7 +98,7 @@ function Idle({ session }: { session: ReplaySession | null }) {
                       {r.symbol} · {intervalLabel(r.interval)}
                     </td>
                     <td>
-                      {formatTime(r.from)} → {formatTime(r.to)}
+                      {formatTime(r.from, timezoneOf(r.symbol))} → {formatTime(r.to, timezoneOf(r.symbol))}
                     </td>
                     <td className="num-col">{r.stats.bars}</td>
                     <td className="num-col">{r.stats.trades}</td>
@@ -353,7 +353,7 @@ function Trading({ session }: { session: ReplaySession }) {
                 <tbody>
                   {account.fills.map((f) => (
                     <tr key={f.id}>
-                      <td>{formatTime(f.time / 1000)}</td>
+                      <td>{formatTime(f.time / 1000, timezoneOf(symbol))}</td>
                       <td className={f.side === "buy" ? "up" : "down"}>{f.side === "buy" ? "Buy" : "Sell"}</td>
                       <td className="num-col">{formatQty(f.qty)}</td>
                       <td className="num-col">{formatPrice(f.price)}</td>

@@ -39,12 +39,24 @@ export function parseClock(text: string): string | null {
   return h <= 23 && mi <= 59 ? `${String(h).padStart(2, "0")}:${m[2]}` : null;
 }
 
+/** The "YYYY-MM-DD" a date field takes: a real calendar day, whatever the browser's locale. Null when it is not one. */
+export function parseDay(text: string): string | null {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text.trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
+  return `${m[1]}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
 /**
  * A typed start (a day and an optional 24-hour time in the chart axis's zone, UTC unless said
  * otherwise), snapped to the open of the bar it falls in.
  */
 export function typedStart(date: string, time: string, interval: Interval, timeZone = "UTC"): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const day = parseDay(date);
+  if (!day) return null;
+  date = day;
   const clock = parseClock(time) ?? "00:00";
   const minutes = Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
   const t = zonedInstant(date, minutes, timeZone) / 1000;

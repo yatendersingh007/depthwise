@@ -13,7 +13,7 @@ import { FIcon } from "../icons";
 import { SPEEDS } from "./engine";
 import { clampDrag, reclampDrag, snapDock, type DragOffset } from "./drag";
 import { rewindReserve } from "./reserve";
-import { parseClock, typedStart } from "./start";
+import { parseClock, parseDay, typedStart } from "./start";
 import {
   armReplay,
   getReplay,
@@ -192,10 +192,11 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
   const zone = timezoneOf(session.symbol);
   const zoneName = zoneLabel(zone, Date.now());
   const timeBad = time.trim() !== "" && parseClock(time) == null;
+  const dateBad = date.trim() !== "" && parseDay(date) == null;
 
   const startFromDate = (e: FormEvent) => {
     e.preventDefault();
-    if (timeBad) return;
+    if (timeBad || dateBad) return;
     const at = typedStart(date, time, session.interval, zone);
     if (at != null) void startReplayAt(at);
   };
@@ -221,7 +222,20 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
             exit();
           }}
         >
-          <input className="input lr-replay-date" type="date" value={date} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setDate(e.target.value)} aria-label={`Start date (${zoneName})`} />
+          <input
+            className="input lr-replay-date num"
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="YYYY-MM-DD"
+            pattern="\\d{4}-\\d{1,2}-\\d{1,2}"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            aria-invalid={dateBad || undefined}
+            aria-label={`Start date (YYYY-MM-DD, ${zoneName})`}
+            title={`Date as YYYY-MM-DD in ${zoneName}`}
+          />
           {intraday && (
             <input
               className="input lr-replay-time num"
@@ -238,7 +252,7 @@ export default function ReplayControls({ session }: { session: ReplaySession }) 
               title={`24-hour time in ${zoneName}. Snaps to the open of the ${intervalLabel(session.interval)} bar`}
             />
           )}
-          <button type="submit" className="btn small" disabled={!date || timeBad}>
+          <button type="submit" className="btn small" disabled={!date || dateBad || timeBad}>
             Start
           </button>
         </form>

@@ -9,7 +9,7 @@ import { clampDrag, snapDock } from "./replay/drag";
 import { SPEEDS, nextSpeed } from "./replay/engine";
 import { keysHint } from "./replay/ReplayButton";
 import { rewindKeyAction } from "./replay/ReplayControls";
-import { closedBy, escapeExitsRewind, lockstepTargets, parseClock, randomStartTime, randomWindow, typedStart } from "./replay/start";
+import { closedBy, escapeExitsRewind, lockstepTargets, parseClock, parseDay, randomStartTime, randomWindow, typedStart } from "./replay/start";
 import * as rewind from "./replay/store";
 
 const api = vi.hoisted(() => ({ fetchKlines: vi.fn() }));
@@ -293,5 +293,21 @@ describe("drawings made during a rewind", () => {
     expect(tagReplayDrawing(d("a", [1]), -Infinity).replayAt).toBeUndefined();
     expect(normalizeDrawing({ id: "x", type: "trend", points: [{ time: 1, price: 2 }], replayAt: 300 })?.replayAt).toBe(300);
     expect(normalizeDrawing({ id: "x", type: "trend", points: [{ time: 1, price: 2 }], replayAt: "soon" })?.replayAt).toBeUndefined();
+  });
+});
+
+describe("typed Rewind and go-to dates (24-hour text fields, no native picker)", () => {
+  it("reads a real calendar day as YYYY-MM-DD and pads single digits", () => {
+    expect(parseDay("2026-11-23")).toBe("2026-11-23");
+    expect(parseDay(" 2026-1-5 ")).toBe("2026-01-05");
+    expect(parseDay("2026-02-30")).toBeNull();
+    expect(parseDay("2026-13-01")).toBeNull();
+    expect(parseDay("23/11/2026")).toBeNull();
+    expect(parseDay("")).toBeNull();
+  });
+
+  it("a day typed with single digits starts the same bar as the padded one, and a bad day starts nothing", () => {
+    expect(typedStart("2026-1-5", "9:15", "1h", "Asia/Kolkata")).toBe(typedStart("2026-01-05", "09:15", "1h", "Asia/Kolkata"));
+    expect(typedStart("2026-02-30", "09:15", "1h", "Asia/Kolkata")).toBeNull();
   });
 });

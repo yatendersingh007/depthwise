@@ -12,6 +12,7 @@ import { actionFor, resolveKeymap } from "../../drawings/shortcuts";
 import { getDrawingsState } from "../../drawings/store";
 import { shortcutLabel } from "../../drawings/tools";
 import { useRewindKeys } from "../replay/ReplayControls";
+import { parseClock, parseDay } from "../replay/start";
 import { FIcon } from "../icons";
 import { useDismiss } from "../ui";
 import { formatGoTo, intervalForSpan, parseGoTo, parseRange, timeStep } from "./goto";
@@ -395,6 +396,9 @@ function GoToPanel({
 
   // The native picker writes into the text field, so typed and picked dates are one value.
   const [pickDate, pickTime] = (parsed?.ok ? formatGoTo(parsed.time, cell.interval) : "").split(" ");
+  // What the date and time fields hold while being typed (null: show the value the text field parsed to).
+  const [dayText, setDayText] = useState<string | null>(null);
+  const [timeText, setTimeText] = useState<string | null>(null);
   const pick = (date: string, time: string) => {
     if (!date) return;
     setText(intraday && time ? `${date} ${time}` : date);
@@ -480,15 +484,42 @@ function GoToPanel({
             aria-describedby="lr-goto-help"
           />
           <div className="lr-row">
-            <input className="input" type="date" value={pickDate ?? ""} max={new Date().toISOString().slice(0, 10)} onChange={(e) => pick(e.target.value, pickTime ?? "")} aria-label="Pick a date" />
+            <input
+              className="input num"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="YYYY-MM-DD"
+              pattern="\\d{4}-\\d{1,2}-\\d{1,2}"
+              value={dayText ?? pickDate ?? ""}
+              onChange={(e) => {
+                setDayText(e.target.value);
+                const day = parseDay(e.target.value);
+                if (day) pick(day, pickTime ?? "");
+              }}
+              onBlur={() => setDayText(null)}
+              aria-invalid={dayText != null && dayText.trim() !== "" && parseDay(dayText) == null ? true : undefined}
+              aria-label="Pick a date (YYYY-MM-DD)"
+            />
             {intraday && (
               <input
-                className="input"
-                type="time"
-                step={timeStep(cell.interval)}
-                value={pickTime ?? ""}
-                onChange={(e) => pick(pickDate || new Date().toISOString().slice(0, 10), e.target.value)}
-                aria-label={`Pick a time (${intervalLabel(cell.interval)} steps)`}
+                className="input num"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="HH:MM"
+                pattern="([01]?[0-9]|2[0-3]):?[0-5][0-9]"
+                value={timeText ?? pickTime ?? ""}
+                onChange={(e) => {
+                  setTimeText(e.target.value);
+                  const clock = parseClock(e.target.value);
+                  if (clock) pick(pickDate || new Date().toISOString().slice(0, 10), clock);
+                }}
+                onBlur={() => setTimeText(null)}
+                aria-invalid={timeText != null && timeText.trim() !== "" && parseClock(timeText) == null ? true : undefined}
+                aria-label={`Pick a time (24-hour HH:MM, ${intervalLabel(cell.interval)} bars)`}
               />
             )}
           </div>
