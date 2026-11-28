@@ -119,6 +119,7 @@ test.describe("panels", () => {
     await expect(lab).toBeVisible();
     await expect(lab.getByText("No backtest yet")).toBeVisible();
     // The old auto-run fired about half a second after opening: give it time to (not) happen.
+    // Deliberate negative wait: asserts the scorecard never appears, so time must pass; there is no state to wait for.
     await page.waitForTimeout(1500);
     await expect(lab.getByText("No backtest yet")).toBeVisible();
     await expect(lab.locator(".lab-stats")).toHaveCount(0);

@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { cell, openApp, openDockTab, uniqueEmail } from "./helpers";
+import { cell, openApp, openDockTab, uniqueEmail, waitForCloudState } from "./helpers";
 
 /**
  * Signed-in and phone flows found in the round 2 audit (qa-shots/audit-20261128/round2/REPORT.md):
@@ -55,10 +55,13 @@ test.describe("signed in", () => {
 
   test("the cloud-sync notice on a second device goes away by itself", async ({ page, browser }) => {
     const email = await signUp(page, "syncnotice");
-    // Something to sync: a 2-chart layout, given time to reach the server (1.5 s debounce).
+    // Something to sync: a 2-chart layout, which must reach the server (1.5 s push debounce) before a second device signs in.
     await page.getByRole("group", { name: "Chart layout" }).getByRole("button", { name: "2 charts side by side" }).click();
     await expect(cell(page, 1)).toBeVisible();
-    await page.waitForTimeout(5000);
+    await waitForCloudState(page, "tradeview:layouts", (v) => {
+      const layouts = v as { activeId?: string; items?: { id: string; grid: string }[] } | null;
+      return layouts?.items?.find((l) => l.id === layouts.activeId)?.grid === "2";
+    });
 
     const { context, page: second } = await signIn(browser, email);
     const notice = second.getByRole("status").filter({ hasText: "Your synced workspace is ready" });

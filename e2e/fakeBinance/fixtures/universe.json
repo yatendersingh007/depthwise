@@ -1,0 +1,642 @@
+{
+ "BTCUSDT": {
+  "base": "BTC",
+  "quote": "USDT",
+  "price": 98000,
+  "volumeUsd": 2400000000,
+  "tick": 0.01,
+  "vol": 1
+ },
+ "ETHUSDT": {
+  "base": "ETH",
+  "quote": "USDT",
+  "price": 3600,
+  "volumeUsd": 1300000000,
+  "tick": 0.01,
+  "vol": 1.2
+ },
+ "BNBUSDT": {
+  "base": "BNB",
+  "quote": "USDT",
+  "price": 720,
+  "volumeUsd": 190000000,
+  "tick": 0.01,
+  "vol": 0.9
+ },
+ "SOLUSDT": {
+  "base": "SOL",
+  "quote": "USDT",
+  "price": 210,
+  "volumeUsd": 520000000,
+  "tick": 0.01,
+  "vol": 1.6
+ },
+ "XRPUSDT": {
+  "base": "XRP",
+  "quote": "USDT",
+  "price": 2.4,
+  "volumeUsd": 460000000,
+  "tick": 0.0001,
+  "vol": 1.4
+ },
+ "DOGEUSDT": {
+  "base": "DOGE",
+  "quote": "USDT",
+  "price": 0.38,
+  "volumeUsd": 310000000,
+  "tick": 0.00001,
+  "vol": 1.8
+ },
+ "ADAUSDT": {
+  "base": "ADA",
+  "quote": "USDT",
+  "price": 0.95,
+  "volumeUsd": 140000000,
+  "tick": 0.0001,
+  "vol": 1.5
+ },
+ "TRXUSDT": {
+  "base": "TRX",
+  "quote": "USDT",
+  "price": 0.27,
+  "volumeUsd": 90000000,
+  "tick": 0.00001,
+  "vol": 0.8
+ },
+ "AVAXUSDT": {
+  "base": "AVAX",
+  "quote": "USDT",
+  "price": 42,
+  "volumeUsd": 120000000,
+  "tick": 0.01,
+  "vol": 1.7
+ },
+ "LINKUSDT": {
+  "base": "LINK",
+  "quote": "USDT",
+  "price": 19,
+  "volumeUsd": 110000000,
+  "tick": 0.001,
+  "vol": 1.5
+ },
+ "TONUSDT": {
+  "base": "TON",
+  "quote": "USDT",
+  "price": 5.4,
+  "volumeUsd": 60000000,
+  "tick": 0.001,
+  "vol": 1.4
+ },
+ "DOTUSDT": {
+  "base": "DOT",
+  "quote": "USDT",
+  "price": 7.6,
+  "volumeUsd": 70000000,
+  "tick": 0.001,
+  "vol": 1.5
+ },
+ "MATICUSDT": {
+  "base": "MATIC",
+  "quote": "USDT",
+  "price": 0.62,
+  "volumeUsd": 50000000,
+  "tick": 0.0001,
+  "vol": 1.5
+ },
+ "LTCUSDT": {
+  "base": "LTC",
+  "quote": "USDT",
+  "price": 105,
+  "volumeUsd": 80000000,
+  "tick": 0.01,
+  "vol": 1.2
+ },
+ "BCHUSDT": {
+  "base": "BCH",
+  "quote": "USDT",
+  "price": 460,
+  "volumeUsd": 60000000,
+  "tick": 0.1,
+  "vol": 1.2
+ },
+ "ATOMUSDT": {
+  "base": "ATOM",
+  "quote": "USDT",
+  "price": 8.9,
+  "volumeUsd": 40000000,
+  "tick": 0.001,
+  "vol": 1.5
+ },
+ "NEARUSDT": {
+  "base": "NEAR",
+  "quote": "USDT",
+  "price": 6.2,
+  "volumeUsd": 75000000,
+  "tick": 0.001,
+  "vol": 1.8
+ },
+ "UNIUSDT": {
+  "base": "UNI",
+  "quote": "USDT",
+  "price": 13,
+  "volumeUsd": 45000000,
+  "tick": 0.001,
+  "vol": 1.6
+ },
+ "APTUSDT": {
+  "base": "APT",
+  "quote": "USDT",
+  "price": 11.5,
+  "volumeUsd": 38000000,
+  "tick": 0.001,
+  "vol": 1.7
+ },
+ "ARBUSDT": {
+  "base": "ARB",
+  "quote": "USDT",
+  "price": 0.92,
+  "volumeUsd": 55000000,
+  "tick": 0.0001,
+  "vol": 1.8
+ },
+ "OPUSDT": {
+  "base": "OP",
+  "quote": "USDT",
+  "price": 2.1,
+  "volumeUsd": 42000000,
+  "tick": 0.001,
+  "vol": 1.8
+ },
+ "SUIUSDT": {
+  "base": "SUI",
+  "quote": "USDT",
+  "price": 4.2,
+  "volumeUsd": 150000000,
+  "tick": 0.0001,
+  "vol": 2
+ },
+ "INJUSDT": {
+  "base": "INJ",
+  "quote": "USDT",
+  "price": 24,
+  "volumeUsd": 35000000,
+  "tick": 0.001,
+  "vol": 1.9
+ },
+ "FILUSDT": {
+  "base": "FIL",
+  "quote": "USDT",
+  "price": 5.8,
+  "volumeUsd": 30000000,
+  "tick": 0.001,
+  "vol": 1.6
+ },
+ "ETCUSDT": {
+  "base": "ETC",
+  "quote": "USDT",
+  "price": 28,
+  "volumeUsd": 33000000,
+  "tick": 0.01,
+  "vol": 1.3
+ },
+ "XLMUSDT": {
+  "base": "XLM",
+  "quote": "USDT",
+  "price": 0.44,
+  "volumeUsd": 48000000,
+  "tick": 0.00001,
+  "vol": 1.4
+ },
+ "HBARUSDT": {
+  "base": "HBAR",
+  "quote": "USDT",
+  "price": 0.31,
+  "volumeUsd": 52000000,
+  "tick": 0.00001,
+  "vol": 1.6
+ },
+ "AAVEUSDT": {
+  "base": "AAVE",
+  "quote": "USDT",
+  "price": 330,
+  "volumeUsd": 65000000,
+  "tick": 0.01,
+  "vol": 1.6
+ },
+ "MKRUSDT": {
+  "base": "MKR",
+  "quote": "USDT",
+  "price": 1550,
+  "volumeUsd": 14000000,
+  "tick": 1,
+  "vol": 1.4
+ },
+ "RUNEUSDT": {
+  "base": "RUNE",
+  "quote": "USDT",
+  "price": 5.6,
+  "volumeUsd": 22000000,
+  "tick": 0.001,
+  "vol": 1.9
+ },
+ "ALGOUSDT": {
+  "base": "ALGO",
+  "quote": "USDT",
+  "price": 0.36,
+  "volumeUsd": 20000000,
+  "tick": 0.0001,
+  "vol": 1.5
+ },
+ "VETUSDT": {
+  "base": "VET",
+  "quote": "USDT",
+  "price": 0.049,
+  "volumeUsd": 18000000,
+  "tick": 0.00001,
+  "vol": 1.6
+ },
+ "ICPUSDT": {
+  "base": "ICP",
+  "quote": "USDT",
+  "price": 12.4,
+  "volumeUsd": 26000000,
+  "tick": 0.001,
+  "vol": 1.6
+ },
+ "SANDUSDT": {
+  "base": "SAND",
+  "quote": "USDT",
+  "price": 0.66,
+  "volumeUsd": 17000000,
+  "tick": 0.0001,
+  "vol": 1.8
+ },
+ "MANAUSDT": {
+  "base": "MANA",
+  "quote": "USDT",
+  "price": 0.58,
+  "volumeUsd": 15000000,
+  "tick": 0.0001,
+  "vol": 1.8
+ },
+ "AXSUSDT": {
+  "base": "AXS",
+  "quote": "USDT",
+  "price": 7.9,
+  "volumeUsd": 16000000,
+  "tick": 0.001,
+  "vol": 1.9
+ },
+ "GRTUSDT": {
+  "base": "GRT",
+  "quote": "USDT",
+  "price": 0.24,
+  "volumeUsd": 14000000,
+  "tick": 0.0001,
+  "vol": 1.7
+ },
+ "EGLDUSDT": {
+  "base": "EGLD",
+  "quote": "USDT",
+  "price": 33,
+  "volumeUsd": 12000000,
+  "tick": 0.01,
+  "vol": 1.5
+ },
+ "FTMUSDT": {
+  "base": "FTM",
+  "quote": "USDT",
+  "price": 1.1,
+  "volumeUsd": 25000000,
+  "tick": 0.0001,
+  "vol": 1.9
+ },
+ "PEPEUSDT": {
+  "base": "PEPE",
+  "quote": "USDT",
+  "price": 0.000021,
+  "volumeUsd": 280000000,
+  "tick": 1e-8,
+  "vol": 2.2
+ },
+ "SHIBUSDT": {
+  "base": "SHIB",
+  "quote": "USDT",
+  "price": 0.000024,
+  "volumeUsd": 120000000,
+  "tick": 1e-8,
+  "vol": 1.8
+ },
+ "WIFUSDT": {
+  "base": "WIF",
+  "quote": "USDT",
+  "price": 2.7,
+  "volumeUsd": 130000000,
+  "tick": 0.0001,
+  "vol": 2.4
+ },
+ "BONKUSDT": {
+  "base": "BONK",
+  "quote": "USDT",
+  "price": 0.000034,
+  "volumeUsd": 70000000,
+  "tick": 1e-8,
+  "vol": 2.3
+ },
+ "FETUSDT": {
+  "base": "FET",
+  "quote": "USDT",
+  "price": 2.3,
+  "volumeUsd": 85000000,
+  "tick": 0.0001,
+  "vol": 2
+ },
+ "RNDRUSDT": {
+  "base": "RNDR",
+  "quote": "USDT",
+  "price": 7.4,
+  "volumeUsd": 40000000,
+  "tick": 0.001,
+  "vol": 1.9
+ },
+ "TIAUSDT": {
+  "base": "TIA",
+  "quote": "USDT",
+  "price": 6.1,
+  "volumeUsd": 36000000,
+  "tick": 0.001,
+  "vol": 1.9
+ },
+ "SEIUSDT": {
+  "base": "SEI",
+  "quote": "USDT",
+  "price": 0.48,
+  "volumeUsd": 44000000,
+  "tick": 0.0001,
+  "vol": 2
+ },
+ "STXUSDT": {
+  "base": "STX",
+  "quote": "USDT",
+  "price": 1.9,
+  "volumeUsd": 28000000,
+  "tick": 0.001,
+  "vol": 1.8
+ },
+ "IMXUSDT": {
+  "base": "IMX",
+  "quote": "USDT",
+  "price": 1.7,
+  "volumeUsd": 19000000,
+  "tick": 0.001,
+  "vol": 1.8
+ },
+ "LDOUSDT": {
+  "base": "LDO",
+  "quote": "USDT",
+  "price": 1.9,
+  "volumeUsd": 27000000,
+  "tick": 0.001,
+  "vol": 1.7
+ },
+ "CRVUSDT": {
+  "base": "CRV",
+  "quote": "USDT",
+  "price": 1.1,
+  "volumeUsd": 31000000,
+  "tick": 0.001,
+  "vol": 1.8
+ },
+ "SNXUSDT": {
+  "base": "SNX",
+  "quote": "USDT",
+  "price": 2.4,
+  "volumeUsd": 12000000,
+  "tick": 0.001,
+  "vol": 1.8
+ },
+ "COMPUSDT": {
+  "base": "COMP",
+  "quote": "USDT",
+  "price": 68,
+  "volumeUsd": 9000000,
+  "tick": 0.01,
+  "vol": 1.6
+ },
+ "ENSUSDT": {
+  "base": "ENS",
+  "quote": "USDT",
+  "price": 28,
+  "volumeUsd": 11000000,
+  "tick": 0.001,
+  "vol": 1.7
+ },
+ "GALAUSDT": {
+  "base": "GALA",
+  "quote": "USDT",
+  "price": 0.041,
+  "volumeUsd": 24000000,
+  "tick": 0.00001,
+  "vol": 2
+ },
+ "CHZUSDT": {
+  "base": "CHZ",
+  "quote": "USDT",
+  "price": 0.11,
+  "volumeUsd": 13000000,
+  "tick": 0.00001,
+  "vol": 1.8
+ },
+ "THETAUSDT": {
+  "base": "THETA",
+  "quote": "USDT",
+  "price": 2.2,
+  "volumeUsd": 10000000,
+  "tick": 0.001,
+  "vol": 1.7
+ },
+ "KAVAUSDT": {
+  "base": "KAVA",
+  "quote": "USDT",
+  "price": 0.55,
+  "volumeUsd": 8000000,
+  "tick": 0.0001,
+  "vol": 1.7
+ },
+ "ZECUSDT": {
+  "base": "ZEC",
+  "quote": "USDT",
+  "price": 55,
+  "volumeUsd": 21000000,
+  "tick": 0.01,
+  "vol": 1.7
+ },
+ "DASHUSDT": {
+  "base": "DASH",
+  "quote": "USDT",
+  "price": 38,
+  "volumeUsd": 9500000,
+  "tick": 0.01,
+  "vol": 1.5
+ },
+ "XMRUSDT": {
+  "base": "XMR",
+  "quote": "USDT",
+  "price": 190,
+  "volumeUsd": 17000000,
+  "tick": 0.01,
+  "vol": 1.2
+ },
+ "EOSUSDT": {
+  "base": "EOS",
+  "quote": "USDT",
+  "price": 0.78,
+  "volumeUsd": 11000000,
+  "tick": 0.0001,
+  "vol": 1.5
+ },
+ "XAUUSDT": {
+  "base": "XAU",
+  "quote": "USDT",
+  "price": 2680,
+  "volumeUsd": 900000000,
+  "tick": 0.01,
+  "vol": 0.35
+ },
+ "XAGUSDT": {
+  "base": "XAG",
+  "quote": "USDT",
+  "price": 31.2,
+  "volumeUsd": 140000000,
+  "tick": 0.001,
+  "vol": 0.6
+ },
+ "CLUSDT": {
+  "base": "CL",
+  "quote": "USDT",
+  "price": 71.5,
+  "volumeUsd": 85000000,
+  "tick": 0.01,
+  "vol": 0.7
+ },
+ "BZUSDT": {
+  "base": "BZ",
+  "quote": "USDT",
+  "price": 75.2,
+  "volumeUsd": 60000000,
+  "tick": 0.01,
+  "vol": 0.7
+ },
+ "NATGASUSDT": {
+  "base": "NATGAS",
+  "quote": "USDT",
+  "price": 3.2,
+  "volumeUsd": 22000000,
+  "tick": 0.001,
+  "vol": 1.1
+ },
+ "NVDAUSDT": {
+  "base": "NVDA",
+  "quote": "USDT",
+  "price": 142,
+  "volumeUsd": 120000000,
+  "tick": 0.01,
+  "vol": 0.8
+ },
+ "TSLAUSDT": {
+  "base": "TSLA",
+  "quote": "USDT",
+  "price": 345,
+  "volumeUsd": 110000000,
+  "tick": 0.01,
+  "vol": 1
+ },
+ "AAPLUSDT": {
+  "base": "AAPL",
+  "quote": "USDT",
+  "price": 228,
+  "volumeUsd": 60000000,
+  "tick": 0.01,
+  "vol": 0.5
+ },
+ "MSFTUSDT": {
+  "base": "MSFT",
+  "quote": "USDT",
+  "price": 425,
+  "volumeUsd": 45000000,
+  "tick": 0.01,
+  "vol": 0.5
+ },
+ "SPYUSDT": {
+  "base": "SPY",
+  "quote": "USDT",
+  "price": 598,
+  "volumeUsd": 90000000,
+  "tick": 0.01,
+  "vol": 0.3
+ },
+ "QQQUSDT": {
+  "base": "QQQ",
+  "quote": "USDT",
+  "price": 510,
+  "volumeUsd": 70000000,
+  "tick": 0.01,
+  "vol": 0.4
+ },
+ "USDCUSDT": {
+  "base": "USDC",
+  "quote": "USDT",
+  "price": 1,
+  "volumeUsd": 600000000,
+  "tick": 0.0001,
+  "vol": 0.002
+ },
+ "FDUSDUSDT": {
+  "base": "FDUSD",
+  "quote": "USDT",
+  "price": 1,
+  "volumeUsd": 80000000,
+  "tick": 0.0001,
+  "vol": 0.002
+ },
+ "ETHBTC": {
+  "base": "ETH",
+  "quote": "BTC",
+  "price": 0.036734693877551024,
+  "volumeUsd": 90000000,
+  "tick": 0.00001,
+  "vol": 0.4
+ },
+ "BNBBTC": {
+  "base": "BNB",
+  "quote": "BTC",
+  "price": 0.007346938775510204,
+  "volumeUsd": 12000000,
+  "tick": 0.000001,
+  "vol": 0.4
+ },
+ "BTCUSDC": {
+  "base": "BTC",
+  "quote": "USDC",
+  "price": 98000,
+  "volumeUsd": 300000000,
+  "tick": 0.01,
+  "vol": 1
+ },
+ "BTCEUR": {
+  "base": "BTC",
+  "quote": "EUR",
+  "price": 91000,
+  "volumeUsd": 70000000,
+  "tick": 0.01,
+  "vol": 1
+ },
+ "ETHUSDC": {
+  "base": "ETH",
+  "quote": "USDC",
+  "price": 3600,
+  "volumeUsd": 120000000,
+  "tick": 0.01,
+  "vol": 1.2
+ }
+}

@@ -81,6 +81,59 @@ export async function waitForMail(request: APIRequestContext, to: string, subjec
 /** A unique address per run, so the suite can run against a reused database. */
 export const uniqueEmail = (tag: string) => `e2e-${tag}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}@example.com`;
 
+/**
+ * Resolves once the boxes of every element matching the given selectors have not moved or resized for
+ * `frames` animation frames in a row (about a third of a second at 60 fps): a state-based stand-in for
+ * "wait for the layout to settle" after a panel opens, an animation ends or a measurement re-docks.
+ */
+export async function waitForLayoutSettled(page: Page, selectors: string[], frames = 20) {
+  await page.evaluate(
+    ([sels, n]) =>
+      new Promise<void>((resolve) => {
+        const signature = () =>
+          (sels as string[])
+            .map((s) =>
+              [...document.querySelectorAll(s)]
+                .map((el) => {
+                  const r = el.getBoundingClientRect();
+                  return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 10) / 10).join(",");
+                })
+                .join(";"),
+            )
+            .join("|");
+        let last = "";
+        let same = 0;
+        const tick = () => {
+          const now = signature();
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= (n as number)) resolve();
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      }),
+    [selectors, frames] as const,
+  );
+}
+
+/**
+ * Waits until the signed-in account's synced state (GET /api/state) holds `key` and `ok` accepts its
+ * value: proof that a local change reached the server, instead of sleeping through the push debounce.
+ */
+export async function waitForCloudState(page: Page, key: string, ok: (value: unknown) => boolean) {
+  await expect
+    .poll(
+      async () => {
+        const res = await page.request.get(`${API_URL}/api/state`);
+        if (!res.ok()) return false;
+        const { items } = (await res.json()) as { items: Record<string, { value?: unknown }> };
+        return key in items && ok(items[key].value);
+      },
+      { timeout: 20_000, message: `synced state ${key}` },
+    )
+    .toBe(true);
+}
+
 /** Selects a sidebar tab, through the overflow menu when the strip has no room for it. */
 export async function openSidebarTab(page: Page, name: RegExp | string) {
   const strip = page.getByRole("tablist", { name: "Sidebar" });

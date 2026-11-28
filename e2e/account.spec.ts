@@ -47,6 +47,8 @@ test.describe("account", () => {
     await name.pressSequentially("Ada");
     // The animation ends (the submit button is enabled again) and used to move focus to Email.
     await expect(dialog.getByRole("button", { name: "Create account" })).toBeEnabled();
+    // Deliberate negative wait: the old bug moved focus to Email just after the animation ended, so give a regression
+    // time to happen before asserting that focus stayed in the Display name field.
     await page.waitForTimeout(300);
     await expect(name).toBeFocused();
     await expect(name).toHaveValue("Ada");

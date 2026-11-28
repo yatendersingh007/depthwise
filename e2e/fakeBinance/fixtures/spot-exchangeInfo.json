@@ -1,0 +1,1940 @@
+{
+ "timezone": "UTC",
+ "serverTime": 0,
+ "rateLimits": [],
+ "exchangeFilters": [],
+ "symbols": [
+  {
+   "symbol": "BTCUSDT",
+   "status": "TRADING",
+   "baseAsset": "BTC",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.00100000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.00100000"
+    }
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "status": "TRADING",
+   "baseAsset": "ETH",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.01000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.01000000"
+    }
+   ]
+  },
+  {
+   "symbol": "BNBUSDT",
+   "status": "TRADING",
+   "baseAsset": "BNB",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.10000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.10000000"
+    }
+   ]
+  },
+  {
+   "symbol": "SOLUSDT",
+   "status": "TRADING",
+   "baseAsset": "SOL",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.10000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.10000000"
+    }
+   ]
+  },
+  {
+   "symbol": "XRPUSDT",
+   "status": "TRADING",
+   "baseAsset": "XRP",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "DOGEUSDT",
+   "status": "TRADING",
+   "baseAsset": "DOGE",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ADAUSDT",
+   "status": "TRADING",
+   "baseAsset": "ADA",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "TRXUSDT",
+   "status": "TRADING",
+   "baseAsset": "TRX",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "AVAXUSDT",
+   "status": "TRADING",
+   "baseAsset": "AVAX",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "LINKUSDT",
+   "status": "TRADING",
+   "baseAsset": "LINK",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "TONUSDT",
+   "status": "TRADING",
+   "baseAsset": "TON",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "DOTUSDT",
+   "status": "TRADING",
+   "baseAsset": "DOT",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "MATICUSDT",
+   "status": "TRADING",
+   "baseAsset": "MATIC",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "LTCUSDT",
+   "status": "TRADING",
+   "baseAsset": "LTC",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.10000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.10000000"
+    }
+   ]
+  },
+  {
+   "symbol": "BCHUSDT",
+   "status": "TRADING",
+   "baseAsset": "BCH",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.1",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.1"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.10000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.10000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ATOMUSDT",
+   "status": "TRADING",
+   "baseAsset": "ATOM",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "NEARUSDT",
+   "status": "TRADING",
+   "baseAsset": "NEAR",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "UNIUSDT",
+   "status": "TRADING",
+   "baseAsset": "UNI",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "APTUSDT",
+   "status": "TRADING",
+   "baseAsset": "APT",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ARBUSDT",
+   "status": "TRADING",
+   "baseAsset": "ARB",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "OPUSDT",
+   "status": "TRADING",
+   "baseAsset": "OP",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "SUIUSDT",
+   "status": "TRADING",
+   "baseAsset": "SUI",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "INJUSDT",
+   "status": "TRADING",
+   "baseAsset": "INJ",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "FILUSDT",
+   "status": "TRADING",
+   "baseAsset": "FIL",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ETCUSDT",
+   "status": "TRADING",
+   "baseAsset": "ETC",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "XLMUSDT",
+   "status": "TRADING",
+   "baseAsset": "XLM",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "HBARUSDT",
+   "status": "TRADING",
+   "baseAsset": "HBAR",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "AAVEUSDT",
+   "status": "TRADING",
+   "baseAsset": "AAVE",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.10000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.10000000"
+    }
+   ]
+  },
+  {
+   "symbol": "MKRUSDT",
+   "status": "TRADING",
+   "baseAsset": "MKR",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "1",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "1"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.01000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.01000000"
+    }
+   ]
+  },
+  {
+   "symbol": "RUNEUSDT",
+   "status": "TRADING",
+   "baseAsset": "RUNE",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ALGOUSDT",
+   "status": "TRADING",
+   "baseAsset": "ALGO",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "VETUSDT",
+   "status": "TRADING",
+   "baseAsset": "VET",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ICPUSDT",
+   "status": "TRADING",
+   "baseAsset": "ICP",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "SANDUSDT",
+   "status": "TRADING",
+   "baseAsset": "SAND",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "MANAUSDT",
+   "status": "TRADING",
+   "baseAsset": "MANA",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "AXSUSDT",
+   "status": "TRADING",
+   "baseAsset": "AXS",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "GRTUSDT",
+   "status": "TRADING",
+   "baseAsset": "GRT",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "EGLDUSDT",
+   "status": "TRADING",
+   "baseAsset": "EGLD",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "FTMUSDT",
+   "status": "TRADING",
+   "baseAsset": "FTM",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "PEPEUSDT",
+   "status": "TRADING",
+   "baseAsset": "PEPE",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00000001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00000001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "SHIBUSDT",
+   "status": "TRADING",
+   "baseAsset": "SHIB",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00000001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00000001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "WIFUSDT",
+   "status": "TRADING",
+   "baseAsset": "WIF",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "BONKUSDT",
+   "status": "TRADING",
+   "baseAsset": "BONK",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00000001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00000001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "FETUSDT",
+   "status": "TRADING",
+   "baseAsset": "FET",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "RNDRUSDT",
+   "status": "TRADING",
+   "baseAsset": "RNDR",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "TIAUSDT",
+   "status": "TRADING",
+   "baseAsset": "TIA",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "SEIUSDT",
+   "status": "TRADING",
+   "baseAsset": "SEI",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "STXUSDT",
+   "status": "TRADING",
+   "baseAsset": "STX",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "IMXUSDT",
+   "status": "TRADING",
+   "baseAsset": "IMX",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "LDOUSDT",
+   "status": "TRADING",
+   "baseAsset": "LDO",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "CRVUSDT",
+   "status": "TRADING",
+   "baseAsset": "CRV",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "SNXUSDT",
+   "status": "TRADING",
+   "baseAsset": "SNX",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "COMPUSDT",
+   "status": "TRADING",
+   "baseAsset": "COMP",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ENSUSDT",
+   "status": "TRADING",
+   "baseAsset": "ENS",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "GALAUSDT",
+   "status": "TRADING",
+   "baseAsset": "GALA",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "CHZUSDT",
+   "status": "TRADING",
+   "baseAsset": "CHZ",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "THETAUSDT",
+   "status": "TRADING",
+   "baseAsset": "THETA",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "KAVAUSDT",
+   "status": "TRADING",
+   "baseAsset": "KAVA",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ZECUSDT",
+   "status": "TRADING",
+   "baseAsset": "ZEC",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "DASHUSDT",
+   "status": "TRADING",
+   "baseAsset": "DASH",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "XMRUSDT",
+   "status": "TRADING",
+   "baseAsset": "XMR",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.10000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.10000000"
+    }
+   ]
+  },
+  {
+   "symbol": "EOSUSDT",
+   "status": "TRADING",
+   "baseAsset": "EOS",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "USDCUSDT",
+   "status": "TRADING",
+   "baseAsset": "USDC",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "FDUSDUSDT",
+   "status": "TRADING",
+   "baseAsset": "FDUSD",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDT",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.0001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "ETHBTC",
+   "status": "TRADING",
+   "baseAsset": "ETH",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "BTC",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.00001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.00001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "BNBBTC",
+   "status": "TRADING",
+   "baseAsset": "BNB",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "BTC",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.000001",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.000001"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "1.00000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "1.00000000"
+    }
+   ]
+  },
+  {
+   "symbol": "BTCUSDC",
+   "status": "TRADING",
+   "baseAsset": "BTC",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDC",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.00100000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.00100000"
+    }
+   ]
+  },
+  {
+   "symbol": "BTCEUR",
+   "status": "TRADING",
+   "baseAsset": "BTC",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "EUR",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.00100000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.00100000"
+    }
+   ]
+  },
+  {
+   "symbol": "ETHUSDC",
+   "status": "TRADING",
+   "baseAsset": "ETH",
+   "baseAssetPrecision": 8,
+   "quoteAsset": "USDC",
+   "quotePrecision": 8,
+   "quoteAssetPrecision": 8,
+   "isSpotTradingAllowed": true,
+   "isMarginTradingAllowed": false,
+   "permissions": [
+    "SPOT"
+   ],
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.01",
+     "maxPrice": "1000000.00000000",
+     "tickSize": "0.01"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "minQty": "0.01000000",
+     "maxQty": "9000000.00000000",
+     "stepSize": "0.01000000"
+    }
+   ]
+  }
+ ]
+}

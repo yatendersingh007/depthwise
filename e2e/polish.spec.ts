@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { cell, chartBox, enableChartTestHooks, legend, openApp, openDockTab, openSidebarTab } from "./helpers";
+import { cell, chartBox, enableChartTestHooks, legend, openApp, openDockTab, openSidebarTab, waitForLayoutSettled } from "./helpers";
 
 /**
  * Round 3 leftovers (qa-shots/audit-20261128/round3/REPORT.md): layered Escape, the analyst when it is
@@ -87,9 +87,10 @@ test.describe("strategy lab equity hover", () => {
     await template.click();
     await lab.getByRole("button", { name: /^Run$/ }).click();
     await expect(lab.getByRole("tab", { name: /^Trade log/ })).toBeVisible({ timeout: 60_000 });
-    await page.waitForTimeout(800);
     const chart = lab.locator(".equity-chart").first();
     await expect(chart).toBeVisible();
+    // The sweep below maps mouse x to chart positions: let the chart finish sizing itself first.
+    await waitForLayoutSettled(page, [".equity-chart"]);
     const box = (await chart.boundingBox())!;
     const missing: number[] = [];
     const N = 80;

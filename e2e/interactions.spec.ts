@@ -58,7 +58,8 @@ test.describe("go to popup", () => {
     await page.keyboard.press("j");
     const dialog = page.getByRole("dialog", { name: "Go to" });
     await expect(dialog).toBeVisible();
-    await page.waitForTimeout(600); // the popup fades in
+    // The popup fades in (pop-in animation): measure its tab only once it has finished, so the hit test below sees the settled layout.
+    await expect.poll(() => dialog.evaluate((el) => el.getAnimations().length === 0 && getComputedStyle(el).opacity === "1")).toBe(true);
     const tab = dialog.getByRole("button", { name: "Range", exact: true });
     const box = (await tab.boundingBox())!;
     const topIsTab = await page.evaluate(
@@ -102,7 +103,8 @@ test.describe("layouts menu", () => {
     await menu.getByRole("button", { name: "Save current charts as new layout" }).click();
     await menu.getByLabel("New layout name").fill("Exp");
     await menu.getByRole("button", { name: "Save", exact: true }).click();
-    await page.waitForTimeout(500);
+    // The saved layout is listed once it exists.
+    await expect(menu.locator("ul li").filter({ hasText: /Exp/ })).toBeVisible();
     // The first layout still holds the 1H chart it had; only the new one holds 4H.
     menu = await openLayouts(page);
     const rows = (await menu.locator("ul li").allTextContents()).join(" | ");

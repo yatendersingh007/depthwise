@@ -44,6 +44,8 @@ test.describe("reconnecting indicator", () => {
     socket.drop();
     await expect(page.locator(".topbar .status")).toHaveClass(/status-(closed|connecting)/);
     // Inside the grace period nothing shows.
+    // Deliberate negative wait: asserts that something does NOT appear, so it needs time to pass. 1 s is well inside the
+    // pill's grace period; there is no state to wait for.
     await page.waitForTimeout(1000);
     await expect(pill(page)).toHaveCount(0);
 
@@ -67,6 +69,8 @@ test.describe("reconnecting indicator", () => {
     await expect(page.locator(".topbar .status")).toHaveClass(/status-(closed|connecting)/);
     // The socket reopens after about a second, well inside the grace period.
     await expect(page.locator(".topbar .status")).toHaveClass(/status-open/, { timeout: 5000 });
+    // Deliberate negative wait: the pill must not show after the blip either, so let more than the grace period pass
+    // (the reconnect above already finished); there is no state to wait for.
     await page.waitForTimeout(2500);
     await expect(pill(page)).toHaveCount(0);
   });

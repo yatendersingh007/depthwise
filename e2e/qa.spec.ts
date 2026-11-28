@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { SHOTS_DIR, cell, chartBox, enableChartTestHooks, legend, legendFeedBadge, openApp, shot } from "./helpers";
+import { SHOTS_DIR, cell, chartBox, enableChartTestHooks, legend, legendFeedBadge, openApp, shot, waitForLayoutSettled } from "./helpers";
 
 /**
  * The checks that were manual until V6: each one asserts what it can and saves a screenshot to
@@ -104,8 +104,8 @@ test.describe("V5 manual checks", () => {
     const badge = cell(page).locator(".lr-rewind-badge");
     await expect(badge).toBeVisible();
     await expect(badge).toHaveText(/\S/);
-    // Settle the bar's reserve measurement, then check nothing overlaps.
-    await page.waitForTimeout(500);
+    // Settle the bar's reserve measurement (the chart panes re-dock around the transport), then check nothing overlaps.
+    await waitForLayoutSettled(page, ['[data-cell="0"] .lr-rewind-badge', '[data-cell="0"] .chart-wrap > .legend', '[data-cell="0"] .chart table > tr, [data-cell="0"] .chart table > tbody > tr', '[aria-label="Rewind controls"]']);
     const [badgeBox, legendBox, controlsBox, rsi] = await Promise.all([badge.boundingBox(), legend(page).boundingBox(), controls.boundingBox(), lastPaneBox(page)]);
     expect(intersects(badgeBox!, legendBox!), "Rewind badge covers the legend").toBe(false);
     expect(overlapY(controlsBox!, rsi), "Rewind bar covers the RSI pane").toBeLessThanOrEqual(1);

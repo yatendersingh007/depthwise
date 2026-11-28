@@ -89,6 +89,7 @@ test.describe("Indian markets without access", () => {
     await expect(page.getByTestId("paper-charts-only")).toContainText("Not available for Indian market data");
 
     // No retry loop: the refused history was asked for once.
+    // Deliberate negative wait: a retry loop would fire again within a second or two, so let that window pass before counting.
     await page.waitForTimeout(1500);
     expect(klineCalls.length).toBeLessThanOrEqual(1);
 
