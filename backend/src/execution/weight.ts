@@ -42,10 +42,11 @@ export class ExchangeWeight {
     }
   }
 
-  /** Feeds a response: Binance's used-weight header, and any 429/418 ban. */
-  observe(status: number, usedWeightHeader: string | null, retryAfterMs?: number): void {
+  /** Feeds a response: Binance's used-weight header, and any 429/418 ban (unless it is scoped to one account). */
+  observe(status: number, usedWeightHeader: string | null, retryAfterMs?: number, accountScoped = false): void {
     if (usedWeightHeader !== null) this.reads.observeServerWeight(Number(usedWeightHeader));
-    if (status === 429 || status === 418) this.bannedUntil = Math.max(this.bannedUntil, this.now() + (retryAfterMs ?? DEFAULT_BAN_MS));
+    // An account scoped 429 (one key's order rate) says nothing about the shared IP, so it does not pause the guard.
+    if ((status === 429 || status === 418) && !accountScoped) this.bannedUntil = Math.max(this.bannedUntil, this.now() + (retryAfterMs ?? DEFAULT_BAN_MS));
   }
 
   /** False while non-critical reads would be refused (pollers skip their tick). */

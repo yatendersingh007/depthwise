@@ -161,12 +161,14 @@ export class SpotClient {
       throw new ExchangeError("unknown", "Could not reach the exchange");
     }
     const retryAfterSec = Number(res.headers.get("retry-after") ?? 0);
-    this.o.weight?.observe(res.status, res.headers.get("x-mbx-used-weight-1m"), retryAfterSec > 0 ? retryAfterSec * 1000 : undefined);
+    const usedWeight = res.headers.get("x-mbx-used-weight-1m");
+    const retryAfterMs = retryAfterSec > 0 ? retryAfterSec * 1000 : undefined;
     let text: string;
     try {
       // The body read shares the timeout; the request may already have been executed.
       text = await res.text();
     } catch {
+      this.o.weight?.observe(res.status, usedWeight, retryAfterMs);
       throw new ExchangeError("unknown", "The exchange response was cut off");
     }
     let body: unknown;
@@ -175,6 +177,9 @@ export class SpotClient {
     } catch {
       body = undefined;
     }
+    // -1015 (too many new orders) is this one account's limit: it must not pause the shared guard for every user.
+    const code = typeof body === "object" && body && "code" in body ? body.code : undefined;
+    this.o.weight?.observe(res.status, usedWeight, retryAfterMs, code === -1015);
     if (res.ok) return body as T;
     const err = fromBinance(res.status, body, retryAfterSec);
     // A rejected timestamp means nothing was executed, so a single retry after a re-sync is safe.
