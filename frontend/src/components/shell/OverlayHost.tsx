@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import { useOverlays } from "@/lib/registry";
 import { Icon } from "./Icon";
 
@@ -93,7 +94,28 @@ export default function OverlayHost({ open, onClose }: { open: { id: string; dat
   if (variant === "bare") {
     return (
       <div ref={cardRef} data-overlay-root="" style={{ display: "contents" }}>
-        <Body data={open.data} close={onClose} />
+        {/* A bare body draws its own chrome, so its fallback needs a frame and a way out. */}
+        <ErrorBoundary
+          key={entry.id}
+          label={`overlay ${entry.id}`}
+          fallback={(reload) => (
+            <div className="overlay-backdrop overlay-modal">
+              <div className="glass overlay-card overlay-card-modal" role="alert">
+                <div className="empty-state">
+                  <p>This panel hit an error.</p>
+                  <button type="button" className="btn small" onClick={reload}>
+                    Reload panel
+                  </button>{" "}
+                  <button type="button" className="btn small" onClick={onClose}>
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        >
+          <Body data={open.data} close={onClose} />
+        </ErrorBoundary>
       </div>
     );
   }
@@ -108,7 +130,9 @@ export default function OverlayHost({ open, onClose }: { open: { id: string; dat
           </button>
         </header>
         <div className="overlay-body">
-          <Body data={open.data} close={onClose} />
+          <ErrorBoundary key={entry.id} label={`overlay ${entry.id}`}>
+            <Body data={open.data} close={onClose} />
+          </ErrorBoundary>
         </div>
       </div>
     </div>

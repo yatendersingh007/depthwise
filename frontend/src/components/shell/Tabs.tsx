@@ -5,6 +5,7 @@ import { useDismiss } from "@/hooks/useDismiss";
 import { rovingIndex } from "@/lib/a11y";
 import type { PanelTab } from "@/lib/registry";
 import { clippedTabs, scrollToReveal } from "@/lib/tabOverflow";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import { Icon } from "./Icon";
 
 /** One tab of a sidebar/dock, built-in or registered. */
@@ -269,7 +270,7 @@ export function TabPanels({ scope, items, selected, className }: { scope: string
         if (!on && !t.keepMounted) return null;
         return (
           <div key={t.id} id={panelId(scope, t.id)} role="tabpanel" aria-labelledby={tabId(scope, t.id)} className={className} hidden={!on}>
-            {t.render()}
+            <ErrorBoundary label={`${scope} tab ${t.id}`}>{t.render()}</ErrorBoundary>
           </div>
         );
       })}

@@ -1910,10 +1910,14 @@ input[type="checkbox"] {
   flex-direction: column;
   min-width: 0;
   border-radius: var(--r-xl);
-  overflow: hidden;
+  /* Not clipped: the tab strip's drop-up overflow menu opens above the bar, outside this box.
+     The panel clips its own content to the rounded top corners instead. */
+  overflow: visible;
 }
 .dock-panel {
   height: clamp(280px, 38dvh, 380px);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  overflow: hidden;
   border-bottom: 1px solid var(--border);
   animation: dock-open var(--dur-3) var(--ease-out);
 }
@@ -1941,6 +1945,16 @@ input[type="checkbox"] {
 }
 .dock-bar .pill-tab {
   flex: none;
+}
+/* With the overflow menu the strip shares its row with the "more tabs" button, so it may shrink and scroll. */
+.dock-bar .pill-tabs-wrap > .pill-tabs {
+  flex: 1 1 auto;
+}
+/* The dock is the bottom edge of the window: its overflow menu opens upward. */
+.dock-bar .dropdown.pill-tabs-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform-origin: bottom right;
 }
 
 /* Shrinks and wraps beside the dock tabs instead of overflowing the bar, so every credit stays readable. */
@@ -2802,7 +2816,7 @@ input[type="checkbox"] {
   .dock-panel {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
+    overflow: auto;
     height: auto;
   }
   .toasts {

@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
 import type { IChartApi, IPaneApi, ISeriesApi, SeriesType, Time } from "lightweight-charts";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import {
   useChartOverlays,
   useChartPlugins,
@@ -176,7 +177,14 @@ export function useChartPluginHost(cell: ChartCellState, onCandles: (candles: re
   }, [plugins, chart, mainSeries, container, symbol, interval, theme, active, dataVersion, destroy, reservedPanes]);
 
   const emitBar = useCallback((bar: Candle) => {
-    for (const fn of bars.current) fn(bar);
+    // One plugin's failure must not stop the others from getting this bar.
+    for (const fn of [...bars.current]) {
+      try {
+        fn(bar);
+      } catch (err) {
+        console.error("[chart plugin] onBar handler failed", err);
+      }
+    }
   }, []);
 
   return { emitBar, release, reservedPanes };
@@ -204,7 +212,9 @@ export function ChartOverlays({ cell }: { cell: ChartCellState }): ReactNode {
   return (
     <ChartInstanceContext.Provider value={value}>
       {overlays.map(({ id, component: C }) => (
-        <C key={id} />
+        <ErrorBoundary key={id} label={`chart overlay ${id}`} fallback={null}>
+          <C />
+        </ErrorBoundary>
       ))}
     </ChartInstanceContext.Provider>
   );

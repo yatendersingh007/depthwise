@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import "@/features";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import Toolbar from "@/components/Toolbar";
 import MarketsPanel from "@/components/markets/MarketsPanel";
 import AlertsPanel from "@/components/AlertsPanel";
@@ -40,6 +41,7 @@ import { getCanvasModes, indicatorsEditable, shownOrderLines, useCanvasModes } f
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { loadJson, saveJson } from "@/lib/storage";
 import { setTheme, useTheme } from "@/lib/theme";
+import { clampFocus, restoreLayoutFocus, storedObject } from "./workspace";
 import { WorkspaceProvider, type ChartHandle, type Workspace } from "@/lib/workspace";
 import {
   CHART_TYPES,
@@ -115,6 +117,22 @@ function restoreCharts(s: Partial<Saved>): ChartConfig[] {
   return restored.map((c, i) => c ?? { ...DEFAULT_CHARTS[i], symbol: spare.shift() ?? DEFAULT_CHARTS[i].symbol });
 }
 
+/** A registered top-bar or rail entry that throws leaves a small retry button in its place. */
+function ActionBoundary({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <ErrorBoundary
+      label={`action ${id}`}
+      fallback={(reload) => (
+        <button type="button" className="icon-btn ghost small" onClick={reload} aria-label="Reload this action" title="This action hit an error. Click to reload it.">
+          <Icon name="refresh" size={16} />
+        </button>
+      )}
+    >
+      {children}
+    </ErrorBoundary>
+  );
+}
+
 export default function Home() {
   const [charts, setCharts] = useState<ChartConfig[]>(DEFAULT_CHARTS);
   const [layout, setLayout] = useState<Layout>("1");
@@ -149,7 +167,7 @@ export default function Home() {
   const indiaVersion = useIndiaVersion();
 
   const count = LAYOUTS.find((l) => l.value === layout)!.count;
-  const focus = Math.min(active, count - 1);
+  const focus = clampFocus(active, count);
   const { symbol, interval, indicators, chartType, scale } = charts[focus];
   // Re-render when the focused symbol's instrument (tick size) arrives, so the top-bar price takes its decimals.
   useInstrument(symbol);
@@ -159,9 +177,9 @@ export default function Home() {
   // replaces it: otherwise the persist effects below would write stale state back over the pulled value.
   useEffect(() => {
     const restoreWorkspace = () => {
-      const s = loadJson<Partial<Saved>>(STORAGE_KEY, {});
-      const savedLayout = LAYOUTS.some((l) => l.value === s.layout) ? s.layout! : "1";
-      const savedActive = typeof s.active === "number" ? s.active : 0;
+      // A stored `null` (or any non-object) parses fine but is not a workspace; the focus index must exist.
+      const s = storedObject<Saved>(loadJson<unknown>(STORAGE_KEY, {}));
+      const { layout: savedLayout, active: savedActive } = restoreLayoutFocus(s);
       setCharts(restoreCharts(s));
       setLayout(savedLayout);
       setActive(savedActive);
@@ -173,7 +191,7 @@ export default function Home() {
       // The Watchlist tab became the Markets panel (its first category is the watchlist).
       setSideTab(typeof s.sideTab === "string" && s.sideTab !== "watchlist" ? s.sideTab : "markets");
       setBottom(typeof s.bottom === "string" ? s.bottom : s.bottom === undefined && s.testerOpen ? "strategy-lab" : null);
-      return Math.max(0, Math.min(savedActive, LAYOUTS.find((l) => l.value === savedLayout)!.count - 1));
+      return savedActive;
     };
     const focused = restoreWorkspace();
     // An alert notification opens /?symbol=XYZ: show that symbol on the focused chart, then drop the param.
@@ -411,7 +429,9 @@ export default function Home() {
           <BrandMark />
           {railGroups.map(({ id, label, component: Group }) => (
             <div key={id} className="rail-group" role="group" aria-label={label}>
-              <Group />
+              <ActionBoundary id={id}>
+                <Group />
+              </ActionBoundary>
             </div>
           ))}
         </aside>
@@ -460,14 +480,18 @@ export default function Home() {
               {topBarActions
                 .filter((a) => a.secondary)
                 .map(({ id, component: Action }) => (
-                  <Action key={id} />
+                  <ActionBoundary key={id} id={id}>
+                    <Action />
+                  </ActionBoundary>
                 ))}
               <ThemeToggle />
             </TopBarMore>
             {topBarActions
               .filter((a) => !a.secondary)
               .map(({ id, component: Action }) => (
-                <Action key={id} />
+                <ActionBoundary key={id} id={id}>
+                  <Action />
+                </ActionBoundary>
               ))}
             <span className={`status status-${status}`} role="img" aria-label={`Live feed: ${status}`} title={`Live feed: ${status}`} />
           </div>
@@ -486,19 +510,21 @@ export default function Home() {
                   className={`chart-cell ${count > 1 && i === focus ? "active" : ""}`}
                   onPointerDownCapture={() => i !== focus && setActive(i)}
                 >
-                  <Chart
-                    symbol={c.symbol}
-                    interval={c.interval}
-                    indicators={c.indicators}
-                    onIndicatorsChange={(list) => setIndicatorsAt(i, list)}
-                    chartType={c.chartType}
-                    scale={c.scale}
-                    alerts={rewound ? NO_ALERTS : alerts.alerts.filter((a) => a.symbol === c.symbol && !a.triggeredAt)}
-                    orderLines={rewound ? NO_LINES : shownOrderLines(chartLines(trading.account, c.symbol, trading.prices[c.symbol]), canvasModes)}
-                    onOrderLineMove={rewound ? ignoreLineEdit : trading.moveLine}
-                    onOrderLineCancel={rewound ? ignoreLineEdit : trading.cancelLine}
-                    active={i === focus}
-                  />
+                  <ErrorBoundary label={`chart ${i + 1}`}>
+                    <Chart
+                      symbol={c.symbol}
+                      interval={c.interval}
+                      indicators={c.indicators}
+                      onIndicatorsChange={(list) => setIndicatorsAt(i, list)}
+                      chartType={c.chartType}
+                      scale={c.scale}
+                      alerts={rewound ? NO_ALERTS : alerts.alerts.filter((a) => a.symbol === c.symbol && !a.triggeredAt)}
+                      orderLines={rewound ? NO_LINES : shownOrderLines(chartLines(trading.account, c.symbol, trading.prices[c.symbol]), canvasModes)}
+                      onOrderLineMove={rewound ? ignoreLineEdit : trading.moveLine}
+                      onOrderLineCancel={rewound ? ignoreLineEdit : trading.cancelLine}
+                      active={i === focus}
+                    />
+                  </ErrorBoundary>
                 </div>
               );
             })
@@ -520,7 +546,7 @@ export default function Home() {
             </div>
           )}
           <div className="dock-bar">
-            <TabStrip scope="dock" label="Bottom panels" items={dockItems} selected={dockSel} onSelect={setBottom} toggle />
+            <TabStrip scope="dock" label="Bottom panels" items={dockItems} selected={dockSel} onSelect={setBottom} toggle overflowMenu />
             {dockSel && (
               <button className="icon-btn ghost small" onClick={() => setBottom(null)} aria-label="Collapse panel" title="Collapse panel">
                 <Icon name="chevronDown" />
@@ -536,7 +562,9 @@ export default function Home() {
             if (p === "dock" && !dockSel) setBottom("trading");
           }}
         />
-        <OverlayHost open={overlay} onClose={closeOverlay} />
+        <ErrorBoundary label="overlay host" fallback={null}>
+          <OverlayHost open={overlay} onClose={closeOverlay} />
+        </ErrorBoundary>
         <Toasts toasts={toasts.toasts} onDismiss={toasts.dismiss} />
       </div>
     </WorkspaceProvider>
