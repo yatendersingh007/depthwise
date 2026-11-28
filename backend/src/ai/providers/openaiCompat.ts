@@ -1,6 +1,7 @@
 import type { BetaTool } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { EFFORT_UNSUPPORTED_NOTE, type ChatEvent, type ChatResult } from "../chat.js";
-import { executeTool, TOOL_DEFINITIONS, type ToolDeps } from "../tools.js";
+import { createToolRun } from "../toolDispatch.js";
+import { TOOL_DEFINITIONS, type ToolDeps } from "../tools.js";
 import { readText, type HttpResponse, type HttpTransport } from "./netGuard.js";
 import { redactKeys } from "./redact.js";
 
@@ -332,6 +333,7 @@ export async function runOpenAiChat(opts: {
   const messages = toOpenAiMessages(opts.conversation);
   const result: ChatResult = { stopReason: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, answered: false };
   const tools = toOpenAiTools();
+  const toolRun = createToolRun(deps);
   let withTools = true;
   let effort = target.effort;
   const defaultBudget = target.maxTokens ?? OPENAI_MAX_TOKENS;
@@ -410,22 +412,30 @@ export async function runOpenAiChat(opts: {
 
     result.stopReason = "tool_use";
     messages.push({ role: "assistant", content: assembled.text || null, tool_calls: assembled.toolCalls });
-    const outcomes = await Promise.all(
-      assembled.toolCalls.map(async (call) => {
-        emit({ type: "tool", id: call.id, name: call.function.name, status: "running" });
-        let input: unknown;
-        try {
-          input = call.function.arguments.trim() ? JSON.parse(call.function.arguments) : {};
-        } catch {
-          emit({ type: "tool", id: call.id, name: call.function.name, status: "error", summary: `Rejected ${call.function.name} input` });
-          return { call, content: "Invalid input: the arguments were not valid JSON. Send a JSON object." };
-        }
-        const outcome = await executeTool(call.function.name, input, deps);
+    const parsed = assembled.toolCalls.map((call) => {
+      try {
+        return { call, input: (call.function.arguments.trim() ? JSON.parse(call.function.arguments) : {}) as unknown, bad: false };
+      } catch {
+        return { call, input: undefined, bad: true };
+      }
+    });
+    const valid = parsed.filter((p) => !p.bad);
+    const ran = await toolRun.runTurn(
+      valid.map((p) => ({ name: p.call.function.name, input: p.input, call: p.call })),
+      ({ call }) => emit({ type: "tool", id: call.id, name: call.function.name, status: "running" }),
+      ({ call }, outcome) => {
         emit({ type: "tool", id: call.id, name: call.function.name, status: outcome.isError ? "error" : "done", summary: outcome.summary });
         if (outcome.proposal) emit({ type: "proposal", proposal: outcome.proposal });
-        return { call, content: outcome.isError ? `Error: ${outcome.content}` : outcome.content };
-      }),
+      },
     );
+    const outcomes = parsed.map((p) => {
+      if (p.bad) {
+        emit({ type: "tool", id: p.call.id, name: p.call.function.name, status: "error", summary: `Rejected ${p.call.function.name} input` });
+        return { call: p.call, content: "Invalid input: the arguments were not valid JSON. Send a JSON object." };
+      }
+      const outcome = ran[valid.indexOf(p)];
+      return { call: p.call, content: outcome.isError ? `Error: ${outcome.content}` : outcome.content };
+    });
     for (const o of outcomes) messages.push({ role: "tool", tool_call_id: o.call.id, content: o.content });
   }
 

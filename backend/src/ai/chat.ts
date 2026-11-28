@@ -8,7 +8,8 @@ import type {
   BetaToolUseBlock,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { SYSTEM_PROMPT } from "./prompt.js";
-import { executeTool, TOOL_DEFINITIONS, type Proposal, type ToolDeps } from "./tools.js";
+import { createToolRun } from "./toolDispatch.js";
+import { TOOL_DEFINITIONS, type Proposal, type ToolDeps } from "./tools.js";
 
 /** The slice of the Anthropic SDK the loop uses, so tests can pass a fake. */
 export interface ChatStream extends AsyncIterable<BetaRawMessageStreamEvent> {
@@ -71,6 +72,7 @@ export async function runChat(opts: {
   const result: ChatResult = { stopReason: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, answered: false };
 
   let effort: Effort | undefined = settings.effort;
+  const toolRun = createToolRun(deps);
 
   for (let turn = 0; turn < settings.maxTurns; turn++) {
     let message: BetaMessage;
@@ -129,15 +131,15 @@ export async function runChat(opts: {
     if (message.stop_reason !== "tool_use" || toolUses.length === 0) return result;
 
     messages.push({ role: "assistant", content: message.content });
-    const results = await Promise.all(
-      toolUses.map(async (block): Promise<BetaToolResultBlockParam> => {
-        emit({ type: "tool", id: block.id, name: block.name, status: "running" });
-        const outcome = await executeTool(block.name, block.input, deps);
+    const outcomes = await toolRun.runTurn(
+      toolUses.map((block) => ({ name: block.name, input: block.input, block })),
+      ({ block }) => emit({ type: "tool", id: block.id, name: block.name, status: "running" }),
+      ({ block }, outcome) => {
         emit({ type: "tool", id: block.id, name: block.name, status: outcome.isError ? "error" : "done", summary: outcome.summary });
         if (outcome.proposal) emit({ type: "proposal", proposal: outcome.proposal });
-        return { type: "tool_result", tool_use_id: block.id, content: outcome.content, is_error: outcome.isError || undefined };
-      }),
+      },
     );
+    const results = toolUses.map((block, i): BetaToolResultBlockParam => ({ type: "tool_result", tool_use_id: block.id, content: outcomes[i].content, is_error: outcomes[i].isError || undefined }));
     // All results of one turn go back in a single user message.
     messages.push({ role: "user", content: results });
   }
