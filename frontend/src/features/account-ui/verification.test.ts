@@ -15,6 +15,7 @@ import {
   planConfirm,
   readLinkToken,
   readSignInIntent,
+  RESET_MAIL_DELAY_NOTE,
   resendWait,
   signInHref,
   stripLinkToken,
@@ -156,5 +157,12 @@ describe("confirm page plan", () => {
     for (const n of [0, 1, 4, undefined]) expect(wrongPasswordMessage(n)).not.toMatch(/[\u2013\u2014]/);
     expect(CHOICE_PASSWORD_LABEL).toBe("Enter your password to confirm");
     expect(CHOICE_NOT_MINE_LABEL).toBe("I did not create this account");
+  });
+});
+
+describe("reset mail delay note", () => {
+  it("is plain copy that tells the visitor to try again later", () => {
+    expect(RESET_MAIL_DELAY_NOTE).toBe("If you do not get the email within a few minutes, try again later.");
+    expect(RESET_MAIL_DELAY_NOTE).not.toMatch(/[\u2013\u2014]/);
   });
 });

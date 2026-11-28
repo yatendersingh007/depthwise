@@ -13,7 +13,7 @@ import { useFocusTrap, useNow, useReducedMotion } from "./hooks";
 import Field, { PasswordToggle } from "./Field";
 import { AccountIcon } from "./icons";
 import { Notice } from "./links/LinkPageFrame";
-import { canResetByEmail, resendWait } from "./verification";
+import { canResetByEmail, RESET_MAIL_DELAY_NOTE, resendWait } from "./verification";
 import styles from "./account.module.css";
 
 type Mode = "signin" | "register" | "forgot";
@@ -252,7 +252,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                     <div className={styles.sentView}>
                       <Notice tone="ok" icon="mail" title="Check your inbox" live>
                         If an account uses <b>{resetSent.to}</b>, a link to choose a new password is on its way. It works once, for 30
-                        minutes. Nothing arriving? Look in spam, or send it again.
+                        minutes. Nothing arriving? Look in spam, or send it again. {RESET_MAIL_DELAY_NOTE}
                       </Notice>
                       <div className={styles.formError} role="alert" aria-live="assertive">
                         {error?.message}

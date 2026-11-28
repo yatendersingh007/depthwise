@@ -33,7 +33,7 @@ const TOKEN_LIMIT: RateLimitSettings = { windowMs: 15 * 60_000, max: 30 };
 /** The same answer whether or not an account uses the address. */
 export const FORGOT_RESPONSE = {
   ok: true,
-  message: "If an account uses that address, we've sent it a link to choose a new password.",
+  message: "If an account uses that address, we've sent it a link to choose a new password. If you do not get the email within a few minutes, try again later.",
 } as const;
 
 const token = z.string().trim().min(1, "The link is missing its code").max(200);
@@ -111,10 +111,15 @@ export function recoveryRoutes(ctx: AppContext) {
     const email = normalizeEmail(body.data.email);
     const user = ctx.repos.users.findByEmail(email);
     // Same response, status and (near enough) timing either way: the mail goes out after we answer.
-    if (user && accountMail.take(`reset:${email}|${ipKey(req.ip)}`) === 0 && addressCeiling.take(`reset:${email}`) === 0) {
-      const t = tokens.issue(user.id, "reset", user.email);
-      const message = passwordResetEmail(user.email, user.displayName, appLink(ctx, "reset-password", t), TOKEN_TTL_MS.reset / 60_000);
-      void mailerFor(ctx).send(message);
+    if (user && accountMail.take(`reset:${email}|${ipKey(req.ip)}`) === 0) {
+      if (addressCeiling.take(`reset:${email}`) === 0) {
+        const t = tokens.issue(user.id, "reset", user.email);
+        const message = passwordResetEmail(user.email, user.displayName, appLink(ctx, "reset-password", t), TOKEN_TTL_MS.reset / 60_000);
+        void mailerFor(ctx).send(message);
+      } else {
+        // The answer stays the same (no way to tell an account from none); this line is for the operator, and names no address.
+        console.warn("[auth] a password reset mail was held back by the per-address ceiling");
+      }
     }
     res.json(FORGOT_RESPONSE);
   };

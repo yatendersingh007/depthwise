@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMailer } from "../mail/index.js";
 import { offTransport } from "../mail/transports.js";
 import { startTestApp } from "../test/harness.js";
+import { FORGOT_RESPONSE } from "./recovery.js";
 import { sessionEvents } from "./sessionEvents.js";
 import { authTokensRepo, TOKEN_TTL_MS } from "./tokens.js";
 
@@ -105,6 +106,26 @@ describe("forgot password: the per-address budget", () => {
     expect((await from(app.client(), "2001:db8:1:3::1")).status).toBe(200);
     await settle();
     expect(app.outbox).toHaveLength(1);
+  });
+
+  it("answers the same and logs one line, without the address, when the ceiling holds a mail back (SEC2 item 6a)", async () => {
+    await startBehindProxy({ windowMs: 60_000, max: 2 }); // ceiling = 6 mails to one inbox
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const bodies: unknown[] = [];
+      for (let i = 0; i < 8; i++) bodies.push((await from(app.client(), `192.0.2.${i + 1}`)).body);
+      await settle();
+      expect(app.outbox).toHaveLength(6);
+      const unknown = (await app.client().request("POST", "/api/auth/forgot", { email: "nobody@example.com" }, { "x-forwarded-for": "192.0.2.99" })).body;
+      for (const b of [...bodies, unknown]) expect(b).toEqual(FORGOT_RESPONSE);
+      expect(FORGOT_RESPONSE.message).toMatch(/If you do not get the email within a few minutes, try again later\./);
+      expect(FORGOT_RESPONSE.message).not.toMatch(/[\u2013\u2014]/);
+      const lines = warn.mock.calls.map((c) => c.join(" ")).filter((l) => /ceiling/i.test(l));
+      expect(lines).toHaveLength(2); // the 7th and the 8th request
+      for (const l of lines) expect(l).not.toContain("example.com");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("still keeps a ceiling on mail to one inbox from many addresses", async () => {

@@ -10,6 +10,9 @@ export function isUnverified(user: User | null | undefined): boolean {
   return user?.emailVerified === false;
 }
 
+/** Said after a reset link was requested: the answer is the same for every address, so a missing mail is only ever "try again later". */
+export const RESET_MAIL_DELAY_NOTE = "If you do not get the email within a few minutes, try again later.";
+
 /** Whether this server can mail reset links; assumed yes when an older backend doesn't say. */
 export const canResetByEmail = (p: AuthProviders | null | undefined) => p?.passwordReset !== false;
 
