@@ -5,6 +5,7 @@ import { alertService } from "../alerts/service.js";
 import { slidingWindow } from "../ai/rateLimit.js";
 import type { AppContext, RateLimitSettings } from "../context.js";
 import { normalizeEmail, type User } from "../db/repos/users.js";
+import { ipKey } from "../http/ipKey.js";
 import { validationError } from "../http/validation.js";
 import { mailerFor } from "../mail/index.js";
 import { passwordResetEmail, verifyEmailEmail } from "../mail/templates.js";
@@ -110,7 +111,7 @@ export function recoveryRoutes(ctx: AppContext) {
     const email = normalizeEmail(body.data.email);
     const user = ctx.repos.users.findByEmail(email);
     // Same response, status and (near enough) timing either way: the mail goes out after we answer.
-    if (user && accountMail.take(`reset:${email}|${req.ip ?? ""}`) === 0 && addressCeiling.take(`reset:${email}`) === 0) {
+    if (user && accountMail.take(`reset:${email}|${ipKey(req.ip)}`) === 0 && addressCeiling.take(`reset:${email}`) === 0) {
       const t = tokens.issue(user.id, "reset", user.email);
       const message = passwordResetEmail(user.email, user.displayName, appLink(ctx, "reset-password", t), TOKEN_TTL_MS.reset / 60_000);
       void mailerFor(ctx).send(message);

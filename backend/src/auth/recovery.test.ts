@@ -95,6 +95,18 @@ describe("forgot password: the per-address budget", () => {
     expect(app.outbox.map((m) => m.to)).toEqual([EMAIL]);
   });
 
+  it("counts every IPv6 address of one /64 as one requester (SEC2 item 4)", async () => {
+    await startBehindProxy({ windowMs: 60_000, max: 2 });
+    for (let i = 0; i < 6; i++) expect((await from(app.client(), `2001:db8:1:2:${i + 1}::${i + 7}`)).status).toBe(200);
+    await settle();
+    expect(app.outbox).toHaveLength(2);
+    // Another /64 is another requester with its own budget.
+    app.outbox.length = 0;
+    expect((await from(app.client(), "2001:db8:1:3::1")).status).toBe(200);
+    await settle();
+    expect(app.outbox).toHaveLength(1);
+  });
+
   it("still keeps a ceiling on mail to one inbox from many addresses", async () => {
     await startBehindProxy({ windowMs: 60_000, max: 2 });
     for (let i = 0; i < 30; i++) await from(app.client(), `192.0.2.${i + 1}`);
