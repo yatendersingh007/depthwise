@@ -437,3 +437,23 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 - `frontend/src/lib/copy.test.ts` keeps it that way: it parses every non-test source file of the frontend and the backend with the TypeScript parser and fails on a dash in a string literal, template part or JSX text (comments are free), and checks the title, description, manifest and share image files.
 - A scan of all 1,045 user-visible strings of 40+ characters for marketing phrasing found nothing to rewrite beyond the title and description.
 
+
+## Frontend audit fixes (round 1: items 4, 5, 6, 10, 14, 15, 17, 19, 20, 21)
+
+- Audit of the production build found developer-facing copy in the AI panel, a see-through phone search dropdown, a clipped change % in the phone top bar, mixed price decimals, a legend over candles, Strategy Lab markers left on the chart, Rewind without Escape, mixed time zones, clipped Paper cards on phones and the browser's own "fill in this field" bubble on Sign in and Register. Each is fixed with a regression test (unit or e2e). Merged as `fix/frontend-audit-bugs`.
+
+## Screener 4H and DOM ladder (audit items 12, 13)
+
+- Screener 4H columns and sparklines load without the 40 s blank wait; the DOM ladder fills its rows at the default tick (grouping starts from the book, not a fixed 0.01). Merged at `6f87cda` with a live check.
+
+## Fib labels, reconnect indicator, 24-hour pickers, IST replay (audit items 16, 18 and leftovers)
+
+- Drawings paint only inside the plot (below the header and legend in grid cells); Fib and other labels flip or slide to stay inside, and the link chip keeps off the price axis.
+- A quiet "Reconnecting..." pill appears after a 2 s grace period when the market socket is down; last prices stay on screen.
+- Rewind start date, the go-to date and time are text fields in the same 24-hour pattern (`YYYY-MM-DD`, `HH:MM`) as the Rewind start time. `startAt()` keeps the old "not in the future" guard and requires a real, non-blank day; Go is blocked while a typed draft is invalid. The replay summary, run list and fills table show the symbol's zone (IST for Indian symbols).
+
+## Signed-in and order-flow audit (round 2) and its fixes
+
+- Audit: `~/my-project/qa-shots/audit-20261128/round2/REPORT.md` (sign-up, confirm, session across reload and restart, settings, cloud sync across two sessions, alerts including firing, order flow layers, DOM, Paper, Strategy Lab, billing off, phone).
+- Fixed: Settings tab strip has the more-tabs menu (Security was out of reach); in the phone more-panel menus scroll above the bottom bar (Open DOM ladder was covered at 640 px height); the Paper ticket reads "at limit 59,250.59"; the "synced workspace" notice leaves after 8 s. Tests: `e2e/signedin.spec.ts`, `lib/format.test.ts`.
+- Left: a Paper position label on the chart can be overlapped by a strategy marker (cosmetic); Macro and Pulse panels show their upstream-unreachable state in this network.
