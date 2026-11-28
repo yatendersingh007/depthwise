@@ -34,6 +34,24 @@ import { cachedKlines } from "../providers/candleCache.js";
 /** Symbols one /api/tickers request may ask for (the URL stays well under Node's 16 kB header limit). */
 export const TICKERS_MAX = 500;
 
+/** Serialised /symbols answers kept per listing array (the venue adapters hand out the same array until the listing reloads). */
+const LISTING_CACHE_BYTES = 24 * 1024 * 1024;
+const listingAnswers = new WeakMap<object, { bytes: number; bodies: Map<string, string> }>();
+
+/** Remembers `body` for this listing and filter set, dropping the oldest answers past the byte cap. */
+function rememberListing(list: object, key: string, body: string) {
+  if (body.length > LISTING_CACHE_BYTES) return;
+  let held = listingAnswers.get(list);
+  if (!held) listingAnswers.set(list, (held = { bytes: 0, bodies: new Map() }));
+  for (const [k, v] of held.bodies) {
+    if (held.bytes + body.length <= LISTING_CACHE_BYTES) break;
+    held.bodies.delete(k);
+    held.bytes -= v.length;
+  }
+  held.bodies.set(key, body);
+  held.bytes += body.length;
+}
+
 export function marketRouter(ctx: AppContext) {
   const market = Router();
 
@@ -119,6 +137,18 @@ export function marketRouter(ctx: AppContext) {
       const contract = req.query.contract === "future" || req.query.contract === "none" ? req.query.contract : undefined;
       const compact = req.query.compact === "1" || req.query.compact === "true";
       let list = await getAdapter(exchange, mk).symbols();
+      // Without `q` the answer depends only on the listing and the filters, and building it (a row per
+      // instrument, about 3 MB for Dhan) was the cost of every anonymous request: build it once.
+      const cacheKey = q ? null : JSON.stringify([exchange, mk, quote ?? "", typeof req.query.assetClass === "string" ? req.query.assetClass : "", listing ?? "", contract ?? "", compact]);
+      const allRows = list;
+      const answer = (body: string) => {
+        if (compact) res.set("Cache-Control", "public, max-age=600");
+        res.type("json").send(body);
+      };
+      if (cacheKey) {
+        const hit = listingAnswers.get(allRows)?.bodies.get(cacheKey);
+        if (hit !== undefined) return answer(hit);
+      }
       if (quote) list = list.filter((s) => s.quoteAsset === quote);
       if (assetClasses) list = list.filter((s) => assetClasses.has(s.assetClass ?? PROVIDERS[exchange].assetClasses[0]));
       if (listing) list = list.filter((s) => s.listing === listing);
@@ -133,26 +163,22 @@ export function marketRouter(ctx: AppContext) {
           .slice(0, clamp(req.query.limit, 50, 500))
           .map((x) => x.s);
       }
-      if (compact) {
-        res.set("Cache-Control", "public, max-age=600");
-        res.json(
-          list.map((s) => ({
+      const rows = compact
+        ? list.map((s) => ({
             symbol: qualify({ exchange, market: mk, symbol: s.symbol }),
             name: s.name ?? s.baseAsset,
             assetClass: s.assetClass ?? PROVIDERS[exchange].assetClasses[0],
             ...(s.listing ? { listing: s.listing } : {}),
             ...(s.expiry ? { expiry: s.expiry } : {}),
-          })),
-        );
-        return;
-      }
-      res.json(
-        list.map((s) => {
-          const id = qualify({ exchange, market: mk, symbol: s.symbol });
-          const i = instrumentOf(s, id);
-          return { ...s, symbol: id, currency: i.currency, assetClass: i.assetClass, tickSize: i.tickSize, timezone: i.timezone, calendarId: i.calendarId };
-        }),
-      );
+          }))
+        : list.map((s) => {
+            const id = qualify({ exchange, market: mk, symbol: s.symbol });
+            const i = instrumentOf(s, id);
+            return { ...s, symbol: id, currency: i.currency, assetClass: i.assetClass, tickSize: i.tickSize, timezone: i.timezone, calendarId: i.calendarId };
+          });
+      const body = JSON.stringify(rows);
+      if (cacheKey) rememberListing(allRows, cacheKey, body);
+      answer(body);
     } catch (err) {
       sendUpstreamError(res, err);
     }
