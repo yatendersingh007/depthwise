@@ -321,3 +321,22 @@ export function downsample(points: EquityPoint[], max: number): EquityPoint[] {
   if (out[out.length - 1] !== last) out.push(last);
   return out;
 }
+
+/**
+ * The value of a time series at `time`: its last point at or before it (null before the first point or
+ * for an empty series). The equity hover reads the full-resolution series with this, since the drawn
+ * lines are downsampled to different timestamps and a crosshair often has no drawn point to read.
+ */
+export function valueAtOrBefore(points: readonly EquityPoint[], time: number): number | null {
+  let lo = 0;
+  let hi = points.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].time <= time) {
+      found = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return found < 0 ? null : points[found].value;
+}

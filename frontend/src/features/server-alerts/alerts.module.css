@@ -484,7 +484,9 @@
   justify-content: flex-end;
   gap: var(--s-2);
   padding: var(--s-3) 0 var(--s-1);
-  background: linear-gradient(transparent, var(--glass-2) 35%);
+  /* Solid, not a fade: with a transparent top the rows scrolling underneath overprint the quota text. */
+  background: var(--glass-2);
+  border-top: 1px solid var(--border);
 }
 
 .skeletonCard {

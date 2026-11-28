@@ -478,7 +478,11 @@ export function mountDrawings(initial: ChartPluginContext): ChartPluginInstance 
     if (e.key === "Escape") {
       closeMenu();
       resetPending();
-      cell.select(null);
+      // Layered: an armed tool is put away first, the selection stays; the next Esc clears the selection.
+      if (getDrawingsState().tool !== "cursor") {
+        e.preventDefault();
+        setTool("cursor");
+      } else cell.select(null);
       sync();
       return;
     }

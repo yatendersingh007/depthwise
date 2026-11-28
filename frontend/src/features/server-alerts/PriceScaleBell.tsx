@@ -64,11 +64,23 @@ export default function PriceScaleBell() {
       if (coarse) linger.current = setTimeout(() => setHover(null), TOUCH_LINGER_MS);
       else setHover(null);
     };
+    // A touch screen has no hover and a plain tap does not move the crosshair: a tap on the price pane
+    // shows the bell at that price too (then it lingers, as after a long press).
+    const onTap = (p: MouseEventParams<Time>) => {
+      if (!coarse || !p.point || (p.paneIndex ?? 0) !== 0) return;
+      const price = series.coordinateToPrice(p.point.y);
+      if (price == null || price <= 0) return;
+      clearTimeout(linger.current);
+      setHover({ y: p.point.y, price });
+      linger.current = setTimeout(() => setHover(null), TOUCH_LINGER_MS);
+    };
     chart.subscribeCrosshairMove(onMove);
+    chart.subscribeClick(onTap);
     return () => {
       clearTimeout(linger.current);
       try {
         chart.unsubscribeCrosshairMove(onMove);
+        chart.unsubscribeClick(onTap);
       } catch {}
     };
   }, [chart, series, coarse]);

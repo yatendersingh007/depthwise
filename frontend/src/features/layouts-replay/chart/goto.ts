@@ -100,6 +100,9 @@ export function formatGoTo(time: number, interval: Interval): string {
   return INTERVAL_SECONDS[interval] >= DAY ? date : `${date} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
+/** Whether a timeframe has times of day: false for daily and longer bars, which go to a date only. */
+export const hasTimeOfDay = (interval: Interval) => INTERVAL_SECONDS[interval] < DAY;
+
 /** Step of a native time input on this timeframe, in seconds: one bar, at most an hour (the field's own limit is a day). */
 export const timeStep = (interval: Interval) => Math.min(HOUR, INTERVAL_SECONDS[interval]);
 

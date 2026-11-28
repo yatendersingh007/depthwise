@@ -1428,6 +1428,9 @@ input[type="checkbox"] {
 .swatches {
   display: flex;
   gap: 5px;
+  /* Room for the selected swatch's 2px ring plus its offset: a scrolling sheet around it clips what overflows. */
+  padding: 4px;
+  margin-block: -4px;
 }
 .swatch-btn {
   width: 16px;

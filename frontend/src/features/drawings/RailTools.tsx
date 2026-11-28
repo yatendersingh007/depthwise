@@ -58,7 +58,11 @@ function useShortcuts(openSheet: () => void) {
       if (isTyping(e.target)) return;
       const { tool } = getDrawingsState();
       if (e.key === "Escape") {
-        if (tool !== "cursor") setTool("cursor");
+        // Only the tool: the chart's own handler leaves the selection for the next Esc (it skips a prevented key).
+        if (tool !== "cursor") {
+          e.preventDefault();
+          setTool("cursor");
+        }
         return;
       }
       if (e.key === SHORTCUTS_KEY && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof Element && e.target.closest('[role="dialog"]'))) {

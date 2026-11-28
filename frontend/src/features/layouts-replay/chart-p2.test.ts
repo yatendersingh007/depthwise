@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Candle } from "../../lib/types";
 import { captureFileName, layoutCapturePrefix } from "./chart/caption";
 import { barsToCsv, visibleBars } from "./chart/csv";
-import { formatGoTo, intervalForSpan, parseGoTo, parseRange, timeStep } from "./chart/goto";
+import { formatGoTo, hasTimeOfDay, intervalForSpan, parseGoTo, parseRange, timeStep } from "./chart/goto";
 import { isCapturing, onCapture, withoutTransients } from "./chart/screenshot";
 import { RANGE_INTERVAL, barOpenAt, centeredRange, rangeInterval, rangeTip } from "./chart/time";
 import { MAX_VIEWS, popView, pushView, recordView, viewDepth, viewKey, type ViewEntry } from "./chart/viewHistory";
@@ -166,5 +166,12 @@ describe("capture names and transient layers", () => {
     const spy = vi.fn();
     withoutTransients(spy);
     expect(seen).toHaveLength(4);
+  });
+});
+
+describe("hasTimeOfDay (Go to offers a time only for intraday bars)", () => {
+  it("is true below a day and false for daily and longer bars", () => {
+    for (const i of ["1m", "15m", "1h", "4h", "12h"] as const) expect(hasTimeOfDay(i), i).toBe(true);
+    for (const i of ["1d", "3d", "1w", "1M"] as const) expect(hasTimeOfDay(i), i).toBe(false);
   });
 });

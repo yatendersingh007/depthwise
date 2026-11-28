@@ -63,6 +63,7 @@ export default function AnalystPanel() {
   const [draft, setDraftState] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const historyBtn = useRef<HTMLButtonElement>(null);
   const stick = useRef(true);
@@ -84,7 +85,7 @@ export default function AnalystPanel() {
     const frame = requestAnimationFrame(() => {
       const box = inputRef.current;
       if (box && !box.disabled) box.focus();
-      else logRef.current?.closest<HTMLElement>("[data-ai-panel]")?.querySelector<HTMLElement>("button:not([disabled])")?.focus();
+      else panelRef.current?.querySelector<HTMLElement>("button:not([disabled])")?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [focusRequest]);
@@ -226,7 +227,7 @@ export default function AnalystPanel() {
   const change = ws.chart && ws.chart.symbol === symbol && ws.chart.interval === interval ? recentChange(ws.chart.candles()) : null;
 
   return (
-    <div className={styles.panel} data-ai-panel="" onKeyDown={onPanelKey}>
+    <div ref={panelRef} className={styles.panel} data-ai-panel="" onKeyDown={onPanelKey}>
       <div className={styles.top}>
         <header className={styles.header}>
           <span className={styles.brand} aria-hidden>
@@ -484,11 +485,18 @@ function Body({
   }
   if (!status.status.enabled) {
     const off = aiUnavailableMessage(status.status.byok);
-    return (
+    const notice = (
       <div className="empty-state" data-testid="ai-unavailable">
         {off.text}
         {off.hint && <> {off.hint}</>}
       </div>
+    );
+    // Earlier chats stay readable while the analyst is off: the notice sits above them.
+    return empty ? notice : (
+      <>
+        {notice}
+        {children}
+      </>
     );
   }
   // Signed out: the suggestions stay visible (disabled) and the gate sits inline above the composer.

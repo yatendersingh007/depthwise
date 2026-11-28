@@ -411,6 +411,12 @@ Set `TRUST_PROXY=loopback` (or `1`) when the proxy runs on the same host.
   the previous one. Run the Dhan feed on one backend process only; a second replica (or staging/CI)
   with the same `DHAN_*` credentials would log the first one out over and over.
 
+- **Behind a TLS-inspecting proxy (corporate Zscaler or similar), start Node with `NODE_USE_SYSTEM_CA=1`.**
+  Node's `fetch` trusts only its bundled CAs, so the proxy's certificate fails the check
+  (`UNABLE_TO_GET_ISSUER_CERT_LOCALLY`). The REST calls to OKX and Dhan then fail and the app answers
+  "is unreachable", while the Binance WebSocket and `curl` keep working. Hosted deployments with a direct
+  route to the venues do not need it.
+
 - **One upstream connection per instance.** Each backend process keeps a single Binance WebSocket and
   ref-counts streams, so N browsers watching BTC cost one upstream subscription. Binance limits one
   connection to 1024 streams and 5 control messages per second; the hub batches SUBSCRIBE /

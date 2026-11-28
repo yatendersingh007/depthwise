@@ -462,3 +462,13 @@ Checked by hand in ego-browser at desktop and phone width (390 px, touch) on the
 
 - Report: `~/my-project/qa-shots/audit-20261128/round3/REPORT.md`. Fixed: typed Go to and Rewind dates never submitted (a `\\d` in a JSX `pattern` attribute is a literal double backslash; now `[0-9]`), a new layout overwrote the previous one with auto-save off, Duplicate copied the screen instead of the layout, the Go to popup tabs sat under the pane separators, chart keys (Alt+K) died after using the price-scale bell, duplicate layout names on rename, a repeated Compare A/B header. Tests: `e2e/interactions.spec.ts`, `layouts-p2.test.ts`.
 - OKX: enabling it (`ENABLE_NONCOMMERCIAL_VENUES=1`) did not drop the feed in 90 and 170 s runs; behind Zscaler the instrument-list REST call fails the TLS check (needs `NODE_USE_SYSTEM_CA=1`), which answers "OKX is unreachable". Still off by default.
+
+## Round 3 P3 leftovers
+
+- Esc is layered: with a tool armed and a drawing selected the first Esc puts the tool away (the chart's handler skips a prevented key, the rail handler prevents it), the next clears the selection.
+- AI analyst unavailable: Alt+Y focuses the first enabled button of the panel (it looked inside the conversation log, which is not mounted then), and an earlier chat stays readable under the unavailable notice.
+- Price-scale bell on touch: a tap on the price pane (`subscribeClick`) shows it for 4 s; before only a long press (a crosshair move) did.
+- Strategy Lab equity hover reads the full-resolution equity, drawdown and pinned series (`valueAtOrBefore`), not the downsampled drawn ones whose timestamps rarely match the crosshair.
+- Phone: the alert editor footer is solid with a top border (a fade let rows overprint the quota text); the swatch row has padding for the selected swatch's ring.
+- Go to shows a time box only for intraday bars (`hasTimeOfDay`; `timeStep` caps at an hour, so the old test was always true).
+- Tests: `e2e/polish.spec.ts` (the equity sweep did not fail on the old code in e2e, so `valueAtOrBefore` unit tests carry that fix), `controller.test.ts`, `backtest.test.ts`, `chart-p2.test.ts`.

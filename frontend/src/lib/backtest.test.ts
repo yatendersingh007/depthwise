@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_BACKTEST, downsample, runBacktest, type BacktestSettings, type EquityPoint } from "./backtest";
+import { DEFAULT_BACKTEST, downsample, runBacktest, type BacktestSettings, type EquityPoint, valueAtOrBefore } from "./backtest";
 import { HOUR, T0, flatSeries } from "./testing/candles";
 
 /**
@@ -112,5 +112,24 @@ describe("downsample", () => {
     expect(out.some((p) => p.value === 5000)).toBe(true);
     expect(out[out.length - 1]).toBe(points[points.length - 1]);
     expect(out.every((p, i) => i === 0 || p.time > out[i - 1].time)).toBe(true);
+  });
+});
+
+describe("valueAtOrBefore (the equity hover reads the full series, not the drawn one)", () => {
+  const pts = [10, 20, 30, 40].map((time, i) => ({ time, value: 100 + i }));
+  it("returns the last point at or before the time", () => {
+    expect(valueAtOrBefore(pts, 10)).toBe(100);
+    expect(valueAtOrBefore(pts, 25)).toBe(101);
+    expect(valueAtOrBefore(pts, 40)).toBe(103);
+    expect(valueAtOrBefore(pts, 999)).toBe(103);
+  });
+  it("is null before the first point and for an empty series", () => {
+    expect(valueAtOrBefore(pts, 9)).toBeNull();
+    expect(valueAtOrBefore([], 5)).toBeNull();
+  });
+  it("finds a value at every time of a long series that downsample() would have thinned", () => {
+    const long = Array.from({ length: 10_000 }, (_, i) => ({ time: i * 60, value: Math.sin(i / 50) * 100 }));
+    expect(downsample(long, 2000).length).toBeLessThan(long.length);
+    for (let i = 0; i < long.length; i += 7) expect(valueAtOrBefore(long, i * 60)).toBe(long[i].value);
   });
 });

@@ -15,7 +15,7 @@ import { useRewindKeys } from "../replay/ReplayControls";
 import { parseClock, parseDay } from "../replay/start";
 import { FIcon } from "../icons";
 import { useDismiss } from "../ui";
-import { formatGoTo, gotoDraftBad, intervalForSpan, parseGoTo, parseRange, timeStep } from "./goto";
+import { formatGoTo, gotoDraftBad, hasTimeOfDay, intervalForSpan, parseGoTo, parseRange } from "./goto";
 import { RANGES, RANGE_LABELS, barAtOrBefore, intervalToReach, rangeInterval, rangeStart, rangeTip, type RangeKey } from "./time";
 import { popView, recordView, subscribeViews, viewDepth, viewKey, type ViewEntry } from "./viewHistory";
 
@@ -391,7 +391,7 @@ function GoToPanel({
   const [from, setFrom] = useState(() => (span ? formatGoTo(span.from, cell.interval) : ""));
   const [to, setTo] = useState(() => (span ? formatGoTo(span.to, cell.interval) : ""));
   const now = nowSec();
-  const intraday = timeStep(cell.interval) < 86_400;
+  const intraday = hasTimeOfDay(cell.interval);
   const parsed = text.trim() ? parseGoTo(text, now) : null;
 
   // The native picker writes into the text field, so typed and picked dates are one value.

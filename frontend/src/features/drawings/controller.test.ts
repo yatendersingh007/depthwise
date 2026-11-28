@@ -118,6 +118,23 @@ describe("chart keys and panels", () => {
     }
   });
 
+  it("Esc is layered: the first one puts an armed tool away and keeps the selection, the next clears it", async () => {
+    const symbol = "ESCUSDT";
+    const { inst, cell } = await mount(symbol);
+    try {
+      commitDrawings(symbol, [{ id: "d1", type: "trend", points: [{ time: 1, price: 1 }, { time: 2, price: 2 }] }]);
+      cell.select("d1");
+      setTool("trend");
+      keydown("Escape", "Escape", target("BODY"));
+      expect(getDrawingsState().tool).toBe("cursor");
+      expect(cell.ui.selected).toBe("d1");
+      keydown("Escape", "Escape", target("BODY"));
+      expect(cell.ui.selected).toBeNull();
+    } finally {
+      inst.destroy?.();
+    }
+  });
+
   it("a drawing kept off this timeframe can't be deleted from the chart", async () => {
     const symbol = "TFUSDT";
     const { inst, cell } = await mount(symbol); // the mock chart is on 1h

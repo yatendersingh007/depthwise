@@ -14,7 +14,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { downsample } from "@/lib/backtest";
+import { downsample, valueAtOrBefore } from "@/lib/backtest";
 import { formatPct, formatSignedMoney, formatTime } from "@/lib/format";
 import type { EquityPoint, OpenTrade, Trade } from "@/lib/strategy/engine";
 import { drawdownSeries } from "@/lib/strategy/metrics";
@@ -91,8 +91,13 @@ export default function ResultChart({
   const unit: EquityUnit = compare ? "percent" : ownUnit;
   const [tip, setTip] = useState<Tip | null>(null);
   const rows = useMemo(() => (trades ? buildLogRows([...trades], [...(open ?? [])]) : []), [trades, open]);
-  const latest = useRef({ rows, onPickTrade });
-  latest.current = { rows, onPickTrade };
+  // Full-resolution lines: drawn downsampled, but the hover reads these (see valueAtOrBefore).
+  const equityLine = useMemo(() => inUnit(equity, capital, unit), [equity, capital, unit]);
+  const holdLine = useMemo(() => inUnit(benchmark, capital, unit), [benchmark, capital, unit]);
+  const pinnedLine = useMemo(() => (compare ? inUnit(compare.equity, compare.capital, "percent") : []), [compare]);
+  const drawdownLine = useMemo(() => drawdownSeries(equity, capital), [equity, capital]);
+  const latest = useRef({ rows, onPickTrade, equityLine, drawdownLine, pinnedLine });
+  latest.current = { rows, onPickTrade, equityLine, drawdownLine, pinnedLine };
   const setUnit = (u: EquityUnit) => {
     setUnitState(u);
     try {
@@ -126,11 +131,17 @@ export default function ResultChart({
     const onMove = (p: MouseEventParams<Time>) => {
       if (p.time == null || !p.point || p.point.x < 0 || p.point.y < 0) return setTip(null);
       const time = p.time as number;
-      const value = (s: ISeriesApi<"Area" | "Line" | "Baseline">) => {
-        const d = p.seriesData.get(s) as { value?: number } | undefined;
-        return d?.value ?? null;
-      };
-      setTip({ x: p.point.x, y: p.point.y, w: ref.current?.clientWidth ?? 0, time, equity: value(eq), drawdown: value(dd), compare: value(pinned), row: rowAtTime(latest.current.rows, time) });
+      const l = latest.current;
+      setTip({
+        x: p.point.x,
+        y: p.point.y,
+        w: ref.current?.clientWidth ?? 0,
+        time,
+        equity: valueAtOrBefore(l.equityLine, time),
+        drawdown: valueAtOrBefore(l.drawdownLine, time),
+        compare: l.pinnedLine.length ? valueAtOrBefore(l.pinnedLine, time) : null,
+        row: rowAtTime(l.rows, time),
+      });
     };
     const onClick = (p: MouseEventParams<Time>) => {
       if (p.time == null) return;
@@ -170,12 +181,12 @@ export default function ResultChart({
     s.equity.applyOptions({ priceFormat: format });
     s.hold.applyOptions({ priceFormat: format });
     s.pinned.applyOptions({ priceFormat: format, visible: !!compare, title: compare?.label ?? "Pinned" });
-    s.equity.setData(toLine(inUnit(equity, capital, unit)));
-    s.hold.setData(toLine(inUnit(benchmark, capital, unit)));
-    s.pinned.setData(compare ? toLine(inUnit(compare.equity, compare.capital, "percent")) : []);
-    s.dd.setData(toLine(drawdownSeries(equity, capital)));
+    s.equity.setData(toLine(equityLine));
+    s.hold.setData(toLine(holdLine));
+    s.pinned.setData(compare ? toLine(pinnedLine) : []);
+    s.dd.setData(toLine(drawdownLine));
     chartRef.current?.timeScale().fitContent();
-  }, [equity, benchmark, capital, unit, compare]);
+  }, [equityLine, holdLine, pinnedLine, drawdownLine, compare, unit]);
 
   const fmt = (v: number | null) => (v == null ? "--" : unit === "percent" ? formatPct(v) : formatSignedMoney(v).replace(/^\+/, ""));
   const flip = tip ? tip.x > tip.w / 2 : false;
