@@ -126,6 +126,7 @@ const ctx: AppContext = {
   mail: accountMailer(),
   testOutbox,
   adminMetricsToken: process.env.ADMIN_METRICS_TOKEN?.trim() || undefined,
+  adminMetricsAllowIps: (process.env.ADMIN_METRICS_ALLOW_IPS ?? "").split(",").map((x) => x.trim()).filter(Boolean),
   devBilling: !IS_PROD,
   billing: billing.settings,
   trustProxy: TRUST_PROXY,

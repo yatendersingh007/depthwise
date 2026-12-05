@@ -597,7 +597,9 @@ are not signed in. Rows go with the account. The weekly numbers come from two pl
 
 - **Export:** set `ADMIN_METRICS_TOKEN` (24+ characters) and read `GET /api/admin/funnel` (JSON) or `?format=csv&weeks=12` with
   `Authorization: Bearer <token>`. It is counts only. A missing or wrong token gets 404, and without the token the route does not exist.
-  With no inbound ports to the box, run it from the server (`curl` to the backend's local port) and keep the token out of shell history.
+  It answers only a direct connection from the server itself (curl to the backend's local port, an SSH tunnel) and never a request that
+  came through the reverse proxy (any `X-Forwarded-For`, `CF-Connecting-IP` or similar header gives it away), so the token alone does not
+  expose it to the internet. `ADMIN_METRICS_ALLOW_IPS` lists exact client addresses that may read it from elsewhere. Keep the token out of shell history.
 - **Database:** the same tables can be read directly (`events`, `users`, `subscriptions`, `billing_review`).
 
 Each rate is a count out of the accounts old enough to have reached that step (columns `x` and `x_of`), so a cohort from three days ago

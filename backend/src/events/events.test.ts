@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { openDatabase } from "../db/index.js";
 import { startTestApp, type TestClient } from "../test/harness.js";
 import { cleanProps, CLIENT_EVENTS, EVENTS } from "./catalog.js";
+import { mayReadMetrics } from "./admin.js";
 import { cohortCsv, cohortFunnel, snapshot, weekOf } from "./funnel.js";
 import { eventsRepo } from "./repo.js";
 
@@ -255,5 +256,34 @@ describe("GET /api/admin/funnel", () => {
     expect(text).not.toContain("someone@example.com");
     const json = await (await get(app, `Bearer ${TOKEN}`)).text();
     expect(json).not.toContain("someone@example.com");
+  });
+});
+
+describe("who may read the export", () => {
+  const req = (peer: string, headers: Record<string, string> = {}, ip = peer) => ({ socket: { remoteAddress: peer }, headers, ip }) as never;
+
+  it("answers a direct connection from this machine, and nothing that came through a proxy", () => {
+    expect(mayReadMetrics(req("127.0.0.1"))).toBe(true);
+    expect(mayReadMetrics(req("::1"))).toBe(true);
+    expect(mayReadMetrics(req("::ffff:127.0.0.1"))).toBe(true);
+    // A reverse proxy on this machine also connects from loopback: its headers give the request away.
+    for (const h of ["x-forwarded-for", "x-real-ip", "forwarded", "cf-connecting-ip", "true-client-ip"]) {
+      expect(mayReadMetrics(req("127.0.0.1", { [h]: "203.0.113.9" })), h).toBe(false);
+    }
+    expect(mayReadMetrics(req("203.0.113.9"))).toBe(false);
+    expect(mayReadMetrics(req("10.0.0.5"))).toBe(false);
+  });
+
+  it("lets a listed address in, and only that exact address", () => {
+    expect(mayReadMetrics(req("10.0.0.5", {}, "198.51.100.7"), ["198.51.100.7"])).toBe(true);
+    expect(mayReadMetrics(req("10.0.0.5", {}, "198.51.100.8"), ["198.51.100.7"])).toBe(false);
+  });
+
+  it("is refused over HTTP with the right token when the request carries a proxy header", async () => {
+    app = await startTestApp({}, undefined, { adminMetricsToken: "t".repeat(32) });
+    const call = (headers: Record<string, string>) => fetch(`${app!.base}/api/admin/funnel`, { headers: { authorization: `Bearer ${"t".repeat(32)}`, ...headers } });
+    expect((await call({})).status).toBe(200);
+    expect((await call({ "x-forwarded-for": "203.0.113.9" })).status).toBe(404);
+    expect((await call({ "cf-connecting-ip": "203.0.113.9" })).status).toBe(404);
   });
 });
