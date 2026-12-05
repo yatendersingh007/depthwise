@@ -85,11 +85,11 @@ E2. Parameters (the full name starts with `/depthwise/prod/`):
 | `FRONTEND_ORIGIN` | String | `https://app.DOMAIN` |
 | `PUBLIC_API_URL` | String | `https://api.DOMAIN`. This must be the real public API address, never localhost: the server builds the OpenRouter connect callback, the Google sign-in redirect and payment webhook addresses from it, and a production start refuses a localhost value |
 | `ERROR_WEBHOOK_URL` | SecureString | a Telegram or Slack webhook that accepts a JSON POST (see E4) |
-| `AI_PROVIDER` | String | the provider of the free-answer key (see E2b; Main confirms the value) |
-| `AI_MODEL` | String | a Flash-class (cheap, fast) model of that provider. Main confirms the exact id; `zai-org/glm-5.3` in older notes is a placeholder |
-| `AI_API_KEY` | SecureString | a NEW key made only for this (see E2b) |
-| `AI_FREE_MAX_TOKENS` | String | the cap per free answer, value from Product (Main passes it on) |
-| `AI_FREE_MONTHLY_CAP` | String | the monthly cap on free answers, value from Product (Main passes it on) |
+| `AI_PROVIDER` | String | `novita` |
+| `AI_MODEL` | String | copy the id of the GLM Flash-class model from the Novita model page (novita.ai, Models): the cheapest Flash-class model that answers acceptably. Read the exact id there at setup; do not type it from memory. Budget assumption: about $0.003 per answer |
+| `AI_API_KEY` | SecureString | a NEW Novita key made only for this (see E2b) |
+| `AI_FREE_MAX_TOKENS` | String | `8000` |
+| `AI_FREE_MONTHLY_CAP` | String | `3000` |
 | `MAIL_PROVIDER` | String | `resend` |
 | `MAIL_FROM` | String | `Name <no-reply@DOMAIN>` (a sender on a domain verified at Resend, see E5) |
 | `MAIL_API_KEY` | SecureString | Resend API key |
@@ -100,8 +100,8 @@ Do not create `BILLING_ENABLED`, `BILLING_SANDBOX`, `ALLOW_LOCALHOST_ORIGINS`, o
 
 E2b. The free AI answer key (a separate, small, prepaid key; this is what limits the worst-case bill):
 
-1. In the AI provider's dashboard create a **new** API key named `depthwise-free`. Do not reuse any key you use elsewhere or have given to anyone.
-2. Add a small prepaid balance (a few dollars is plenty to start).
+1. In the Novita dashboard (novita.ai, Key Management) create a **new** API key named `depthwise-free`. Do not reuse any key you use elsewhere or have given to anyone.
+2. Add a prepaid balance of **$20**. That is the most the free answer can ever cost you.
 3. Turn **auto top-up / auto-recharge OFF**. If the provider offers a per-key or monthly spend limit, set it too.
 4. Paste the key into `AI_API_KEY` (E2). When the balance runs out, the free answer simply stops until you top up; nothing else is affected.
 5. Put a calendar reminder to check the balance weekly in the first month.
