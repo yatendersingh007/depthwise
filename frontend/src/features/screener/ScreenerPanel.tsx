@@ -341,7 +341,7 @@ export function ScreenerPanel({ onClose }: { onClose?: () => void }) {
           </ul>
         )}
         {warmingUp && coverage && (
-          <div className={styles.progress} role="status" title={`Indicators are computed in the background within Binance rate limits (${data?.budget.perMinute} weight/min).`}>
+          <div className={styles.progress} role="status" title={`Indicators are computed in the background within the exchange's rate limits (${data?.budget.perMinute} weight/min).`}>
             <span className={styles.progressBar} style={{ transform: `scaleX(${progress.toFixed(3)})` }} />
             <span className={styles.progressText}>Computing indicators · {parts.map((p) => `${p.tf} ${p.ready}/${p.total}`).join(" · ")}</span>
           </div>

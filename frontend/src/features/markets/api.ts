@@ -119,7 +119,7 @@ export const fetchAggregateDepth = (base: string, quote: string, market: MarketT
 export function describeError(err: unknown, symbol?: string): string {
   if (err instanceof ApiError) {
     if (err.status === 451) return err.message;
-    if (err.status === 400 && symbol) return `No Binance USD-M perpetual for ${symbol}.`;
+    if (err.status === 400 && symbol) return `No perpetual market for ${symbol}.`;
     return err.message;
   }
   if (err instanceof TypeError) return "Can't reach the server. Check your connection.";

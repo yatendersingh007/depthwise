@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Depthwise",
     short_name: "Depthwise",
-    description: "Charts for crypto, Indian and US markets, with order flow and market depth.",
+    description: "Charts for crypto, Indian markets and US stock perpetuals, with order flow and market depth.",
     start_url: "/",
     display: "standalone",
     background_color: "#06070F",

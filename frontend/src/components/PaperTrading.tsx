@@ -211,7 +211,7 @@ export default function PaperTrading({ symbol, trading, picked, onPickedUsed, on
           {orderButtonText(side, qtyN, base, type, num(price))}
         </button>
         {error && <div className="ticket-error" role="alert">{error}</div>}
-        <p className="tester-desc">Simulated orders on live Binance prices: 1x margin, {account.feePct}% commission, no slippage on limits.</p>
+        <p className="tester-desc">Simulated orders on live prices: 1x margin, {account.feePct}% commission, no slippage on limits.</p>
       </form>
       )}
 

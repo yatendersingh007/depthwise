@@ -8,12 +8,12 @@ import "./globals.css";
 const sans = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
-const DESCRIPTION = "Charts for crypto, Indian and US markets, with order flow, a liquidity heatmap, Strategy Lab and an AI analyst.";
+const DESCRIPTION = "Charts for crypto, Indian markets and US stock perpetuals, with order flow, a liquidity heatmap, Strategy Lab and an AI analyst.";
 
 export const metadata: Metadata = {
   // Absolute URLs for the share image (app/opengraph-image.png). Set NEXT_PUBLIC_SITE_URL in production.
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
-  title: "Depthwise: charts for crypto, India and US markets",
+  title: "Depthwise: charts for crypto, India and US stock perpetuals",
   // No exchange names here: venues are credited beside their data, never used for marketing.
   description: DESCRIPTION,
   applicationName: "Depthwise",

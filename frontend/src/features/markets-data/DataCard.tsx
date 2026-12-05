@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { SourceCredit } from "@/components/Attribution";
 import { useNow } from "@/features/markets/useNow";
 import type { Envelope } from "./api";
 import { freshness } from "./format";
@@ -12,9 +11,9 @@ import styles from "./markets-data.module.css";
 const SLOW_AFTER_MS = 5_000;
 
 /**
- * A data panel card: title, the source's freshness badge and "updated" line, the body, and the
- * source's credit line right under the values (data-lic-1b). Handles the loading skeleton, the
- * error state with a retry, and hides itself when the source is switched off or has no key.
+ * A data panel card: title, the source's freshness badge and "updated" line, and the body. Handles
+ * the loading skeleton, the error state with a retry, and hides itself when the source is switched
+ * off or has no key.
  */
 export function DataCard<T>({
   title,
@@ -76,7 +75,6 @@ export function DataCard<T>({
           {fresh.line}
         </p>
       )}
-      {env && <SourceCredit id={env.source} credit={env.credit} />}
     </section>
   );
 }

@@ -66,7 +66,7 @@ function Derivatives() {
           <span>
             {base}/{quote}
           </span>
-          <small>Perpetual · Binance USD-M</small>
+          <small>Perpetual</small>
         </div>
         {fresh?.kind === "live" && <MarketBadges symbol={perp} feed={{ feed: "live", delaySec: 0, asOf: fresh.asOf }} now={Math.max(now, fresh.asOf)} />}
         {fresh?.kind === "snapshot" && (
@@ -76,7 +76,7 @@ function Derivatives() {
         )}
       </div>
       {(venue.exchange !== "binance" || venue.market !== "perp") && (
-        <p className={styles.note}>Funding, open interest and liquidations come from Binance USD-M, the deepest perpetual market for this pair.</p>
+        <p className={styles.note}>Funding, open interest and liquidations come from the deepest perpetual market for this pair.</p>
       )}
 
       {summary.loading && <SummarySkeleton />}

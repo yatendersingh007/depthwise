@@ -34,7 +34,7 @@ export const CATEGORIES: readonly Category[] = [
   {
     id: "crypto",
     label: "Crypto",
-    title: "Crypto: Binance spot USDT pairs and USD-M perpetuals",
+    title: "Crypto: spot USDT pairs and perpetuals",
     india: false,
     variants: [
       { id: "spot", label: "Spot" },
@@ -52,8 +52,8 @@ export const CATEGORIES: readonly Category[] = [
       { id: "BSE", label: "BSE" },
     ],
   },
-  { id: "us", label: "US stocks", title: "US stocks and ETFs (and a few Asian shares) as Binance perpetuals", india: false },
-  { id: "commodities", label: "Commodities", title: "Commodities: Binance perpetuals and MCX futures", india: false },
+  { id: "us", label: "US perps", title: "US stock and ETF perpetuals (and a few Asian shares)", india: false },
+  { id: "commodities", label: "Commodities", title: "Commodities: perpetuals and MCX futures", india: false },
   {
     id: "futures",
     label: "F&O",

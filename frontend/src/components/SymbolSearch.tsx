@@ -61,7 +61,7 @@ const INDIA_VENUE = "dhan";
  */
 const classesOf = (venues: readonly ExchangeInfo[]) =>
   ASSET_CLASSES.filter((c) => c.id !== "etf" && venues.some((v) => v.id !== INDIA_VENUE && (v.assetClasses.includes(c.id) || (c.id === "stock" && v.assetClasses.includes("etf")))));
-const classLabel = (c: (typeof ASSET_CLASSES)[number]) => (c.id === "stock" ? "US stocks" : c.label);
+const classLabel = (c: (typeof ASSET_CLASSES)[number]) => (c.id === "stock" ? "US perps" : c.label);
 /** Whether a listing row belongs on a class tab (the stocks tab also lists funds). */
 const onTab = (rowClass: string, tab: AssetClass) => rowClass === tab || (tab === "stock" && rowClass === "etf");
 

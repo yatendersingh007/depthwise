@@ -91,7 +91,7 @@ export const alertInputSchema = z.object({
     if (isUnservedSymbol(v)) ctx.addIssue({ code: "custom", message: "Alerts are not available for markets this server has no data feed for" });
     // A broker feed (DHAN:) is licensed to the account holder's own charts; the server never watches it.
     else if (isChartsOnly(v)) ctx.addIssue({ code: "custom", message: "Server alerts are not available for Indian market data from your own broker login" });
-    else if (/[:.]/.test(v)) ctx.addIssue({ code: "custom", message: "Server alerts work on Binance spot pairs only" });
+    else if (/[:.]/.test(v)) ctx.addIssue({ code: "custom", message: "Server alerts work on crypto spot pairs only" });
     else if (!SYMBOL_RE.test(v)) ctx.addIssue({ code: "custom", message: "Invalid symbol" });
   }),
   interval: z.enum(INTERVALS),

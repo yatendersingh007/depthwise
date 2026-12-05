@@ -171,8 +171,8 @@ test.describe("panels", () => {
     await openSidebarTab(page, /^Markets/);
     const panel = page.locator("#side-panel-markets");
     const cats = panel.getByRole("tablist", { name: "Market categories" });
-    await cats.getByRole("tab", { name: "US stocks" }).click();
-    const list = panel.getByRole("list", { name: /US stocks/ });
+    await cats.getByRole("tab", { name: "US perps" }).click();
+    const list = panel.getByRole("list", { name: /US stock and ETF perpetuals/ });
     const nvda = list.getByRole("listitem").filter({ hasText: /^.?NVDA/ });
     await expect(nvda).toBeVisible({ timeout: 30_000 });
     await expect(nvda).toContainText("NVIDIA perpetual");
@@ -205,7 +205,7 @@ test.describe("panels", () => {
     const chips = panel.getByRole("group", { name: "Show" });
 
     // The tabs do not all fit: the strip scrolls, and the edge that hides more is faded.
-    await cats.getByRole("tab", { name: "US stocks" }).click();
+    await cats.getByRole("tab", { name: "US perps" }).click();
     expect(await cats.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
     await expect(cats).toHaveAttribute("data-fade", /^(start|end|both)$/);
 

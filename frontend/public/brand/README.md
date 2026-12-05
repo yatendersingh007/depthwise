@@ -79,7 +79,7 @@ the wordmark's cap height.
 
 - `components/shell/BrandMark.tsx`: inline SVG; gradient and mask ids come from `useId`, so the mark
   can appear any number of times on a page. Sized by `.brand-mark` (38 px rail, 34 px phone top bar).
-- **Share image** (link previews on X, WhatsApp, Slack, LinkedIn): `src/app/opengraph-image.png` and
+- **Share image** (link previews in social and chat apps): `src/app/opengraph-image.png` and
   `twitter-image.png`, 1200×630, with alt text beside them. Source: `share-image-source.html` here
   (open it at 1200×630 and screenshot to regenerate). Set `NEXT_PUBLIC_SITE_URL` in production so
   previews use absolute links.

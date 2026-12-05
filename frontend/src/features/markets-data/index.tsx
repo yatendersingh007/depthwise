@@ -4,8 +4,8 @@ import PulsePanel from "./PulsePanel";
 
 /**
  * Markets data feature (Tier 0 data plan): the Pulse tab (crypto market cap and dominance,
- * sentiment, headlines) and the Macro tab (FX, metals, yields, rates, crude). Each source's credit
- * sits beside its values and in the footer; sources the server has switched off are hidden.
+ * sentiment, headlines) and the Macro tab (FX, metals, yields, rates, crude). Sources the server has
+ * switched off are hidden.
  */
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };

@@ -64,7 +64,7 @@ describe("alerts API", () => {
     for (const symbol of ["BINANCE:BTCUSDT.P", "BTCUSDT.P"]) {
       const r = await c.post("/api/alerts", alert({ symbol }));
       expect(r.status).toBe(400);
-      expect(r.body.error).toBe("Server alerts work on Binance spot pairs only");
+      expect(r.body.error).toBe("Server alerts work on crypto spot pairs only");
     }
     const bad = await c.post("/api/alerts", alert({ symbol: "b" }));
     expect(bad.status).toBe(400);

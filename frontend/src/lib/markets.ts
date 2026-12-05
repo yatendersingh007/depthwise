@@ -358,7 +358,7 @@ export const CHARTS_ONLY_NOTE = "Not available for Indian market data";
 export const isBinanceSpot = (id: string): boolean => /^[A-Z0-9]{2,20}$/.test(id);
 
 /** Why server alerts and live trading refuse a symbol that is not a Binance spot pair (same text as the backend). */
-export const SPOT_ONLY_NOTE = "Server alerts work on Binance spot pairs only";
+export const SPOT_ONLY_NOTE = "Server alerts work on crypto spot pairs only";
 
 /** The bar intervals a market's venue serves (every TIMEFRAMES value for most venues). */
 export function intervalsFor(id: string): readonly Interval[] {
