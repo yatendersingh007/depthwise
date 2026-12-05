@@ -12,6 +12,7 @@ import { createSecretBox } from "../security/secretBox.js";
 import { fakeMarket, scriptedClient } from "../test/aiFakes.js";
 import { TestClient } from "../test/harness.js";
 import { byokRepo, keyCheckFailure, ownKeyFailure, redactKeys, type KeyCheck, type KeyTarget } from "./byok.js";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { loadMigrations, migrate } from "../db/migrate.js";
 import { fakeTransport, textCompletion } from "../test/providerFakes.js";
@@ -802,13 +803,20 @@ describe("/api/ai/chat with an own key's effort", () => {
   });
 });
 
+/** A user row on an old schema: the users repo targets the newest columns, so these tests insert by hand. */
+function legacyUser(db: DatabaseSync, email: string, displayName: string): string {
+  const id = randomUUID();
+  db.prepare("INSERT INTO users (id, email, password_hash, display_name, created_at) VALUES (?, ?, 'x', ?, 1)").run(id, email, displayName);
+  return id;
+}
+
 describe("migration 045", () => {
   it("adds an effort column (NULL = provider default) to saved keys, which stay readable", () => {
     const db = new DatabaseSync(":memory:");
     db.exec("PRAGMA foreign_keys = ON");
     const all = loadMigrations();
     migrate(db, all.filter((m) => m.version < 45));
-    const user = createRepos(db).users.create({ email: "a@example.com", passwordHash: "x", displayName: "A" });
+    const user = { id: legacyUser(db, "a@example.com", "A") };
     const box = createSecretBox(SECRET)!;
     db.prepare("INSERT INTO ai_byok_keys (user_id, provider, model, label, key_enc, key_last4, active, created_at) VALUES (?, 'openrouter', 'acme/m1', 'OpenRouter', ?, 'abcd', 1, 1)").run(
       user.id,
@@ -829,9 +837,8 @@ describe("migration 044", () => {
     db.exec("PRAGMA foreign_keys = ON");
     const all = loadMigrations();
     migrate(db, all.filter((m) => m.version < 44));
-    const users = createRepos(db).users;
-    const a = users.create({ email: "a@example.com", passwordHash: "x", displayName: "A" });
-    const b = users.create({ email: "b@example.com", passwordHash: "x", displayName: "B" });
+    const a = { id: legacyUser(db, "a@example.com", "A") };
+    const b = { id: legacyUser(db, "b@example.com", "B") };
     const box = createSecretBox(SECRET)!;
     const insert = db.prepare("INSERT INTO ai_byok (user_id, key_enc, key_last4, always_use, created_at, last_used_at, last_error, last_error_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     insert.run(a.id, box.seal(USER_KEY, `${a.id}|anthropic|byok`), "WXyz", 1, 1000, 2000, null, null);

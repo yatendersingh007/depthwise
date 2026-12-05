@@ -1,5 +1,6 @@
 import { PROD_LOGIN_LIMIT } from "./rateLimit.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { TERMS_VERSION } from "../legal.js";
 import { startTestApp, TEST_ORIGIN } from "../test/harness.js";
 
 let app: Awaited<ReturnType<typeof startTestApp>>;
@@ -24,6 +25,25 @@ describe("auth", () => {
 
     const me = await c.get("/api/auth/me");
     expect(me.body.user.email).toBe("trader@example.com");
+  });
+
+  it("needs the Terms and Privacy box ticked and records when and which version", async () => {
+    const c = app.client();
+    const without = await c.post("/api/auth/register", { email: "t@example.com", password: "long enough pw" });
+    expect(without.status).toBe(400);
+    expect(without.body.error).toMatch(/Terms and the Privacy Policy/);
+    const unticked = await c.post("/api/auth/register", { email: "t@example.com", password: "long enough pw", acceptedTerms: false });
+    expect(unticked.status).toBe(400);
+    expect(app.ctx.db.prepare("SELECT count(*) AS n FROM users").get()).toEqual({ n: 0 });
+
+    const before = Date.now();
+    const ok = await c.register("t@example.com");
+    expect(ok.status).toBe(201);
+    const row = app.ctx.db.prepare("SELECT terms_accepted_at AS at, terms_version AS v FROM users WHERE email = ?").get("t@example.com") as { at: number; v: string };
+    expect(row.v).toBe(TERMS_VERSION);
+    expect(row.at).toBeGreaterThanOrEqual(before);
+    // The payload does not carry the consent fields.
+    expect(JSON.stringify(ok.body)).not.toMatch(/terms/i);
   });
 
   it("rejects invalid input and duplicate emails", async () => {
@@ -107,7 +127,7 @@ describe("auth", () => {
 
   it("blocks state-changing requests from foreign origins but allows the frontend", async () => {
     const c = app.client();
-    const body = { email: "x@example.com", password: "long enough pw" };
+    const body = { email: "x@example.com", password: "long enough pw", acceptedTerms: true };
     const evil = await c.request("POST", "/api/auth/register", body, { origin: "https://evil.example" });
     expect(evil.status).toBe(403);
     const ok = await c.request("POST", "/api/auth/register", body, { origin: TEST_ORIGIN });

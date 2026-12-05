@@ -42,6 +42,7 @@ async function signUp(page: Page, email: string) {
   await dialog.getByLabel("Display name").fill("E2E Billing");
   await dialog.getByLabel("Email").fill(email);
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await dialog.getByLabel(/I agree to the/).check();
   await dialog.getByRole("button", { name: "Create account" }).click();
   await expect(page.locator(".topbar").getByRole("button", { name: /^Account: E2E Billing/ })).toBeVisible({ timeout: 30_000 });
 }

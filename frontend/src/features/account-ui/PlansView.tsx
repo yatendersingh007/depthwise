@@ -24,6 +24,7 @@ import {
   type Currency,
 } from "./billing";
 import { openCheckout } from "./checkout";
+import LegalLinks from "./LegalLinks";
 import ManageSubscription from "./ManageSubscription";
 import { focusSentence, isPaidPlan, planRows, priceLabel, SHOW_PLAN_PRICES, sortPlans, type CataloguePlan } from "./planCopy";
 import { useBilling } from "./useBilling";
@@ -371,6 +372,7 @@ export default function PlansView({ data }: OverlayProps) {
           No card needed for Free
         </li>
       </ul>
+      <LegalLinks />
       {DEV_BILLING && signedIn && !checkoutOn && <p className={styles.devNote}>Development build: switching plans is instant and free.</p>}
     </div>
   );

@@ -550,6 +550,45 @@
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
+.consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.consent input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.consent a,
+.googleNote a {
+  color: var(--accent);
+}
+.legalLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 14px;
+  font-size: var(--fs-xs);
+}
+.legalLinks a {
+  color: var(--text-3);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.legalLinks a:hover {
+  color: var(--text-1);
+}
+.googleNote {
+  margin: 8px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  text-align: center;
+  line-height: 1.45;
+}
 .fineprint {
   display: flex;
   align-items: center;

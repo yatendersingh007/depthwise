@@ -40,6 +40,8 @@ export interface NewUser {
   googleSub?: string;
   /** Set when the provider vouches for the email (Google's email_verified). */
   emailVerified?: boolean;
+  /** Terms and Privacy version the user accepted at sign-up (see legal.ts); stored with the time. */
+  termsVersion?: string;
 }
 
 /**
@@ -65,7 +67,7 @@ export function usersRepo(db: DatabaseSync) {
   const byEmail = db.prepare("SELECT * FROM users WHERE email = ?");
   const byGoogle = db.prepare("SELECT * FROM users WHERE google_sub = ?");
   const insert = db.prepare(
-    "INSERT INTO users (id, email, password_hash, display_name, google_sub, email_verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO users (id, email, password_hash, display_name, google_sub, email_verified_at, created_at, terms_accepted_at, terms_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const setPlan = db.prepare("UPDATE users SET plan = ? WHERE id = ?");
   const setGoogle = db.prepare("UPDATE users SET google_sub = ?, email_verified_at = coalesce(email_verified_at, ?) WHERE id = ?");
@@ -81,7 +83,7 @@ export function usersRepo(db: DatabaseSync) {
     create(u: NewUser): User {
       const id = randomUUID();
       const now = Date.now();
-      insert.run(id, normalizeEmail(u.email), u.passwordHash ?? null, u.displayName, u.googleSub ?? null, u.emailVerified ? now : null, now);
+      insert.run(id, normalizeEmail(u.email), u.passwordHash ?? null, u.displayName, u.googleSub ?? null, u.emailVerified ? now : null, now, u.termsVersion ? now : null, u.termsVersion ?? null);
       return toUser(one(byId.get(id))!);
     },
     findById: (id: string) => {

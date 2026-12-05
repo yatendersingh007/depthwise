@@ -81,7 +81,7 @@ export class TestClient {
   del = (path: string) => this.request("DELETE", path);
 
   register(email = "trader@example.com", password = "correct horse battery") {
-    return this.post("/api/auth/register", { email, password, displayName: "Trader" });
+    return this.post("/api/auth/register", { email, password, displayName: "Trader", acceptedTerms: true });
   }
 }
 

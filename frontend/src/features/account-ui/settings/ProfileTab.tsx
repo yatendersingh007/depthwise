@@ -11,6 +11,7 @@ import { useNow } from "../hooks";
 import { AccountIcon } from "../icons";
 import PlanBadge from "../PlanBadge";
 import { SYNC_TONE, syncLabel } from "../format";
+import LegalLinks from "../LegalLinks";
 import { SettingsCard, SignInPrompt } from "./parts";
 import styles from "../account.module.css";
 
@@ -138,6 +139,7 @@ function ProfileCard({ user }: { user: User }) {
           </button>
         </div>
       </form>
+      <LegalLinks />
     </SettingsCard>
   );
 }

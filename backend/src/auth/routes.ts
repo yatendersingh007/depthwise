@@ -12,6 +12,7 @@ import { createAuthMiddleware } from "./middleware.js";
 import { hashPassword, newPassword, verifyPassword } from "./password.js";
 import { rateLimit } from "./rateLimit.js";
 import { recoveryRoutes } from "./recovery.js";
+import { TERMS_VERSION } from "../legal.js";
 import { endSession, startSession } from "./session.js";
 
 const email = z.email().max(254);
@@ -20,6 +21,8 @@ const registerBody = z.object({
   email,
   password: newPassword,
   displayName: z.string().trim().min(1).max(60).optional(),
+  // The sign-up checkbox: the Terms and the Privacy Policy. Recorded with the time (users.terms_*).
+  acceptedTerms: z.literal(true, { error: "Accept the Terms and the Privacy Policy to create an account" }),
 });
 
 const loginBody = z.object({ email, password: z.string().min(1).max(200) });
@@ -59,7 +62,7 @@ export function authRouter(ctx: AppContext): Router {
     const passwordHash = await hashPassword(password, ctx.auth.bcryptRounds);
     let user: User;
     try {
-      user = ctx.repos.users.create({ email, passwordHash, displayName: displayName ?? email.split("@")[0] });
+      user = ctx.repos.users.create({ email, passwordHash, displayName: displayName ?? email.split("@")[0], termsVersion: TERMS_VERSION });
     } catch (err) {
       // Lost a race with a concurrent registration for the same email.
       if (!isUniqueViolation(err)) throw err;

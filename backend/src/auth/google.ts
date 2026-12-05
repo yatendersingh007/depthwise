@@ -3,6 +3,7 @@ import { Router, type Response } from "express";
 import { z } from "zod";
 import type { AppContext, GoogleOAuthSettings } from "../context.js";
 import { normalizeEmail, type User } from "../db/repos/users.js";
+import { TERMS_VERSION } from "../legal.js";
 import { baseCookie, readCookie } from "./cookies.js";
 import { takeOverAccount } from "./ownership.js";
 import { startSession } from "./session.js";
@@ -122,5 +123,7 @@ export function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): U
     displayName: info.name?.trim() || info.email.split("@")[0],
     googleSub: info.sub,
     emailVerified: info.email_verified === true,
+    // The sign-in dialog shows the Terms and Privacy notice beside the Google button.
+    termsVersion: TERMS_VERSION,
   });
 }

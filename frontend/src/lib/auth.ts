@@ -52,8 +52,9 @@ export async function fetchMe(): Promise<Account | null> {
   return me.user ? me : null;
 }
 
+/** `acceptedTerms` is the sign-up box (Terms and Privacy Policy); the server refuses a sign-up without it. */
 export const register = (email: string, password: string, displayName?: string) =>
-  apiRequest<Account>("/api/auth/register", { method: "POST", json: { email, password, displayName } });
+  apiRequest<Account>("/api/auth/register", { method: "POST", json: { email, password, displayName, acceptedTerms: true } });
 
 export const login = (email: string, password: string) =>
   apiRequest<Account>("/api/auth/login", { method: "POST", json: { email, password } });

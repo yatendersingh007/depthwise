@@ -78,6 +78,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
   const now = useNow(1000);
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
+  const [agree, setAgree] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
   const [google, setGoogle] = useState(false);
@@ -169,6 +170,10 @@ export default function SignInDialog({ data, close }: OverlayProps) {
     }
     if (mode === "forgot") {
       await sendResetLink();
+      return;
+    }
+    if (mode === "register" && !agree) {
+      setError({ message: "Tick the box to accept the Terms and the Privacy Policy.", fields: {} });
       return;
     }
     setSubmitting(true);
@@ -337,6 +342,23 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                         </Notice>
                       )}
 
+                      {mode === "register" && (
+                        <label className={styles.consent}>
+                          <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+                          <span>
+                            I agree to the{" "}
+                            <a href="/terms" target="_blank" rel="noopener noreferrer">
+                              Terms
+                            </a>{" "}
+                            and the{" "}
+                            <a href="/privacy" target="_blank" rel="noopener noreferrer">
+                              Privacy Policy
+                            </a>
+                            .
+                          </span>
+                        </label>
+                      )}
+
                       <div className={styles.formError} role="alert" aria-live="assertive">
                         {error?.message}
                       </div>
@@ -367,6 +389,17 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                         <GoogleMark />
                         Continue with Google
                       </a>
+                      <p className={styles.googleNote}>
+                        By continuing with Google you agree to the{" "}
+                        <a href="/terms" target="_blank" rel="noopener noreferrer">
+                          Terms
+                        </a>{" "}
+                        and the{" "}
+                        <a href="/privacy" target="_blank" rel="noopener noreferrer">
+                          Privacy Policy
+                        </a>
+                        .
+                      </p>
                     </>
                   )}
 

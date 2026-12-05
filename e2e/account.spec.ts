@@ -85,6 +85,12 @@ test.describe("account", () => {
     await dialog.getByLabel("Display name").fill("E2E Trader");
     await dialog.getByLabel("Email").fill(email);
     await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    // The Terms and Privacy box is required: without it nothing is sent.
+    await dialog.getByRole("button", { name: "Create account" }).click();
+    await expect(dialog.getByRole("alert").filter({ hasText: "Tick the box to accept the Terms and the Privacy Policy." })).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Terms", exact: true }).first()).toHaveAttribute("href", "/terms");
+    await expect(dialog.getByRole("link", { name: "Privacy Policy" }).first()).toHaveAttribute("href", "/privacy");
+    await dialog.getByLabel(/I agree to the/).check();
     await dialog.getByRole("button", { name: "Create account" }).click();
     await expect(page.getByRole("heading", { name: /You're in/ })).toBeVisible();
     const account = page.locator(".topbar").getByRole("button", { name: /^Account: E2E Trader/ });
