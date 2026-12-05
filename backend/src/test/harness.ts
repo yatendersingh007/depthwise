@@ -8,6 +8,9 @@ import { openDatabase } from "../db/index.js";
 import { createRepos } from "../db/repos/index.js";
 import { createMailer, memoryTransport } from "../mail/index.js";
 
+/** Marks the account's email as confirmed (what clicking the confirmation link does). */
+export const verifyEmail = (ctx: AppContext, email = "trader@example.com") => ctx.repos.users.markEmailVerified(ctx.repos.users.findByEmail(email)!.id);
+
 export const TEST_ORIGIN = "http://localhost:3000";
 
 /** A fresh in-memory app listening on a random port. */

@@ -8,6 +8,8 @@ export type AnalystAccess =
   | { kind: "own_key"; blocked: false; ownKeyAnswers: true }
   /** The free answer is used and there is no key: the panel asks for one. */
   | { kind: "needs_key"; blocked: true; ownKeyAnswers: false; paused: false }
+  /** The email is not confirmed yet, so the free answer is held, and there is no key. */
+  | { kind: "confirm_email"; blocked: true; ownKeyAnswers: false; paused: false }
   /** The server-wide free cap is reached and there is no key. */
   | { kind: "paused"; blocked: true; ownKeyAnswers: false; paused: true };
 
@@ -16,6 +18,7 @@ export function analystAccess(free: AiStatus["free"], byok: AiStatus["byok"]): A
   if (!free) return null;
   const hasKey = Boolean(byok?.present);
   if (hasKey && (byok?.alwaysUse || !free.available)) return { kind: "own_key", blocked: false, ownKeyAnswers: true };
+  if (free.emailRequired) return { kind: "confirm_email", blocked: true, ownKeyAnswers: false, paused: false };
   if (free.available) return { kind: "free_left", blocked: false, ownKeyAnswers: false };
   return free.paused ? { kind: "paused", blocked: true, ownKeyAnswers: false, paused: true } : { kind: "needs_key", blocked: true, ownKeyAnswers: false, paused: false };
 }

@@ -8,7 +8,7 @@ import { openDatabase } from "../db/index.js";
 import { createRepos } from "../db/repos/index.js";
 import { createMailer, memoryTransport } from "../mail/index.js";
 import { fakeMarket } from "../test/aiFakes.js";
-import { TestClient } from "../test/harness.js";
+import { TestClient, verifyEmail } from "../test/harness.js";
 import type { ChatClient, ChatStream } from "./chat.js";
 import { aiRouter } from "./routes.js";
 import type { AiSettings } from "./settings.js";
@@ -80,6 +80,7 @@ async function start(client: ChatClient, settings: AiSettings = SETTINGS) {
   close = () => new Promise<void>((resolve) => server.close(() => (db.close(), resolve())));
   const c = new TestClient(base);
   await c.register();
+  verifyEmail(ctx, "trader@example.com");
   const used = () => Number((db.prepare("SELECT COALESCE(SUM(requests), 0) AS n FROM ai_usage").get() as { n: number }).n);
   return { base, c, used };
 }

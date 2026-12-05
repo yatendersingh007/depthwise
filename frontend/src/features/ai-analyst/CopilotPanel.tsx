@@ -10,6 +10,7 @@ import { loadJson, saveJson } from "@/lib/storage";
 import { intervalLabel } from "@/lib/types";
 import { isChartsOnly } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
+import { sendVerificationEmail } from "@/features/account-ui/api";
 import { contextIndicators, onByokChange } from "./api";
 import { aiUnavailableMessage, answeredByLine } from "./byok";
 import ConnectOpenRouter from "./ConnectOpenRouter";
@@ -60,6 +61,17 @@ export default function AnalystPanel() {
   const copilot = useCopilot(symbol, interval);
   const { messages, status, streaming, send, reloadStatus } = copilot;
   const [draft, setDraftState] = useState("");
+  const [confirmSend, setConfirmSend] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const sendConfirmLink = async () => {
+    setConfirmSend("sending");
+    try {
+      const res = await sendVerificationEmail();
+      if (res.verified) void reloadStatus();
+      setConfirmSend("sent");
+    } catch {
+      setConfirmSend("error");
+    }
+  };
   const [historyOpen, setHistoryOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -389,7 +401,21 @@ export default function AnalystPanel() {
               Not available for Indian market data. Ask AI works on the crypto markets; switch the chart to one to ask about it.
             </div>
           )}
-          {signedIn && !indian && access && access.blocked && (
+          {signedIn && !indian && access?.kind === "confirm_email" && (
+            <div className={styles.notice} role="status" data-testid="ai-confirm-email">
+              <span>Confirm your email address to use your free AI answer. We sent a link when you signed up, and you can send another.</span>
+              <span className={styles.gateActions}>
+                <button type="button" className="btn small" disabled={confirmSend === "sending" || confirmSend === "sent"} onClick={() => void sendConfirmLink()}>
+                  {confirmSend === "sent" ? "Link sent" : confirmSend === "sending" ? "Sending…" : "Send the link"}
+                </button>
+                <button type="button" className="btn small" onClick={() => void reloadStatus()}>
+                  I&apos;ve confirmed
+                </button>
+              </span>
+              {confirmSend === "error" && <span role="alert">Couldn&apos;t send it right now. Try again in a minute.</span>}
+            </div>
+          )}
+          {signedIn && !indian && access && access.blocked && access.kind !== "confirm_email" && (
             <div className={styles.notice} role="status" data-testid="ai-needs-key">
               <span>
                 {access.paused

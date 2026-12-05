@@ -18,6 +18,10 @@ export interface AiSettings extends ChatSettings {
   freeMaxTokens: number;
   /** Free requests the server answers in one UTC month, all accounts together. 0 pauses the free request. */
   freeMonthlyCap: number;
+  /** Free requests the server answers in one UTC day, all accounts together. 0 pauses the free request. Default 300. */
+  freeDailyCap?: number;
+  /** Model turns (a turn is one model call, tool rounds included) the one free request may take. Default 3. */
+  freeMaxTurns?: number;
 }
 
 /** Server model per provider when AI_MODEL is not set. Providers not listed need AI_MODEL. */
@@ -43,6 +47,8 @@ export function aiSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): AiSetti
   const perMinute = Number(env.AI_RATE_PER_MINUTE);
   const freeMaxTokens = Number(env.AI_FREE_MAX_TOKENS);
   const freeMonthlyCap = env.AI_FREE_MONTHLY_CAP === undefined || env.AI_FREE_MONTHLY_CAP.trim() === "" ? NaN : Number(env.AI_FREE_MONTHLY_CAP);
+  const freeDailyCap = env.AI_FREE_DAILY_CAP === undefined || env.AI_FREE_DAILY_CAP.trim() === "" ? NaN : Number(env.AI_FREE_DAILY_CAP);
+  const freeMaxTurns = Number(env.AI_FREE_MAX_TURNS);
   const provider = (env.AI_PROVIDER || "anthropic").trim().toLowerCase();
   const apiKey = env.AI_API_KEY || (provider === "anthropic" ? env.ANTHROPIC_API_KEY : undefined) || undefined;
   return {
@@ -56,5 +62,7 @@ export function aiSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): AiSetti
     perMinute: Number.isInteger(perMinute) && perMinute > 0 ? perMinute : 6,
     freeMaxTokens: Number.isInteger(freeMaxTokens) && freeMaxTokens >= 1000 ? Math.min(freeMaxTokens, 64_000) : 8000,
     freeMonthlyCap: Number.isInteger(freeMonthlyCap) && freeMonthlyCap >= 0 ? freeMonthlyCap : 3000,
+    freeDailyCap: Number.isInteger(freeDailyCap) && freeDailyCap >= 0 ? freeDailyCap : 300,
+    freeMaxTurns: Number.isInteger(freeMaxTurns) && freeMaxTurns >= 1 ? Math.min(freeMaxTurns, 8) : 3,
   };
 }

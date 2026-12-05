@@ -9,7 +9,7 @@ import { openDatabase } from "../db/index.js";
 import { createRepos } from "../db/repos/index.js";
 import { createSecretBox } from "../security/secretBox.js";
 import { fakeMarket, scriptedClient } from "../test/aiFakes.js";
-import { TestClient } from "../test/harness.js";
+import { TestClient, verifyEmail } from "../test/harness.js";
 import { byokRepo, keyCheckFailure, ownKeyFailure, redactKeys, type KeyCheck, type KeyTarget } from "./byok.js";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -133,6 +133,7 @@ type App = Awaited<ReturnType<typeof startApp>>;
 async function signedIn(app: App) {
   const c = new TestClient(app.base);
   await c.register();
+  verifyEmail(app.ctx, "trader@example.com");
   const user = app.ctx.repos.users.findByEmail("trader@example.com")!;
   return { c, user };
 }

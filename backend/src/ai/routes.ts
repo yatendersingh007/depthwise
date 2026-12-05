@@ -255,10 +255,13 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     );
   }
   /** Answers one request on the server's key. */
+  // The free request is short on purpose: a few model calls, not the full tool loop a paying key may run.
+  const freeTurns = Math.min(settings.maxTurns, settings.freeMaxTurns ?? 3);
+  const freeCaps = { monthly: settings.freeMonthlyCap, daily: settings.freeDailyCap ?? 300 };
   const runServer = (m: RunMessages, emit: (e: ChatEvent) => void, signal: AbortSignal): Promise<ChatResult> =>
     client
-      ? runChat({ client, settings: { ...settings, maxTokens: settings.freeMaxTokens }, messages: m.anthropic, deps: { market }, emit, signal })
-      : runOpenAiChat({ transport: http, target: serverTarget!, conversation: m.neutral, maxTurns: settings.maxTurns, deps: { market }, emit, signal });
+      ? runChat({ client, settings: { ...settings, maxTokens: settings.freeMaxTokens, maxTurns: freeTurns }, messages: m.anthropic, deps: { market }, emit, signal })
+      : runOpenAiChat({ transport: http, target: serverTarget!, conversation: m.neutral, maxTurns: freeTurns, deps: { market }, emit, signal });
   const usage = aiUsageRepo(ctx.db);
   const feedback = aiFeedbackRepo(ctx.db);
   const byok = byokRepo(ctx.db, createSecretBox("encryptionSecret" in deps ? deps.encryptionSecret : process.env.KEY_ENCRYPTION_SECRET));
@@ -277,13 +280,15 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   /** Whether this user has a usable own key on file (encryption configured and a key active). */
   const hasOwnKey = (userId: string) => byok.available && byok.summary(userId).present;
 
-  /** The server-wide monthly cap on free answers is reached: the free request is paused for everyone. */
-  const freePaused = () => usage.servedInMonth() >= settings.freeMonthlyCap;
+  /** A server-wide cap on free answers (month or day) is reached: the free request is paused for everyone. */
+  const freePaused = () => usage.capped(freeCaps);
   /** What the browser needs to know about the account's one free request. */
   const freeView = (userId: string) => {
     const used = usage.free(userId).used;
     const paused = serverReady && !used && freePaused();
-    return { used, available: serverReady && !used && !paused, paused };
+    // The free request goes only to an account whose email is confirmed (one per mailbox, not one per sign-up form).
+    const emailRequired = serverReady && !used && ctx.repos.users.findById(userId)?.emailVerified === false;
+    return { used, available: serverReady && !used && !paused && !emailRequired, paused, emailRequired };
   };
 
   router.get("/status", optionalAuth, (req, res) => {
@@ -518,8 +523,13 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     // account's one free request on the server's key, else the user's own key once it is spent.
     let month: string | null = null;
     const freeSpent = usage.free(user.id).used;
-    const paused = serverReady && !freeSpent && freePaused();
-    if (serverReady && !own?.alwaysUse && !paused) month = usage.tryConsume(user.id);
+    let paused = serverReady && !freeSpent && freePaused();
+    if (serverReady && !own?.alwaysUse && !paused && user.emailVerified) {
+      const taken = usage.tryConsume(user.id, freeCaps);
+      if (taken.ok) month = taken.month;
+      else if (taken.reason === "paused") paused = true;
+    }
+    const needsEmail = serverReady && !freeSpent && !user.emailVerified && !month;
     const runOwn = !month && own ? ownRunner(own) : null;
     if (!month && !runOwn) {
       if (own) {
@@ -530,6 +540,15 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       if (!serverReady) {
         // The saved key exists but could not be read (recorded on the key for the settings page).
         res.status(503).json({ error: "Your saved API key can't be used. Add it again in Settings → AI.", code: "byok_unreadable" });
+        return;
+      }
+      if (needsEmail) {
+        res.status(403).json({
+          error: "Confirm your email address to use your free AI answer, or connect your own AI key.",
+          code: "email_unverified",
+          free: freeView(user.id),
+          byok: { available: byok.available, present: byok.summary(user.id).present },
+        });
         return;
       }
       if (paused) {

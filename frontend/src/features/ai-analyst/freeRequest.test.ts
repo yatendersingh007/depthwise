@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { analystAccess } from "./freeRequest";
 
-const free = (over: Partial<{ used: boolean; available: boolean; paused: boolean }> = {}) => ({ used: false, available: true, paused: false, ...over });
+const free = (over: Partial<{ used: boolean; available: boolean; paused: boolean; emailRequired: boolean }> = {}) => ({ used: false, available: true, paused: false, ...over });
 const key = (over: Partial<{ present: boolean; alwaysUse: boolean }> = {}) => ({ available: true, present: true, alwaysUse: false, provider: "OpenRouter", ...over });
 
 describe("analystAccess", () => {
@@ -20,6 +20,11 @@ describe("analystAccess", () => {
 
   it("asks for a key when the free answer is used and there is none", () => {
     expect(analystAccess(free({ used: true, available: false }), key({ present: false }))).toMatchObject({ kind: "needs_key", blocked: true, paused: false });
+  });
+
+  it("asks for the email to be confirmed before the free answer, unless the user's own key can answer", () => {
+    expect(analystAccess(free({ available: false, emailRequired: true }), key({ present: false }))).toMatchObject({ kind: "confirm_email", blocked: true });
+    expect(analystAccess(free({ available: false, emailRequired: true }), key())).toMatchObject({ kind: "own_key", blocked: false });
   });
 
   it("says paused, not used, when the server-wide cap is reached before the account's free answer", () => {

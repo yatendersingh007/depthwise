@@ -8,7 +8,7 @@ import type { AppContext } from "../context.js";
 import { openDatabase } from "../db/index.js";
 import { createRepos } from "../db/repos/index.js";
 import { fakeMarket, scriptedClient, type ScriptedTurn } from "../test/aiFakes.js";
-import { TestClient } from "../test/harness.js";
+import { TestClient, verifyEmail } from "../test/harness.js";
 import { EFFORT_UNSUPPORTED_NOTE, runChat, type ChatClient, type ChatEvent } from "./chat.js";
 import { aiRouter } from "./routes.js";
 import { aiSettingsFromEnv, type AiSettings } from "./settings.js";
@@ -152,6 +152,7 @@ describe("/api/ai", () => {
     app = await startAiApp([{ text: "**Up 2%** on volume." }]);
     c = new TestClient(app.base);
     await c.register();
+    verifyEmail(app.ctx, "trader@example.com");
   });
   afterEach(() => app.close());
 
@@ -159,7 +160,7 @@ describe("/api/ai", () => {
     const anon = await new TestClient(app.base).get("/api/ai/status");
     expect(anon.body).toEqual({ enabled: true, signedIn: false, free: null, byok: null });
     const me = await c.get("/api/ai/status");
-    expect(me.body.free).toEqual({ used: false, available: true, paused: false });
+    expect(me.body.free).toEqual({ used: false, available: true, paused: false, emailRequired: false });
     // The model id is server configuration: never in the status payload.
     expect(me.body).not.toHaveProperty("model");
     expect(JSON.stringify(me.body)).not.toContain("claude");
@@ -175,7 +176,7 @@ describe("/api/ai", () => {
     const events = parseSse(await res.text());
     expect(events.map((e) => e.event)).toEqual(["meta", "text", "done"]);
     expect(events[1].data.delta).toBe("**Up 2%** on volume.");
-    expect(events[2].data.free).toEqual({ used: true, available: false, paused: false });
+    expect(events[2].data.free).toEqual({ used: true, available: false, paused: false, emailRequired: false });
     // The meta event carries the free-request state and which key answered, no model id.
     expect(Object.keys(events[0].data)).toEqual(["free", "using"]);
     expect(events[0].data.using).toBe("free");
@@ -239,6 +240,7 @@ describe("/api/ai", () => {
     expect((await c.get("/api/ai/status")).body.free).toMatchObject({ used: true, available: false });
     const other = new TestClient(app.base);
     await other.register("other@example.com");
+    verifyEmail(app.ctx, "other@example.com");
     expect((await other.get("/api/ai/status")).body.free).toMatchObject({ used: false, available: true });
   });
 
@@ -254,6 +256,7 @@ describe("/api/ai without a key or with a tight rate limit", () => {
     const app = await startAiApp([], {}, false);
     const c = new TestClient(app.base);
     await c.register();
+    verifyEmail(app.ctx, "trader@example.com");
     expect((await c.get("/api/ai/status")).body.enabled).toBe(false);
     const res = await c.post("/api/ai/chat", BODY);
     expect(res.status).toBe(503);
@@ -265,6 +268,7 @@ describe("/api/ai without a key or with a tight rate limit", () => {
     const app = await startAiApp([], { perMinute: 1 });
     const c = new TestClient(app.base);
     await c.register();
+    verifyEmail(app.ctx, "trader@example.com");
     // The scripted client has no turns, so the request fails before any text: the free request is given back.
     const first = await fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: c.cookie }, body: JSON.stringify(BODY) });
     const events = parseSse(await first.text());
@@ -323,7 +327,8 @@ describe("the free request on the server's key is capped", () => {
     const app = await startAiApp([{ text: "never sent" }], { freeMonthlyCap: 0 });
     const c = new TestClient(app.base);
     await c.register();
-    expect((await c.get("/api/ai/status")).body.free).toEqual({ used: false, available: false, paused: true });
+    verifyEmail(app.ctx, "trader@example.com");
+    expect((await c.get("/api/ai/status")).body.free).toEqual({ used: false, available: false, paused: true, emailRequired: false });
     const res = await c.post("/api/ai/chat", BODY);
     expect(res.status).toBe(503);
     expect(res.body).toMatchObject({ code: "ai_paused", free: { used: false, paused: true } });
@@ -338,12 +343,14 @@ describe("the free request on the server's key is capped", () => {
     const app = await startAiApp([{ text: "one" }, { text: "two" }], { freeMonthlyCap: 1 });
     const a = new TestClient(app.base);
     await a.register("a@example.com");
+    verifyEmail(app.ctx, "a@example.com");
     const run = (c: TestClient) => fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: c.cookie }, body: JSON.stringify(BODY) });
     const first = await run(a);
     expect(first.status).toBe(200);
     await first.text();
     const b = new TestClient(app.base);
     await b.register("b@example.com");
+    verifyEmail(app.ctx, "b@example.com");
     expect((await run(b)).status).toBe(503);
     await app.close();
   });
@@ -352,6 +359,7 @@ describe("the free request on the server's key is capped", () => {
     const app = await startAiApp([{ text: "short" }], { freeMaxTokens: 2500 });
     const c = new TestClient(app.base);
     await c.register();
+    verifyEmail(app.ctx, "trader@example.com");
     await (await fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: c.cookie }, body: JSON.stringify(BODY) })).text();
     expect(app.requests[0]).toMatchObject({ max_tokens: 2500 });
     await app.close();

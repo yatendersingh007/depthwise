@@ -9,8 +9,10 @@ export interface FreeRequest {
   used: boolean;
   /** Can be spent now: not used, the server key is set and the server-wide monthly cap is not reached. */
   available: boolean;
-  /** The server-wide monthly cap is reached, so nobody's free request is served until the month turns. */
+  /** The server-wide monthly or daily cap is reached, so nobody's free request is served until it turns. */
   paused: boolean;
+  /** The account's email is not confirmed yet: the free request is held until it is. Older servers omit it. */
+  emailRequired?: boolean;
 }
 
 /** GET /api/ai/status. The server never sends its model id. */
