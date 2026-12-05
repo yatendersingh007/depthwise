@@ -4,7 +4,7 @@ One list, in order. Everything here needs you because it creates an account, ent
 
 Rules for the whole list: never paste a password, token, key or TOTP secret into a chat with any Claude session. Secrets are typed or pasted only into the console field named in the step. Use the same e-mail for AWS and Cloudflare only if it is a mailbox you control (not a shared one).
 
-Two names used below: `DOMAIN` is the registrable domain you choose after the rename (for example `example.com`), so the site is `https://app.DOMAIN` and the API is `https://api.DOMAIN`. `<repo>` is github.com/yatendersingh007/depthwise.
+Two names used below: `DOMAIN` is the registrable domain you choose after the rename (for example `example.com`), so the site is `https://app.DOMAIN` and the API is `https://api.DOMAIN`. `ALT_DOMAIN` is each extra domain that only redirects to the app (for example the same name under another ending). `<repo>` is github.com/yatendersingh007/depthwise. Internal names keep their old spelling on purpose (the repository, the CloudFormation stack `depthwise`, the role and SSM document `depthwise-deploy`, the tunnel `depthwise-prod`, the parameter path `/depthwise/prod/`, the container and image names), because renaming them adds risk and nobody sees them. Only what visitors see uses the new product name.
 
 Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Money: about 22 USD a month (about Rs 1,900 plus GST) plus the domain (about 10 to 15 USD a year).
 
@@ -13,6 +13,7 @@ Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Mone
 | # | Action | Why |
 | --- | --- | --- |
 | A1 | Finish the product name decision (the `depthwise.net` clash). No domain is bought until you have a name | The domain, the e-mail sender, the Google OAuth redirect and the Paddle and Razorpay settings all use it |
+| A1b | Buy the domains (B3) **only after the lawyer's trademark screen on the final name is back and clear** | A bought domain cannot be returned, and a name change after go-live means redoing the e-mail sender, Google sign-in, payment settings and search listings. Nothing before Part B3 needs the domain, so the rest of the list can go ahead |
 | A2 | Tell Main the final name and `DOMAIN` | Product and Marketing will rename the app, and the release workflow reads `DOMAIN` from a variable |
 | A3 | Decide who reads alarm e-mails (one mailbox) | Used in step C5 and G1 |
 
@@ -38,7 +39,13 @@ Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Mone
 
 ### B3. Domain (payment gate, after A1)
 
-Easiest: Cloudflare dashboard, **Domain Registration**, **Register Domains**, search `DOMAIN`, buy (sold at cost; the domain is added to your account automatically with Cloudflare DNS). If you buy elsewhere: Cloudflare **Add a domain**, choose the Free plan, then in the registrar replace the nameservers with the two Cloudflare gives you; wait until Cloudflare shows **Active**. Turn on **Auto-renew** and registrar lock.
+Buy `DOMAIN` and any `ALT_DOMAIN` names only after step A1b. Where to buy:
+
+- Easiest is Cloudflare: dashboard, **Domain Registration**, **Register Domains**, search the name, buy (sold at cost; the domain joins your account with Cloudflare DNS already set). Cloudflare does not sell every ending. If the search says an ending is not available there, buy it at another registrar that lets you change nameservers, then in Cloudflare choose **Add a domain**, pick the Free plan, and in the registrar replace the nameservers with the two Cloudflare shows. Wait until Cloudflare says **Active**.
+- A `.in` name must be bought from a registrar accredited for `.in` (many Indian registrars are; the registry, NIXI, asks for ID and address verification). Then add it to Cloudflare the same way. If Cloudflare Registrar lists `.in` when you search, that works too.
+- For each domain: turn on **Auto-renew** and the registrar lock, use two-factor on the registrar account, and use a mailbox you control as the registrant contact.
+- If `DOMAIN` ends in `.app` (or `.dev`), browsers refuse plain `http://` for every address under it, because the whole ending is on their built-in HTTPS list. Cloudflare provides the certificate, so this costs nothing, but every hostname must have TLS from the first minute, and the HSTS ramp in Part D step 10 matters less. Keep Preload off in Cloudflare regardless.
+- Budget: roughly 10 to 20 USD a year for `.com`, `.app` or `.co`, and roughly Rs 700 to 1,200 a year for `.in`. Check the price at checkout, because first-year promotions renew higher.
 
 ## Part C: create the AWS stack (about 15 minutes)
 
@@ -64,6 +71,16 @@ If the stack gives an error that `t4g.small` is not available in the zone, updat
 8. **Cache rule for candle history**: **Caching**, **Cache Rules**, **Create rule**, name `klines`, expression `(http.host eq "api.DOMAIN") and (starts_with(http.request.uri.path, "/api/klines"))`, **Eligible for cache**, Edge TTL **Use cache-control header if present, bypass cache if not**. Save.
 9. **Network** (domain settings), confirm **WebSockets** is on (it is by default).
 10. **HSTS**: domain, **SSL/TLS**, **Edge Certificates**, **HSTS**, **Enable**, max-age **1 week**, **Include subdomains** on, **Preload off**, **No-Sniff header** on. (After the black-box run passes, come back and raise max-age to 12 months; never turn Preload on.)
+
+### D-redirects. Point the other names at the app (after every zone is Active)
+
+Redirect-only domains (`ALT_DOMAIN`) and the bare `DOMAIN` need a placeholder DNS record, because Cloudflare applies redirect rules only to traffic it proxies. Skip this block if you have no `ALT_DOMAIN` and do not want the bare domain to redirect.
+
+1. In each zone (each `ALT_DOMAIN`, and `DOMAIN` if its bare address should go to the app), **DNS**, **Records**, **Add record**: type `A`, name `@`, IPv4 `192.0.2.1` (a reserved address that nothing uses), **Proxy status: Proxied (orange cloud)**. Add a second record named `www`, same type and address, proxied. In the `DOMAIN` zone this does not touch the `app` and `api` records Part J creates.
+2. In the `ALT_DOMAIN` zone: **Rules**, **Redirect Rules**, **Create rule**, name `to-app`, **Custom filter expression** `(http.host in {"ALT_DOMAIN" "www.ALT_DOMAIN"})`, then **Dynamic**: Expression `concat("https://app.DOMAIN", http.request.uri.path)`, status **301**, tick **Preserve query string**. Deploy. Repeat in every `ALT_DOMAIN` zone with its own host names.
+3. In the `DOMAIN` zone, if the bare address should open the app: a rule `apex-to-app` with the expression `(http.host in {"DOMAIN" "www.DOMAIN"})` and the same destination, until a marketing site exists on the bare domain. Marketing will say if that changes.
+4. Check in a browser, or with `curl -sI https://ALT_DOMAIN/markets`: the answer is `301` and `location: https://app.DOMAIN/markets`.
+5. E-mail: so nobody can send mail as an `ALT_DOMAIN`, add in each of those zones a **TXT** record named `@` with the value `v=spf1 -all` and a TXT record named `_dmarc` with the value `v=DMARC1; p=reject;`. Do not do this in the `DOMAIN` zone, which sends mail through Resend (E5).
 
 ## Part E: secrets in AWS (about 30 minutes)
 
