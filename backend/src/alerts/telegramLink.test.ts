@@ -348,7 +348,7 @@ describe("handleTelegramUpdate", () => {
 
 describe("settings from the environment", () => {
   it("reads the webhook secret and a clean bot name", () => {
-    expect(alertSettingsFromEnv({ TELEGRAM_WEBHOOK_SECRET: " s3cret ", TELEGRAM_BOT_NAME: "@Depthwise_Bot" })).toMatchObject({ telegramWebhookSecret: "s3cret", telegramBotName: "Depthwise_Bot" });
+    expect(alertSettingsFromEnv({ TELEGRAM_WEBHOOK_SECRET: " s3cret ", TELEGRAM_BOT_NAME: "@Depthbeam_Bot" })).toMatchObject({ telegramWebhookSecret: "s3cret", telegramBotName: "Depthbeam_Bot" });
     expect(alertSettingsFromEnv({ TELEGRAM_BOT_NAME: "not a name!" }).telegramBotName).toBeUndefined();
     expect(alertSettingsFromEnv({}).telegramWebhookSecret).toBeUndefined();
   });

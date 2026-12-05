@@ -7,7 +7,7 @@ import { startTestApp } from "../test/harness.js";
 import { createTestOutbox, firstLink, testOutboxRouter } from "./testOutbox.js";
 import { memoryTransport } from "./transports.js";
 
-const msg = (to: string, text: string) => ({ to, from: "Depthwise <t@localhost>", subject: "s", text });
+const msg = (to: string, text: string) => ({ to, from: "Depthbeam <t@localhost>", subject: "s", text });
 
 describe("test outbox", () => {
   it("keeps what the wrapped transport sent, newest first, filtered by recipient", async () => {

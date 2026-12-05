@@ -1,4 +1,4 @@
-# Depthwise brand: "Cut D"
+# Depthbeam brand: "Cut D"
 
 A solid D with a price line carved through it. Bold, simple, and built to hold up at 16 px.
 
@@ -47,7 +47,7 @@ The UI accent is built from the same two hues (`--brand-from` / `--brand-to` in 
 
 ## Wordmark and lockup
 
-"Depthwise" in Plus Jakarta Sans ExtraBold (800), letter-spacing −0.02em. The mark sits left of the
+"Depthbeam" in Plus Jakarta Sans ExtraBold (800), letter-spacing −0.02em. The mark sits left of the
 wordmark, vertically centred, with a gap of about 0.25× the mark's height; the mark is about 1.6×
 the wordmark's cap height.
 

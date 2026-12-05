@@ -11,7 +11,7 @@ export default function RouteError({ error, retry }: { error: unknown; retry: ()
   return (
     <main className="empty-state" role="alert">
       <h1>Something went wrong.</h1>
-      <p>Depthwise hit an unexpected error.</p>
+      <p>Depthbeam hit an unexpected error.</p>
       <button type="button" className="btn primary" onClick={() => (isChunkLoadError(error) ? window.location.reload() : retry())}>
         Try again
       </button>

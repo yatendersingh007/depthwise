@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { SITE } from "./site";
 
-/** "Page title | Depthwise": the brand is added in one place. */
+/** "Page title | Depthbeam": the brand is added in one place. */
 export const withBrand = (title: string) => `${title} | ${SITE.name}`;
 
 export interface PageSeo {

@@ -26,7 +26,7 @@ export default function SharedReport({ id }: { id: string }) {
     fetchReport(id, ctrl.signal)
       .then((res) => {
         const report = parseSnapshot(res.snapshot);
-        setState(report ? { status: "done", report } : { status: "error", message: "This report was made by a newer or older version of Depthwise and can't be shown here." });
+        setState(report ? { status: "done", report } : { status: "error", message: "This report was made by a newer or older version of Depthbeam and can't be shown here." });
       })
       .catch((err: unknown) => {
         if (ctrl.signal.aborted) return;
@@ -39,14 +39,14 @@ export default function SharedReport({ id }: { id: string }) {
   }, [id]);
 
   useEffect(() => {
-    if (state.status === "done") document.title = `${state.report.title} · Shared backtest · Depthwise`;
+    if (state.status === "done") document.title = `${state.report.title} · Shared backtest · Depthbeam`;
   }, [state]);
 
   return (
     <main className="lab-shared" aria-busy={state.status === "loading"}>
       <header className="glass lab-shared-head">
         <a className="btn small" href="/">
-          Open Depthwise
+          Open Depthbeam
         </a>
         {state.status === "done" ? <ReportHead r={state.report} /> : <h1>Shared backtest</h1>}
       </header>

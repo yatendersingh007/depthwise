@@ -157,7 +157,7 @@ export function createScreenerPoller(deps: PollerDeps) {
     } catch (err) {
       if (ctrl.signal.aborted) return;
       const warming = err instanceof ApiError && err.status === 503;
-      const message = err instanceof ApiError ? err.message : "Can't reach the Depthwise server.";
+      const message = err instanceof ApiError ? err.message : "Can't reach the Depthbeam server.";
       const prev = store.get();
       const failures = prev.failures + 1;
       // Keep showing the last good result; the header says how old it is and when it retries.

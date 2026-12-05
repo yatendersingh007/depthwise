@@ -89,11 +89,11 @@ describe("SecProvider", () => {
     const f = routes();
     const p = new SecProvider({ fetch: f.fetch, budget: freshBudgets() });
     await expect(p.fundamentals("AAPL")).rejects.toMatchObject({ code: "source_no_key" });
-    process.env.SEC_USER_AGENT = "Depthwise test ops@example.com";
+    process.env.SEC_USER_AGENT = "Depthbeam test ops@example.com";
     const got = await p.fundamentals("aapl");
     expect(got.data).toMatchObject({ ticker: "AAPL", cik: "0000320193", name: "Apple Inc.", industry: "Electronic Computers" });
     expect(got.asOf).toBe(Date.parse("2026-05-01T00:00:00Z"));
-    expect(f.calls.every((c) => c.headers["user-agent"] === "Depthwise test ops@example.com")).toBe(true);
+    expect(f.calls.every((c) => c.headers["user-agent"] === "Depthbeam test ops@example.com")).toBe(true);
   });
 
   it("answers UnknownTickerError for funds and unknown tickers", async () => {

@@ -130,7 +130,7 @@ export default function AlertsView({ p, signedIn }: { p: ManagerProps; signedIn:
           <span className={s.calloutTitle}>
             <Icon name="bell" size={16} /> Get notified outside this tab?
           </span>
-          <p>Your browser can show a notification when a device alert fires, even if Depthwise is in the background. It will ask you to allow it.</p>
+          <p>Your browser can show a notification when a device alert fires, even if Depthbeam is in the background. It will ask you to allow it.</p>
           <div className={s.calloutActions}>
             <button type="button" className="btn small primary" onClick={p.onEnableNotifications}>
               Turn on notifications

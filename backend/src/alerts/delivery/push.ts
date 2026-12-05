@@ -37,7 +37,7 @@ const SETTING_KEY = "vapid";
  * and kept in the database so existing browser subscriptions stay valid across restarts.
  */
 export function resolveVapidKeys(repo: AlertsRepo, env: NodeJS.ProcessEnv = process.env): VapidKeys {
-  const subject = env.VAPID_SUBJECT ?? "mailto:alerts@depthwise.invalid";
+  const subject = env.VAPID_SUBJECT ?? "mailto:alerts@depthbeam.invalid";
   if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
     return { publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject };
   }

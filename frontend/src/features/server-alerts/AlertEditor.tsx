@@ -63,8 +63,8 @@ const EXPIRY_PRESETS: [string, string, number | null][] = [
 /** Device alerts are checked on each live tick: they fire once, or each time the rules turn true. */
 const DEVICE_MODES: readonly FireMode[] = ["once", "every_tick"];
 const DEVICE_HINT: Partial<Record<FireMode, string>> = {
-  once: "Fires the first time the rules hold while Depthwise is open, then waits to be reset.",
-  every_tick: "Fires each time the rules turn true again while Depthwise is open. Use a cooldown to limit repeats.",
+  once: "Fires the first time the rules hold while Depthbeam is open, then waits to be reset.",
+  every_tick: "Fires each time the rules turn true again while Depthbeam is open. Use a cooldown to limit repeats.",
 };
 
 /** "YYYY-MM-DDTHH:mm" in local time, for <input type="datetime-local">. */
@@ -179,7 +179,7 @@ export default function AlertEditor({ data, close }: OverlayProps) {
     try {
       if (device) {
         ws.alerts.saveLocal(localFromInput(input, { id: local?.id ?? uid(), createdAt: local?.createdAt ?? Date.now(), refPrice: livePrice, keep: local }));
-        ws.notify({ kind: "fill", title: local ? "Alert updated" : "Alert set", body: `${input.name}. Checked on this device while Depthwise is open.` });
+        ws.notify({ kind: "fill", title: local ? "Alert updated" : "Alert set", body: `${input.name}. Checked on this device while Depthbeam is open.` });
       } else {
         if (alert) await updateServerAlert(alert.id, input);
         else await createServerAlert(input);
@@ -202,7 +202,7 @@ export default function AlertEditor({ data, close }: OverlayProps) {
     <form className={s.form} onSubmit={(e) => void submit(e)} noValidate>
       {device && (
         <p className={s.notice} role="note">
-          Saved in this browser and checked against the live price while Depthwise is open. Sign in to run alerts on the server with the tab
+          Saved in this browser and checked against the live price while Depthbeam is open. Sign in to run alerts on the server with the tab
           closed, add indicator rules and get them by push, Telegram, webhook or email.
         </p>
       )}
@@ -388,7 +388,7 @@ export default function AlertEditor({ data, close }: OverlayProps) {
             <p className={s.hint}>Set up channels with the Channels button at the top of the Alerts panel. Every firing is also kept in History.</p>
           </>
         )}
-        <span className={s.label}>{device ? "On this device" : "While Depthwise is open"}</span>
+        <span className={s.label}>{device ? "On this device" : "While Depthbeam is open"}</span>
         <div className={s.checks}>
           <label className={s.checkCard}>
             <input type="checkbox" checked={form.toast ?? true} onChange={(e) => patch({ toast: e.target.checked })} />

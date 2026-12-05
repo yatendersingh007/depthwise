@@ -4,8 +4,8 @@ import https from "node:https";
 import type { Delivery } from "../repo.js";
 import { BlockedAddressError, safeLookup, webhookUrlProblem } from "./ssrf.js";
 
-export const SIGNATURE_HEADER = "X-Depthwise-Signature";
-export const TIMESTAMP_HEADER = "X-Depthwise-Timestamp";
+export const SIGNATURE_HEADER = "X-Depthbeam-Signature";
+export const TIMESTAMP_HEADER = "X-Depthbeam-Timestamp";
 
 /** `sha256=<hex HMAC of "<timestamp>.<body>">`; receivers recompute it with their secret. */
 export const signPayload = (secret: string, timestamp: number, body: string) =>
@@ -30,7 +30,7 @@ function postOnce(url: URL, body: string, headers: Record<string, string>, opts:
       url,
       {
         method: "POST",
-        headers: { "content-type": JSON_TYPE, "content-length": Buffer.byteLength(body), "user-agent": "Depthwise-Alerts/1", ...headers },
+        headers: { "content-type": JSON_TYPE, "content-length": Buffer.byteLength(body), "user-agent": "Depthbeam-Alerts/1", ...headers },
         timeout: opts.timeoutMs,
         ...(opts.allowPrivate ? {} : { lookup: safeLookup }),
       },

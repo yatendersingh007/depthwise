@@ -164,7 +164,7 @@ export function guardedHttp(opts: GuardOptions & { resolve?: Resolver } = { prod
       let settled = false;
       const outgoing = lib.request(url, {
         method: req.method,
-        headers: { "user-agent": "Depthwise-Analyst/1", ...req.headers, ...(req.body ? { "content-length": String(Buffer.byteLength(req.body)) } : {}) },
+        headers: { "user-agent": "Depthbeam-Analyst/1", ...req.headers, ...(req.body ? { "content-length": String(Buffer.byteLength(req.body)) } : {}) },
         timeout: idle,
         ...(local ? {} : { lookup }),
       });

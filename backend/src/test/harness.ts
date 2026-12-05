@@ -33,7 +33,7 @@ export async function startTestApp(overrides: Partial<AppContext["auth"]> = {}, 
     frontendOrigins: [TEST_ORIGIN],
     publicApiUrl: "http://localhost:0",
     devBilling: true,
-    mail: createMailer(outbox, "Depthwise <test@localhost>"),
+    mail: createMailer(outbox, "Depthbeam <test@localhost>"),
     ...extra,
   };
   // Tests never ask Binance whether a symbol exists: every symbol is listed unless a test says otherwise.

@@ -167,7 +167,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     // This link only proves the address may receive alerts. It never touches the password, the
     // sessions or the account's own email confirmation: account ownership is the account-email flow's job.
     repo.saveChannels(user.id, { ...cfg, email: claim.email, emailPending: null });
-    res.send(`Confirmed. Depthwise alerts can now be emailed to ${claim.email}. You can close this tab.`);
+    res.send(`Confirmed. Depthbeam alerts can now be emailed to ${claim.email}. You can close this tab.`);
   });
 
   router.use(requireAuth, express.json({ limit: "32kb" }));
@@ -347,7 +347,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
       body.data.channel,
       {
         eventId: 0,
-        alert: { id: "test", userId: user.id, name: "Depthwise test alert", symbol: "BTCUSDT", interval: "1h" },
+        alert: { id: "test", userId: user.id, name: "Depthbeam test alert", symbol: "BTCUSDT", interval: "1h" },
         price: 0,
         message: "If you can read this, alerts will reach you here.",
         readings: [],

@@ -48,7 +48,7 @@ describe("CSV export", () => {
   });
 
   it("names the file after the scan and the UTC time", () => {
-    expect(csvFileName("Top gainers!", Date.UTC(2026, 10, 22, 14, 5))).toBe("depthwise-scan-top-gainers-20261122-1405.csv");
-    expect(csvFileName("★★", 0)).toBe("depthwise-scan-scan-19700101-0000.csv");
+    expect(csvFileName("Top gainers!", Date.UTC(2026, 10, 22, 14, 5))).toBe("depthbeam-scan-top-gainers-20261122-1405.csv");
+    expect(csvFileName("★★", 0)).toBe("depthbeam-scan-scan-19700101-0000.csv");
   });
 });

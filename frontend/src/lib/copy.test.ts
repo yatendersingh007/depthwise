@@ -50,7 +50,7 @@ describe("the scanner", () => {
     const code = [
       "// a comment — with an em dash",
       "/* and – an en dash */",
-      'export const a = "Depthwise — charts";',
+      'export const a = "Depthbeam — charts";',
       "export const b = `range ${1}–${2} done`;",
       "export const c = <p>from – to {/* a — comment */}</p>;",
       'export const d = "plain -- text";',

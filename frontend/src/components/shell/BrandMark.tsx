@@ -28,7 +28,7 @@ export default function BrandMark({ withName = false, size = 38 }: { withName?: 
           <path d={BRAND_D} fill={`url(#${grad})`} mask={`url(#${mask})`} />
         </svg>
       </span>
-      {withName ? <span className="brand-name" translate="no">Depthwise</span> : <span className="sr-only" translate="no">Depthwise</span>}
+      {withName ? <span className="brand-name" translate="no">Depthbeam</span> : <span className="sr-only" translate="no">Depthbeam</span>}
     </span>
   );
 }

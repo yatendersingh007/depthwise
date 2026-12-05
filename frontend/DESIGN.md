@@ -1,4 +1,4 @@
-# Depthwise design system: "Glass"
+# Depthbeam design system: "Glass"
 
 A premium trading terminal made of real glass. Frosted, translucent panels float over a rich but
 static backdrop (soft violet, cyan and muted indigo colour fields), in a dark and a light theme that
@@ -6,7 +6,7 @@ are both first-class. The chart is the exception that proves the rule: **it sits
 near-opaque glass plate, never on busy glass**, so candles, grid and labels stay crisp.
 
 Brand: the **Cut D** mark (a violet → cyan D with a price line carved through it) and the wordmark
-"Depthwise" in Plus Jakarta Sans 800. The UI accent is built from the same two hues.
+"Depthbeam" in Plus Jakarta Sans 800. The UI accent is built from the same two hues.
 
 Visual language: capsule pill rail, 20–36px radii, Plus Jakarta Sans, layered soft shadows, frosted
 glass with a bright top edge, small SVG micro-animations, adapted to a data-dense trading UI.

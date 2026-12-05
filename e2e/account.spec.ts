@@ -8,7 +8,7 @@ async function openSignIn(page: Page) {
   await page.locator(".topbar").getByRole("button", { name: "Sign in" }).click();
   // The dialog's heading (its accessible name) follows the mode, so find it by its guest link.
   const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Continue as guest" }) });
-  await expect(dialog.getByRole("heading", { name: "Sign in to Depthwise" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Sign in to Depthbeam" })).toBeVisible();
   return dialog;
 }
 
@@ -103,7 +103,7 @@ test.describe("account", () => {
     await page.goto(confirm.link!);
     await expect(page.getByRole("heading", { name: "Email confirmed" })).toBeVisible();
     await expect(page.getByText(`${email} is confirmed`)).toBeVisible();
-    await page.getByRole("link", { name: "Open Depthwise" }).click();
+    await page.getByRole("link", { name: "Open Depthbeam" }).click();
     await expect(page.locator(".topbar").getByRole("button", { name: /^Account: E2E Trader/ })).not.toHaveAttribute("aria-label", /Email not confirmed/, {
       timeout: 60_000,
     });

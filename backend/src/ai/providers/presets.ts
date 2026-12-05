@@ -84,7 +84,7 @@ export function nearestEffort(wanted: string, allowed: readonly string[]): strin
 }
 
 /** Sent to OpenRouter (X-Title) so requests are attributed to the app (https://openrouter.ai/docs/api-reference/overview). */
-export const APP_TITLE = "Depthwise";
+export const APP_TITLE = "Depthbeam";
 /** The app's public origin (first FRONTEND_ORIGIN), sent as OpenRouter's HTTP-Referer for attribution. */
 const APP_URL = process.env.FRONTEND_ORIGIN?.split(",")[0]?.trim() || "http://localhost:3000";
 

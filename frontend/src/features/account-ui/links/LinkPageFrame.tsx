@@ -21,7 +21,7 @@ export default function LinkPageFrame({ titleId, busy, children }: { titleId: st
         <div className={styles.stage}>
           <div className={styles.card}>
             <div className={styles.cardContent}>
-              <a className={styles.brandRow} href="/" aria-label="Back to Depthwise">
+              <a className={styles.brandRow} href="/" aria-label="Back to Depthbeam">
                 <BrandMark withName />
               </a>
               {children}

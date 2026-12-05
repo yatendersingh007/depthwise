@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Depthwise">
-  <!-- Depthwise "Cut D" master mark: violet to cyan D, price line carved through (mask, not paint). 33 px and up. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Depthbeam">
+  <!-- Depthbeam "Cut D" master mark: violet to cyan D, price line carved through (mask, not paint). 33 px and up. -->
   <defs>
     <linearGradient id="dw-g" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8B5CF6"/><stop offset="1" stop-color="#22D3EE"/></linearGradient>
     <mask id="dw-cut" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120">

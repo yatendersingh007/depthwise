@@ -2,7 +2,7 @@
 import { compact, formatPct, formatPrice } from "../../../lib/format";
 import { intervalLabel, type Candle, type Interval } from "../../../lib/types";
 
-export const WORDMARK = "Depthwise";
+export const WORDMARK = "Depthbeam";
 
 export interface Caption {
   /** Symbol and timeframe, after the wordmark. */
@@ -36,8 +36,8 @@ export function captionFor(symbol: string, interval: Interval, candles: readonly
 export function captureFileName(prefix: string, nowMs: number): string {
   const t = captureTime(nowMs).replace(" UTC", "").replace(" ", "_").replace(/:/g, "-");
   const safe = prefix.replace(/[^\w.-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
-  return `${safe || "Depthwise"}_${t}`;
+  return `${safe || "Depthbeam"}_${t}`;
 }
 
 /** Prefix of a whole-layout capture: the layout's own name ("Swing 4h" → "Swing_4h_layout"). */
-export const layoutCapturePrefix = (name: string | null | undefined) => `${name?.trim() || "Depthwise"}_layout`;
+export const layoutCapturePrefix = (name: string | null | undefined) => `${name?.trim() || "Depthbeam"}_layout`;

@@ -304,7 +304,7 @@ describe("GET /api/data/fundamentals/:ticker", () => {
   });
 
   it("answers 404 unknown_ticker for a company that is not offered, without calling EDGAR", async () => {
-    process.env.SEC_USER_AGENT = "Depthwise test ops@example.com";
+    process.env.SEC_USER_AGENT = "Depthbeam test ops@example.com";
     await mount();
     for (const t of ["IBM", "SPY", "%3Cscript%3E"]) {
       const res = await get(`/fundamentals/${t}`);
@@ -315,7 +315,7 @@ describe("GET /api/data/fundamentals/:ticker", () => {
   });
 
   it("serves the company facts as an envelope (ticker is case-insensitive)", async () => {
-    process.env.SEC_USER_AGENT = "Depthwise test ops@example.com";
+    process.env.SEC_USER_AGENT = "Depthbeam test ops@example.com";
     await mount();
     const res = await get("/fundamentals/aapl");
     expect(res.status).toBe(200);
@@ -325,7 +325,7 @@ describe("GET /api/data/fundamentals/:ticker", () => {
   });
 
   it("maps an EDGAR outage to 502 with the source's own message", async () => {
-    process.env.SEC_USER_AGENT = "Depthwise test ops@example.com";
+    process.env.SEC_USER_AGENT = "Depthbeam test ops@example.com";
     await mount({ "companyfacts/CIK0000320193": { status: 503, body: "down" } });
     const res = await get("/fundamentals/AAPL");
     expect(res.status).toBe(502);

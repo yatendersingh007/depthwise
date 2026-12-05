@@ -27,7 +27,7 @@ import {
 import { effortBody, nearestEffort } from "./presets.js";
 
 const KEY = "sk-or-v1-0123456789abcdefghijklmnopqrstuvwxyz";
-const TARGET: OpenAiTarget = { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: KEY, model: "acme/model-1", headers: { "X-Title": "Depthwise" }, streamUsage: true };
+const TARGET: OpenAiTarget = { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: KEY, model: "acme/model-1", headers: { "X-Title": "Depthbeam" }, streamUsage: true };
 const CONVO: Conversation = { system: SYSTEM_PROMPT, history: [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello." }], context: "<chart_context/>", question: "How is BTC?" };
 
 async function* chunksOf(...parts: string[]) {
@@ -154,7 +154,7 @@ describe("runOpenAiChat", () => {
 
     const [first, second] = requests;
     expect(first.url).toBe("https://openrouter.ai/api/v1/chat/completions");
-    expect(first.headers).toMatchObject({ authorization: `Bearer ${KEY}`, "X-Title": "Depthwise" });
+    expect(first.headers).toMatchObject({ authorization: `Bearer ${KEY}`, "X-Title": "Depthbeam" });
     expect(first.json).toMatchObject({ model: "acme/model-1", stream: true, tool_choice: "auto", max_tokens: OPENAI_MAX_TOKENS, stream_options: { include_usage: true } });
     expect((first.json!.tools as unknown[]).length).toBe(TOOL_DEFINITIONS.length);
     const msgs = second.json!.messages as Record<string, unknown>[];

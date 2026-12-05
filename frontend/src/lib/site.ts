@@ -5,8 +5,8 @@
 const rawUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? "").trim().replace(/\/+$/, "");
 
 export const SITE = {
-  name: "Depthwise",
-  /** What it is, finishing the sentence "Depthwise: ...". */
+  name: "Depthbeam",
+  /** What it is, finishing the sentence "Depthbeam: ...". */
   tagline: "charts for crypto, India and US stock perpetuals",
   description: "Charts for crypto, Indian markets and US stock perpetuals, with order flow, a liquidity heatmap, Strategy Lab and an AI analyst.",
   /** Public address, no trailing slash (NEXT_PUBLIC_SITE_URL at build time; localhost while it is unset). */
@@ -22,7 +22,7 @@ export const SITE = {
   },
 } as const;
 
-/** `Depthwise: charts for ...`, the home page title. */
+/** `Depthbeam: charts for ...`, the home page title. */
 export const SITE_TITLE = `${SITE.name}: ${SITE.tagline}`;
 
 /** Whether NEXT_PUBLIC_SITE_URL is a real public address (not unset, not localhost). */

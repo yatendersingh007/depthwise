@@ -4,7 +4,7 @@ import { slidingWindow } from "../ai/rateLimit.js";
 import type { AlertsRepo } from "./repo.js";
 
 /**
- * Proof that a Telegram chat belongs to a Depthwise account. A chat id is never taken from the
+ * Proof that a Telegram chat belongs to a Depthbeam account. A chat id is never taken from the
  * client: the signed-in user asks for a one-time code, sends "/start <code>" to the bot, and the id
  * is stored only from the bot update that carries a valid code (webhook or dev polling, both through
  * handleTelegramUpdate). Codes are stored hashed, expire, and are burned after use or wrong guesses.
@@ -110,8 +110,8 @@ export interface TelegramUpdateDeps {
 
 export type UpdateOutcome = { status: "linked"; userId: string } | { status: "invalid" | "limited" | "ignored" };
 
-export const LINKED_REPLY = "Linked to your Depthwise account";
-export const INVALID_REPLY = "That link code is not valid or has expired. Create a new one in Depthwise.";
+export const LINKED_REPLY = "Linked to your Depthbeam account";
+export const INVALID_REPLY = "That link code is not valid or has expired. Create a new one in Depthbeam.";
 
 /** "/start CODE" (optionally "/start@botname CODE"): the only message that can link a chat. */
 const START_RE = /^\/start(?:@[A-Za-z0-9_]{1,64})?[ \t]+([A-Za-z0-9_-]{1,64})[ \t]*$/;

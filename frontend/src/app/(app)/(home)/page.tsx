@@ -254,7 +254,7 @@ export default function Home() {
     setTicker(null);
     setQuoteFeed(null);
     setQuoteRefused(null);
-    document.title = `${symbol} · Depthwise`;
+    document.title = `${symbol} · Depthbeam`;
     let cancelled = false;
     fetchTickers([symbol])
       .then((list) => {

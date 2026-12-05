@@ -1,4 +1,4 @@
-/* Depthwise service worker: shows server alert push notifications. No caching or fetch handling. */
+/* Depthbeam service worker: shows server alert push notifications. No caching or fetch handling. */
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -8,9 +8,9 @@ self.addEventListener("push", (event) => {
   try {
     payload = event.data ? event.data.json() : {};
   } catch {
-    payload = { title: "Depthwise alert", body: event.data ? event.data.text() : "" };
+    payload = { title: "Depthbeam alert", body: event.data ? event.data.text() : "" };
   }
-  const title = payload.title || "Depthwise alert";
+  const title = payload.title || "Depthbeam alert";
   const data = payload.data || {};
 
   event.waitUntil(

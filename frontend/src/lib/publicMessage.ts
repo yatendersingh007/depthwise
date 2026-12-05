@@ -1,6 +1,6 @@
 /**
  * Upstream data failures reach the screen as the API's own error text, which can name the data
- * provider ("Binance is rate-limiting this server"). Depthwise does not name data providers in its
+ * provider ("Binance is rate-limiting this server"). Depthbeam does not name data providers in its
  * interface, so those messages say "the data source" instead.
  */
 const PROVIDERS = [

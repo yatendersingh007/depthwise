@@ -32,7 +32,7 @@ const HOLD_MS = 160;
 const COPY: Record<Mode, { eyebrow: string; title: string; sub: string; submit: string }> = {
   signin: {
     eyebrow: "Welcome back",
-    title: "Sign in to Depthwise",
+    title: "Sign in to Depthbeam",
     sub: "Your layouts, drawings, alerts and watchlists follow you to every device.",
     submit: "Sign in",
   },
@@ -403,7 +403,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                   )}
 
                   <p className={styles.switchPrompt}>
-                    {mode === "signin" ? "New to Depthwise?" : mode === "register" ? "Already have an account?" : "Remembered it?"}{" "}
+                    {mode === "signin" ? "New to Depthbeam?" : mode === "register" ? "Already have an account?" : "Remembered it?"}{" "}
                     <button type="button" className="link-btn" onClick={() => switchMode(mode === "signin" ? "register" : "signin")}>
                       {mode === "signin" ? "Create a free account" : "Sign in"}
                     </button>

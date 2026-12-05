@@ -15,7 +15,7 @@ export default function GlobalError({ error }: { error: unknown }) {
       <body>
         <main role="alert" style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>
           <h1>Something went wrong.</h1>
-          <p>Depthwise hit an unexpected error.</p>
+          <p>Depthbeam hit an unexpected error.</p>
           <button type="button" onClick={() => window.location.reload()}>
             Reload
           </button>

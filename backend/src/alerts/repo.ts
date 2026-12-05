@@ -108,7 +108,7 @@ export interface ChannelConfig {
   /** A chat id was cleared by migration 050 and the user has not linked again: the UI says so once. */
   telegramCleared: boolean;
   webhookUrl: string | null;
-  /** HMAC key for the X-Depthwise-Signature header; shown to its owner so they can verify payloads. */
+  /** HMAC key for the X-Depthbeam-Signature header; shown to its owner so they can verify payloads. */
   webhookSecret: string;
   webhookFormat: WebhookFormat;
   /** Confirmed delivery address; null means the account email (once that is verified). */

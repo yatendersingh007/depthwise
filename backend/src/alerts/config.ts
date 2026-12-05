@@ -17,7 +17,7 @@ export function alertSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): Aler
     telegramWebhookSecret: env.TELEGRAM_WEBHOOK_SECRET?.trim() || undefined,
     telegramBotName: botUsername(env.TELEGRAM_BOT_NAME),
     smtpUrl: env.SMTP_URL || undefined,
-    smtpFrom: env.SMTP_FROM || "Depthwise Alerts <alerts@localhost>",
+    smtpFrom: env.SMTP_FROM || "Depthbeam Alerts <alerts@localhost>",
   };
 }
 

@@ -69,7 +69,7 @@ async function start(client: ChatClient, settings: AiSettings = SETTINGS) {
     frontendOrigins: ["http://localhost:3000"],
     publicApiUrl: "http://localhost:0",
     devBilling: false,
-    mail: createMailer(memoryTransport(), "Depthwise <test@localhost>"),
+    mail: createMailer(memoryTransport(), "Depthbeam <test@localhost>"),
   };
   const app = express();
   app.use("/api/auth", authRouter(ctx));

@@ -1,9 +1,9 @@
-# Depthwise
+# Depthbeam
 
 A crypto charting app. Next.js + TypeScript frontend, Node.js (Express + ws) backend, charts drawn with
 the open-source Lightweight Charts™ library (see Attribution), public market data from Binance (spot and
 USD-M futures), no API keys. Bybit and OKX adapters exist for development only and are off by default
-(see "Non-commercial venues" below). Depthwise is not affiliated with or endorsed by any exchange.
+(see "Non-commercial venues" below). Depthbeam is not affiliated with or endorsed by any exchange.
 
 ## Run
 
@@ -515,7 +515,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
 | `BILLING_ENABLED` / `BILLING_SANDBOX` | off / on: no real checkout until Binance's written OK; `RAZORPAY_*` and `PADDLE_*` keys, plan ids and webhook secrets in `.env.example` and DEPLOY.md "Payments" |
-| `AI_PROVIDER` | `anthropic` in code; `.env.example` sets `novita` (Depthwise runs the one free request on a capped Novita key). Any preset or `custom` + `AI_BASE_URL` |
+| `AI_PROVIDER` | `anthropic` in code; `.env.example` sets `novita` (Depthbeam runs the one free request on a capped Novita key). Any preset or `custom` + `AI_BASE_URL` |
 | `AI_API_KEY` (or `ANTHROPIC_API_KEY` for anthropic) | unset (Analyst off, with a clear message in the panel, except for users who saved their own key) |
 | `AI_MODEL` | `zai-org/glm-5.3` on novita, `claude-opus-5-5` on anthropic, required otherwise |
 | `AI_EFFORT` | `medium` (`low` … `max`) |
@@ -540,7 +540,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `CMC_API_KEY` | unset (crypto market overview hidden); CoinMarketCap Basic key |
 | `COINALYZE_API_KEY` / `COINALYZE_RECORD` | unset (cross-venue derivatives hidden) / `BTC,ETH` coins snapshotted every 15 min (`off` disables) |
 | `FRED_API_KEY` / `EIA_API_KEY` | unset (policy rates / crude hidden) |
-| `SEC_USER_AGENT` | unset (US fundamentals hidden); the SEC requires app name and contact email, e.g. `Depthwise ops@example.com` |
+| `SEC_USER_AGENT` | unset (US fundamentals hidden); the SEC requires app name and contact email, e.g. `Depthbeam ops@example.com` |
 | `SHOW_PLAN_PRICES` (backend) / `NEXT_PUBLIC_SHOW_PLAN_PRICES` (frontend) | unset: paid prices are hidden in production builds (development always shows them) |
 | `PUBLIC_API_URL` | `http://localhost:$PORT`; Google redirect URI is `$PUBLIC_API_URL/api/auth/google/callback` |
 | `LOG_REQUESTS` | unset; `1` writes one JSON line per request |
@@ -556,11 +556,11 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `TELEGRAM_WEBHOOK_SECRET` | unset; required in production with the token. The secret Telegram echoes in `X-Telegram-Bot-Api-Secret-Token` on webhook calls; the webhook answers 401 without it (register it as a deploy step, see DEPLOY.md) |
 | `TELEGRAM_POLLING` | unset (off); `1` receives bot updates by long polling in development, only when no webhook is set and no other local process polls |
 | `TELEGRAM_BOT_NAME` | unset: read from the bot (getMe); the bot's @username shown in the link hint |
-| `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `Depthwise Alerts <alerts@localhost>` |
+| `SMTP_URL`, `SMTP_FROM` | unset (email alerts off); e.g. `smtps://user:pass@smtp.example.com`, from `Depthbeam Alerts <alerts@localhost>` |
 | `KEY_ENCRYPTION_SECRET` | unset; 32+ characters, required to store exchange API keys, users' own AI provider keys and the owner's cached Dhan token (AES-256-GCM). Changing it makes stored keys unreadable |
 | `DHAN_CLIENT_ID`, `DHAN_PIN`, `DHAN_TOTP_SECRET` | unset; the owner's own Dhan login (all three), used for `DHAN_OWNER_EMAILS` users. `DHAN_API_KEY` / `DHAN_API_SECRET` are read by nothing yet |
 | `DHAN_OWNER_EMAILS` | unset; comma-separated emails (confirmed only) that chart through the env Dhan login |
-| `DHAN_PUBLIC_FEED_LICENSED` | unset/off in code. `true` serves the owner's Dhan feed to every visitor, signed in or not. Owner decision 2026-11-23: on for Depthwise, risk accepted (see .env.example and DEPLOY.md) |
+| `DHAN_PUBLIC_FEED_LICENSED` | unset/off in code. `true` serves the owner's Dhan feed to every visitor, signed in or not. Owner decision 2026-11-23: on for Depthbeam, risk accepted (see .env.example and DEPLOY.md) |
 | `ALLOW_LIVE_TRADING` | unset; `true` allows mainnet keys and live mode (each user must still opt in with a typed confirmation) |
 | `BINANCE_TESTNET_REST`, `BINANCE_TESTNET_WS` | `https://testnet.binance.vision`, `wss://stream.testnet.binance.vision/ws` |
 | `BINANCE_TRADE_REST`, `BINANCE_TRADE_WS` | `https://api.binance.com`, `wss://stream.binance.com:9443/ws` (mainnet trading; separate from the market-data `BINANCE_REST`) |
@@ -574,7 +574,7 @@ re-fetches history after a feed gap), `delivery/` (push, Telegram, webhook, emai
 Tables are in migration `002_server_alerts.sql`. Active alerts per user are capped by the plan's
 `serverAlerts`; webhooks need a plan with `webhooks`.
 
-Webhooks are POSTed as JSON with `X-Depthwise-Timestamp` and `X-Depthwise-Signature: sha256=<hex>`, the
+Webhooks are POSTed as JSON with `X-Depthbeam-Timestamp` and `X-Depthbeam-Signature: sha256=<hex>`, the
 HMAC-SHA256 of `"<timestamp>.<body>"` with the user's signing secret. 429/5xx and network errors are retried
 (1 s, 4 s, 15 s); redirects are not followed; hosts that resolve to private, loopback, link-local or other
 reserved addresses are refused at connect time.

@@ -6,7 +6,7 @@ import { directionFor } from "./level";
 import type { AlertInput, LevelOrRangeOp } from "./types";
 
 /**
- * Device alerts: kept in this browser and checked against the live ticker while Depthwise is open
+ * Device alerts: kept in this browser and checked against the live ticker while Depthbeam is open
  * (no account needed). Pure helpers, so the evaluation is tested without React; hooks/useAlerts.ts
  * runs them on every tick.
  *

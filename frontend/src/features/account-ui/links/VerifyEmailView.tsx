@@ -163,7 +163,7 @@ export default function VerifyEmailView() {
 
       {view.kind === "offline" && (
         <>
-          <LinkHeading id={titleId} eyebrow="Email confirmation" title="Can't reach Depthwise right now" />
+          <LinkHeading id={titleId} eyebrow="Email confirmation" title="Can't reach Depthbeam right now" />
           <Notice tone="warn" icon="cloud" title="Your link is still good" live>
             {view.message}
           </Notice>
@@ -258,7 +258,7 @@ export default function VerifyEmailView() {
             </>
           ) : (
             <a className={`btn primary ${styles.submit}`} href="/">
-              Open Depthwise
+              Open Depthbeam
               <AccountIcon name="arrowRight" size={16} />
             </a>
           )}
@@ -268,7 +268,7 @@ export default function VerifyEmailView() {
       {confirmedMeanwhile && auth.user && (
         <LinkSuccess id={titleId} title="Already confirmed" body={`${auth.user.email} is confirmed; this older link isn't needed any more.`}>
           <a className={`btn primary ${styles.submit}`} href="/">
-            Open Depthwise
+            Open Depthbeam
             <AccountIcon name="arrowRight" size={16} />
           </a>
         </LinkSuccess>
@@ -302,7 +302,7 @@ export default function VerifyEmailView() {
               </a>
             )}
             <a className="link-btn" href="/">
-              Back to Depthwise
+              Back to Depthbeam
             </a>
           </div>
         </>

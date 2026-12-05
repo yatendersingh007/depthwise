@@ -44,11 +44,11 @@ function layout(heading: string, paragraphs: string[], link: string, button: str
 
 export function passwordResetEmail(to: string, name: string, link: string, ttlMinutes: number): MailMessage {
   const hi = `Hi ${cleanName(name)},`;
-  const body = `Someone asked to reset the password for the Depthwise account with this address. The link works once, for ${ttlMinutes} minutes.`;
+  const body = `Someone asked to reset the password for the Depthbeam account with this address. The link works once, for ${ttlMinutes} minutes.`;
   const footer = "If you didn't ask for this, ignore this email: your password stays as it is.";
   return {
     to,
-    subject: "Choose a new Depthwise password",
+    subject: "Choose a new Depthbeam password",
     text: `${hi}\n\n${body}\n\nChoose a new password:\n${link}\n\n${footer}\n`,
     html: layout("Choose a new password", [hi, body], link, "Choose a new password", footer),
   };
@@ -56,11 +56,11 @@ export function passwordResetEmail(to: string, name: string, link: string, ttlMi
 
 export function verifyEmailEmail(to: string, name: string, link: string, ttlHours: number): MailMessage {
   const hi = `Hi ${cleanName(name)},`;
-  const body = `Confirm that this address belongs to your Depthwise account. The link works for ${ttlHours} hours.`;
-  const footer = "If you didn't create a Depthwise account, ignore this email and nothing will happen.";
+  const body = `Confirm that this address belongs to your Depthbeam account. The link works for ${ttlHours} hours.`;
+  const footer = "If you didn't create a Depthbeam account, ignore this email and nothing will happen.";
   return {
     to,
-    subject: "Confirm your Depthwise email",
+    subject: "Confirm your Depthbeam email",
     text: `${hi}\n\n${body}\n\nConfirm your email:\n${link}\n\n${footer}\n`,
     html: layout("Confirm your email", [hi, body], link, "Confirm email", footer),
   };

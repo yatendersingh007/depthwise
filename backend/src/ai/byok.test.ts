@@ -476,7 +476,7 @@ describe("BYOK for OpenAI-compatible providers", () => {
     expect(saved.status).toBe(200);
     expect(saved.body).toMatchObject({ present: true, provider: "openrouter", providerLabel: "OpenRouter", model: "acme/model-2", last4: OR_KEY.slice(-4), models: ["acme/model-1", "acme/model-2"] });
     expect(JSON.stringify(saved.body)).not.toContain(OR_KEY);
-    expect(app.targets[0]).toMatchObject({ kind: "openai-compatible", baseUrl: "https://openrouter.ai/api/v1", headers: { "X-Title": "Depthwise" }, model: "acme/model-2" });
+    expect(app.targets[0]).toMatchObject({ kind: "openai-compatible", baseUrl: "https://openrouter.ai/api/v1", headers: { "X-Title": "Depthbeam" }, model: "acme/model-2" });
     expect((await c.get("/api/ai/status")).body.byok).toMatchObject({ present: true, provider: "OpenRouter" });
   });
 

@@ -33,7 +33,7 @@ function validateBackup(backupPath: string): void {
       throw new Error(`Backup failed its integrity check: ${JSON.stringify(rows).slice(0, 300)}`);
     }
     const hasVersion = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'").get();
-    if (!hasVersion) throw new Error("Backup has no schema_version table, so it is not a Depthwise database");
+    if (!hasVersion) throw new Error("Backup has no schema_version table, so it is not a Depthbeam database");
     assertSchemaNotNewer(db, loadMigrations());
   } catch (err) {
     if (err instanceof Error && /not a database|malformed|disk image|encrypted/i.test(err.message)) {
