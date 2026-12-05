@@ -1,6 +1,39 @@
-# Depthwise production runbook (EC2 Mumbai + Cloudflare Tunnel)
+# Depthwise production runbook (Oracle Always Free + Cloudflare Tunnel; EC2 is the paid fallback)
 
 Audience: the owner, or any Claude session working for the owner. Read `HOSTING.md` for why the design is what it is and `SECURITY_CHECKLIST.md` for the gates. The first-time setup, click by click, is in `OWNER_ACTIONS.md`.
+
+## 0. The Oracle host (default). Sections 1 to 11 below were written for the AWS fallback; this section is the Oracle version
+
+Files: `business/deploy/oci/` (Terraform, host scripts, ops image) and `.github/workflows/release.yml` (job `promote`).
+
+```
+browser ─▶ Cloudflare ─▶ tunnel ─▶ cloudflared ─▶ web:3000 / api:4000      (same as below)
+OCI Always Free VM.Standard.A1.Flex (2 OCPU, 12 GB), Oracle Linux 9, home region (Mumbai or Hyderabad)
+network: security list with NO ingress rules, outbound only; no SSH daemon; no NAT gateway or load balancer
+secrets: OCI Vault, four secrets, read with the VM's own identity (instance principal), written to tmpfs only
+releases: PULL. The VM runs /opt/depthwise/reconcile.sh every 2 minutes. GitHub holds no Oracle credentials.
+```
+
+**Release.** CI is green on main, then Release builds and scans three images (api, web, ops bundle) and pushes them by digest. The `promote` job waits for the owner to press **Approve** (GitHub environment `production`). After approval it signs the three digests with cosign (keyless, GitHub identity) and moves their `prod` tags. Within about 2 minutes the VM pulls `:prod`, checks with cosign that the signature was made by `release.yml` on `main` of this repository, and only then installs the ops bundle, starts the images and waits for health. If the API is not healthy within two minutes it goes back to the previous images and raises the `deploy-failed` alarm; that exact combination is not retried until something new is released or a secret changes. A failed signature check never deploys and raises `signature-failure`.
+
+**Look at it.** Console: Compute, Instances, `depthwise-prod`, **Run command** (needs the Compute Instance Run Command plugin, enabled by Terraform; output is limited to the last 1 KB). Useful one-liners: `systemctl status depthwise-reconcile.timer`, `journalctl -u depthwise-reconcile -n 40 --no-pager`, `docker ps`, `docker logs --tail 50 depthwise-api-1`. The text of a Run Command script is kept for 7 days, so never put a secret in one.
+
+**Rollback.** Re-run the previous good Release run (Actions, Re-run all jobs, approve); it re-signs and moves `prod` back. For an emergency, in Cloudflare enable the `dark-launch` rule first.
+
+**Secrets and settings.** Console, Identity and Security, Vault, `depthwise-prod`, Secrets. Four secrets: `depthwise-prod-env` (NAME=value lines), `depthwise-tunnel-token`, `depthwise-ghcr-read`, `depthwise-backup-cert`. Change one with **Create new secret version**. The VM sees the new version within 2 minutes and recreates the containers by itself (no command to run). A bad `depthwise-prod-env` (missing required name, a `$`, a `ALLOW_LOCALHOST_ORIGINS` line) is refused and the running version stays; the `deploy-failed` alarm tells you. To go back, set the previous version as current in the console.
+
+**Dhan cut-over (section 6 below, with these differences).** Add the three `DHAN_*` lines and `DHAN_PUBLIC_FEED_LICENSED=true` to `depthwise-prod-env` as a new version instead of Parameter Store, and skip `apply-secrets.sh` (the timer applies it). Everything else, including the local copy never logging in again, is unchanged.
+
+**Backups.** 02:10 IST: `backup.sh` makes an online SQLite copy, encrypts it with the owner's public certificate, uploads to Object Storage bucket `depthwise-backups` (kept 35 days by a lifecycle rule; Always Free gives 20 GB in total, so watch the size once the database grows) and notes the time. The `backup-stale` alarm fires when the last good backup is older than 26 hours. Boot volume backups: one a day, 4 kept (Always Free allows 5). Restore drill as in section 7, with `oci os object get` in Cloud Shell instead of `aws s3 cp`.
+
+**Alarms** (e-mail from the `depthwise-alerts` topic): `memory-high`, `cpu-high`, `disk-high`, `backup-stale`, `deploy-failed`, `signature-failure`, plus the budget alert for any spend. A dead VM sends no metrics, so the Cloudflare health check (OWNER_ACTIONS G1) is the "site is down" alarm.
+
+**Oracle-specific risks.**
+- *Idle reclamation.* Oracle may reclaim an Always Free instance when, over 7 days, CPU p95 and network are both under 20% and (on A1) memory is under 20%. Depthwise is light, so it can look idle. Oracle's pages do not say that Pay As You Go removes this rule; they only say Always Free resources stay free after upgrading. The plan is to upgrade the account to Pay As You Go (card on file, nothing charged for Always Free shapes, budget alert at 1 USD equivalent), which is commonly reported to stop reclamation but is not confirmed in Oracle's own pages, so the real protection is the backups: reclamation then costs only the time to rebuild. If an instance is reclaimed: run the stack apply again, restore the newest backup (section 7).
+- *No capacity at creation* ("Out of host capacity"). Run `oci/scripts/retry-apply.sh` in Cloud Shell, which re-applies every 5 minutes until it works; try the other time of day; a Pay As You Go account usually gets capacity sooner. Mumbai and Hyderabad each have one availability domain, so there is no other domain to try there.
+- *Allowance cut.* Oracle's current page says 2 OCPU and 12 GB for the whole tenancy. The stack uses exactly that. If Oracle lowers it again, resize through the stack variables `ocpus` and `memory_gbs`; the app needs about 0.5 GB.
+- *Transparency log.* Keyless cosign signing writes the repository and workflow name to the public Sigstore log. The code stays private; only that the signature exists is public.
+- *No SSH.* Nobody can log in to the VM. Recovery is Run Command, the serial console (needs a user password, which none has) or rebuilding from the stack and a backup. That is deliberate.
 
 ## 1. The picture
 

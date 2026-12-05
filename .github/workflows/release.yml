@@ -4,18 +4,24 @@ name: Release
 # that is still the tip of main. Nothing here runs on pull requests or other branches.
 #
 # Needs these repository VARIABLES (Settings > Secrets and variables > Actions > Variables). They are not secrets:
+#   APP_DOMAIN     the registrable domain, e.g. example.com (app.<APP_DOMAIN> and api.<APP_DOMAIN> are derived)
+#   IMAGE_PLATFORM linux/arm64 (default; the Oracle Ampere host and the AWS t4g host are both Arm)
+#   DEPLOY_TARGET  oci (default) or aws
+# Oracle target (default): nothing is pushed to the server. After the owner approves the "production" environment,
+#   this workflow signs the three images (api, web, ops) with cosign keyless and moves their `prod` tags. The
+#   instance polls, checks the signature against this exact workflow file on main, and deploys. No cloud
+#   credentials exist in GitHub.
+# AWS target (documented paid fallback) also needs:
 #   AWS_ROLE_ARN   output DeployRoleArn of the CloudFormation stack
 #   INSTANCE_ID    output InstanceId
 #   OPS_BUCKET     output OpsBucketName
-#   APP_DOMAIN     the registrable domain, e.g. example.com (app.<APP_DOMAIN> and api.<APP_DOMAIN> are derived)
-#   IMAGE_PLATFORM linux/arm64 for t4g, linux/amd64 for t3 (default linux/arm64)
 # Optional variables (public values baked into the web build):
 #   SITE_URL                    canonical site address, default https://app.<APP_DOMAIN>
 #   GOOGLE_SITE_VERIFICATION    Search Console verification token (Phase 4)
 #   BING_SITE_VERIFICATION      Bing Webmaster verification token (Phase 4)
 #   CLARITY_ID                  Microsoft Clarity project id (public; the app loads it only after consent)
 #   GA4_ID                      GA4 measurement id, G-XXXXXXXXXX (public; loaded only after consent)
-# The deploy job runs in the GitHub environment "production" (owner approval, branch main only); see OWNER_ACTIONS F1b.
+# The promote and deploy jobs run in the GitHub environment "production" (owner approval, branch main only); see OWNER_ACTIONS F1b.
 # Until they exist the workflow ends in the "gate" job with a notice and deploys nothing.
 # There are no repository secrets: AWS access is a short-lived OIDC token, and the images are pushed with the
 # job's own GITHUB_TOKEN. The AWS trust policy accepts only repo:<owner>/<repo>:ref:refs/heads/main.
@@ -44,6 +50,7 @@ jobs:
       contents: read
     outputs:
       go: ${{ steps.decide.outputs.go }}
+      target: ${{ steps.decide.outputs.target }}
       sha: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -61,16 +68,19 @@ jobs:
           INSTANCE: ${{ vars.INSTANCE_ID }}
           BUCKET: ${{ vars.OPS_BUCKET }}
           DOMAIN: ${{ vars.APP_DOMAIN }}
+          TARGET: ${{ vars.DEPLOY_TARGET || 'oci' }}
         run: |
           go=true
           [ "$CONCLUSION" = success ] || { echo "::notice::CI did not succeed ($CONCLUSION), not releasing"; go=false; }
           [ "$EVENT" = push ] || { echo "::notice::CI run was a $EVENT, not a push, not releasing"; go=false; }
           [ "$BRANCH" = main ] || { echo "::notice::CI ran for $BRANCH, not releasing"; go=false; }
           [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "::notice::main has moved past $HEAD_SHA, a newer run will release"; go=false; }
-          if [ -z "$ROLE" ] || [ -z "$INSTANCE" ] || [ -z "$BUCKET" ] || [ -z "$DOMAIN" ]; then
+          case "$TARGET" in oci|aws) ;; *) echo "::notice::DEPLOY_TARGET must be oci or aws, not releasing"; go=false ;; esac
+          if [ -z "$DOMAIN" ] || { [ "$TARGET" = aws ] && { [ -z "$ROLE" ] || [ -z "$INSTANCE" ] || [ -z "$BUCKET" ]; }; }; then
             echo "::notice::Production variables are not set yet (see the header of release.yml), not releasing"; go=false
           fi
           echo "go=$go" >>"$GITHUB_OUTPUT"
+          echo "target=$TARGET" >>"$GITHUB_OUTPUT"
 
   audit:
     name: Dependency audit (blocking, high and above)
@@ -101,6 +111,7 @@ jobs:
     outputs:
       api: ${{ steps.push.outputs.api }}
       web: ${{ steps.push.outputs.web }}
+      ops: ${{ steps.push.outputs.ops }}
       prefix: ${{ steps.names.outputs.prefix }}
     env:
       PLATFORM: ${{ vars.IMAGE_PLATFORM || 'linux/arm64' }}
@@ -150,6 +161,9 @@ jobs:
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
 
+      - name: Build ops bundle (local)
+        run: docker buildx build --platform "$PLATFORM" --load -t dw-ops:scan -f business/deploy/oci/ops.Dockerfile business/deploy
+
       # 2. Scan what would ship: contents, secrets, maps, docs, user, build args.
       - name: Scan images
         run: |
@@ -163,7 +177,7 @@ jobs:
           PREFIX: ${{ steps.names.outputs.prefix }}
           SHA: ${{ needs.gate.outputs.sha }}
         run: |
-          for svc in api web; do
+          for svc in api web ops; do
             docker tag "dw-$svc:scan" "$PREFIX-$svc:$SHA"
             docker push "$PREFIX-$svc:$SHA" >/dev/null
             ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$PREFIX-$svc:$SHA")
@@ -173,9 +187,59 @@ jobs:
             echo "$svc pushed as $digest"
           done
 
-  deploy:
-    name: Deploy to production (SSM, no SSH)
+  promote:
+    name: Sign and release to the Oracle host (owner approval)
     needs: [gate, build]
+    if: needs.gate.outputs.target == 'oci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The "production" environment holds a required reviewer (the owner): nothing is signed, so nothing deploys,
+    # until the owner presses Approve. The signature is what the instance checks.
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless signing: a short-lived GitHub identity certificate, no key to steal
+    env:
+      PREFIX: ${{ needs.build.outputs.prefix }}
+      API: ${{ needs.build.outputs.api }}
+      WEB: ${{ needs.build.outputs.web }}
+      OPS: ${{ needs.build.outputs.ops }}
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign the three images by digest
+        run: |
+          for pair in "api:$API" "web:$WEB" "ops:$OPS"; do
+            svc=${pair%%:*}; digest=${pair#*:}
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::bad digest for $svc"; exit 1; }
+            cosign sign --yes "$PREFIX-$svc@$digest"
+          done
+      - name: Verify what was signed, then move the prod tags
+        run: |
+          for pair in "api:$API" "web:$WEB" "ops:$OPS"; do
+            svc=${pair%%:*}; digest=${pair#*:}
+            cosign verify --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/main" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$PREFIX-$svc@$digest" >/dev/null
+          done
+          # Tags move last, ops first: the instance may pick a new ops bundle before the new images, never the reverse.
+          for pair in "ops:$OPS" "api:$API" "web:$WEB"; do
+            svc=${pair%%:*}; digest=${pair#*:}
+            docker buildx imagetools create -t "$PREFIX-$svc:prod" "$PREFIX-$svc@$digest"
+          done
+          echo "released ${GITHUB_SHA:0:12}; the instance applies it within a few minutes"
+
+  deploy:
+    name: Deploy to production on AWS (SSM, no SSH)
+    needs: [gate, build]
+    if: needs.gate.outputs.target == 'aws'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # The "production" environment holds a required reviewer (the owner), so no deploy starts without a click,

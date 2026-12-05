@@ -23,7 +23,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: shellcheck (preinstalled on the runner)
-        run: shellcheck --severity=warning business/deploy/ec2/*.sh business/deploy/scripts/*.sh
+        run: shellcheck --severity=warning business/deploy/ec2/*.sh business/deploy/scripts/*.sh business/deploy/oci/host/*.sh business/deploy/oci/scripts/*.sh
+      - name: shellcheck the Oracle first-boot script (it is a fragment, so tell shellcheck the shell and the sourced file)
+        run: shellcheck --severity=warning --shell=bash --exclude=SC2154,SC1091 business/deploy/oci/terraform/bootstrap.sh
       - name: cfn-lint
         run: |
           pip install --quiet "cfn-lint==1.61.0"
@@ -37,3 +39,14 @@ jobs:
         run: |
           ! grep -n 'SecurityGroupIngress' business/deploy/ec2/depthwise-stack.yaml
           ! grep -nE '^\s+ports:' business/deploy/ec2/docker-compose.prod.yml
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - name: Terraform for the Oracle host, validate
+        working-directory: business/deploy/oci/terraform
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: The Oracle network has no inbound rules and nothing but Always Free shapes
+        run: |
+          ! grep -n 'ingress_security_rules' business/deploy/oci/terraform/*.tf
+          grep -q 'VM.Standard.A1.Flex' business/deploy/oci/terraform/main.tf
+          ! grep -nE 'oci_core_nat_gateway|oci_load_balancer|oci_core_public_ip|oci_core_volume\b' business/deploy/oci/terraform/*.tf
