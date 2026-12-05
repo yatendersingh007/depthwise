@@ -11,7 +11,7 @@ import { requestPasswordReset, toFormError, type FormError } from "./api";
 import { checkCredentials, mayFocusEmail, PASSWORD_SCORE_LABEL, passwordScore } from "./format";
 import { useFocusTrap, useNow, useReducedMotion } from "./hooks";
 import Field, { PasswordToggle } from "./Field";
-import { AccountIcon } from "./icons";
+import { AccountIcon, GoogleMark } from "./icons";
 import { Notice } from "./links/LinkPageFrame";
 import { canResetByEmail, RESET_MAIL_DELAY_NOTE, resendWait } from "./verification";
 import styles from "./account.module.css";
@@ -364,7 +364,7 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                         <span>or</span>
                       </div>
                       <a className={`btn ${styles.social}`} href={googleSignInUrl()}>
-                        <AccountIcon name="key" size={16} />
+                        <GoogleMark />
                         Continue with Google
                       </a>
                     </>

@@ -177,13 +177,11 @@ jobs:
           docker logs api || true
           docker logs web || true
 
-  # Reported, not enforced: a high-severity advisory in a production dependency shows up as a warning
-  # and in the job summary, but does not fail the pipeline. Tighten later by removing the exit mapping.
+  # Enforced: a high-severity advisory in a production dependency fails the job (and the summary shows it).
   audit:
-    name: Dependency audit (non-blocking)
+    name: Dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -203,6 +201,6 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ]; then
-            echo "::warning title=npm audit::npm audit exited $status (findings at high or above, or the registry was unreachable). Not blocking."
+            echo "::error title=npm audit::npm audit exited $status (findings at high or above, or the registry was unreachable)."
           fi
-          exit 0
+          exit "$status"

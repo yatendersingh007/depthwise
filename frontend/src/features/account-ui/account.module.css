@@ -522,6 +522,27 @@
   min-height: 44px;
   border-radius: var(--r-md);
   text-decoration: none;
+  /* Google's standard dark neutral button (sign-in branding guidelines); the light variant is below. */
+  gap: 10px;
+  background: #131314;
+  border: 1px solid #8e918f;
+  color: #e3e3e3;
+  font-weight: 500;
+}
+.social:hover {
+  background: #1f2022;
+  border-color: #8e918f;
+  color: #e3e3e3;
+}
+:global([data-theme="light"]) .social {
+  background: #ffffff;
+  border-color: #747775;
+  color: #1f1f1f;
+}
+:global([data-theme="light"]) .social:hover {
+  background: #f3f4f6;
+  border-color: #747775;
+  color: #1f1f1f;
 }
 .switchPrompt {
   margin: 18px 0 0;

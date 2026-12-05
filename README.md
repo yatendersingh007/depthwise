@@ -3,8 +3,7 @@
 A crypto charting app. Next.js + TypeScript frontend, Node.js (Express + ws) backend, charts drawn with
 the open-source Lightweight Charts™ library (see Attribution), public market data from Binance (spot and
 USD-M futures), no API keys. Bybit and OKX adapters exist for development only and are off by default
-(see "Non-commercial venues" below). Depthwise is not affiliated with or endorsed by any exchange; the page
-footer says so next to the data credits.
+(see "Non-commercial venues" below). Depthwise is not affiliated with or endorsed by any exchange.
 
 ## Run
 
@@ -38,7 +37,7 @@ npm run dev
   (FRED), WTI/Brent (EIA) and annual GDP growth, inflation and current-account balance for India, the US,
   China, the euro area, Japan and the UK (World Bank, labelled ANNUAL). The Derivatives tab adds open
   interest, OI-weighted funding and 24h liquidations summed across perpetual venues (Coinalyze), with stored snapshot history. Every value has
-  its source's credit line right under it and a freshness badge; a source that is down keeps showing its
+  a freshness badge; a source that is down keeps showing its
   last value with a "showing data from hh:mm, retrying" line. Keyless sources are on by default; keyed ones
   appear once their key is set on the server.
 - **Markets panel:** one browser for everything the platform serves, in the right sidebar (the
@@ -69,7 +68,7 @@ npm run dev
   go-to on the focused chart (J): a typed UTC date, an offset such as -3d or -6mo, "yesterday", or a From–to
   range, with a target marker that fades out. U (or the back button) undoes range, go-to and timeframe
   changes. A camera button downloads or copies the chart (or the whole layout, named after it) as a PNG with
-  a footer: wordmark, OHLC, capture time in UTC and the Lightweight Charts credit; it also exports the bars
+  a footer: wordmark, OHLC and capture time in UTC; it also exports the bars
   on screen as CSV.
 - **Rewind** (top bar): click a bar (or pick a date / N bars back) to start, then play, pause
   or step (`.` forward, `,` back, `K` play or pause, Shift+, / Shift+. slower or faster; rebindable in the
@@ -654,12 +653,11 @@ on those venues reopen on the matching Binance market.
 
 ## Attribution
 
-Charts use [TradingView Lightweight Charts™](https://github.com/tradingview/lightweight-charts) (Apache 2.0).
-The NOTICE attribution and a link to https://www.tradingview.com/ are shown in the page footer, and the
-chart displays TradingView's attribution logo (`layout.attributionLogo`).
+Charts use [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0).
+The library's licence asks for its NOTICE text and a link to https://www.tradingview.com/ on a page users can
+reach. The app currently shows neither: `layout.attributionLogo` is off on both charts and
+`public/third-party-notices.txt` (the NOTICE text) is not linked from the UI. That is an owner decision of
+5 Dec 2026, recorded with the other credit decisions in `tradeview-research/business/readiness/THIRD_PARTY_TAGS.md`.
 
-Every data panel shows its source's credit line beside the values (`SourceCredit` in
-`components/Attribution.tsx`), and the footer lists the credit of every source on screen: CoinMarketCap,
-Coinalyze (with a link back), alternative.me, the GDELT Project, Frankfurter, the fawazahmed0 currency API
-(CC0), the U.S. Treasury, FRED (with its required "not endorsed or certified" notice), "Source: U.S. Energy
-Information Administration", "World Bank, World Development Indicators (CC BY 4.0)" and SEC EDGAR (no SEC seal).
+The interface carries no data-source credit lines, no footer and no "powered by" text. Data sources and their
+terms are in `tradeview-research/data/PLAN.md` and the table under "Data provider keys" in [DEPLOY.md](DEPLOY.md).

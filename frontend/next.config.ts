@@ -9,6 +9,9 @@ const wsUrl = process.env.NEXT_PUBLIC_WS_URL ?? apiUrl.replace(/^http/, "ws") + 
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // No `X-Powered-By: Next.js` header, and no browser source maps in production builds.
+  poweredByHeader: false,
+  productionBrowserSourceMaps: false,
   // The dev-only route badge sat on the footer credits (bottom-right) or the dock tabs (bottom-left)
   // and the top corners hold the toolbar and account menu, so it is off; build and runtime errors
   // still show in the dev overlay.
