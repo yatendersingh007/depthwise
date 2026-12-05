@@ -4,7 +4,7 @@ One list, in order. Everything here needs you because it creates an account, ent
 
 Rules for the whole list: never paste a password, token, key or TOTP secret into a chat with any Claude session. Secrets are typed or pasted only into the console field named in the step. Use the same e-mail for AWS and Cloudflare only if it is a mailbox you control (not a shared one).
 
-Two names used below: `DOMAIN` is the registrable domain you choose after the rename (for example `example.com`), so the site is `https://app.DOMAIN` and the API is `https://api.DOMAIN`. `ALT_DOMAIN` is each extra domain that only redirects to the app (for example the same name under another ending). `<repo>` is github.com/yatendersingh007/depthwise. Internal names keep their old spelling on purpose (the repository, the CloudFormation stack `depthwise`, the role and SSM document `depthwise-deploy`, the tunnel `depthwise-prod`, the parameter path `/depthwise/prod/`, the container and image names), because renaming them adds risk and nobody sees them. Only what visitors see uses the new product name.
+The product is called Depthbeam and the domain is `depthbeam.com`, so the site is `https://app.depthbeam.com` and the API is `https://api.depthbeam.com`. Only this one domain is bought for now (no extra redirect domains). `<repo>` is github.com/yatendersingh007/depthwise. Internal names keep their old spelling on purpose (the repository, the CloudFormation stack `depthwise`, the role and SSM document `depthwise-deploy`, the tunnel `depthwise-prod`, the parameter path `/depthwise/prod/`, the container and image names), because renaming them adds risk and nobody sees them. Only what visitors see uses the product name.
 
 Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Money: about 22 USD a month (about Rs 1,900 plus GST) plus the domain (about 10 to 15 USD a year).
 
@@ -12,9 +12,9 @@ Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Mone
 
 | # | Action | Why |
 | --- | --- | --- |
-| A1 | Finish the product name decision (the `depthwise.net` clash). No domain is bought until you have a name | The domain, the e-mail sender, the Google OAuth redirect and the Paddle and Razorpay settings all use it |
+| A1 | The name Depthbeam and the domain `depthbeam.com` are decided (Main, 5 Dec). Check that the name is free to use before buying anything (the lawyer's screen, A1b) | The domain, the e-mail sender, the Google OAuth redirect and the Paddle and Razorpay settings all use it |
 | A1b | Buy the domains (B3) **only after the lawyer's trademark screen on the final name is back and clear** | A bought domain cannot be returned, and a name change after go-live means redoing the e-mail sender, Google sign-in, payment settings and search listings. Nothing before Part B3 needs the domain, so the rest of the list can go ahead |
-| A2 | Tell Main the final name and `DOMAIN` | Product and Marketing will rename the app, and the release workflow reads `DOMAIN` from a variable |
+| A2 | Nothing to send: the release workflow reads the domain from the `APP_DOMAIN` variable (F1), set to `depthbeam.com` | Product and Marketing rename the app |
 | A3 | Decide who reads alarm e-mails (one mailbox) | Used in step C5 and G1 |
 
 ## Part B: accounts (payment gate)
@@ -39,13 +39,11 @@ Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Mone
 
 ### B3. Domain (payment gate, after A1)
 
-Buy `DOMAIN` and any `ALT_DOMAIN` names only after step A1b. Where to buy:
+Buy `depthbeam.com` only after step A1b, and no other domain for now. Where to buy:
 
 - Easiest is Cloudflare: dashboard, **Domain Registration**, **Register Domains**, search the name, buy (sold at cost; the domain joins your account with Cloudflare DNS already set). Cloudflare does not sell every ending. If the search says an ending is not available there, buy it at another registrar that lets you change nameservers, then in Cloudflare choose **Add a domain**, pick the Free plan, and in the registrar replace the nameservers with the two Cloudflare shows. Wait until Cloudflare says **Active**.
-- A `.in` name must be bought from a registrar accredited for `.in` (many Indian registrars are; the registry, NIXI, asks for ID and address verification). Then add it to Cloudflare the same way. If Cloudflare Registrar lists `.in` when you search, that works too.
-- For each domain: turn on **Auto-renew** and the registrar lock, use two-factor on the registrar account, and use a mailbox you control as the registrant contact.
-- If `DOMAIN` ends in `.app` (or `.dev`), browsers refuse plain `http://` for every address under it, because the whole ending is on their built-in HTTPS list. Cloudflare provides the certificate, so this costs nothing, but every hostname must have TLS from the first minute, and the HSTS ramp in Part D step 10 matters less. Keep Preload off in Cloudflare regardless.
-- Budget: roughly 10 to 20 USD a year for `.com`, `.app` or `.co`, and roughly Rs 700 to 1,200 a year for `.in`. Check the price at checkout, because first-year promotions renew higher.
+- Turn on **Auto-renew** and the registrar lock, use two-factor on the registrar account, and use a mailbox you control as the registrant contact.
+- Budget: a `.com` is roughly 10 to 12 USD a year (about Rs 950). Check the price at checkout, because first-year promotions at other registrars renew higher.
 
 ## Part C: create the AWS stack (about 15 minutes)
 
@@ -64,23 +62,21 @@ If the stack gives an error that `t4g.small` is not available in the zone, updat
 2. On the install page you see a command containing a long token after `--token`. **Do not run the command anywhere.** Copy only the token (the long string) and keep the page open until step E4 is done, or copy it to your password manager. Treat it like a password.
 3. Press **Next**. Do not add public hostnames yet (they go live in Part J). Save.
 4. Left menu, **Settings**, in your domain: **SSL/TLS**, **Overview**, set encryption mode **Full (strict)**. **Edge Certificates**: **Always Use HTTPS** on, **Minimum TLS Version** `TLS 1.2`, **TLS 1.3** on, **Automatic HTTPS Rewrites** on.
-5. **Dark-launch rule** (keeps the site invisible to everyone but you until go-live): domain, **Security**, **WAF**, **Custom rules**, **Create rule**. Name `dark-launch`. Expression (use the editor): `(http.host in {"app.DOMAIN" "api.DOMAIN"}) and not (ip.src in {YOUR.IP.1 YOUR.IP.2})` with your own addresses (search "what is my IP" from each place you will test; your office and home differ). Action **Block**. Deploy. Leave it enabled.
+5. **Dark-launch rule** (keeps the site invisible to everyone but you until go-live): domain, **Security**, **WAF**, **Custom rules**, **Create rule**. Name `dark-launch`. Expression (use the editor): `(http.host in {"app.depthbeam.com" "api.depthbeam.com"}) and not (ip.src in {YOUR.IP.1 YOUR.IP.2})` with your own addresses (search "what is my IP" from each place you will test; your office and home differ). Action **Block**. Deploy. Leave it enabled.
 6. **Block sensitive paths** (second layer): another custom rule `block-sensitive-paths`, expression `(http.request.uri.path contains "/.git") or (http.request.uri.path contains "/.env") or (http.request.uri.path.extension in {"map" "sql" "db" "sqlite" "bak"})`, action **Block**.
    Neither custom rule touches analytics: GA4, Clarity and the Cloudflare script load from the vendors' own hosts (not behind your zone), and the Cloudflare beacon posts to `/cdn-cgi/rum` on your host, which contains none of the blocked strings or extensions. While `dark-launch` is on, only your own addresses reach the site at all, so analytics sees you and nobody else; that is expected.
 7. **Managed rules**: **Security**, **WAF**, **Managed rules**, turn on **Cloudflare Managed Ruleset** (free) if it is not on already.
-8. **Cache rule for candle history**: **Caching**, **Cache Rules**, **Create rule**, name `klines`, expression `(http.host eq "api.DOMAIN") and (starts_with(http.request.uri.path, "/api/klines"))`, **Eligible for cache**, Edge TTL **Use cache-control header if present, bypass cache if not**. Save.
+8. **Cache rule for candle history**: **Caching**, **Cache Rules**, **Create rule**, name `klines`, expression `(http.host eq "api.depthbeam.com") and (starts_with(http.request.uri.path, "/api/klines"))`, **Eligible for cache**, Edge TTL **Use cache-control header if present, bypass cache if not**. Save.
 9. **Network** (domain settings), confirm **WebSockets** is on (it is by default).
 10. **HSTS**: domain, **SSL/TLS**, **Edge Certificates**, **HSTS**, **Enable**, max-age **1 week**, **Include subdomains** on, **Preload off**, **No-Sniff header** on. (After the black-box run passes, come back and raise max-age to 12 months; never turn Preload on.)
 
-### D-redirects. Point the other names at the app (after every zone is Active)
+### D-redirects. Send the bare name to the app (after the zone is Active)
 
-Redirect-only domains (`ALT_DOMAIN`) and the bare `DOMAIN` need a placeholder DNS record, because Cloudflare applies redirect rules only to traffic it proxies. Skip this block if you have no `ALT_DOMAIN` and do not want the bare domain to redirect.
+Cloudflare applies redirect rules only to traffic it proxies, so the bare domain needs a placeholder DNS record. Skip this block if the bare `depthbeam.com` does not need to open the app.
 
-1. In each zone (each `ALT_DOMAIN`, and `DOMAIN` if its bare address should go to the app), **DNS**, **Records**, **Add record**: type `A`, name `@`, IPv4 `192.0.2.1` (a reserved address that nothing uses), **Proxy status: Proxied (orange cloud)**. Add a second record named `www`, same type and address, proxied. In the `DOMAIN` zone this does not touch the `app` and `api` records Part J creates.
-2. In the `ALT_DOMAIN` zone: **Rules**, **Redirect Rules**, **Create rule**, name `to-app`, **Custom filter expression** `(http.host in {"ALT_DOMAIN" "www.ALT_DOMAIN"})`, then **Dynamic**: Expression `concat("https://app.DOMAIN", http.request.uri.path)`, status **301**, tick **Preserve query string**. Deploy. Repeat in every `ALT_DOMAIN` zone with its own host names.
-3. In the `DOMAIN` zone, if the bare address should open the app: a rule `apex-to-app` with the expression `(http.host in {"DOMAIN" "www.DOMAIN"})` and the same destination, until a marketing site exists on the bare domain. Marketing will say if that changes.
-4. Check in a browser, or with `curl -sI https://ALT_DOMAIN/markets`: the answer is `301` and `location: https://app.DOMAIN/markets`.
-5. E-mail: so nobody can send mail as an `ALT_DOMAIN`, add in each of those zones a **TXT** record named `@` with the value `v=spf1 -all` and a TXT record named `_dmarc` with the value `v=DMARC1; p=reject;`. Do not do this in the `DOMAIN` zone, which sends mail through Resend (E5).
+1. In the `depthbeam.com` zone, **DNS**, **Records**, **Add record**: type `A`, name `@`, IPv4 `192.0.2.1` (a reserved address that nothing uses), **Proxy status: Proxied (orange cloud)**. Add a second record named `www`, same type and address, proxied. This does not touch the `app` and `api` records Part J creates.
+2. **Rules**, **Redirect Rules**, **Create rule**, name `apex-to-app`, **Custom filter expression** `(http.host in {"depthbeam.com" "www.depthbeam.com"})`, then **Dynamic**: Expression `concat("https://app.depthbeam.com", http.request.uri.path)`, status **301**, tick **Preserve query string**. Deploy. Remove it when a marketing site takes over the bare domain (Marketing will say).
+3. Check with `curl -sI https://depthbeam.com/markets`: the answer is `301` and `location: https://app.depthbeam.com/markets`.
 
 ## Part E: secrets in AWS (about 30 minutes)
 
@@ -100,8 +96,8 @@ E2. Parameters (the full name starts with `/depthwise/prod/`):
 | `JWT_SECRET` | SecureString | first generated value |
 | `KEY_ENCRYPTION_SECRET` | SecureString | second generated value. Also store it in your password manager: losing it makes saved exchange and AI keys unreadable |
 | `TUNNEL_TOKEN` | SecureString | the token from D2 |
-| `FRONTEND_ORIGIN` | String | `https://app.DOMAIN` |
-| `PUBLIC_API_URL` | String | `https://api.DOMAIN`. This must be the real public API address, never localhost: the server builds the OpenRouter connect callback, the Google sign-in redirect and payment webhook addresses from it, and a production start refuses a localhost value |
+| `FRONTEND_ORIGIN` | String | `https://app.depthbeam.com` |
+| `PUBLIC_API_URL` | String | `https://api.depthbeam.com`. This must be the real public API address, never localhost: the server builds the OpenRouter connect callback, the Google sign-in redirect and payment webhook addresses from it, and a production start refuses a localhost value |
 | `ERROR_WEBHOOK_URL` | SecureString | a Telegram or Slack webhook that accepts a JSON POST (see E4) |
 | `AI_PROVIDER` | String | `novita` |
 | `AI_MODEL` | String | copy the id of the GLM Flash-class model from the Novita model page (novita.ai, Models): the cheapest Flash-class model that answers acceptably. Read the exact id there at setup; do not type it from memory. Budget assumption: about $0.003 per answer |
@@ -109,7 +105,7 @@ E2. Parameters (the full name starts with `/depthwise/prod/`):
 | `AI_FREE_MAX_TOKENS` | String | `8000` |
 | `AI_FREE_MONTHLY_CAP` | String | `3000` |
 | `MAIL_PROVIDER` | String | `resend` |
-| `MAIL_FROM` | String | `Name <no-reply@DOMAIN>` (a sender on a domain verified at Resend, see E5) |
+| `MAIL_FROM` | String | `Name <no-reply@depthbeam.com>` (a sender on a domain verified at Resend, see E5) |
 | `MAIL_API_KEY` | SecureString | Resend API key |
 | `SEC_USER_AGENT` | String | `AppName you@yourdomain` (the SEC wants a name and a contact) |
 | `CMC_API_KEY`, `FRED_API_KEY`, `EIA_API_KEY`, `COINALYZE_API_KEY` | SecureString | optional; each data panel stays hidden until its key exists |
@@ -133,7 +129,7 @@ E3. Two more parameters under the other path `/depthwise/prod-meta/`:
 
 E4. Alert webhook: for Telegram create a bot with @BotFather and use a small relay, or simply use a Slack incoming webhook (Slack, **Apps**, **Incoming Webhooks**). If you do not want either now, leave `ERROR_WEBHOOK_URL` out; Deploy will list it as an open item, not a blocker.
 
-E5. Mail: resend.com, sign up, **Domains**, **Add domain** `DOMAIN`, add the DNS records it shows in Cloudflare DNS (type, name and value exactly as given; leave the orange proxy cloud off for these mail records), press **Verify**, then **API Keys**, **Create** a sending-only key. Free tier is enough to start.
+E5. Mail: resend.com, sign up, **Domains**, **Add domain** `depthbeam.com`, add the DNS records it shows in Cloudflare DNS (type, name and value exactly as given; leave the orange proxy cloud off for these mail records), press **Verify**, then **API Keys**, **Create** a sending-only key. Free tier is enough to start.
 
 E6. Backup key pair (Mac Terminal):
 
@@ -147,7 +143,7 @@ Copy the whole `-----BEGIN CERTIFICATE-----` block into `BACKUP_CERT_PEM`. Store
 
 ## Part F: GitHub settings (about 20 minutes)
 
-F1. Repository variables (not secrets): `<repo>` **Settings**, **Secrets and variables**, **Actions**, **Variables** tab, **New repository variable**. Add: `AWS_ROLE_ARN` (stack output `DeployRoleArn`), `INSTANCE_ID`, `OPS_BUCKET` (stack output `OpsBucketName`), `APP_DOMAIN` = `DOMAIN`, and (only for a t3 instance) `IMAGE_PLATFORM` = `linux/amd64`. Optional now, needed for the search work later (Phase 4): `SITE_URL` (the canonical address, default `https://app.DOMAIN`), `CLARITY_ID` and `GA4_ID` (from Part G2; leave them unset to ship without that tool), `GOOGLE_SITE_VERIFICATION` and `BING_SITE_VERIFICATION` (the verification tokens Google Search Console and Bing Webmaster Tools show you; they are public meta-tag values, not secrets). The release build sets `REQUIRE_SITE_URL=1`, so it refuses to build a web image without a site address.
+F1. Repository variables (not secrets): `<repo>` **Settings**, **Secrets and variables**, **Actions**, **Variables** tab, **New repository variable**. Add: `AWS_ROLE_ARN` (stack output `DeployRoleArn`), `INSTANCE_ID`, `OPS_BUCKET` (stack output `OpsBucketName`), `APP_DOMAIN` = `depthbeam.com`, and (only for a t3 instance) `IMAGE_PLATFORM` = `linux/amd64`. Optional now, needed for the search work later (Phase 4): `SITE_URL` (the canonical address, default `https://app.depthbeam.com`), `CLARITY_ID` and `GA4_ID` (from Part G2; leave them unset to ship without that tool), `GOOGLE_SITE_VERIFICATION` and `BING_SITE_VERIFICATION` (the verification tokens Google Search Console and Bing Webmaster Tools show you; they are public meta-tag values, not secrets). The release build sets `REQUIRE_SITE_URL=1`, so it refuses to build a web image without a site address.
 
 F2. GHCR read token: GitHub, your avatar, **Settings**, **Developer settings**, **Personal access tokens**, **Tokens (classic)**, **Generate new token (classic)**, name `depthwise-ghcr-read`, expiration **90 days**, tick **only** `read:packages`. Copy it straight into the AWS field `GHCR_READ_TOKEN` (E3). Put a calendar reminder 10 days before it expires.
 
@@ -161,7 +157,7 @@ F6. **Delete the five `DHAN_*` Actions secrets**, but only after Part K step 3 w
 
 ## Part G: monitoring (about 10 minutes)
 
-G1. Uptime: Cloudflare dashboard, domain, **Traffic**, **Health Checks**, **Create** (free plan has one): address `api.DOMAIN`, path `/api/health/feeds`, HTTPS, expected code 200, notify your alarm mailbox. Alternatively use any free external uptime service on the same URL and on `https://app.DOMAIN/`.
+G1. Uptime: Cloudflare dashboard, domain, **Traffic**, **Health Checks**, **Create** (free plan has one): address `api.depthbeam.com`, path `/api/health/feeds`, HTTPS, expected code 200, notify your alarm mailbox. Alternatively use any free external uptime service on the same URL and on `https://app.depthbeam.com/`.
 
 G2. Calendar: Dhan plan end date, GHCR token expiry, monthly restore drill, quarterly `cloudflared` check.
 
@@ -171,7 +167,7 @@ All three tools below only need an account of yours. The ids they give you are p
 
 G2.1. **Microsoft Clarity** (session recordings and heatmaps):
 1. Go to clarity.microsoft.com and sign in with a Microsoft, Google or Facebook account (use the one you want to own the project).
-2. **New project**. Name it for the product, website URL `https://app.DOMAIN`, pick the closest category (Finance or Other). **Create**.
+2. **New project**. Name it for the product, website URL `https://app.depthbeam.com`, pick the closest category (Finance or Other). **Create**.
 3. In the project, **Settings**, **Overview**: copy the **Project ID** (about 10 characters). It goes into the GitHub variable `CLARITY_ID` (step F1).
 4. **Settings**, **Masking**: choose **Strict** (the app shows account, settings and paper-trading screens; strict masking keeps text and inputs out of recordings). Under **IP blocking** add your own addresses so your testing is not recorded.
 5. Skip the "install tracking code" page: the app installs Clarity itself after consent.
@@ -179,16 +175,16 @@ G2.1. **Microsoft Clarity** (session recordings and heatmaps):
 G2.2. **Google Analytics 4**:
 1. analytics.google.com, sign in, **Admin** (gear, bottom left), **Create**, **Account** (name it for the product, leave the data-sharing boxes unticked), **Next**.
 2. **Create property**: name it, reporting time zone **India**, currency **Indian Rupee**. **Next**, answer the business questions, **Create**.
-3. **Data collection**: choose **Web**, website URL `https://app.DOMAIN`, stream name `app`. Leave **Enhanced measurement** on. **Create stream**.
+3. **Data collection**: choose **Web**, website URL `https://app.depthbeam.com`, stream name `app`. Leave **Enhanced measurement** on. **Create stream**.
 4. Copy the **Measurement ID** (looks like `G-XXXXXXXXXX`). It goes into the GitHub variable `GA4_ID` (step F1).
 5. **Admin**, **Data collection and modification**, **Data retention**: set event data retention to **14 months**. **Data collection**: leave **Google signals** off (the app asks for consent and does not need ad features).
 6. Do not paste the tracking snippet into anything: the app installs the tag itself after consent.
 
 G2.3. **Cloudflare Web Analytics** (free, no cookies, edge traffic numbers that do not depend on consent):
 1. Cloudflare dashboard, **Analytics and Logs**, **Web Analytics**, **Add a site**.
-2. Choose `app.DOMAIN` from the list (it works for sites proxied through Cloudflare, so it needs the hostname from Part J step 1 to exist first; do this step right after go-live).
+2. Choose `app.depthbeam.com` from the list (it works for sites proxied through Cloudflare, so it needs the hostname from Part J step 1 to exist first; do this step right after go-live).
 3. Pick **Enable** (automatic setup). Cloudflare inserts its small script into pages itself. The page policy must allow it (`https://static.cloudflareinsights.com` for scripts); Product adds that, and the black-box run checks it.
-4. Only `app.DOMAIN` is needed. `api.DOMAIN` serves no pages.
+4. Only `app.depthbeam.com` is needed. `api.depthbeam.com` serves no pages.
 5. Do not paste a snippet. Numbers appear after the first visits.
 
 G2.4. **Privacy page**: Marketing's privacy text must list GA4, Clarity and Cloudflare Web Analytics, say that GA4 and Clarity start only after a visitor accepts, and name where to withdraw consent. Ask Main to confirm this is in the legal pages before go-live.
@@ -210,10 +206,10 @@ To open a Session Manager shell: AWS console, Mumbai, **Systems Manager**, **Ses
 ## Part J: go-live (your decision, with Main's clearance)
 
 1. Zero Trust, **Networks**, **Tunnels**, `depthwise-prod`, **Configure**, **Public Hostname**, **Add a public hostname**:
-   - Subdomain `app`, domain `DOMAIN`, Service type **HTTP**, URL `web:3000`. Save.
-   - Subdomain `api`, domain `DOMAIN`, Service type **HTTP**, URL `api:4000`. Save.
+   - Subdomain `app`, domain `depthbeam.com`, Service type **HTTP**, URL `web:3000`. Save.
+   - Subdomain `api`, domain `depthbeam.com`, Service type **HTTP**, URL `api:4000`. Save.
    Cloudflare creates the two DNS records itself (orange cloud on). This is the DNS change. The tunnel shows **Healthy** when the instance is connected.
-2. While the `dark-launch` rule is still on, open `https://app.DOMAIN` from one of your allowed addresses and click through: chart, sign-up, sign-in, password-reset mail arrives.
+2. While the `dark-launch` rule is still on, open `https://app.depthbeam.com` from one of your allowed addresses and click through: chart, sign-up, sign-in, password-reset mail arrives.
 3. When happy, **disable** the `dark-launch` rule (WAF, Custom rules, toggle off). The site is public from this moment.
 4. Run the black-box check: `<repo>` **Actions**, **Black-box check (live site)**, **Run workflow**, `instance_ip` = the stack output `PublicIp`, `ws_minutes` = `15`. Every line must PASS. If any FAIL, enable `dark-launch` again and send the failed lines to Deploy.
 5. When it passes: Cloudflare HSTS max-age to **12 months** (D10), and tell Main.
@@ -221,11 +217,11 @@ To open a Session Manager shell: AWS console, Mumbai, **Systems Manager**, **Ses
 
 ## Part K: Indian market feed cut-over (only after you confirm, plan renewed)
 
-Follow RUNBOOK section 6 exactly. In short: stop any local Depthwise backend, blank the three `DHAN_*` values in `~/my-project/tradeview/backend/.env`, wait two minutes, create the `DHAN_*` parameters and `DHAN_PUBLIC_FEED_LICENSED=true` in Parameter Store, run `/opt/depthwise/apply-secrets.sh` in a Session Manager shell, check `https://api.DOMAIN/api/health/feeds`, then do F6.
+Follow RUNBOOK section 6 exactly. In short: stop any local Depthwise backend, blank the three `DHAN_*` values in `~/my-project/tradeview/backend/.env`, wait two minutes, create the `DHAN_*` parameters and `DHAN_PUBLIC_FEED_LICENSED=true` in Parameter Store, run `/opt/depthwise/apply-secrets.sh` in a Session Manager shell, check `https://api.depthbeam.com/api/health/feeds`, then do F6.
 
 ## Part L: later (not needed for launch)
 
-- Google sign-in: a redirect URI `https://api.DOMAIN/api/auth/google/callback` must be registered at Google, and the client id and secret go in Parameter Store.
+- Google sign-in: a redirect URI `https://api.depthbeam.com/api/auth/google/callback` must be registered at Google, and the client id and secret go in Parameter Store.
 - Payments stay off (`BILLING_ENABLED` unset) until Binance's written permission is on file.
 - Search engine and AI visibility (Phase 4) needs account verification at Google Search Console and Bing Webmaster Tools; Deploy will send those steps after go-live.
 - **Link GA4 to Search Console** (after the Search Console property is verified): analytics.google.com, **Admin**, **Product links**, **Search Console links**, **Link**, choose the verified property, pick the `app` web stream, **Submit**. Search queries then appear in GA4 under Reports, Acquisition.
