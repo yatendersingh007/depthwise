@@ -1,0 +1,229 @@
+name: Release
+
+# Deploys to production only when the CI workflow has finished green for a push to main, and only for the commit
+# that is still the tip of main. Nothing here runs on pull requests or other branches.
+#
+# Needs these repository VARIABLES (Settings > Secrets and variables > Actions > Variables). They are not secrets:
+#   AWS_ROLE_ARN   output DeployRoleArn of the CloudFormation stack
+#   INSTANCE_ID    output InstanceId
+#   OPS_BUCKET     output OpsBucketName
+#   APP_DOMAIN     the registrable domain, e.g. example.com (app.<APP_DOMAIN> and api.<APP_DOMAIN> are derived)
+#   IMAGE_PLATFORM linux/arm64 for t4g, linux/amd64 for t3 (default linux/arm64)
+# Until they exist the workflow ends in the "gate" job with a notice and deploys nothing.
+# There are no repository secrets: AWS access is a short-lived OIDC token, and the images are pushed with the
+# job's own GITHUB_TOKEN. The AWS trust policy accepts only repo:<owner>/<repo>:ref:refs/heads/main.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  gate:
+    name: Gate (CI green, push to main, still the tip)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+      sha: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+      - id: decide
+        env:
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          ROLE: ${{ vars.AWS_ROLE_ARN }}
+          INSTANCE: ${{ vars.INSTANCE_ID }}
+          BUCKET: ${{ vars.OPS_BUCKET }}
+          DOMAIN: ${{ vars.APP_DOMAIN }}
+        run: |
+          go=true
+          [ "$CONCLUSION" = success ] || { echo "::notice::CI did not succeed ($CONCLUSION), not releasing"; go=false; }
+          [ "$EVENT" = push ] || { echo "::notice::CI run was a $EVENT, not a push, not releasing"; go=false; }
+          [ "$BRANCH" = main ] || { echo "::notice::CI ran for $BRANCH, not releasing"; go=false; }
+          [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "::notice::main has moved past $HEAD_SHA, a newer run will release"; go=false; }
+          if [ -z "$ROLE" ] || [ -z "$INSTANCE" ] || [ -z "$BUCKET" ] || [ -z "$DOMAIN" ]; then
+            echo "::notice::Production variables are not set yet (see the header of release.yml), not releasing"; go=false
+          fi
+          echo "go=$go" >>"$GITHUB_OUTPUT"
+
+  audit:
+    name: Dependency audit (blocking, high and above)
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+      - run: npm audit --omit=dev --audit-level=high
+
+  build:
+    name: Build, scan, push images
+    needs: [gate, audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      api: ${{ steps.push-api.outputs.digest }}
+      web: ${{ steps.push-web.outputs.digest }}
+      prefix: ${{ steps.names.outputs.prefix }}
+    env:
+      PLATFORM: ${{ vars.IMAGE_PLATFORM || 'linux/arm64' }}
+      APP_DOMAIN: ${{ vars.APP_DOMAIN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - id: names
+        run: echo "prefix=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/depthwise" >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 1. Build both images into the local daemon (nothing is pushed yet).
+      - name: Build api (local)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          platforms: ${{ env.PLATFORM }}
+          load: true
+          tags: dw-api:scan
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+      - name: Build web (local)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: frontend/Dockerfile
+          platforms: ${{ env.PLATFORM }}
+          load: true
+          tags: dw-web:scan
+          build-args: |
+            NEXT_PUBLIC_API_URL=https://api.${{ env.APP_DOMAIN }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      # 2. Scan what would ship: contents, secrets, maps, docs, user, build args.
+      - name: Scan images
+        run: |
+          bash business/deploy/scripts/scan-image.sh dw-api:scan api "$PLATFORM"
+          bash business/deploy/scripts/scan-image.sh dw-web:scan web "$PLATFORM"
+
+      # 3. Only now push, by digest.
+      - name: Push api
+        id: push-api
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          platforms: ${{ env.PLATFORM }}
+          push: true
+          tags: ${{ steps.names.outputs.prefix }}-api:${{ needs.gate.outputs.sha }}
+          cache-from: type=gha,scope=api
+      - name: Push web
+        id: push-web
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: frontend/Dockerfile
+          platforms: ${{ env.PLATFORM }}
+          push: true
+          tags: ${{ steps.names.outputs.prefix }}-web:${{ needs.gate.outputs.sha }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=https://api.${{ env.APP_DOMAIN }}
+          cache-from: type=gha,scope=web
+
+  deploy:
+    name: Deploy to production (SSM, no SSH)
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SHA: ${{ needs.gate.outputs.sha }}
+      API_IMAGE: ${{ needs.build.outputs.prefix }}-api@${{ needs.build.outputs.api }}
+      WEB_IMAGE: ${{ needs.build.outputs.prefix }}-web@${{ needs.build.outputs.web }}
+      INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+      OPS_BUCKET: ${{ vars.OPS_BUCKET }}
+      APP_DOMAIN: ${{ vars.APP_DOMAIN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+          role-session-name: release-${{ github.run_id }}
+      - name: Upload ops bundle
+        id: bundle
+        run: |
+          tar -czf ops.tar.gz -C business/deploy/ec2 docker-compose.prod.yml deploy.sh fetch-secrets.sh apply-secrets.sh backup.sh
+          sum=$(sha256sum ops.tar.gz | cut -d' ' -f1)
+          key="ops/${SHA}.tar.gz"
+          aws s3 cp ops.tar.gz "s3://${OPS_BUCKET}/${key}" --only-show-errors
+          echo "key=$key" >>"$GITHUB_OUTPUT"; echo "sum=$sum" >>"$GITHUB_OUTPUT"
+      - name: Run the deploy document on the instance
+        env:
+          KEY: ${{ steps.bundle.outputs.key }}
+          SUM: ${{ steps.bundle.outputs.sum }}
+        run: |
+          id=$(aws ssm send-command --document-name depthwise-deploy --instance-ids "$INSTANCE_ID" \
+            --parameters "ApiImage=$API_IMAGE,WebImage=$WEB_IMAGE,BundleKey=$KEY,BundleSha256=$SUM" \
+            --comment "release ${SHA:0:12}" --query Command.CommandId --output text)
+          echo "command $id"
+          for i in $(seq 1 100); do
+            st=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || echo Pending)
+            case "$st" in
+              Success) echo "deploy command finished"; break ;;
+              Failed|Cancelled|TimedOut) aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE_ID" --query '[StandardOutputContent,StandardErrorContent]' --output text; echo "::error::deploy $st"; exit 1 ;;
+            esac
+            sleep 6
+          done
+          [ "$st" = Success ] || { echo "::error::deploy did not finish in time (status $st)"; exit 1; }
+      - name: Smoke test through Cloudflare
+        run: |
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null "https://api.${APP_DOMAIN}/health" && curl -fsS -o /dev/null "https://app.${APP_DOMAIN}/"; then ok=1; break; fi
+            sleep 5
+          done
+          [ "$ok" = 1 ] || { echo "::error::site did not answer after deploy"; exit 1; }
+          curl -fsS "https://api.${APP_DOMAIN}/api/health/feeds"; echo

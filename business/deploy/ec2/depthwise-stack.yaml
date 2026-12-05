@@ -1,0 +1,472 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Depthwise production host. One EC2 instance in a dedicated VPC with NO inbound rules, reached only through a
+  Cloudflare Tunnel it dials out to. Deploys come from GitHub Actions over OIDC through SSM Run Command. Secrets live in
+  SSM Parameter Store (created by the owner, not by this template). Create it in ap-south-1 (Mumbai) only.
+
+Parameters:
+  GitHubRepo:
+    Type: String
+    Default: yatendersingh007/depthwise
+    Description: owner/repo allowed to deploy (only its main branch can assume the deploy role)
+  InstanceType:
+    Type: String
+    Default: t4g.small
+    AllowedValues: [t4g.small, t4g.medium, t3.small, t3.medium]
+    Description: t4g is Arm (the release workflow builds linux/arm64). Use t3.* if you switch the workflow platform to linux/amd64
+  AmiSsmPath:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+    Description: For a t3 instance use /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  RootVolumeGiB:
+    Type: Number
+    Default: 30
+    MinValue: 20
+  AlarmEmail:
+    Type: String
+    Description: Where CloudWatch alarms are mailed (confirm the subscription e-mail AWS sends)
+  CreateGitHubOidcProvider:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Set false if this AWS account already has the token.actions.githubusercontent.com provider (only one is allowed)
+  ExistingGitHubOidcProviderArn:
+    Type: String
+    Default: ""
+    Description: Needed only when CreateGitHubOidcProvider is false
+  ComposeVersion:
+    Type: String
+    Default: v5.8.1
+  RegistryUser:
+    Type: String
+    Description: GitHub user that owns the GHCR token stored in SSM (lowercase)
+  CloudflaredImage:
+    Type: String
+    Default: cloudflare/cloudflared:2026.12.0
+
+Conditions:
+  MakeOidc: !Equals [!Ref CreateGitHubOidcProvider, "true"]
+  IsArm: !Or [!Equals [!Ref InstanceType, t4g.small], !Equals [!Ref InstanceType, t4g.medium]]
+
+Resources:
+  # ---------------------------------------------------------------- network
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.42.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: depthwise }]
+  Igw:
+    Type: AWS::EC2::InternetGateway
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Igw }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.42.0.0/26
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags: [{ Key: Name, Value: depthwise-public }]
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties: { RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Igw }
+  RouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable }
+
+  # No SecurityGroupIngress at all: nothing can connect in. Egress is limited to what the stack uses:
+  # 443 (Cloudflare API, GHCR, SSM, S3, Binance REST, Dhan, AI and data providers), 9443 (Binance spot streams),
+  # 8443 (OKX stream), 7844 tcp and udp (cloudflared tunnel), 53 (DNS), 123 udp (time).
+  InstanceSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: depthwise host, no inbound
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 9443, ToPort: 9443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 8443, ToPort: 8443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 7844, ToPort: 7844, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: udp, FromPort: 7844, ToPort: 7844, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 53, ToPort: 53, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: udp, FromPort: 53, ToPort: 53, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: udp, FromPort: 123, ToPort: 123, CidrIp: 0.0.0.0/0 }
+      Tags: [{ Key: Name, Value: depthwise-no-inbound }]
+
+  # ---------------------------------------------------------------- buckets
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      VersioningConfiguration: { Status: Enabled }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-daily, Status: Enabled, Prefix: daily/, ExpirationInDays: 35, NoncurrentVersionExpiration: { NoncurrentDays: 7 } }
+  BackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt BackupBucket.Arn, !Sub "${BackupBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+  # Ops bundle: the compose file and scripts, uploaded by CI, read by the instance. Holds no secrets.
+  OpsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      LifecycleConfiguration:
+        Rules: [{ Id: expire-bundles, Status: Enabled, Prefix: ops/, ExpirationInDays: 30 }]
+
+  # ---------------------------------------------------------------- instance role
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }]
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: depthwise-host
+          PolicyDocument:
+            Statement:
+              - Sid: ReadOwnSecretsOnly
+                Effect: Allow
+                Action: ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/depthwise/prod*"
+              - Sid: DecryptViaSsmOnly
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition: { StringEquals: { "kms:ViaService": !Sub "ssm.${AWS::Region}.amazonaws.com" } }
+              - Sid: WriteOnlyBackups
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${BackupBucket.Arn}/daily/*"
+              - Sid: VerifyBackupExists
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${BackupBucket.Arn}/daily/*"
+              - Sid: ReadOpsBundle
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${OpsBucket.Arn}/ops/*"
+              - Sid: BackupHeartbeat
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition: { StringEquals: { "cloudwatch:namespace": Depthwise } }
+              - Sid: AgentMetrics
+                Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: "*"
+                Condition: { StringEquals: { "cloudwatch:namespace": CWAgent } }
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref InstanceRole] }
+
+  Instance:
+    Type: AWS::EC2::Instance
+    DependsOn: DefaultRoute
+    Properties:
+      ImageId: !Ref AmiSsmPath
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      DisableApiTermination: true
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+      Monitoring: true
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: !Ref Subnet
+          AssociatePublicIpAddress: true
+          GroupSet: [!Ref InstanceSg]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref RootVolumeGiB, Encrypted: true, DeleteOnTermination: false }
+      Tags:
+        - { Key: Name, Value: depthwise-prod }
+        - { Key: Backup, Value: daily }
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            # Bootstrap: runs once. Installs Docker and Compose, turns on automatic security updates, writes the
+            # non-secret host settings and the systemd units. No secrets and no application code are written here.
+            set -euxo pipefail
+            dnf -y install docker dnf-automatic amazon-cloudwatch-agent
+            sed -i 's/^apply_updates.*/apply_updates = yes/; s/^upgrade_type.*/upgrade_type = security/' /etc/dnf/automatic.conf
+            systemctl enable --now dnf-automatic.timer
+            install -d /usr/libexec/docker/cli-plugins
+            arch=$(uname -m)
+            curl -fsSL -o /usr/libexec/docker/cli-plugins/docker-compose "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-$arch"
+            if [ "$arch" = aarch64 ]; then want=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce; else want=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359; fi
+            echo "$want  /usr/libexec/docker/cli-plugins/docker-compose" | sha256sum -c -
+            chmod 755 /usr/libexec/docker/cli-plugins/docker-compose
+            install -d /etc/docker
+            printf '{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"5"},"no-new-privileges":true,"live-restore":true}\n' >/etc/docker/daemon.json
+            systemctl enable --now docker
+            install -d -m 755 /opt/depthwise /var/lib/depthwise /etc/depthwise
+            cat >/etc/depthwise/instance.env <<ENV
+            AWS_REGION=${REGION}
+            PARAM_PATH=/depthwise/prod
+            BACKUP_BUCKET=${BACKUP_BUCKET}
+            OPS_BUCKET=${OPS_BUCKET}
+            BACKUP_CERT_PARAM=/depthwise/prod-meta/BACKUP_CERT_PEM
+            REGISTRY_USER=${REGISTRY_USER}
+            REGISTRY_TOKEN_PARAM=/depthwise/prod-meta/GHCR_READ_TOKEN
+            CLOUDFLARED_IMAGE=${CLOUDFLARED_IMAGE}
+            ENV
+            chmod 644 /etc/depthwise/instance.env
+            cat >/etc/systemd/system/depthwise.service <<UNIT
+            [Unit]
+            Description=Depthwise stack
+            After=docker.service network-online.target
+            Requires=docker.service
+            ConditionPathExists=/var/lib/depthwise/images.env
+            [Service]
+            Type=oneshot
+            RemainAfterExit=yes
+            WorkingDirectory=/opt/depthwise
+            ExecStartPre=/opt/depthwise/fetch-secrets.sh
+            ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --env-file /var/lib/depthwise/images.env up -d
+            ExecStop=/usr/bin/docker compose -f docker-compose.prod.yml --env-file /var/lib/depthwise/images.env stop -t 30
+            TimeoutStartSec=300
+            [Install]
+            WantedBy=multi-user.target
+            UNIT
+            cat >/etc/systemd/system/depthwise-backup.service <<UNIT
+            [Unit]
+            Description=Depthwise nightly encrypted backup
+            ConditionPathExists=/opt/depthwise/backup.sh
+            [Service]
+            Type=oneshot
+            ExecStart=/opt/depthwise/backup.sh
+            UNIT
+            cat >/etc/systemd/system/depthwise-backup.timer <<UNIT
+            [Unit]
+            Description=Depthwise backup, 02:10 IST daily
+            [Timer]
+            OnCalendar=*-*-* 20:40:00
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+            UNIT
+            cat >/opt/aws-cw-agent.json <<'CW'
+            {"metrics":{"namespace":"CWAgent","append_dimensions":{"InstanceId":"${!aws:InstanceId}"},"metrics_collected":{"mem":{"measurement":["mem_used_percent"]},"disk":{"measurement":["disk_used_percent"],"resources":["/"],"drop_device":true}}}}
+            CW
+            /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws-cw-agent.json
+            systemctl daemon-reload
+            systemctl enable depthwise.service depthwise-backup.timer
+            systemctl start depthwise-backup.timer
+          - COMPOSE_VERSION: !Ref ComposeVersion
+            REGION: !Ref AWS::Region
+            BACKUP_BUCKET: !Ref BackupBucket
+            OPS_BUCKET: !Ref OpsBucket
+            REGISTRY_USER: !Ref RegistryUser
+            CLOUDFLARED_IMAGE: !Ref CloudflaredImage
+
+  # ---------------------------------------------------------------- snapshots
+  DlmRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement: [{ Effect: Allow, Principal: { Service: dlm.amazonaws.com }, Action: "sts:AssumeRole" }]
+      ManagedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole"]
+  SnapshotPolicy:
+    Type: AWS::DLM::LifecyclePolicy
+    Properties:
+      Description: depthwise daily EBS snapshots, 7 kept
+      State: ENABLED
+      ExecutionRoleArn: !GetAtt DlmRole.Arn
+      PolicyDetails:
+        ResourceTypes: [INSTANCE]
+        TargetTags: [{ Key: Backup, Value: daily }]
+        Schedules:
+          - Name: daily
+            CreateRule: { Interval: 24, IntervalUnit: HOURS, Times: ["20:00"] }
+            RetainRule: { Count: 7 }
+            CopyTags: true
+
+  # ---------------------------------------------------------------- GitHub OIDC deploy role
+  OidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakeOidc
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      ThumbprintList: [6938fd4d98bab03faadb97b34396831e3780aea1]
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: depthwise-deploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If [MakeOidc, !Ref OidcProvider, !Ref ExistingGitHubOidcProviderArn]
+            Action: "sts:AssumeRoleWithWebIdentity"
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                # Only a workflow running on the main branch of this one repository can become this role.
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: deploy-only
+          PolicyDocument:
+            Statement:
+              - Sid: RunTheDeployDocumentOnTheOneInstance
+                Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}"
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}"
+              - Sid: SeeCommandResult
+                Effect: Allow
+                Action: ["ssm:GetCommandInvocation", "ssm:ListCommandInvocations"]
+                Resource: "*"
+              - Sid: UploadOpsBundle
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${OpsBucket.Arn}/ops/*"
+
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Command
+      DocumentFormat: JSON
+      Name: depthwise-deploy
+      Content:
+        schemaVersion: "2.2"
+        description: Fetch the ops bundle, verify it, and deploy two images pinned by digest.
+        parameters:
+          ApiImage:
+            type: String
+            allowedPattern: "^ghcr\\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+          WebImage:
+            type: String
+            allowedPattern: "^ghcr\\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+          BundleKey:
+            type: String
+            allowedPattern: "^ops/[A-Za-z0-9._-]+\\.tar\\.gz$"
+          BundleSha256:
+            type: String
+            allowedPattern: "^[0-9a-f]{64}$"
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: "600"
+              runCommand:
+                - "set -euo pipefail"
+                - ". /etc/depthwise/instance.env"
+                - "tmp=$(mktemp -d)"
+                - "aws s3 cp --region \"$AWS_REGION\" \"s3://$OPS_BUCKET/{{ BundleKey }}\" \"$tmp/ops.tar.gz\" --only-show-errors"
+                - "echo \"{{ BundleSha256 }}  $tmp/ops.tar.gz\" | sha256sum -c -"
+                - "tar -xzf \"$tmp/ops.tar.gz\" -C /opt/depthwise --no-same-owner"
+                - "chown -R root:root /opt/depthwise && chmod 755 /opt/depthwise/*.sh"
+                - "rm -rf \"$tmp\""
+                - "/opt/depthwise/deploy.sh '{{ ApiImage }}' '{{ WebImage }}'"
+
+  # ---------------------------------------------------------------- alarms
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlarmEmail }]
+  StatusAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: EC2 status check failed (host or instance)
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+  CpuCreditAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsArm
+    Properties:
+      AlarmDescription: CPU credit balance low (burstable instance is running out of headroom)
+      Namespace: AWS/EC2
+      MetricName: CPUCreditBalance
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 20
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  MemAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Memory above 85 percent
+      Namespace: CWAgent
+      MetricName: mem_used_percent
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+  DiskAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Root disk above 80 percent
+      Namespace: CWAgent
+      MetricName: disk_used_percent
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }, { Name: path, Value: / }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+  BackupFreshnessAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: No successful backup for 26 hours
+      Namespace: Depthwise
+      MetricName: BackupSuccess
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 26
+      DatapointsToAlarm: 26
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+
+Outputs:
+  InstanceId: { Value: !Ref Instance }
+  DeployRoleArn: { Value: !GetAtt DeployRole.Arn, Description: "GitHub repo variable AWS_ROLE_ARN" }
+  OpsBucketName: { Value: !Ref OpsBucket, Description: "GitHub repo variable OPS_BUCKET" }
+  BackupBucketName: { Value: !Ref BackupBucket }
+  PublicIp: { Value: !GetAtt Instance.PublicIp, Description: "Only for the port check in blackbox.sh. Never publish it." }

@@ -21,6 +21,8 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
 COPY frontend frontend
 # An empty NEXT_PUBLIC_WS_URL must be unset, not "", so the app derives it from the API URL.
 RUN if [ -z "$NEXT_PUBLIC_WS_URL" ]; then unset NEXT_PUBLIC_WS_URL; fi; npm run build --workspace frontend
+# Source maps, test files and notes must never ship in the image (server maps sit under .next/server).
+RUN find /app/frontend/.next -type f \( -name '*.map' -o -name '*.test.*' -o -name '*.md' \) -not -path '*/node_modules/*' -delete
 
 # ---- Runtime: Next's standalone server, no node_modules install ----
 FROM node:${NODE_VERSION}-alpine AS runtime

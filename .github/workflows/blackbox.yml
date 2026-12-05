@@ -1,0 +1,42 @@
+name: Black-box check (live site)
+
+# Manual only. Runs business/deploy/scripts/blackbox.sh from a GitHub runner, so the result is not distorted by a
+# corporate TLS-inspecting proxy on a laptop and no port probing leaves the owner's machine.
+on:
+  workflow_dispatch:
+    inputs:
+      instance_ip:
+        description: "Instance public IP for the port check (stack output PublicIp). Leave empty to skip."
+        required: false
+        default: ""
+      ws_minutes:
+        description: "Minutes to hold a WebSocket open (0 to skip, 15 for the go-live check)"
+        required: false
+        default: "0"
+
+permissions: {}
+
+jobs:
+  blackbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+      - name: Run
+        env:
+          DOMAIN: ${{ vars.APP_DOMAIN }}
+          IP: ${{ inputs.instance_ip }}
+          WSMIN: ${{ inputs.ws_minutes }}
+        run: |
+          [ -n "$DOMAIN" ] || { echo "::error::Set the APP_DOMAIN repository variable first"; exit 1; }
+          args=()
+          [ -n "$IP" ] && args+=("$IP")
+          [ "${WSMIN:-0}" != "0" ] && args+=(--ws-minutes "$WSMIN")
+          bash business/deploy/scripts/blackbox.sh "https://app.$DOMAIN" "https://api.$DOMAIN" "${args[@]}"

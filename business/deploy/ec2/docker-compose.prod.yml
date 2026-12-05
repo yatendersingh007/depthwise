@@ -1,0 +1,62 @@
+# Production stack for the EC2 host. Run by /opt/depthwise/deploy.sh, never by hand with a build.
+#   images:  /var/lib/depthwise/images.env  (API_IMAGE, WEB_IMAGE, both pinned by digest)
+#   secrets: /run/depthwise/app.env         (tmpfs, written at boot from SSM Parameter Store)
+# There is no `ports:` anywhere: nothing listens on the host. cloudflared dials out to Cloudflare and
+# reaches web:3000 and api:4000 on the private compose network.
+name: depthwise
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: *logging
+
+services:
+  api:
+    <<: *hardening
+    image: ${API_IMAGE:?API_IMAGE is set by deploy.sh}
+    env_file: [/run/depthwise/app.env]
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      DATA_DIR: /data
+      TRUST_PROXY: "1"
+      LOG_REQUESTS: "1"
+      BACKUP_DIR: /data
+      BACKUP_RETAIN_DAYS: "7"
+    volumes: ["depthwise-data:/data"]
+    tmpfs: [/tmp]
+    # SIGTERM closes sockets and the database within 5 s; give it room before SIGKILL.
+    stop_grace_period: 30s
+    deploy: { resources: { limits: { memory: 900m } } }
+    networks: [internal]
+
+  web:
+    <<: *hardening
+    image: ${WEB_IMAGE:?WEB_IMAGE is set by deploy.sh}
+    environment: { NODE_ENV: production, PORT: "3000", HOSTNAME: 0.0.0.0, NEXT_TELEMETRY_DISABLED: "1" }
+    tmpfs: [/tmp, "/app/frontend/.next/cache"]
+    deploy: { resources: { limits: { memory: 500m } } }
+    networks: [internal]
+
+  cloudflared:
+    <<: *hardening
+    image: ${CLOUDFLARED_IMAGE:?CLOUDFLARED_IMAGE is set by deploy.sh}
+    # Remote-managed tunnel: the ingress rules (app host -> http://web:3000, api host -> http://api:4000) live in
+    # Cloudflare. TUNNEL_TOKEN comes from tunnel.env (its own file, so the app never sees it and cloudflared never sees app secrets). Metrics stay inside the container.
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:2000 run
+    env_file: [/run/depthwise/tunnel.env]
+    depends_on: [api, web]
+    deploy: { resources: { limits: { memory: 150m } } }
+    networks: [internal]
+
+networks:
+  internal: {}
+
+volumes:
+  depthwise-data:
