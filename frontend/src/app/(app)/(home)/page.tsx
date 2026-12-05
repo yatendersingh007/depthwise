@@ -41,7 +41,7 @@ import { getCanvasModes, indicatorsEditable, shownOrderLines, useCanvasModes } f
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { loadJson, onSaveFailed, saveJson } from "@/lib/storage";
 import { setTheme, useTheme } from "@/lib/theme";
-import { clampFocus, restoreLayoutFocus, storedObject } from "./workspace";
+import { clampFocus, restoreLayoutFocus, storedObject } from "../../workspace";
 import { WorkspaceProvider, type ChartHandle, type Workspace } from "@/lib/workspace";
 import {
   CHART_TYPES,

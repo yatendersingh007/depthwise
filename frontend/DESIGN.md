@@ -235,7 +235,7 @@ global, never remove it; async messages use `aria-live="polite"`; hit targets â‰
 
 ## 5. Extension points
 
-Features never edit `app/page.tsx` or `components/Chart.tsx`. Each feature lives in
+Features never edit `app/(app)/(home)/page.tsx` or `components/Chart.tsx`. Each feature lives in
 `src/features/<name>/` and registers UI from its own `index.ts`; the **only shared
 line** it adds is one import in `src/features/index.ts`:
 

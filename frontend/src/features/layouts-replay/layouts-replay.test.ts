@@ -283,7 +283,7 @@ describe("rewind feed isolation (a)", () => {
     expect(rewind.rewindOwnsCell(s, 1, "ETHUSDT")).toBe(false);
     expect(rewind.rewindOwnsCell({ ...s, phase: "selecting" }, 1, "BTCUSDT")).toBe(false); // still showing live candles
     expect(rewind.rewindOwnsCell(null, 1, "BTCUSDT")).toBe(false);
-    const page = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8");
+    const page = readFileSync(new URL("../../app/(app)/(home)/page.tsx", import.meta.url), "utf8");
     expect(page).toMatch(/orderLines=\{rewound \? NO_LINES/);
     expect(page).toMatch(/alerts=\{rewound \? NO_ALERTS/);
     expect(page).toMatch(/onOrderLineCancel=\{rewound \? ignoreLineEdit/);
@@ -423,7 +423,7 @@ describe("grids are open to everyone (e)", () => {
     expect(gridCount("8")).toBe(8);
     const menu = readFileSync(new URL("./layouts/LayoutsMenu.tsx", import.meta.url), "utf8");
     expect(menu).not.toMatch(/LockBadge|useEntitlement|overLimit|disabled=\{grid\.layout/);
-    const page = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8");
+    const page = readFileSync(new URL("../../app/(app)/(home)/page.tsx", import.meta.url), "utf8");
     expect(page).toMatch(/cellsFor\(layout, charts\)\.map/);
   });
 

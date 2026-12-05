@@ -507,6 +507,7 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `OKX_REST` / `OKX_WS` | `https://www.okx.com` / `wss://ws.okx.com:8443/ws/v5` |
 | `ENABLE_NONCOMMERCIAL_VENUES` (backend) / `NEXT_PUBLIC_ENABLE_NONCOMMERCIAL_VENUES` (frontend) | unset: Bybit and OKX are not served, offered or listed as plan sources (see below) |
 | `NEXT_PUBLIC_API_URL` (frontend) | `http://localhost:4000` |
+| `NEXT_PUBLIC_SITE_URL` (frontend, build time) | public address with no trailing slash: canonicals, `sitemap.xml`, `robots.txt`, `llms.txt`, structured data and share cards use it. A production build warns when it is unset or localhost; `REQUIRE_SITE_URL=1` makes that fail the build |
 | `FRONTEND_ORIGIN` | `http://localhost:3000` (comma-separated; CORS with credentials + CSRF origin check) |
 | `DATA_DIR` | `backend/data` |
 | `DB_PATH` | `$DATA_DIR/tradeview.db` |
@@ -664,3 +665,7 @@ reach. The app currently shows neither: `layout.attributionLogo` is off on both 
 
 The interface carries no data-source credit lines, no footer and no "powered by" text. Data sources and their
 terms are in `tradeview-research/data/PLAN.md` and the table under "Data provider keys" in [DEPLOY.md](DEPLOY.md).
+
+## Public pages and search
+
+The chart app is the home page (`/`). Beside it are server-rendered public pages that load no account request and none of the app's code: `/markets`, `/markets/[market]` and `/symbol/[symbol]` (built from the registry in `frontend/src/lib/seoMarkets.ts`: add a symbol there and its page, metadata, structured data, share card and sitemap line exist), plus the legal pages. In `frontend/src/app`, route groups keep this apart: `(app)` holds the app and the account pages under `AuthProvider`; `(public)` and `(legal)` sit outside it. Route groups add nothing to a URL, so `/` is still the app. `robots.ts`, `sitemap.ts` (only pages that may be indexed) and `llms.txt/route.ts` are generated from the same registry and `NEXT_PUBLIC_SITE_URL`. Titles, descriptions and canonicals come from `lib/seo.ts`; the product name and address come from `lib/site.ts`. Public pages never show a price. `/lab/report/*`, `/reset-password` and `/verify-email` stay noindex and are disallowed in `robots.txt`.

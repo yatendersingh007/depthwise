@@ -1,11 +1,12 @@
 import type { MetadataRoute } from "next";
+import { SITE } from "@/lib/site";
 
 /** Install metadata (home-screen name and the "Cut D" icons from public/brand). */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Depthwise",
-    short_name: "Depthwise",
-    description: "Charts for crypto, Indian markets and US stock perpetuals, with order flow and market depth.",
+    name: SITE.name,
+    short_name: SITE.name,
+    description: SITE.description,
     start_url: "/",
     display: "standalone",
     background_color: "#06070F",
