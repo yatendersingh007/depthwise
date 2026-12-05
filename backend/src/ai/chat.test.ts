@@ -7,15 +7,14 @@ import { authRouter } from "../auth/routes.js";
 import type { AppContext } from "../context.js";
 import { openDatabase } from "../db/index.js";
 import { createRepos } from "../db/repos/index.js";
-import { PLANS } from "../plans.js";
 import { fakeMarket, scriptedClient, type ScriptedTurn } from "../test/aiFakes.js";
 import { TestClient } from "../test/harness.js";
 import { EFFORT_UNSUPPORTED_NOTE, runChat, type ChatClient, type ChatEvent } from "./chat.js";
 import { aiRouter } from "./routes.js";
-import type { AiSettings } from "./settings.js";
+import { aiSettingsFromEnv, type AiSettings } from "./settings.js";
 import { SYSTEM_PROMPT } from "./prompt.js";
 
-const SETTINGS: AiSettings = { apiKey: "test", model: "claude-opus-5-5", effort: "medium", maxTurns: 4, maxTokens: 64_000, perMinute: 100 };
+const SETTINGS: AiSettings = { apiKey: "test", model: "claude-opus-5-5", effort: "medium", maxTurns: 4, maxTokens: 64_000, perMinute: 100, freeMaxTokens: 8000, freeMonthlyCap: 1000 };
 
 describe("runChat", () => {
   it("streams text, runs tools, and sends results back append-only", async () => {
@@ -158,16 +157,16 @@ describe("/api/ai", () => {
 
   it("reports status and requires sign-in to chat", async () => {
     const anon = await new TestClient(app.base).get("/api/ai/status");
-    expect(anon.body).toEqual({ enabled: true, signedIn: false, credits: null, byok: null });
+    expect(anon.body).toEqual({ enabled: true, signedIn: false, free: null, byok: null });
     const me = await c.get("/api/ai/status");
-    expect(me.body.credits).toMatchObject({ used: 0, limit: PLANS.free.limits.aiCreditsPerMonth });
+    expect(me.body.free).toEqual({ used: false, available: true, paused: false });
     // The model id is server configuration: never in the status payload.
     expect(me.body).not.toHaveProperty("model");
     expect(JSON.stringify(me.body)).not.toContain("claude");
     expect((await new TestClient(app.base).post("/api/ai/chat", BODY)).status).toBe(401);
   });
 
-  it("streams an answer as SSE and charges one credit", async () => {
+  it("streams an answer as SSE and spends the account's one free request", async () => {
     const res = await chat({
       messages: [{ role: "user", content: "Explain this move" }],
       context: { symbol: "btcusdt", interval: "1h", range: { from: 1_762_990_000 - (1_762_990_000 % 3600), to: 1_763_000_000 - (1_763_000_000 % 3600) } },
@@ -176,10 +175,10 @@ describe("/api/ai", () => {
     const events = parseSse(await res.text());
     expect(events.map((e) => e.event)).toEqual(["meta", "text", "done"]);
     expect(events[1].data.delta).toBe("**Up 2%** on volume.");
-    expect(events[2].data.credits.used).toBe(1);
-    // The meta event carries credits and which key answered, no model id.
-    expect(Object.keys(events[0].data)).toEqual(["credits", "using"]);
-    expect(events[0].data.using).toBe("plan");
+    expect(events[2].data.free).toEqual({ used: true, available: false, paused: false });
+    // The meta event carries the free-request state and which key answered, no model id.
+    expect(Object.keys(events[0].data)).toEqual(["free", "using"]);
+    expect(events[0].data.using).toBe("free");
 
     // The selected range's candles were read server-side into the context block.
     const userTurn = app.requests[0].messages.at(-1)!.content as { text: string }[];
@@ -224,15 +223,29 @@ describe("/api/ai", () => {
     expect(res.status).toBe(400);
   });
 
-  it("returns 402 when the monthly credits are used up", async () => {
-    const user = app.ctx.repos.users.findByEmail("trader@example.com")!;
-    const month = new Date().toISOString().slice(0, 7);
-    app.ctx.db
-      .prepare("INSERT INTO ai_usage (user_id, month, requests, updated_at) VALUES (?, ?, ?, ?)")
-      .run(user.id, month, PLANS.free.limits.aiCreditsPerMonth, Date.now());
+  it("answers once: the second request is a 402 that asks for the user's own key", async () => {
+    await (await chat()).text();
     const res = await chat();
     expect(res.status).toBe(402);
-    expect((await res.json()).code).toBe("credits_exhausted");
+    const body = await res.json();
+    expect(body).toMatchObject({ code: "free_used", free: { used: true, available: false }, byok: { present: false } });
+    expect(body.error).toBe("You've used your free AI answer. Connect your own key to keep asking.");
+    // Only one request ever reached the model.
+    expect(app.requests).toHaveLength(1);
+  });
+
+  it("is once per account: another account still has its own", async () => {
+    await (await chat()).text();
+    expect((await c.get("/api/ai/status")).body.free).toMatchObject({ used: true, available: false });
+    const other = new TestClient(app.base);
+    await other.register("other@example.com");
+    expect((await other.get("/api/ai/status")).body.free).toMatchObject({ used: false, available: true });
+  });
+
+  it("two requests at once spend the free request once", async () => {
+    const [a, b] = await Promise.all([chat(), chat()]);
+    expect([a.status, b.status].sort()).toEqual([200, 402]);
+    await Promise.all([a.text(), b.text()]);
   });
 });
 
@@ -248,14 +261,14 @@ describe("/api/ai without a key or with a tight rate limit", () => {
     await app.close();
   });
 
-  it("rate-limits per user and refunds the credit when the request fails before answering", async () => {
+  it("rate-limits per user and gives the free request back when the request fails before answering", async () => {
     const app = await startAiApp([], { perMinute: 1 });
     const c = new TestClient(app.base);
     await c.register();
-    // The scripted client has no turns, so the request fails before any text: credit refunded.
+    // The scripted client has no turns, so the request fails before any text: the free request is given back.
     const first = await fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: c.cookie }, body: JSON.stringify(BODY) });
     const events = parseSse(await first.text());
-    expect(events.at(-1)).toMatchObject({ event: "error", data: { code: "internal", credits: { used: 0 } } });
+    expect(events.at(-1)).toMatchObject({ event: "error", data: { code: "internal", free: { used: false, available: true } } });
     const second = await c.post("/api/ai/chat", BODY);
     expect(second.status).toBe(429);
     expect(second.headers.get("retry-after")).toBeTruthy();
@@ -302,5 +315,56 @@ describe("runChat effort", () => {
     const { client, sent } = refusingFirst(badRequest("messages: invalid"), [{ text: "never" }]);
     await expect(runChat({ client, settings: SETTINGS, messages: [{ role: "user", content: "Hi" }], deps: { market: fakeMarket() }, emit: () => undefined })).rejects.toBeInstanceOf(Anthropic.BadRequestError);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("the free request on the server's key is capped", () => {
+  it("is paused for everyone when the server-wide monthly cap is reached, and the account keeps its request", async () => {
+    const app = await startAiApp([{ text: "never sent" }], { freeMonthlyCap: 0 });
+    const c = new TestClient(app.base);
+    await c.register();
+    expect((await c.get("/api/ai/status")).body.free).toEqual({ used: false, available: false, paused: true });
+    const res = await c.post("/api/ai/chat", BODY);
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ code: "ai_paused", free: { used: false, paused: true } });
+    expect(res.body.error).toBe("The free AI answer is paused for now. Connect your own key to keep asking.");
+    expect(app.requests).toHaveLength(0);
+    // Nothing was spent: the account still has its request once the cap allows it again.
+    expect(app.ctx.db.prepare("SELECT ai_free_used_at AS at FROM users").get()).toEqual({ at: null });
+    await app.close();
+  });
+
+  it("counts answers across accounts against the cap", async () => {
+    const app = await startAiApp([{ text: "one" }, { text: "two" }], { freeMonthlyCap: 1 });
+    const a = new TestClient(app.base);
+    await a.register("a@example.com");
+    const run = (c: TestClient) => fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: c.cookie }, body: JSON.stringify(BODY) });
+    const first = await run(a);
+    expect(first.status).toBe(200);
+    await first.text();
+    const b = new TestClient(app.base);
+    await b.register("b@example.com");
+    expect((await run(b)).status).toBe(503);
+    await app.close();
+  });
+
+  it("caps one free answer's tokens (AI_FREE_MAX_TOKENS), not the user's own key", async () => {
+    const app = await startAiApp([{ text: "short" }], { freeMaxTokens: 2500 });
+    const c = new TestClient(app.base);
+    await c.register();
+    await (await fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: c.cookie }, body: JSON.stringify(BODY) })).text();
+    expect(app.requests[0]).toMatchObject({ max_tokens: 2500 });
+    await app.close();
+  });
+});
+
+describe("free request settings from the environment", () => {
+  it("defaults to 8000 tokens and 3000 free answers a month, and reads AI_FREE_MAX_TOKENS and AI_FREE_MONTHLY_CAP", () => {
+    expect(aiSettingsFromEnv({})).toMatchObject({ freeMaxTokens: 8000, freeMonthlyCap: 3000 });
+    expect(aiSettingsFromEnv({ AI_FREE_MAX_TOKENS: "4000", AI_FREE_MONTHLY_CAP: "500" })).toMatchObject({ freeMaxTokens: 4000, freeMonthlyCap: 500 });
+    // 0 pauses the free request; junk, tiny and huge values fall back or clamp.
+    expect(aiSettingsFromEnv({ AI_FREE_MONTHLY_CAP: "0" }).freeMonthlyCap).toBe(0);
+    expect(aiSettingsFromEnv({ AI_FREE_MONTHLY_CAP: "lots", AI_FREE_MAX_TOKENS: "12" })).toMatchObject({ freeMonthlyCap: 3000, freeMaxTokens: 8000 });
+    expect(aiSettingsFromEnv({ AI_FREE_MAX_TOKENS: "999999" }).freeMaxTokens).toBe(64_000);
   });
 });

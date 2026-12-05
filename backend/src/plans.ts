@@ -36,8 +36,6 @@ export interface PlanLimits {
   /** Server-side price alerts that fire while the browser is closed. */
   serverAlerts: number;
   webhooks: boolean;
-  /** AI assistant requests per calendar month. */
-  aiCreditsPerMonth: number;
   /** Days of stored order-flow (trades / depth) history. */
   orderFlowHistoryDays: number;
   portfolioBacktests: boolean;
@@ -69,7 +67,6 @@ export const PLANS: Record<PlanId, Plan> = {
       indicatorsPerChart: null,
       serverAlerts: 20,
       webhooks: false,
-      aiCreditsPerMonth: 25,
       orderFlowHistoryDays: 1,
       portfolioBacktests: false,
       stateKeys: 100,
@@ -87,7 +84,6 @@ export const PLANS: Record<PlanId, Plan> = {
       indicatorsPerChart: null,
       serverAlerts: 400,
       webhooks: true,
-      aiCreditsPerMonth: 1000,
       orderFlowHistoryDays: 90,
       portfolioBacktests: true,
       stateKeys: 500,

@@ -12,8 +12,12 @@ export interface AiSettings extends ChatSettings {
   provider?: string;
   /** Base URL for provider "custom" (OpenAI-compatible). */
   baseUrl?: string;
-  /** Chat requests per user per minute, on top of the monthly plan credits. */
+  /** Chat requests per user per minute. */
   perMinute: number;
+  /** Output tokens (reasoning included) one free request may spend on the server's key. */
+  freeMaxTokens: number;
+  /** Free requests the server answers in one UTC month, all accounts together. 0 pauses the free request. */
+  freeMonthlyCap: number;
 }
 
 /** Server model per provider when AI_MODEL is not set. Providers not listed need AI_MODEL. */
@@ -26,13 +30,19 @@ export const DEFAULT_SERVER_MODELS: Readonly<Record<string, string>> = {
 /**
  * Env: AI_PROVIDER (default anthropic), AI_API_KEY (falls back to ANTHROPIC_API_KEY for anthropic),
  * AI_BASE_URL (provider "custom" only), AI_MODEL (default per provider, see DEFAULT_SERVER_MODELS),
- * AI_EFFORT (default medium, Anthropic only), AI_RATE_PER_MINUTE (default 6). All of it is
+ * AI_EFFORT (default medium, Anthropic only), AI_RATE_PER_MINUTE (default 6). The server key answers only the
+ * one free request each account gets, so AI_API_KEY should be a separate key with a small prepaid balance
+ * (auto top-up off), AI_MODEL a cheap Flash-class model, AI_FREE_MAX_TOKENS (default 8000) the longest one
+ * answer may be and AI_FREE_MONTHLY_CAP (default 3000, 0 = paused) how many free answers a UTC month may
+ * serve across all accounts. All of it is
  * server-side configuration: none of these values (the model id included) is ever sent to the
  * browser by /api/ai/status or the chat stream.
  */
 export function aiSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): AiSettings {
   const effort = EFFORTS.find((e) => e === env.AI_EFFORT) ?? "medium";
   const perMinute = Number(env.AI_RATE_PER_MINUTE);
+  const freeMaxTokens = Number(env.AI_FREE_MAX_TOKENS);
+  const freeMonthlyCap = env.AI_FREE_MONTHLY_CAP === undefined || env.AI_FREE_MONTHLY_CAP.trim() === "" ? NaN : Number(env.AI_FREE_MONTHLY_CAP);
   const provider = (env.AI_PROVIDER || "anthropic").trim().toLowerCase();
   const apiKey = env.AI_API_KEY || (provider === "anthropic" ? env.ANTHROPIC_API_KEY : undefined) || undefined;
   return {
@@ -44,5 +54,7 @@ export function aiSettingsFromEnv(env: NodeJS.ProcessEnv = process.env): AiSetti
     maxTurns: 8,
     maxTokens: 64_000,
     perMinute: Number.isInteger(perMinute) && perMinute > 0 ? perMinute : 6,
+    freeMaxTokens: Number.isInteger(freeMaxTokens) && freeMaxTokens >= 1000 ? Math.min(freeMaxTokens, 64_000) : 8000,
+    freeMonthlyCap: Number.isInteger(freeMonthlyCap) && freeMonthlyCap >= 0 ? freeMonthlyCap : 3000,
   };
 }

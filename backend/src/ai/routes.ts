@@ -6,7 +6,6 @@ import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import type { Interval } from "../config.js";
 import type { AppContext } from "../context.js";
 import { validationError } from "../http/validation.js";
-import { limitsFor } from "../plans.js";
 import { createSecretBox, SECRET_REQUIREMENT } from "../security/secretBox.js";
 import {
   ANTHROPIC_KEY_RE,
@@ -23,6 +22,7 @@ import {
 } from "./byok.js";
 import { describeError, runChat, type ChatClient, type ChatEvent, type ChatResult, type Effort } from "./chat.js";
 import { marketDataFor, type MarketData } from "./marketData.js";
+import { authorizeUrl, connectStore, DEFAULT_CONNECT_MODEL, exchangeCode } from "./openrouterConnect.js";
 import { contextBlock, SYSTEM_PROMPT } from "./prompt.js";
 import { baseUrlProblem, guardedHttp, hostProblem, MAX_BASE_URL_LENGTH, systemResolver, type HttpTransport, type Resolver } from "./providers/netGuard.js";
 import { OPENAI_REASONING_MAX_TOKENS, runOpenAiChat, type Conversation } from "./providers/openaiCompat.js";
@@ -54,6 +54,8 @@ export interface AiRouterDeps {
   checkKey?: KeyChecker;
   /** Key checks per user (each makes one request to the provider). Default 5 per 10 minutes. */
   byokSaveLimit?: { windowMs: number; max: number };
+  /** Model a key from "Connect OpenRouter" starts on (default OPENROUTER_CONNECT_MODEL, else OpenRouter's router). */
+  connectModel?: string;
 }
 
 const effortField = z.string().trim().min(1).max(20).nullable().optional();
@@ -158,14 +160,15 @@ interface Resolved {
 type RunMessages = { anthropic: BetaMessageParam[]; neutral: Conversation };
 
 /**
- * GET  /api/ai/status  feature availability and the caller's monthly credits. The server's model id
- *                      is server configuration and is never sent to the browser.
+ * GET  /api/ai/status  feature availability and whether the caller still has their one free request. The
+ *                      server's model id is server configuration and is never sent to the browser.
  * POST /api/ai/chat    { messages, context } → text/event-stream of meta, text, tool, proposal,
- *                      notice, then done or error. One credit per request (refunded if the
- *                      request fails before any answer text).
- *                      Answers with the user's own key (below) spend no credit; meta says which
- *                      was used ("plan" or "own_key", with the provider and the user's own model),
- *                      and done carries the provider's token usage for own-key answers.
+ *                      notice, then done or error. Each account gets ONE free request, for life, on the
+ *                      server's key (given back if the request fails before any answer text). After that
+ *                      only the user's own key answers (below); meta says which was used ("free" or
+ *                      "own_key", with the provider and the user's own model), and done carries the
+ *                      provider's token usage for own-key answers. 402 free_used: the free request is
+ *                      spent and there is no key; 503 ai_paused: the server-wide free cap is reached.
  * POST /api/ai/feedback { answerId, rating: "helpful" | "wrong" | null, symbol?, interval?, tools? }
  *                      → 204. One rating per user and answer; no question or answer text is stored.
  *
@@ -183,8 +186,13 @@ type RunMessages = { anthropic: BetaMessageParam[]; neutral: Conversation };
  *                            effort is one of the provider's `efforts` or null for its default.
  * DELETE /api/ai/byok[/:provider] → 204
  *
- * Routing: "always use my key" → the user's active key. Otherwise a plan credit and the server's key
- * while credits remain, then the user's key. A failing user key is reported in the stream and
+ * POST /api/ai/openrouter/connect  → { url }: "Connect OpenRouter" (OAuth with PKCE). The verifier stays on the
+ *                      server for 10 minutes; the user approves at OpenRouter and comes back to
+ * GET  /api/ai/openrouter/callback?code&state  → the code is traded for a key owned by the user's OpenRouter
+ *                      account, saved encrypted like any key, then a redirect to the app (?ai=connected).
+ *
+ * Routing: "always use my key" → the user's active key. Otherwise the free request on the server's key
+ * while the account still has it, then the user's key. A failing user key is reported in the stream and
  * recorded; the request is never retried on the server's key.
  */
 /** A problem with an effort for a provider: it must be one the provider takes (or null for its default). */
@@ -215,7 +223,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   const customAllowed = deps.allowCustomBaseUrl ?? customBaseUrlAllowed();
   const market = deps.market ?? marketDataFor(ctx.db);
 
-  // ---- The server's own key (plan credits): Anthropic via the SDK, or any OpenAI-compatible preset ----
+  // ---- The server's own key (the one free request): Anthropic via the SDK, or any OpenAI-compatible preset ----
   const serverPreset = providerPreset(settings.provider ?? "anthropic");
   const client: ChatClient | null =
     deps.client ?? (settings.apiKey && serverPreset?.kind === "anthropic" ? new Anthropic({ apiKey: settings.apiKey }) : null);
@@ -230,25 +238,25 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
           headers: serverPreset.headers,
           streamUsage: serverPreset.streamUsage,
           maxTokensParam: serverPreset.maxTokensParam,
-          // Reasoning models spend thinking tokens from the same limit, so the server key gets the full budget.
-          maxTokens: settings.maxTokens,
+          // Reasoning models spend thinking tokens from the same limit: the ceiling for the one free request.
+          maxTokens: settings.freeMaxTokens,
           extraBody: serverPreset.extraBody,
           effort: serverEffortBody(serverPreset, settings.effort),
         }
       : null;
-  /** Whether plan credits can be answered on the server's key. */
+  /** Whether the free request can be answered on the server's key. */
   const serverReady = client !== null || serverTarget !== null;
   if (settings.apiKey && !serverReady) {
     console.warn(
       `[ai] AI_PROVIDER "${settings.provider}" can't be used for the server key` +
         (!serverPreset ? " (unknown provider)" : !settings.model ? " (set AI_MODEL)" : !serverBaseUrl ? " (set AI_BASE_URL)" : "") +
-        "; plan credits are off.",
+        "; the free request is off.",
     );
   }
   /** Answers one request on the server's key. */
   const runServer = (m: RunMessages, emit: (e: ChatEvent) => void, signal: AbortSignal): Promise<ChatResult> =>
     client
-      ? runChat({ client, settings, messages: m.anthropic, deps: { market }, emit, signal })
+      ? runChat({ client, settings: { ...settings, maxTokens: settings.freeMaxTokens }, messages: m.anthropic, deps: { market }, emit, signal })
       : runOpenAiChat({ transport: http, target: serverTarget!, conversation: m.neutral, maxTurns: settings.maxTurns, deps: { market }, emit, signal });
   const usage = aiUsageRepo(ctx.db);
   const feedback = aiFeedbackRepo(ctx.db);
@@ -268,13 +276,22 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
   /** Whether this user has a usable own key on file (encryption configured and a key active). */
   const hasOwnKey = (userId: string) => byok.available && byok.summary(userId).present;
 
+  /** The server-wide monthly cap on free answers is reached: the free request is paused for everyone. */
+  const freePaused = () => usage.servedInMonth() >= settings.freeMonthlyCap;
+  /** What the browser needs to know about the account's one free request. */
+  const freeView = (userId: string) => {
+    const used = usage.free(userId).used;
+    const paused = serverReady && !used && freePaused();
+    return { used, available: serverReady && !used && !paused, paused };
+  };
+
   router.get("/status", optionalAuth, (req, res) => {
     const user = req.user;
     const own = user ? byok.summary(user.id) : null;
     res.json({
       enabled: serverReady || (user ? hasOwnKey(user.id) : false),
       signedIn: Boolean(user),
-      credits: user ? usage.credits(user.id, limitsFor(user.plan).aiCreditsPerMonth) : null,
+      free: user ? freeView(user.id) : null,
       byok: user && own ? { available: byok.available, present: own.present, alwaysUse: own.alwaysUse, provider: own.providerLabel } : null,
     });
   });
@@ -495,12 +512,13 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       res.status(429).json({ error: "You're sending requests too quickly. Wait a few seconds.", code: "rate_limited" });
       return;
     }
-    const limit = limitsFor(user.plan).aiCreditsPerMonth;
     const own = byok.load(user.id);
-    // Which key answers: the user's own when they always want it (or the server has none), else a
-    // plan credit on the server's key, else the user's own key once the credits are used up.
+    // Which key answers: the user's own when they always want it (or the server has none), else the
+    // account's one free request on the server's key, else the user's own key once it is spent.
     let month: string | null = null;
-    if (serverReady && !own?.alwaysUse) month = usage.tryConsume(user.id, limit);
+    const freeSpent = usage.free(user.id).used;
+    const paused = serverReady && !freeSpent && freePaused();
+    if (serverReady && !own?.alwaysUse && !paused) month = usage.tryConsume(user.id);
     const runOwn = !month && own ? ownRunner(own) : null;
     if (!month && !runOwn) {
       if (own) {
@@ -513,15 +531,24 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
         res.status(503).json({ error: "Your saved API key can't be used. Add it again in Settings → AI.", code: "byok_unreadable" });
         return;
       }
+      if (paused) {
+        res.status(503).json({
+          error: "The free AI answer is paused for now. Connect your own key to keep asking.",
+          code: "ai_paused",
+          free: freeView(user.id),
+          byok: { available: byok.available, present: byok.summary(user.id).present },
+        });
+        return;
+      }
       res.status(402).json({
-        error: "You've used this month's AI credits.",
-        code: "credits_exhausted",
-        credits: usage.credits(user.id, limit),
+        error: "You've used your free AI answer. Connect your own key to keep asking.",
+        code: "free_used",
+        free: freeView(user.id),
         byok: { available: byok.available, present: byok.summary(user.id).present },
       });
       return;
     }
-    const using = month ? "plan" : "own_key";
+    const using = month ? "free" : "own_key";
 
     const { symbol, interval } = body.context;
     // The selected range wins; the visible bars are read only when nothing is selected.
@@ -543,7 +570,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     const heartbeat = setInterval(() => res.write(": ping\n\n"), HEARTBEAT_MS);
 
     let answered = false;
-    // Tool rounds are model work that was paid for (and market data that was fetched), so they spend the credit too.
+    // Tool rounds are model work that was paid for (and market data that was fetched), so they spend the free request too.
     let worked = false;
     const emit = (e: ChatEvent) => {
       if (e.type === "text") answered = true;
@@ -555,7 +582,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     const ownPreset = !month && own ? usablePreset(own.provider) : undefined;
     const ownEffort = ownPreset && own ? usableEffort(ownPreset, own.effort) : null;
     const ownMeta = !month && own ? { provider: own.label, ...(own.model ? { model: own.model } : {}), ...(ownEffort ? { effort: ownEffort } : {}) } : {};
-    sse(res, "meta", { credits: usage.credits(user.id, limit), using, ...ownMeta });
+    sse(res, "meta", { free: freeView(user.id), using, ...ownMeta });
     const context = contextBlock(body.context, range, visible);
     try {
       let result: ChatResult;
@@ -567,28 +594,67 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
         byok.markUsed(user.id, own!.provider);
       }
       const ownUsage = !month && result.inputTokens + result.outputTokens > 0 ? { usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens } } : {};
-      sse(res, "done", { stopReason: result.stopReason, credits: usage.credits(user.id, limit), ...ownUsage });
+      sse(res, "done", { stopReason: result.stopReason, free: freeView(user.id), ...ownUsage });
     } catch (err) {
-      // A credit comes back only when the provider failed before doing any work. A client that
+      // The free request comes back only when the provider failed before doing any work. A client that
       // disconnects mid-request (thinking, or between tool rounds) has still used the model.
       if (month && !answered && !worked && !abort.signal.aborted) usage.refund(user.id, month);
       if (!abort.signal.aborted) {
         if (month) {
           const failure = describeError(err);
           if (failure.code === "internal" || failure.code === "ai_misconfigured") console.error("[ai]", err);
-          sse(res, "error", { ...failure, credits: usage.credits(user.id, limit) });
+          sse(res, "error", { ...failure, free: freeView(user.id) });
         } else {
           // The user's own key failed: say so, keep it on the key's record, never retry on the server key.
           const failure = ownKeyFailure(err, own!.label, own!.key);
           if (failure.record) byok.markFailed(user.id, own!.provider, failure.message, Date.now(), own!.key);
           // Only our own bugs are logged, and only as redacted text (an error object could carry request details).
           else console.error("[ai] own-key request failed:", redactKeys(err instanceof Error ? (err.stack ?? err.message) : String(err), own!.key));
-          sse(res, "error", { code: failure.code, message: redactKeys(failure.message, own!.key), using, ...ownMeta, credits: usage.credits(user.id, limit) });
+          sse(res, "error", { code: failure.code, message: redactKeys(failure.message, own!.key), using, ...ownMeta, free: freeView(user.id) });
         }
       }
     } finally {
       clearInterval(heartbeat);
       res.end();
+    }
+  });
+
+  // ---- Connect OpenRouter (OAuth with PKCE): the user's own OpenRouter account pays, we never hold the money ----
+
+  const connects = connectStore();
+  const connectModel = deps.connectModel ?? (process.env.OPENROUTER_CONNECT_MODEL?.trim() || DEFAULT_CONNECT_MODEL);
+  const connectLimiter = slidingWindow(10 * 60_000, 10);
+  const appHome = (result: "connected" | "failed") => `${ctx.frontendOrigins[0] ?? ctx.publicApiUrl}/?ai=${result === "connected" ? "connected" : "connect_failed"}`;
+
+  router.post("/openrouter/connect", requireAuth, (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const user = currentUser(req);
+    if (!byok.available) return void unavailable(res);
+    const wait = connectLimiter.take(user.id);
+    if (wait > 0) {
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil(wait / 1000))));
+      return void fail(res, { status: 429, error: "Too many tries. Wait a few minutes.", code: "rate_limited" });
+    }
+    const { state, challenge } = connects.start(user.id);
+    const callback = `${ctx.publicApiUrl}/api/ai/openrouter/callback?${new URLSearchParams({ state })}`;
+    res.json({ url: authorizeUrl(callback, challenge) });
+  });
+
+  router.get("/openrouter/callback", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const { code, state } = req.query;
+    // The state is a one-time secret that was bound to an account when the connect started.
+    const pending = typeof state === "string" ? connects.take(state) : null;
+    if (!pending || typeof code !== "string" || code.length === 0 || code.length > 600) return void res.redirect(appHome("failed"));
+    try {
+      const key = await exchangeCode(http, code, pending.verifier);
+      if (!key) return void res.redirect(appHome("failed"));
+      byok.save(pending.userId, { provider: "openrouter", label: "OpenRouter (connected)", baseUrl: null, model: connectModel, effort: null, key });
+      res.redirect(appHome("connected"));
+    } catch (err) {
+      // Never log the error object: it could carry the request body (the code and verifier).
+      console.error("[ai] OpenRouter connect failed:", err instanceof Error ? err.name : "error");
+      res.redirect(appHome("failed"));
     }
   });
 

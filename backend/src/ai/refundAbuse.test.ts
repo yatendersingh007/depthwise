@@ -13,7 +13,7 @@ import type { ChatClient, ChatStream } from "./chat.js";
 import { aiRouter } from "./routes.js";
 import type { AiSettings } from "./settings.js";
 
-const SETTINGS: AiSettings = { apiKey: "test", model: "claude-opus-5-5", effort: "medium", maxTurns: 4, maxTokens: 64_000, perMinute: 100 };
+const SETTINGS: AiSettings = { apiKey: "test", model: "claude-opus-5-5", effort: "medium", maxTurns: 4, maxTokens: 64_000, perMinute: 100, freeMaxTokens: 8000, freeMonthlyCap: 1000 };
 const BODY = { messages: [{ role: "user", content: "Explain this move" }], context: { symbol: "BTCUSDT", interval: "1h" } };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -93,37 +93,37 @@ async function chatAndAbort(app: Awaited<ReturnType<typeof start>>, firstThinkin
   await sleep(100);
 }
 
-describe("AI credits and aborted requests", () => {
-  it("keeps the credit when the client disconnects while the model is still thinking", async () => {
+describe("the free AI request and aborted requests", () => {
+  it("keeps the free request when the client disconnects while the model is still thinking", async () => {
     const model = slowModel(["think"]);
     const app = await start(model.client);
     await chatAndAbort(app, model.firstThinking);
     expect(app.used()).toBe(1);
   });
 
-  it("keeps the credit when the client disconnects after a tool round already ran", async () => {
+  it("keeps the free request when the client disconnects after a tool round already ran", async () => {
     const model = slowModel(["tool", "think"]);
     const app = await start(model.client);
     await chatAndAbort(app, model.firstThinking);
     expect(app.used()).toBe(1);
   });
 
-  it("keeps the credit when the provider fails after a tool round already ran", async () => {
+  it("keeps the free request when the provider fails after a tool round already ran", async () => {
     const app = await start(slowModel(["tool", "fail"]).client);
     const res = await fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: app.c.cookie }, body: JSON.stringify(BODY) });
     await res.text();
     expect(app.used()).toBe(1);
   });
 
-  it("still refunds the credit when the provider fails before any work was done", async () => {
+  it("still gives the free request back when the provider fails before any work was done", async () => {
     const app = await start(slowModel(["fail"]).client);
     const res = await fetch(`${app.base}/api/ai/chat`, { method: "POST", headers: { "content-type": "application/json", cookie: app.c.cookie }, body: JSON.stringify(BODY) });
     await res.text();
     expect(app.used()).toBe(0);
   });
 
-  // Security validation lead 16: aborting before the first text is no way around the per minute limit or the credit.
-  it("keeps every credit for repeated aborts and still answers 429 beyond the per minute limit", async () => {
+  // Security validation lead 16: aborting before the first text is no way around the per minute limit or the free request.
+  it("keeps the free request after an abort (no second try) and still answers 429 beyond the per minute limit", async () => {
     const model = slowModel(["think", "think", "think"]);
     const app = await start(model.client, { ...SETTINGS, perMinute: 2 });
     const post = async (abortAfterMs: number) => {
@@ -137,8 +137,9 @@ describe("AI credits and aborted requests", () => {
       return 200;
     };
     expect(await post(50)).toBe(200);
-    expect(await post(50)).toBe(200);
+    // The aborted request used the model, so the account's one free request is gone: no second try.
+    expect(await post(50)).toBe(402);
     expect(await post(50)).toBe(429);
-    expect(app.used()).toBe(2);
+    expect(app.used()).toBe(1);
   });
 });

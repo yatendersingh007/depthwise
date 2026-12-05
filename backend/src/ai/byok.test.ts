@@ -7,12 +7,11 @@ import { authRouter } from "../auth/routes.js";
 import type { AppContext } from "../context.js";
 import { openDatabase } from "../db/index.js";
 import { createRepos } from "../db/repos/index.js";
-import { PLANS } from "../plans.js";
 import { createSecretBox } from "../security/secretBox.js";
 import { fakeMarket, scriptedClient } from "../test/aiFakes.js";
 import { TestClient } from "../test/harness.js";
 import { byokRepo, keyCheckFailure, ownKeyFailure, redactKeys, type KeyCheck, type KeyTarget } from "./byok.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { loadMigrations, migrate } from "../db/migrate.js";
 import { fakeTransport, textCompletion } from "../test/providerFakes.js";
@@ -24,7 +23,7 @@ import { aiSettingsFromEnv, type AiSettings } from "./settings.js";
 
 const SECRET = "byok-test-secret-byok-test-secret-0123456789";
 const USER_KEY = "sk-ant-api03-userOwnKeyAbcdefghijklmnopqrstuvwxyz0123456789-WXyz";
-const SETTINGS: AiSettings = { apiKey: "server-key", model: "claude-opus-5-5", effort: "medium", maxTurns: 4, maxTokens: 64_000, perMinute: 100 };
+const SETTINGS: AiSettings = { apiKey: "server-key", model: "claude-opus-5-5", effort: "medium", maxTurns: 4, maxTokens: 64_000, perMinute: 100, freeMaxTokens: 8000, freeMonthlyCap: 1000 };
 const BODY = { messages: [{ role: "user", content: "Explain this move" }], context: { symbol: "BTCUSDT", interval: "1h" } };
 
 const apiError = (status: number) => Anthropic.APIError.generate(status, { type: "error", error: { type: "x", message: "nope" } }, "nope", new Headers());
@@ -144,13 +143,12 @@ const chat = async (app: App, c: TestClient) => {
   return { status: res.status, text, events: res.headers.get("content-type")?.includes("event-stream") ? parseSse(text) : [], body: res.headers.get("content-type")?.includes("json") ? JSON.parse(text) : null };
 };
 
-const useAllCredits = (app: App, userId: string) =>
-  app.ctx.db
-    .prepare("INSERT INTO ai_usage (user_id, month, requests, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, month) DO UPDATE SET requests = excluded.requests")
-    .run(userId, new Date().toISOString().slice(0, 7), PLANS.free.limits.aiCreditsPerMonth, Date.now());
+/** The account has spent its one free AI request. */
+const useFreeRequest = (app: App, userId: string) => app.ctx.db.prepare("UPDATE users SET ai_free_used_at = ? WHERE id = ?").run(Date.now(), userId);
 
-const creditsUsed = (app: App, userId: string) =>
-  Number((app.ctx.db.prepare("SELECT requests FROM ai_usage WHERE user_id = ?").get(userId) as { requests?: number } | undefined)?.requests ?? 0);
+/** 1 once the account's free request is spent, else 0. */
+const freeUsed = (app: App, userId: string) =>
+  app.ctx.db.prepare("SELECT ai_free_used_at AS at FROM users WHERE id = ?").get(userId)?.at == null ? 0 : 1;
 
 describe("BYOK storage", () => {
   it("round-trips the key through AES-256-GCM, bound to its user", () => {
@@ -313,44 +311,44 @@ describe("/api/ai/chat routing with an own key", () => {
   let app: App;
   afterEach(() => app.close());
 
-  it("uses plan credits and the server key while credits remain", async () => {
+  it("uses the free request and the server key while the account still has it", async () => {
     app = await startApp();
     const { c, user } = await signedIn(app);
     await c.put("/api/ai/byok", { apiKey: USER_KEY });
     const res = await chat(app, c);
     expect(res.events.map((e) => e.event)).toEqual(["meta", "text", "done"]);
-    expect(res.events[0].data.using).toBe("plan");
+    expect(res.events[0].data.using).toBe("free");
     expect(res.events[1].data.delta).toBe("Server answer.");
     expect(app.serverRequests).toHaveLength(1);
     expect(app.ownKeys).toEqual([]);
-    expect(creditsUsed(app, user.id)).toBe(1);
+    expect(freeUsed(app, user.id)).toBe(1);
   });
 
-  it("switches to the user's key once credits are used up, spending no credits", async () => {
+  it("switches to the user's key once the free request is used", async () => {
     app = await startApp();
     const { c, user } = await signedIn(app);
     await c.put("/api/ai/byok", { apiKey: USER_KEY });
-    useAllCredits(app, user.id);
+    useFreeRequest(app, user.id);
     const res = await chat(app, c);
     expect(res.events.map((e) => e.event)).toEqual(["meta", "text", "done"]);
     expect(res.events[0].data.using).toBe("own_key");
     expect(res.events[1].data.delta).toBe("Own-key answer.");
     expect(app.ownKeys).toEqual([USER_KEY]);
     expect(app.serverRequests).toHaveLength(0);
-    expect(creditsUsed(app, user.id)).toBe(PLANS.free.limits.aiCreditsPerMonth);
+    expect(freeUsed(app, user.id)).toBe(1);
     // Same model and settings as the server's; nothing about the model reaches the browser.
     expect(app.ownRequests[0].model).toBe(SETTINGS.model);
     expect(res.text).not.toContain("claude");
     expect((await c.get("/api/ai/byok")).body.lastUsedAt).toBeGreaterThan(0);
   });
 
-  it("offers a key in the 402 when credits are used up and there is none", async () => {
+  it("offers a key in the 402 when the free request is used and there is none", async () => {
     app = await startApp();
     const { c, user } = await signedIn(app);
-    useAllCredits(app, user.id);
+    useFreeRequest(app, user.id);
     const res = await chat(app, c);
     expect(res.status).toBe(402);
-    expect(res.body).toMatchObject({ code: "credits_exhausted", byok: { available: true, present: false } });
+    expect(res.body).toMatchObject({ code: "free_used", byok: { available: true, present: false } });
   });
 
   it("always uses the user's key when they ask for it", async () => {
@@ -362,7 +360,7 @@ describe("/api/ai/chat routing with an own key", () => {
     expect(res.events[0].data.using).toBe("own_key");
     expect(app.serverRequests).toHaveLength(0);
     expect(app.ownKeys).toEqual([USER_KEY]);
-    expect(creditsUsed(app, user.id)).toBe(0);
+    expect(freeUsed(app, user.id)).toBe(0);
   });
 
   it("answers with the user's key when the server has none", async () => {
@@ -386,13 +384,13 @@ describe("/api/ai/chat routing with an own key", () => {
       app = await startApp({ own: () => failingClient(apiError(status)) });
       const { c, user } = await signedIn(app);
       await c.put("/api/ai/byok", { apiKey: USER_KEY });
-      useAllCredits(app, user.id);
+      useFreeRequest(app, user.id);
       const res = await chat(app, c);
       const last = res.events.at(-1)!;
       expect(last.event).toBe("error");
       expect(last.data).toMatchObject({ code, using: "own_key", message: expect.stringContaining(`HTTP ${status}`) });
       expect(app.serverRequests).toHaveLength(0);
-      expect(creditsUsed(app, user.id)).toBe(PLANS.free.limits.aiCreditsPerMonth);
+      expect(freeUsed(app, user.id)).toBe(1);
       const after = (await c.get("/api/ai/byok")).body;
       expect(after.lastError).toContain(`HTTP ${status}`);
       expect(after.lastErrorAt).toBeGreaterThan(0);
@@ -418,7 +416,7 @@ describe("/api/ai/chat routing with an own key", () => {
       keep(await c.put("/api/ai/byok", { apiKey: USER_KEY }));
       keep(await c.get("/api/ai/byok"));
       keep(await c.get("/api/ai/status"));
-      useAllCredits(app, user.id);
+      useFreeRequest(app, user.id);
       bodies.push((await chat(app, c)).text);
       bodies.push((await chat(app, c)).text);
       keep(await c.get("/api/ai/byok"));
@@ -449,7 +447,7 @@ describe("BYOK with an unreadable saved key", () => {
     const res = await chat(app, c);
     expect(res.status).toBe(503);
     expect(res.body.code).toBe("byok_unreadable");
-    expect(creditsUsed(app, user.id)).toBe(0);
+    expect(freeUsed(app, user.id)).toBe(0);
     expect((await c.get("/api/ai/byok")).body.lastError).toMatch(/Add your key again/);
   });
 });
@@ -577,13 +575,13 @@ describe("/api/ai/chat with an OpenAI-compatible key", () => {
     return { c, user, requests: fake.requests };
   }
 
-  it("uses plan credits first, then the user's provider, spending no credits and naming it", async () => {
+  it("uses the free request first, then the user's provider, and names it", async () => {
     const { c, user, requests } = await withOpenRouter(() => ({ body: textCompletion("Own provider answer.", { usage: { prompt_tokens: 120, completion_tokens: 30 } }) }));
     const plan = await chat(app, c);
-    expect(plan.events[0].data).toEqual({ credits: expect.any(Object), using: "plan" });
+    expect(plan.events[0].data).toEqual({ free: expect.any(Object), using: "free" });
     expect(requests).toHaveLength(0);
 
-    useAllCredits(app, user.id);
+    useFreeRequest(app, user.id);
     const own = await chat(app, c);
     expect(own.events.map((e) => e.event)).toEqual(["meta", "text", "text", "done"]);
     expect(own.events[0].data).toMatchObject({ using: "own_key", provider: "OpenRouter", model: "acme/model-1" });
@@ -592,7 +590,7 @@ describe("/api/ai/chat with an OpenAI-compatible key", () => {
     expect(requests[0].url).toBe("https://openrouter.ai/api/v1/chat/completions");
     expect(requests[0].headers.authorization).toBe(`Bearer ${OR_KEY}`);
     expect(app.serverRequests).toHaveLength(1);
-    expect(creditsUsed(app, user.id)).toBe(PLANS.free.limits.aiCreditsPerMonth);
+    expect(freeUsed(app, user.id)).toBe(1);
     expect(own.text).not.toContain(SETTINGS.model);
   });
 
@@ -603,14 +601,14 @@ describe("/api/ai/chat with an OpenAI-compatible key", () => {
     expect(res.events[0].data.using).toBe("own_key");
     expect(requests).toHaveLength(1);
     expect(app.serverRequests).toHaveLength(0);
-    expect(creditsUsed(app, user.id)).toBe(0);
+    expect(freeUsed(app, user.id)).toBe(0);
     // No usage reported by the provider: none is shown.
     expect(res.events.at(-1)!.data.usage).toBeUndefined();
   });
 
   it("reports a failing provider key, redacted, and never falls back to the server key", async () => {
     const { c, user } = await withOpenRouter(() => ({ status: 401, body: JSON.stringify({ error: { message: `Invalid key ${OR_KEY}`, code: 401 } }) }));
-    useAllCredits(app, user.id);
+    useFreeRequest(app, user.id);
     const res = await chat(app, c);
     const last = res.events.at(-1)!;
     expect(last.event).toBe("error");
@@ -626,7 +624,7 @@ describe("/api/ai/chat with an OpenAI-compatible key", () => {
     const { c, user } = await withOpenRouter((req) =>
       req.json?.tools ? { status: 404, body: JSON.stringify({ error: { message: "No endpoints found that support tool use." } }) } : { body: textCompletion("Plain answer.") },
     );
-    useAllCredits(app, user.id);
+    useFreeRequest(app, user.id);
     const res = await chat(app, c);
     expect(res.events.map((e) => e.event)).toEqual(["meta", "notice", "text", "text", "done"]);
     expect(res.events[1].data.message).toMatch(/chart actions .* are unavailable/);
@@ -636,7 +634,7 @@ describe("/api/ai/chat with an OpenAI-compatible key", () => {
     app = await startApp({ check: okModels(["claude-own-pick"]) });
     const { c, user } = await signedIn(app);
     await c.put("/api/ai/byok", { provider: "anthropic", apiKey: USER_KEY, model: "claude-own-pick" });
-    useAllCredits(app, user.id);
+    useFreeRequest(app, user.id);
     const res = await chat(app, c);
     expect(res.events[0].data).toMatchObject({ using: "own_key", provider: "Anthropic", model: "claude-own-pick" });
     expect(app.ownRequests[0].model).toBe("claude-own-pick");
@@ -799,7 +797,7 @@ describe("/api/ai/chat with an own key's effort", () => {
     app = await startApp({ http: fake.transport, serverSettings: { provider: "isoquant", model: "glm-5.3-flash", effort: "medium" } });
     const { c } = await signedIn(app);
     await chat(app, c);
-    expect(fake.requests[0].json).toMatchObject({ reasoning_effort: "high", max_tokens: SETTINGS.maxTokens });
+    expect(fake.requests[0].json).toMatchObject({ reasoning_effort: "high", max_tokens: SETTINGS.freeMaxTokens });
   });
 });
 
@@ -872,13 +870,13 @@ describe("server key on an OpenAI-compatible provider (Novita GLM-5.3)", () => {
     expect(aiSettingsFromEnv({ AI_PROVIDER: "novita", AI_API_KEY: "k", AI_MODEL: "zai-org/glm-5.3-flash" }).model).toBe("zai-org/glm-5.3-flash");
   });
 
-  it("answers plan credits on Novita with the server key, spends a credit, and never names the model", async () => {
+  it("answers the free request on Novita with the server key and never names the model", async () => {
     const fake = fakeTransport(() => ({ body: textCompletion("GLM answer.", { usage: { prompt_tokens: 50, completion_tokens: 10 } }) }));
     app = await startApp({ http: fake.transport, serverSettings: NOVITA });
     const { c, user } = await signedIn(app);
     expect((await c.get("/api/ai/status")).body.enabled).toBe(true);
     const res = await chat(app, c);
-    expect(res.events[0].data).toEqual({ credits: expect.any(Object), using: "plan" });
+    expect(res.events[0].data).toEqual({ free: expect.any(Object), using: "free" });
     expect(res.events.at(-1)!.event).toBe("done");
     expect(res.events.filter((e) => e.event === "text").map((e) => e.data.delta).join("")).toBe("GLM answer.");
     expect(res.text).not.toContain("glm-5.3");
@@ -886,10 +884,10 @@ describe("server key on an OpenAI-compatible provider (Novita GLM-5.3)", () => {
     expect(fake.requests[0].url).toBe("https://api.novita.ai/openai/chat/completions");
     expect(fake.requests[0].headers.authorization).toBe("Bearer server-key");
     expect(fake.requests[0].json?.model).toBe("zai-org/glm-5.3");
-    expect(creditsUsed(app, user.id)).toBe(1);
+    expect(freeUsed(app, user.id)).toBe(1);
   });
 
-  it("refunds the credit and reports a misconfigured server key on a 401", async () => {
+  it("gives the free request back and reports a misconfigured server key on a 401", async () => {
     const fake = fakeTransport(() => ({ status: 401, body: JSON.stringify({ error: { message: "bad key server-key" } }) }));
     app = await startApp({ http: fake.transport, serverSettings: NOVITA });
     const { c, user } = await signedIn(app);
@@ -898,7 +896,7 @@ describe("server key on an OpenAI-compatible provider (Novita GLM-5.3)", () => {
     expect(last.event).toBe("error");
     expect(last.data.code).toBe("ai_misconfigured");
     expect(res.text).not.toContain("server-key");
-    expect(creditsUsed(app, user.id)).toBe(0);
+    expect(freeUsed(app, user.id)).toBe(0);
   });
 
   it("stays off, with a clear status, when the provider needs a model that isn't set", async () => {
@@ -912,3 +910,123 @@ describe("server key on an OpenAI-compatible provider (Novita GLM-5.3)", () => {
   });
 });
 
+
+describe("Connect OpenRouter (OAuth with PKCE)", () => {
+  let app: App;
+  afterEach(() => app.close());
+  const CONNECTED_KEY = "sk-or-v1-connected0123456789abcdef";
+
+  async function begin(c: TestClient) {
+    const res = await c.post("/api/ai/openrouter/connect");
+    const url = new URL(res.body.url as string);
+    const callback = new URL(url.searchParams.get("callback_url")!);
+    return { res, url, callback, state: callback.searchParams.get("state")!, challenge: url.searchParams.get("code_challenge")! };
+  }
+  const callback = (state: string | null, code: string | null) =>
+    fetch(`${app.base}/api/ai/openrouter/callback?${new URLSearchParams({ ...(state ? { state } : {}), ...(code ? { code } : {}) })}`, { redirect: "manual" });
+
+  it("needs sign-in and a key store on the server", async () => {
+    app = await startApp();
+    expect((await new TestClient(app.base).post("/api/ai/openrouter/connect")).status).toBe(401);
+    await app.close();
+    app = await startApp({ secret: undefined });
+    const { c } = await signedIn(app);
+    expect((await c.post("/api/ai/openrouter/connect")).status).toBe(503);
+  });
+
+  it("sends the user to OpenRouter with an S256 challenge and a callback on our API", async () => {
+    app = await startApp();
+    const { c } = await signedIn(app);
+    const { res, url, callback: cb, state, challenge } = await begin(c);
+    expect(res.status).toBe(200);
+    expect(`${url.origin}${url.pathname}`).toBe("https://openrouter.ai/auth");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(`${cb.origin}${cb.pathname}`).toBe("http://localhost:0/api/ai/openrouter/callback");
+    expect(state.length).toBeGreaterThanOrEqual(32);
+    // Each start is new: a different state and challenge.
+    const second = await begin(c);
+    expect(second.state).not.toBe(state);
+    expect(second.challenge).not.toBe(challenge);
+  });
+
+  it("trades the code and the verifier for a key, saves it like any key, and sends the user home", async () => {
+    const fake = fakeTransport(() => ({ body: JSON.stringify({ key: CONNECTED_KEY }) }));
+    app = await startApp({ http: fake.transport });
+    const { c, user } = await signedIn(app);
+    const { state, challenge } = await begin(c);
+    const res = await callback(state, "one-time-code");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("http://localhost:3000/?ai=connected");
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0].url).toBe("https://openrouter.ai/api/v1/auth/keys");
+    expect(fake.requests[0].json).toMatchObject({ code: "one-time-code", code_challenge_method: "S256" });
+    // The verifier that went to OpenRouter is the one the challenge was made from.
+    expect(createHash("sha256").update(String(fake.requests[0].json!.code_verifier)).digest("base64url")).toBe(challenge);
+    const saved = (await c.get("/api/ai/byok")).body;
+    expect(saved).toMatchObject({ present: true, provider: "openrouter", model: "openrouter/auto" });
+    expect(saved.saved[0]).toMatchObject({ provider: "openrouter", label: "OpenRouter (connected)", last4: CONNECTED_KEY.slice(-4) });
+    expect(JSON.stringify(saved)).not.toContain(CONNECTED_KEY);
+    // Stored encrypted, readable by the same path as a pasted key.
+    expect(app.ctx.db.prepare("SELECT key_enc FROM ai_byok_keys WHERE user_id = ?").get(user.id)?.key_enc).not.toContain(CONNECTED_KEY);
+    expect(byokRepo(app.ctx.db, createSecretBox(SECRET)).load(user.id)?.key).toBe(CONNECTED_KEY);
+  });
+
+  it("refuses an unknown, reused or missing state without calling OpenRouter or saving anything", async () => {
+    const fake = fakeTransport(() => ({ body: JSON.stringify({ key: CONNECTED_KEY }) }));
+    app = await startApp({ http: fake.transport });
+    const { c } = await signedIn(app);
+    expect((await callback("made-up-state", "code")).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
+    expect((await callback(null, "code")).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
+    const { state } = await begin(c);
+    expect((await callback(state, null)).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
+    // A state works once: the failed try above used it up.
+    expect((await callback(state, "code")).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
+    expect(fake.requests).toHaveLength(0);
+    expect((await c.get("/api/ai/byok")).body.present).toBe(false);
+  });
+
+  it("saves nothing when OpenRouter refuses the code or answers without a usable key", async () => {
+    let reply: { status?: number; body: string } = { status: 400, body: JSON.stringify({ error: { message: "invalid code" } }) };
+    const fake = fakeTransport(() => reply);
+    app = await startApp({ http: fake.transport });
+    const { c } = await signedIn(app);
+    for (const next of [reply, { body: JSON.stringify({}) }, { body: "not json" }, { body: JSON.stringify({ key: "has spaces in it" }) }]) {
+      reply = next;
+      const { state } = await begin(c);
+      expect((await callback(state, "code")).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
+    }
+    expect(fake.requests).toHaveLength(4);
+    expect((await c.get("/api/ai/byok")).body.present).toBe(false);
+  });
+
+  it("gives the connected key to the account that started the connect, whoever opens the callback", async () => {
+    const fake = fakeTransport(() => ({ body: JSON.stringify({ key: CONNECTED_KEY }) }));
+    app = await startApp({ http: fake.transport });
+    const a = await signedIn(app);
+    const { state } = await begin(a.c);
+    const other = new TestClient(app.base);
+    await other.register("other@example.com");
+    // The other account's browser (or no browser session at all) finishes the redirect: the key is still a's.
+    await callback(state, "code");
+    expect((await a.c.get("/api/ai/byok")).body.present).toBe(true);
+    expect((await other.get("/api/ai/byok")).body.present).toBe(false);
+  });
+});
+
+describe("connectStore", () => {
+  it("expires a pending connect after ten minutes and allows one use", async () => {
+    const { connectStore, pkceChallenge } = await import("./openrouterConnect.js");
+    let now = 1_000;
+    const store = connectStore(() => now);
+    const first = store.start("u1");
+    const taken = store.take(first.state)!;
+    expect(pkceChallenge(taken.verifier)).toBe(first.challenge);
+    const a = store.start("u1");
+    now += 10 * 60_000 + 1;
+    expect(store.take(a.state)).toBeNull();
+    const b = store.start("u2");
+    expect(store.take(b.state)).toMatchObject({ userId: "u2" });
+    expect(store.take(b.state)).toBeNull();
+  });
+});
