@@ -1,4 +1,4 @@
-# Depthwise: hosting decision (Phase 1)
+# Depthbeam: hosting decision (Phase 1)
 
 > **Update 5 Dec 2026 (Main's decision after the budget fell to about Rs 2,000 to 4,000):** the primary host is now **Oracle Cloud Always Free** (Ampere A1, 2 OCPU and 12 GB, India home region), Rs 0 a month, with the same security design (no inbound rules, Cloudflare Tunnel only). Releases are pulled by the machine and checked with a cosign signature, so GitHub holds no cloud credentials. Details: `RUNBOOK.md` section 0 and `business/deploy/oci/`. The AWS EC2 design below stays in the repo as the documented paid fallback (about 18 to 19 USD a month). Reason AWS credits do not help: they are for new AWS customers only and the owner already has an account. Oracle's own pages say the free Ampere allowance is now 2 OCPU and 12 GB in total, enough for this stack (about 0.35 GB measured).
 

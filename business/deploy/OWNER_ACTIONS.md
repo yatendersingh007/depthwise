@@ -1,4 +1,4 @@
-# Owner actions to take Depthwise live
+# Owner actions to take Depthbeam live
 
 One list, in order. Everything here needs you because it creates an account, enters payment details, buys something, logs in, changes DNS, or goes live. Deploy (session 4) and the other Claude sessions will not do any of it for you. Labels in the Oracle, Cloudflare and GitHub consoles move around now and then; if a button is named slightly differently, pick the one that matches the meaning.
 

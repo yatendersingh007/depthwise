@@ -1,4 +1,4 @@
-# Depthwise: production security checklist
+# Depthbeam: production security checklist
 
 Written 5 Dec 2026 by Depthwise Deploy. Every item must be PASS before go-live. Go-live is blocked until the "Gate" column reads PASS for all of sections A to I. Section J is run against the live site right after go-live and any failure there means roll back to the maintenance page.
 

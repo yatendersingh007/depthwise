@@ -1,4 +1,6 @@
-# Depthwise production runbook (Oracle Always Free + Cloudflare Tunnel; EC2 is the paid fallback)
+# Depthbeam production runbook (Oracle Always Free + Cloudflare Tunnel; EC2 is the paid fallback)
+
+The product is called Depthbeam; internal names (`depthwise-*` stack, volume, images, secrets, paths) keep the old spelling on purpose, because renaming the data volume on a running host would orphan the database.
 
 Audience: the owner, or any Claude session working for the owner. Read `HOSTING.md` for why the design is what it is and `SECURITY_CHECKLIST.md` for the gates. The first-time setup, click by click, is in `OWNER_ACTIONS.md`.
 
