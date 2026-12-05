@@ -17,6 +17,7 @@ const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 const STATE_COOKIE = "tv_oauth_state";
+const TERMS_COOKIE = "tv_oauth_terms";
 const STATE_TTL_MS = 10 * 60_000;
 /** Each Google call (and its body read) gets this long before the sign-in is abandoned as google_failed. */
 const GOOGLE_TIMEOUT_MS = 8000;
@@ -40,12 +41,17 @@ export function googleRouter(ctx: AppContext, google: GoogleOAuthSettings): Rout
 
   const finish = (res: Response, error?: string) => {
     res.clearCookie(STATE_COOKIE, stateCookie);
+    res.clearCookie(TERMS_COOKIE, stateCookie);
     res.redirect(`${frontend}/?${error ? `auth_error=${encodeURIComponent(error)}` : "auth=google"}`);
   };
 
-  router.get("/", (_req, res) => {
+  router.get("/", (req, res) => {
     const state = randomBytes(24).toString("base64url");
     res.cookie(STATE_COOKIE, state, { ...stateCookie, maxAge: STATE_TTL_MS });
+    // The sign-in dialog ticks "I agree to the Terms and the Privacy Policy" before it sends the visitor here. The
+    // answer rides in a cookie so it is still known when Google sends the browser back, and only a new account needs it.
+    if (req.query.accepted_terms === "1") res.cookie(TERMS_COOKIE, "1", { ...stateCookie, maxAge: STATE_TTL_MS });
+    else res.clearCookie(TERMS_COOKIE, stateCookie);
     const params = new URLSearchParams({
       client_id: google.clientId,
       redirect_uri: redirectUri,
@@ -81,9 +87,10 @@ export function googleRouter(ctx: AppContext, google: GoogleOAuthSettings): Rout
       const infoRes = await fetch(USERINFO_URL, { headers: { authorization: `Bearer ${access_token}` }, signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS) });
       if (!infoRes.ok) throw new Error(`userinfo ${infoRes.status}`);
       const info = userInfo.parse(await infoRes.json());
-      startSession(ctx, req, res, findOrCreate(ctx, info));
+      startSession(ctx, req, res, findOrCreate(ctx, info, { acceptedTerms: readCookie(req, TERMS_COOKIE) === "1" }));
       finish(res);
     } catch (err) {
+      if (err instanceof TermsRequiredError) return finish(res, "google_terms");
       console.error("[auth] Google sign-in failed:", err instanceof Error ? err.message : err);
       finish(res, "google_failed");
     }
@@ -97,7 +104,14 @@ export function googleRouter(ctx: AppContext, google: GoogleOAuthSettings): Rout
  * never leaves a second way in: an account whose email was never proven (password registration
  * without confirmation) loses its password and sessions to the Google account that proved it.
  */
-export function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): User {
+export class TermsRequiredError extends Error {
+  constructor() {
+    super("a new account needs the Terms and Privacy Policy to be accepted");
+    this.name = "TermsRequiredError";
+  }
+}
+
+export function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>, opts: { acceptedTerms: boolean } = { acceptedTerms: true }): User {
   const { users } = ctx.repos;
   const linked = users.findByGoogleSub(info.sub);
   if (linked) {
@@ -118,12 +132,13 @@ export function findOrCreate(ctx: AppContext, info: z.infer<typeof userInfo>): U
     else users.linkGoogle(user.id, info.sub);
     return { ...user, emailVerified: true };
   }
+  // A new account needs the same tick as email sign-up. Signing in to an existing one does not.
+  if (!opts.acceptedTerms) throw new TermsRequiredError();
   return users.create({
     email: info.email,
     displayName: info.name?.trim() || info.email.split("@")[0],
     googleSub: info.sub,
     emailVerified: info.email_verified === true,
-    // The sign-in dialog shows the Terms and Privacy notice beside the Google button.
     termsVersion: TERMS_VERSION,
   });
 }

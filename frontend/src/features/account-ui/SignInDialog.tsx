@@ -385,21 +385,20 @@ export default function SignInDialog({ data, close }: OverlayProps) {
                       <div className={styles.divider}>
                         <span>or</span>
                       </div>
-                      <a className={`btn ${styles.social}`} href={googleSignInUrl()}>
+                      {/* A new account needs the box ticked, as with email. Signing in to an existing account does not. */}
+                      <a
+                        className={`btn ${styles.social}`}
+                        href={googleSignInUrl(agree)}
+                        aria-disabled={mode === "register" && !agree ? true : undefined}
+                        onClick={(e) => {
+                          if (mode === "register" && !agree) e.preventDefault();
+                        }}
+                        data-testid="google-continue"
+                      >
                         <GoogleMark />
                         Continue with Google
                       </a>
-                      <p className={styles.googleNote}>
-                        By continuing with Google you agree to the{" "}
-                        <a href="/terms" target="_blank" rel="noopener noreferrer">
-                          Terms
-                        </a>{" "}
-                        and the{" "}
-                        <a href="/privacy" target="_blank" rel="noopener noreferrer">
-                          Privacy Policy
-                        </a>
-                        .
-                      </p>
+                      {mode === "register" && !agree && <p className={styles.googleNote}>Tick the box above to sign up with Google.</p>}
                     </>
                   )}
 

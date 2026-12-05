@@ -529,6 +529,11 @@
   color: #e3e3e3;
   font-weight: 500;
 }
+.social[aria-disabled="true"],
+.social[aria-disabled="true"]:hover {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
 .social:hover {
   background: #1f2022;
   border-color: #8e918f;

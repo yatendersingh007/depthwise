@@ -17,7 +17,7 @@ describe("Google sign-in callback", () => {
         if (url === "https://openidconnect.googleapis.com/v1/userinfo") return Response.json({ sub: "g1", email: "a@b.com", email_verified: true });
         throw new Error(`unexpected fetch ${url}`);
       });
-      const res = await fetch(`${app.base}/api/auth/google/callback?code=c&state=s`, { redirect: "manual", headers: { cookie: "tv_oauth_state=s" } });
+      const res = await fetch(`${app.base}/api/auth/google/callback?code=c&state=s`, { redirect: "manual", headers: { cookie: "tv_oauth_state=s; tv_oauth_terms=1" } });
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe(`${TEST_ORIGIN}/?auth=google`);
       expect(signals.get("https://oauth2.googleapis.com/token")).toBeInstanceOf(AbortSignal);
@@ -37,10 +37,11 @@ async function googleApp() {
   const get = (path: string, cookie?: string) =>
     fetch(`${app.base}${path}`, { redirect: "manual", headers: cookie ? { cookie } : {} });
   /** Starts the flow and returns the state Google would echo back, plus the cookie pair a browser would send. */
-  const start = async () => {
-    const res = await get("/api/auth/google");
+  const start = async (acceptedTerms = true) => {
+    const res = await get(`/api/auth/google${acceptedTerms ? "?accepted_terms=1" : ""}`);
     const state = new URL(res.headers.get("location")!).searchParams.get("state")!;
-    return { res, state, cookie: `${STATE_COOKIE}=${state}` };
+    const terms = res.headers.getSetCookie().find((c) => c.startsWith("tv_oauth_terms="))?.split(";")[0];
+    return { res, state, cookie: `${STATE_COOKIE}=${state}${terms ? `; ${terms}` : ""}` };
   };
   const sessionCookie = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith("tv_session="));
   const countUsers = () => (app.ctx.db.prepare("SELECT count(*) AS n FROM users").get() as { n: number }).n;
@@ -460,5 +461,72 @@ describe("Google sign-in router", () => {
         await app.close();
       }
     });
+  });
+});
+
+describe("Google sign-up needs the Terms and Privacy tick", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("start without the tick sets no terms flag; with it, a short-lived HttpOnly one", async () => {
+    const { app, start } = await googleApp();
+    try {
+      const without = await start(false);
+      // Any terms cookie left from an earlier try is cleared, never set.
+      expect(without.res.headers.getSetCookie().some((c) => c.startsWith("tv_oauth_terms=1"))).toBe(false);
+      const withTick = await start(true);
+      const cookie = withTick.res.headers.getSetCookie().find((c) => c.startsWith("tv_oauth_terms="))!;
+      expect(cookie).toMatch(/HttpOnly/i);
+      expect(cookie).toMatch(/SameSite=Lax/i);
+      expect(cookie).toContain("Path=/api/auth/google");
+      expect(cookie).toContain("Max-Age=600");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("does not create an account for a new Google user who did not tick, and says why", async () => {
+    const { app, fake, start, sessionCookie, countUsers } = await googleApp();
+    try {
+      fake.token = { body: { access_token: "t" } };
+      const { state, cookie } = await start(false);
+      const res = await fetch(`${app.base}/api/auth/google/callback?code=c&state=${state}`, { redirect: "manual", headers: { cookie } });
+      expect(res.headers.get("location")).toBe(`${TEST_ORIGIN}/?auth_error=google_terms`);
+      expect(sessionCookie(res)).toBeUndefined();
+      expect(countUsers()).toBe(0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("creates the account with the terms version recorded when the box was ticked", async () => {
+    const { app, start, sessionCookie, countUsers } = await googleApp();
+    try {
+      const { state, cookie } = await start(true);
+      const res = await fetch(`${app.base}/api/auth/google/callback?code=c&state=${state}`, { redirect: "manual", headers: { cookie } });
+      expect(res.headers.get("location")).toBe(`${TEST_ORIGIN}/?auth=google`);
+      expect(sessionCookie(res)).toBeDefined();
+      expect(countUsers()).toBe(1);
+      expect(app.ctx.db.prepare("SELECT terms_version AS v, terms_accepted_at AS at FROM users").get()).toMatchObject({ v: "draft-2026-12" });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("still signs an existing Google user in without the tick (nothing is created)", async () => {
+    const { app, start, sessionCookie, countUsers } = await googleApp();
+    try {
+      const first = await start(true);
+      await fetch(`${app.base}/api/auth/google/callback?code=c&state=${first.state}`, { redirect: "manual", headers: { cookie: first.cookie } });
+      const again = await start(false);
+      const res = await fetch(`${app.base}/api/auth/google/callback?code=c&state=${again.state}`, { redirect: "manual", headers: { cookie: again.cookie } });
+      expect(res.headers.get("location")).toBe(`${TEST_ORIGIN}/?auth=google`);
+      expect(sessionCookie(res)).toBeDefined();
+      expect(countUsers()).toBe(1);
+    } finally {
+      await app.close();
+    }
   });
 });

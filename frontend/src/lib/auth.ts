@@ -72,4 +72,4 @@ export const devUpgrade = (plan: PlanId = "pro") =>
  * Full-page navigation target for "Continue with Google" (only when fetchProviders().google).
  * The backend redirects back to the frontend with `?auth=google` or `?auth_error=...`.
  */
-export const googleSignInUrl = () => `${API_URL}/api/auth/google`;
+export const googleSignInUrl = (acceptedTerms = false) => `${API_URL}/api/auth/google${acceptedTerms ? "?accepted_terms=1" : ""}`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { grants, inQuietHours, type NotificationPrefs } from "../../lib/account";
-import type { PlanLimits } from "../../lib/auth";
+import { googleSignInUrl, type PlanLimits } from "../../lib/auth";
 import { checkCredentials, initials, mayFocusEmail, passwordScore, syncLabel, timeAgo } from "./format";
 import { planRows } from "./planCopy";
 
@@ -141,5 +141,13 @@ describe("mayFocusEmail (the sign-in animation must not steal focus from a field
     expect(mayFocusEmail({ tagName: "INPUT" })).toBe(false);
     expect(mayFocusEmail({ tagName: "input" })).toBe(false);
     expect(mayFocusEmail({ tagName: "TEXTAREA" })).toBe(false);
+  });
+});
+
+describe("googleSignInUrl", () => {
+  it("tells the server the Terms box was ticked only when it was", () => {
+    expect(googleSignInUrl()).toMatch(/\/api\/auth\/google$/);
+    expect(googleSignInUrl(false)).toMatch(/\/api\/auth\/google$/);
+    expect(googleSignInUrl(true)).toMatch(/\/api\/auth\/google\?accepted_terms=1$/);
   });
 });

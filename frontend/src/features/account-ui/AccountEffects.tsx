@@ -14,6 +14,7 @@ import styles from "./account.module.css";
 const GOOGLE_ERRORS: Record<string, string> = {
   google_state: "The sign-in link expired. Please try again.",
   google_failed: "Google didn't confirm your account. Please try again.",
+  google_terms: "To create an account with Google, choose Create a free account and tick the box for the Terms and Privacy Policy.",
 };
 
 /** How long the "synced workspace is ready" notice stays before it goes by itself (Dismiss still works). */
