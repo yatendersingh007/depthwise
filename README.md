@@ -522,6 +522,8 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `AI_RATE_PER_MINUTE` | `6` chat requests per user per minute |
 | `AI_FREE_MAX_TOKENS` | `8000`: the most output tokens (reasoning included) one free answer may use on the server key |
 | `AI_FREE_MONTHLY_CAP` | `3000` free answers per UTC month across all accounts; `0` pauses the free request |
+| `AI_FREE_DAILY_CAP` | `300` free answers per UTC day across all accounts; `0` pauses the free request |
+| `AI_FREE_MAX_TURNS` | `3` model calls one free answer may make (1 to 8) |
 | `OPENROUTER_CONNECT_MODEL` | model a key from "Connect OpenRouter" starts on (default `openrouter/auto`) |
 | `BYOK_ALLOW_CUSTOM_BASE_URL` | `true`; `false` hides the "Custom (OpenAI-compatible)" provider (users can't enter their own base URL) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
