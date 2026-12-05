@@ -21,6 +21,9 @@ ARG NEXT_PUBLIC_WS_URL=
 ARG NEXT_PUBLIC_SITE_URL=
 ARG NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=
 ARG NEXT_PUBLIC_BING_SITE_VERIFICATION=
+# Analytics ids (Microsoft Clarity project id, GA4 measurement id). Public values, loaded only after consent.
+ARG NEXT_PUBLIC_CLARITY_ID=
+ARG NEXT_PUBLIC_GA4_ID=
 ARG REQUIRE_SITE_URL=
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NEXT_OUTPUT=standalone \
@@ -28,7 +31,7 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
 COPY frontend frontend
 # An empty optional value must be unset, not "", so the app falls back to its default (the WebSocket address is
 # derived from the API URL).
-RUN for v in NEXT_PUBLIC_WS_URL NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION NEXT_PUBLIC_BING_SITE_VERIFICATION REQUIRE_SITE_URL; do \
+RUN for v in NEXT_PUBLIC_WS_URL NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION NEXT_PUBLIC_BING_SITE_VERIFICATION NEXT_PUBLIC_CLARITY_ID NEXT_PUBLIC_GA4_ID REQUIRE_SITE_URL; do \
       eval "val=\${$v}"; [ -n "$val" ] || unset "$v"; \
     done; npm run build --workspace frontend
 # Source maps, test files and notes must never ship in the image (server maps sit under .next/server).

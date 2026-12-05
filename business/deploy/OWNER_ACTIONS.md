@@ -59,6 +59,7 @@ If the stack gives an error that `t4g.small` is not available in the zone, updat
 4. Left menu, **Settings**, in your domain: **SSL/TLS**, **Overview**, set encryption mode **Full (strict)**. **Edge Certificates**: **Always Use HTTPS** on, **Minimum TLS Version** `TLS 1.2`, **TLS 1.3** on, **Automatic HTTPS Rewrites** on.
 5. **Dark-launch rule** (keeps the site invisible to everyone but you until go-live): domain, **Security**, **WAF**, **Custom rules**, **Create rule**. Name `dark-launch`. Expression (use the editor): `(http.host in {"app.DOMAIN" "api.DOMAIN"}) and not (ip.src in {YOUR.IP.1 YOUR.IP.2})` with your own addresses (search "what is my IP" from each place you will test; your office and home differ). Action **Block**. Deploy. Leave it enabled.
 6. **Block sensitive paths** (second layer): another custom rule `block-sensitive-paths`, expression `(http.request.uri.path contains "/.git") or (http.request.uri.path contains "/.env") or (http.request.uri.path.extension in {"map" "sql" "db" "sqlite" "bak"})`, action **Block**.
+   Neither custom rule touches analytics: GA4, Clarity and the Cloudflare script load from the vendors' own hosts (not behind your zone), and the Cloudflare beacon posts to `/cdn-cgi/rum` on your host, which contains none of the blocked strings or extensions. While `dark-launch` is on, only your own addresses reach the site at all, so analytics sees you and nobody else; that is expected.
 7. **Managed rules**: **Security**, **WAF**, **Managed rules**, turn on **Cloudflare Managed Ruleset** (free) if it is not on already.
 8. **Cache rule for candle history**: **Caching**, **Cache Rules**, **Create rule**, name `klines`, expression `(http.host eq "api.DOMAIN") and (starts_with(http.request.uri.path, "/api/klines"))`, **Eligible for cache**, Edge TTL **Use cache-control header if present, bypass cache if not**. Save.
 9. **Network** (domain settings), confirm **WebSockets** is on (it is by default).
@@ -129,7 +130,7 @@ Copy the whole `-----BEGIN CERTIFICATE-----` block into `BACKUP_CERT_PEM`. Store
 
 ## Part F: GitHub settings (about 20 minutes)
 
-F1. Repository variables (not secrets): `<repo>` **Settings**, **Secrets and variables**, **Actions**, **Variables** tab, **New repository variable**. Add: `AWS_ROLE_ARN` (stack output `DeployRoleArn`), `INSTANCE_ID`, `OPS_BUCKET` (stack output `OpsBucketName`), `APP_DOMAIN` = `DOMAIN`, and (only for a t3 instance) `IMAGE_PLATFORM` = `linux/amd64`. Optional now, needed for the search work later (Phase 4): `SITE_URL` (the canonical address, default `https://app.DOMAIN`), `GOOGLE_SITE_VERIFICATION` and `BING_SITE_VERIFICATION` (the verification tokens Google Search Console and Bing Webmaster Tools show you; they are public meta-tag values, not secrets). The release build sets `REQUIRE_SITE_URL=1`, so it refuses to build a web image without a site address.
+F1. Repository variables (not secrets): `<repo>` **Settings**, **Secrets and variables**, **Actions**, **Variables** tab, **New repository variable**. Add: `AWS_ROLE_ARN` (stack output `DeployRoleArn`), `INSTANCE_ID`, `OPS_BUCKET` (stack output `OpsBucketName`), `APP_DOMAIN` = `DOMAIN`, and (only for a t3 instance) `IMAGE_PLATFORM` = `linux/amd64`. Optional now, needed for the search work later (Phase 4): `SITE_URL` (the canonical address, default `https://app.DOMAIN`), `CLARITY_ID` and `GA4_ID` (from Part G2; leave them unset to ship without that tool), `GOOGLE_SITE_VERIFICATION` and `BING_SITE_VERIFICATION` (the verification tokens Google Search Console and Bing Webmaster Tools show you; they are public meta-tag values, not secrets). The release build sets `REQUIRE_SITE_URL=1`, so it refuses to build a web image without a site address.
 
 F2. GHCR read token: GitHub, your avatar, **Settings**, **Developer settings**, **Personal access tokens**, **Tokens (classic)**, **Generate new token (classic)**, name `depthwise-ghcr-read`, expiration **90 days**, tick **only** `read:packages`. Copy it straight into the AWS field `GHCR_READ_TOKEN` (E3). Put a calendar reminder 10 days before it expires.
 
@@ -146,6 +147,34 @@ F6. **Delete the five `DHAN_*` Actions secrets**, but only after Part K step 3 w
 G1. Uptime: Cloudflare dashboard, domain, **Traffic**, **Health Checks**, **Create** (free plan has one): address `api.DOMAIN`, path `/api/health/feeds`, HTTPS, expected code 200, notify your alarm mailbox. Alternatively use any free external uptime service on the same URL and on `https://app.DOMAIN/`.
 
 G2. Calendar: Dhan plan end date, GHCR token expiry, monthly restore drill, quarterly `cloudflared` check.
+
+## Part G2: analytics (about 30 minutes; the app loads GA4 and Clarity only after a visitor consents)
+
+All three tools below only need an account of yours. The ids they give you are public values (they sit in the page source), so they go into GitHub repository variables, not secrets.
+
+G2.1. **Microsoft Clarity** (session recordings and heatmaps):
+1. Go to clarity.microsoft.com and sign in with a Microsoft, Google or Facebook account (use the one you want to own the project).
+2. **New project**. Name it for the product, website URL `https://app.DOMAIN`, pick the closest category (Finance or Other). **Create**.
+3. In the project, **Settings**, **Overview**: copy the **Project ID** (about 10 characters). It goes into the GitHub variable `CLARITY_ID` (step F1).
+4. **Settings**, **Masking**: choose **Strict** (the app shows account, settings and paper-trading screens; strict masking keeps text and inputs out of recordings). Under **IP blocking** add your own addresses so your testing is not recorded.
+5. Skip the "install tracking code" page: the app installs Clarity itself after consent.
+
+G2.2. **Google Analytics 4**:
+1. analytics.google.com, sign in, **Admin** (gear, bottom left), **Create**, **Account** (name it for the product, leave the data-sharing boxes unticked), **Next**.
+2. **Create property**: name it, reporting time zone **India**, currency **Indian Rupee**. **Next**, answer the business questions, **Create**.
+3. **Data collection**: choose **Web**, website URL `https://app.DOMAIN`, stream name `app`. Leave **Enhanced measurement** on. **Create stream**.
+4. Copy the **Measurement ID** (looks like `G-XXXXXXXXXX`). It goes into the GitHub variable `GA4_ID` (step F1).
+5. **Admin**, **Data collection and modification**, **Data retention**: set event data retention to **14 months**. **Data collection**: leave **Google signals** off (the app asks for consent and does not need ad features).
+6. Do not paste the tracking snippet into anything: the app installs the tag itself after consent.
+
+G2.3. **Cloudflare Web Analytics** (free, no cookies, edge traffic numbers that do not depend on consent):
+1. Cloudflare dashboard, **Analytics and Logs**, **Web Analytics**, **Add a site**.
+2. Choose `app.DOMAIN` from the list (it works for sites proxied through Cloudflare, so it needs the hostname from Part J step 1 to exist first; do this step right after go-live).
+3. Pick **Enable** (automatic setup). Cloudflare inserts its small script into pages itself. The page policy must allow it (`https://static.cloudflareinsights.com` for scripts); Product adds that, and the black-box run checks it.
+4. Only `app.DOMAIN` is needed. `api.DOMAIN` serves no pages.
+5. Do not paste a snippet. Numbers appear after the first visits.
+
+G2.4. **Privacy page**: Marketing's privacy text must list GA4, Clarity and Cloudflare Web Analytics, say that GA4 and Clarity start only after a visitor accepts, and name where to withdraw consent. Ask Main to confirm this is in the legal pages before go-live.
 
 ## Part H: first deploy (needs your OK to push)
 
@@ -182,3 +211,4 @@ Follow RUNBOOK section 6 exactly. In short: stop any local Depthwise backend, bl
 - Google sign-in: a redirect URI `https://api.DOMAIN/api/auth/google/callback` must be registered at Google, and the client id and secret go in Parameter Store.
 - Payments stay off (`BILLING_ENABLED` unset) until Binance's written permission is on file.
 - Search engine and AI visibility (Phase 4) needs account verification at Google Search Console and Bing Webmaster Tools; Deploy will send those steps after go-live.
+- **Link GA4 to Search Console** (after the Search Console property is verified): analytics.google.com, **Admin**, **Product links**, **Search Console links**, **Link**, choose the verified property, pick the `app` web stream, **Submit**. Search queries then appear in GA4 under Reports, Acquisition.

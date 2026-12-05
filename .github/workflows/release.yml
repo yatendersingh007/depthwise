@@ -13,6 +13,8 @@ name: Release
 #   SITE_URL                    canonical site address, default https://app.<APP_DOMAIN>
 #   GOOGLE_SITE_VERIFICATION    Search Console verification token (Phase 4)
 #   BING_SITE_VERIFICATION      Bing Webmaster verification token (Phase 4)
+#   CLARITY_ID                  Microsoft Clarity project id (public; the app loads it only after consent)
+#   GA4_ID                      GA4 measurement id, G-XXXXXXXXXX (public; loaded only after consent)
 # Until they exist the workflow ends in the "gate" job with a notice and deploys nothing.
 # There are no repository secrets: AWS access is a short-lived OIDC token, and the images are pushed with the
 # job's own GITHUB_TOKEN. The AWS trust policy accepts only repo:<owner>/<repo>:ref:refs/heads/main.
@@ -141,6 +143,8 @@ jobs:
             NEXT_PUBLIC_SITE_URL=${{ vars.SITE_URL || format('https://app.{0}', env.APP_DOMAIN) }}
             NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=${{ vars.GOOGLE_SITE_VERIFICATION }}
             NEXT_PUBLIC_BING_SITE_VERIFICATION=${{ vars.BING_SITE_VERIFICATION }}
+            NEXT_PUBLIC_CLARITY_ID=${{ vars.CLARITY_ID }}
+            NEXT_PUBLIC_GA4_ID=${{ vars.GA4_ID }}
             REQUIRE_SITE_URL=1
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
@@ -176,6 +180,8 @@ jobs:
             NEXT_PUBLIC_SITE_URL=${{ vars.SITE_URL || format('https://app.{0}', env.APP_DOMAIN) }}
             NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=${{ vars.GOOGLE_SITE_VERIFICATION }}
             NEXT_PUBLIC_BING_SITE_VERIFICATION=${{ vars.BING_SITE_VERIFICATION }}
+            NEXT_PUBLIC_CLARITY_ID=${{ vars.CLARITY_ID }}
+            NEXT_PUBLIC_GA4_ID=${{ vars.GA4_ID }}
             REQUIRE_SITE_URL=1
           cache-from: type=gha,scope=web
 
