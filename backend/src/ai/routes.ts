@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessageParam } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import express, { Router, type Response } from "express";
 import { z } from "zod";
+import { baseCookie, readCookie } from "../auth/cookies.js";
 import { createAuthMiddleware, currentUser } from "../auth/middleware.js";
 import type { Interval } from "../config.js";
 import type { AppContext } from "../context.js";
@@ -22,7 +23,7 @@ import {
 } from "./byok.js";
 import { describeError, runChat, type ChatClient, type ChatEvent, type ChatResult, type Effort } from "./chat.js";
 import { marketDataFor, type MarketData } from "./marketData.js";
-import { authorizeUrl, connectStore, DEFAULT_CONNECT_MODEL, exchangeCode } from "./openrouterConnect.js";
+import { authorizeUrl, CONNECT_COOKIE, CONNECT_COOKIE_PATH, CONNECT_TTL_MS, connectStore, DEFAULT_CONNECT_MODEL, exchangeCode, sameSecret } from "./openrouterConnect.js";
 import { contextBlock, SYSTEM_PROMPT } from "./prompt.js";
 import { baseUrlProblem, guardedHttp, hostProblem, MAX_BASE_URL_LENGTH, systemResolver, type HttpTransport, type Resolver } from "./providers/netGuard.js";
 import { OPENAI_REASONING_MAX_TOKENS, runOpenAiChat, type Conversation } from "./providers/openaiCompat.js";
@@ -636,16 +637,26 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       return void fail(res, { status: 429, error: "Too many tries. Wait a few minutes.", code: "rate_limited" });
     }
     const { state, challenge } = connects.start(user.id);
+    // The state also rides in a cookie that only this browser holds, so a link sent to someone else cannot finish the connect.
+    res.cookie(CONNECT_COOKIE, state, { ...baseCookie(ctx.auth), path: CONNECT_COOKIE_PATH, maxAge: CONNECT_TTL_MS });
     const callback = `${ctx.publicApiUrl}/api/ai/openrouter/callback?${new URLSearchParams({ state })}`;
     res.json({ url: authorizeUrl(callback, challenge) });
   });
 
-  router.get("/openrouter/callback", async (req, res) => {
+  router.get("/openrouter/callback", optionalAuth, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
+    res.clearCookie(CONNECT_COOKIE, { ...baseCookie(ctx.auth), path: CONNECT_COOKIE_PATH });
     const { code, state } = req.query;
-    // The state is a one-time secret that was bound to an account when the connect started.
+    // The state is a one-time secret that was bound to an account when the connect started. It is used up here
+    // even when the checks below refuse, so a link that went to the wrong person cannot be tried again.
     const pending = typeof state === "string" ? connects.take(state) : null;
     if (!pending || typeof code !== "string" || code.length === 0 || code.length > 600) return void res.redirect(appHome("failed"));
+    // The browser finishing the redirect must be the one that started it: same signed-in account, and the state cookie set at the start.
+    // Otherwise someone could start a connect, send the genuine OpenRouter link to a victim, and receive the victim's key.
+    const held = readCookie(req, CONNECT_COOKIE);
+    if (req.user?.id !== pending.userId || typeof state !== "string" || held === undefined || !sameSecret(held, state)) {
+      return void res.redirect(appHome("failed"));
+    }
     try {
       const key = await exchangeCode(http, code, pending.verifier);
       if (!key) return void res.redirect(appHome("failed"));

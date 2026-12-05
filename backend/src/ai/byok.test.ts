@@ -916,14 +916,22 @@ describe("Connect OpenRouter (OAuth with PKCE)", () => {
   afterEach(() => app.close());
   const CONNECTED_KEY = "sk-or-v1-connected0123456789abcdef";
 
+  /** Starts a connect as `c`. `jar` is what that browser sends back on the redirect: its session plus the state cookie. */
   async function begin(c: TestClient) {
-    const res = await c.post("/api/ai/openrouter/connect");
-    const url = new URL(res.body.url as string);
+    // Raw fetch: the test client's one-cookie jar would let the state cookie replace the session cookie.
+    const raw = await fetch(`${app.base}/api/ai/openrouter/connect`, { method: "POST", headers: { cookie: c.cookie } });
+    const body = (await raw.json()) as { url: string };
+    const res = { status: raw.status, headers: raw.headers, body };
+    const stateCookie = (raw.headers.get("set-cookie") ?? "").split(";")[0];
+    const url = new URL(body.url);
     const callback = new URL(url.searchParams.get("callback_url")!);
-    return { res, url, callback, state: callback.searchParams.get("state")!, challenge: url.searchParams.get("code_challenge")! };
+    return {
+      res, url, callback, state: callback.searchParams.get("state")!, challenge: url.searchParams.get("code_challenge")!,
+      stateCookie, setCookie: raw.headers.get("set-cookie") ?? "", jar: `${c.cookie}; ${stateCookie}`,
+    };
   }
-  const callback = (state: string | null, code: string | null) =>
-    fetch(`${app.base}/api/ai/openrouter/callback?${new URLSearchParams({ ...(state ? { state } : {}), ...(code ? { code } : {}) })}`, { redirect: "manual" });
+  const callback = (state: string | null, code: string | null, cookie = "") =>
+    fetch(`${app.base}/api/ai/openrouter/callback?${new URLSearchParams({ ...(state ? { state } : {}), ...(code ? { code } : {}) })}`, { redirect: "manual", headers: cookie ? { cookie } : {} });
 
   it("needs sign-in and a key store on the server", async () => {
     app = await startApp();
@@ -937,8 +945,14 @@ describe("Connect OpenRouter (OAuth with PKCE)", () => {
   it("sends the user to OpenRouter with an S256 challenge and a callback on our API", async () => {
     app = await startApp();
     const { c } = await signedIn(app);
-    const { res, url, callback: cb, state, challenge } = await begin(c);
+    const { res, url, callback: cb, state, challenge, setCookie } = await begin(c);
     expect(res.status).toBe(200);
+    // The state also goes into a short-lived cookie that only this browser sends back (HttpOnly, SameSite Lax, scoped to the callback).
+    expect(setCookie).toMatch(/^tv_oc=/);
+    expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/SameSite=Lax/i);
+    expect(setCookie).toMatch(/Path=\/api\/ai\/openrouter/);
+    expect(setCookie).toMatch(/Max-Age=600/i);
     expect(`${url.origin}${url.pathname}`).toBe("https://openrouter.ai/auth");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -954,8 +968,8 @@ describe("Connect OpenRouter (OAuth with PKCE)", () => {
     const fake = fakeTransport(() => ({ body: JSON.stringify({ key: CONNECTED_KEY }) }));
     app = await startApp({ http: fake.transport });
     const { c, user } = await signedIn(app);
-    const { state, challenge } = await begin(c);
-    const res = await callback(state, "one-time-code");
+    const { state, challenge, jar } = await begin(c);
+    const res = await callback(state, "one-time-code", jar);
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("http://localhost:3000/?ai=connected");
     expect(fake.requests).toHaveLength(1);
@@ -978,10 +992,10 @@ describe("Connect OpenRouter (OAuth with PKCE)", () => {
     const { c } = await signedIn(app);
     expect((await callback("made-up-state", "code")).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
     expect((await callback(null, "code")).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
-    const { state } = await begin(c);
-    expect((await callback(state, null)).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
+    const { state, jar } = await begin(c);
+    expect((await callback(state, null, jar)).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
     // A state works once: the failed try above used it up.
-    expect((await callback(state, "code")).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
+    expect((await callback(state, "code", jar)).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
     expect(fake.requests).toHaveLength(0);
     expect((await c.get("/api/ai/byok")).body.present).toBe(false);
   });
@@ -993,22 +1007,61 @@ describe("Connect OpenRouter (OAuth with PKCE)", () => {
     const { c } = await signedIn(app);
     for (const next of [reply, { body: JSON.stringify({}) }, { body: "not json" }, { body: JSON.stringify({ key: "has spaces in it" }) }]) {
       reply = next;
-      const { state } = await begin(c);
-      expect((await callback(state, "code")).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
+      const { state, jar } = await begin(c);
+      expect((await callback(state, "code", jar)).headers.get("location")).toBe("http://localhost:3000/?ai=connect_failed");
     }
     expect(fake.requests).toHaveLength(4);
     expect((await c.get("/api/ai/byok")).body.present).toBe(false);
   });
 
-  it("gives the connected key to the account that started the connect, whoever opens the callback", async () => {
+  it("refuses a callback from another account, from no session, or without the state cookie, and saves nothing", async () => {
+    const fake = fakeTransport(() => ({ body: JSON.stringify({ key: CONNECTED_KEY }) }));
+    app = await startApp({ http: fake.transport });
+    const attacker = await signedIn(app);
+    const victim = new TestClient(app.base);
+    await victim.register("victim@example.com");
+    const failed = "http://localhost:3000/?ai=connect_failed";
+    // The attacker starts a connect and sends the genuine OpenRouter link to the victim. The victim approves, and the
+    // browser comes back with the victim's session. The state cookie was set in the attacker's browser, not the victim's.
+    for (const [who, cookie] of [
+      ["victim session, no state cookie", victim.cookie],
+      ["no session at all", ""],
+    ] as const) {
+      const { state } = await begin(attacker.c);
+      expect((await callback(state, "code", cookie)).headers.get("location"), who).toBe(failed);
+    }
+    // Even a victim browser that somehow holds the attacker's state cookie is refused: it is a different account.
+    const started = await begin(attacker.c);
+    expect((await callback(started.state, "code", `${victim.cookie}; ${started.stateCookie}`)).headers.get("location")).toBe(failed);
+    // The state is burned by the failed tries, so the attacker cannot finish it afterwards either.
+    expect((await callback(started.state, "code", started.jar)).headers.get("location")).toBe(failed);
+    expect(fake.requests).toHaveLength(0);
+    expect((await attacker.c.get("/api/ai/byok")).body.present).toBe(false);
+    expect((await victim.get("/api/ai/byok")).body.present).toBe(false);
+  });
+
+  it("refuses the right session when the state cookie is missing or belongs to another connect", async () => {
+    const fake = fakeTransport(() => ({ body: JSON.stringify({ key: CONNECTED_KEY }) }));
+    app = await startApp({ http: fake.transport });
+    const { c } = await signedIn(app);
+    const failed = "http://localhost:3000/?ai=connect_failed";
+    const first = await begin(c);
+    expect((await callback(first.state, "code", c.cookie)).headers.get("location")).toBe(failed);
+    const a = await begin(c);
+    const b = await begin(c);
+    expect((await callback(a.state, "code", `${c.cookie}; ${b.stateCookie}`)).headers.get("location")).toBe(failed);
+    expect(fake.requests).toHaveLength(0);
+    expect((await c.get("/api/ai/byok")).body.present).toBe(false);
+  });
+
+  it("completes only for the account and browser that started the connect", async () => {
     const fake = fakeTransport(() => ({ body: JSON.stringify({ key: CONNECTED_KEY }) }));
     app = await startApp({ http: fake.transport });
     const a = await signedIn(app);
-    const { state } = await begin(a.c);
     const other = new TestClient(app.base);
     await other.register("other@example.com");
-    // The other account's browser (or no browser session at all) finishes the redirect: the key is still a's.
-    await callback(state, "code");
+    const { state, jar } = await begin(a.c);
+    expect((await callback(state, "code", jar)).headers.get("location")).toBe("http://localhost:3000/?ai=connected");
     expect((await a.c.get("/api/ai/byok")).body.present).toBe(true);
     expect((await other.get("/api/ai/byok")).body.present).toBe(false);
   });

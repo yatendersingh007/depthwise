@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { HttpTransport } from "./providers/netGuard.js";
 
 /** "Connect OpenRouter": OAuth with PKCE (https://openrouter.ai/docs/oauth). The user's own OpenRouter account pays. */
@@ -8,6 +8,16 @@ export const OPENROUTER_KEYS_URL = "https://openrouter.ai/api/v1/auth/keys";
 export const DEFAULT_CONNECT_MODEL = "openrouter/auto";
 export const CONNECT_TTL_MS = 10 * 60_000;
 const MAX_PENDING = 2000;
+/** Cookie holding the connect state in the browser that started it; only sent on the way back to the callback. */
+export const CONNECT_COOKIE = "tv_oc";
+export const CONNECT_COOKIE_PATH = "/api/ai/openrouter";
+
+/** Constant-time string comparison. */
+export const sameSecret = (a: string, b: string) => {
+  const x = createHash("sha256").update(a).digest();
+  const y = createHash("sha256").update(b).digest();
+  return timingSafeEqual(x, y);
+};
 
 export const pkceChallenge = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 
