@@ -589,6 +589,21 @@ same volume as the database, so they are not off-site. A failing hook keeps the 
   volume for the cap plus its overhead, and measure the real size on a restored backup copy (section 5), not
   on production. Leave headroom for the backups that also sit there.
 
+### Product measurement (weekly sheet)
+
+The app records which funnel steps each signed-in account reaches (table `events`, migration 057; the steps are listed in
+`backend/src/events/catalog.ts`). It sets no cookie, stores no IP address or browser id, and records nothing for visitors who
+are not signed in. Rows go with the account. The weekly numbers come from two places:
+
+- **Export:** set `ADMIN_METRICS_TOKEN` (24+ characters) and read `GET /api/admin/funnel` (JSON) or `?format=csv&weeks=12` with
+  `Authorization: Bearer <token>`. It is counts only. A missing or wrong token gets 404, and without the token the route does not exist.
+  With no inbound ports to the box, run it from the server (`curl` to the backend's local port) and keep the token out of shell history.
+- **Database:** the same tables can be read directly (`events`, `users`, `subscriptions`, `billing_review`).
+
+Each rate is a count out of the accounts old enough to have reached that step (columns `x` and `x_of`), so a cohort from three days ago
+does not pull week-1 return down. Days are UTC. Traffic (visitors by channel) is not in here: it needs a cookieless page-view tool, which
+is the owner's choice (see `business/readiness/MEASUREMENT.md`).
+
 ## 6. Security checklist
 
 - [ ] `NODE_ENV=production` and a random `JWT_SECRET` of at least 32 characters, stored as a secret.

@@ -125,6 +125,7 @@ const ctx: AppContext = {
   google: GOOGLE_OAUTH,
   mail: accountMailer(),
   testOutbox,
+  adminMetricsToken: process.env.ADMIN_METRICS_TOKEN?.trim() || undefined,
   devBilling: !IS_PROD,
   billing: billing.settings,
   trustProxy: TRUST_PROXY,

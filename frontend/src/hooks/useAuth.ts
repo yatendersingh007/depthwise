@@ -27,6 +27,7 @@ import {
 } from "@/lib/cloudSync";
 import { onSessionEnded } from "@/lib/sessionEnd";
 import { signOut } from "@/lib/signOut";
+import { setTrackedUser, track } from "@/lib/track";
 
 export type AuthStatus = "loading" | "authenticated" | "anonymous";
 
@@ -114,6 +115,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => onSessionEnded(() => void endSession(true)), [endSession]);
 
   const userId = account?.user.id;
+  // Product measurement (lib/track.ts): the account is known, and it opened the app (counted once a day server-side).
+  useEffect(() => {
+    setTrackedUser(status === "loading" ? undefined : (userId ?? null));
+    if (userId) track("app_open");
+  }, [status, userId]);
   useEffect(() => {
     if (!userId) return;
     // Sync already stopped itself on the 401: no need to ask /me again.

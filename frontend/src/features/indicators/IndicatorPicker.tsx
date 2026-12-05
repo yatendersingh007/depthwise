@@ -11,6 +11,7 @@ import ActiveList from "./ActiveList";
 import Templates from "./Templates";
 import { addIndicator, libraryKey, libraryRows, librarySections, type AddResult, type Filter, type LibraryFocus } from "./pickerLogic";
 import { getIndicatorPrefs, noteRecent, requestAnchor, toggleFavorite, useIndicatorPrefs } from "./store";
+import { track } from "@/lib/track";
 
 type PickerTab = "library" | "chart" | "sets";
 
@@ -119,6 +120,7 @@ function Library({ close, onAdded }: { close: () => void; onAdded: (r: AddResult
   const add = (def: IndicatorDef) => {
     const result = addIndicator(ws.indicators, def.type, getIndicatorPrefs().defaults?.[def.type]);
     ws.setIndicators(result.list);
+    track("first_indicator_added");
     onAdded(result);
     if (def.type === "avwap") {
       requestAnchor(result.added[0].id);

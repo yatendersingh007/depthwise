@@ -28,6 +28,7 @@ import {
 } from "./model";
 import { setLayouts } from "./store";
 import { useLayoutsBridge } from "./useLayoutsBridge";
+import { track } from "@/lib/track";
 
 /** The list gets a search field once it is longer than this. */
 const SEARCH_FROM = 5;
@@ -69,6 +70,7 @@ export default function LayoutsMenu() {
     const l = makeLayout(cleanName(name, uniqueName(layouts.items, "Layout")), grid.layout, grid.charts, now());
     setLayouts((s) => addLayout(s, l));
     setCreating(false);
+    track("layout_saved");
     ws.notify({ kind: "fill", title: "Layout saved", body: `“${l.name}” now holds the current charts.` });
   };
 
@@ -102,7 +104,10 @@ export default function LayoutsMenu() {
   };
 
   const saveClick = () => {
-    if (saveNow()) ws.notify({ kind: "fill", title: "Layout saved", body: `“${active.name}” holds the charts on screen.` });
+    if (saveNow()) {
+      track("layout_saved");
+      ws.notify({ kind: "fill", title: "Layout saved", body: `“${active.name}” holds the charts on screen.` });
+    }
   };
 
   const linkAll = (on: boolean) => {

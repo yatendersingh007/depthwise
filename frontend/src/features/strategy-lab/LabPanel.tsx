@@ -22,6 +22,7 @@ import SettingsPanel from "./SettingsPanel";
 import { ShareButton } from "./Share";
 import { currentSource, pinRun, selectTrade, setLabViewing, updatePrefs, useLab, type LabState } from "./store";
 import WalkForwardPanel from "./WalkForwardPanel";
+import { track } from "@/lib/track";
 
 type View = "scorecard" | "trades" | "monthly" | "compare" | "optimize" | "walk" | "log";
 type Zone = "build" | "assumptions";
@@ -54,6 +55,7 @@ export default function LabPanel({ expanded = false }: { expanded?: boolean }) {
   const autoKey = prefs.mode === "rules" ? JSON.stringify([prefs.spec, prefs.settings, symbols, ws.interval]) : "";
   const run = () => {
     lastAutoRun = autoKey; // what Run just tested is not tested again by the auto-run below
+    track("first_backtest_run");
     return runBacktest(symbols, ws.interval, { announce: true });
   };
 

@@ -13,6 +13,8 @@ import { dhanOwnerCredentials, dhanOwnerFeedBlockedReason } from "./config.js";
 import { DEFAULT_HTTP_SETTINGS, type AppContext } from "./context.js";
 import { isDatabaseHealthy } from "./db/index.js";
 import { executionRouter } from "./execution/index.js";
+import { adminRouter } from "./events/admin.js";
+import { eventsRouter } from "./events/routes.js";
 import { errorHandler, notFound } from "./http/errors.js";
 import { requireCapability, requireSourceEnabled } from "./http/entitlement.js";
 import { limitRequestSize } from "./http/limits.js";
@@ -91,6 +93,9 @@ export function createApp(ctx: AppContext) {
   app.use("/api/plans", plansRouter());
   app.use("/api/screener", backstop, requireSourceEnabled("binance"), screenerRouter());
   app.use("/api/ai", aiRouter(ctx));
+  app.use("/api/events", eventsRouter(ctx));
+  const admin = adminRouter(ctx);
+  if (admin) app.use("/api/admin", admin);
   app.use("/api/execution", executionRouter(ctx));
   app.use("/api/strategy", backstop, strategyRouter(ctx));
   // Dhan (Indian markets through a user's own broker login): the adapter and hub use this service.

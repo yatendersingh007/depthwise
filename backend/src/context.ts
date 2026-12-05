@@ -58,6 +58,8 @@ export interface AppContext {
   google?: GoogleOAuthSettings;
   /** Account mail (reset and confirmation links); built from the environment on first use when absent. */
   mail?: Mailer;
+  /** Bearer token for GET /api/admin/funnel (24+ characters); the export is off without it. */
+  adminMetricsToken?: string;
   /** Enables POST /api/billing/dev-upgrade. Never true in production. */
   devBilling: boolean;
   /** Razorpay / Paddle billing (billing/config.ts); absent = checkout off, nothing configured. */

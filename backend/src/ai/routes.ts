@@ -33,6 +33,7 @@ import { aiFeedbackRepo } from "./feedback.js";
 import { chatBodySchema, feedbackBodySchema, type ChatBody } from "./schemas.js";
 import { aiSettingsFromEnv, type AiSettings } from "./settings.js";
 import { aiUsageRepo } from "./usage.js";
+import { eventsRepo } from "../events/repo.js";
 
 export interface AiRouterDeps {
   settings?: AiSettings;
@@ -263,6 +264,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
       ? runChat({ client, settings: { ...settings, maxTokens: settings.freeMaxTokens, maxTurns: freeTurns }, messages: m.anthropic, deps: { market }, emit, signal })
       : runOpenAiChat({ transport: http, target: serverTarget!, conversation: m.neutral, maxTurns: freeTurns, deps: { market }, emit, signal });
   const usage = aiUsageRepo(ctx.db);
+  const events = eventsRepo(ctx.db);
   const feedback = aiFeedbackRepo(ctx.db);
   const byok = byokRepo(ctx.db, createSecretBox("encryptionSecret" in deps ? deps.encryptionSecret : process.env.KEY_ENCRYPTION_SECRET));
   const limiter = slidingWindow(60_000, settings.perMinute);
@@ -593,6 +595,7 @@ export function aiRouter(ctx: AppContext, deps: AiRouterDeps = {}): Router {
     // Tool rounds are model work that was paid for (and market data that was fetched), so they spend the free request too.
     let worked = false;
     const emit = (e: ChatEvent) => {
+      if (e.type === "text" && !answered) events.record(user.id, "first_ai_question", { source: using });
       if (e.type === "text") answered = true;
       if (e.type === "tool" || e.type === "proposal") worked = true;
       sse(res, e.type, e);

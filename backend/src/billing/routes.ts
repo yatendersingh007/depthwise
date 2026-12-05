@@ -11,6 +11,7 @@ import { grantsAccess } from "./entitlement.js";
 import { billingFor } from "./index.js";
 import { verifyRazorpayPayment } from "./razorpay.js";
 import { CURRENCIES, PROVIDER_FOR, PROVIDER_IDS, ProviderError, type ProviderId } from "./types.js";
+import { eventsRepo } from "../events/repo.js";
 
 const PAID_PLANS = PLAN_IDS.filter((p) => p !== "free") as [PlanId, ...PlanId[]];
 
@@ -44,6 +45,7 @@ const WEBHOOK_LIMIT = "256kb";
 export function billingRouter(ctx: AppContext): Router {
   const router = Router();
   const billing = billingFor(ctx);
+  const events = eventsRepo(ctx.db);
   const { settings, providers } = billing;
   const { requireAuth } = createAuthMiddleware(ctx);
   const json = express.json({ limit: "2kb" });
@@ -117,6 +119,7 @@ export function billingRouter(ctx: AppContext): Router {
     const intent = billing.createIntent({ userId: user.id, provider: provider.id, plan, priceId: provider.priceFor(plan)! });
     try {
       const result = await provider.createCheckout(user, plan, intent.id);
+      events.record(user.id, "checkout_started", { plan, provider: provider.id, currency });
       if (result.pending) billing.recordPending(user.id, provider.id, result.pending.providerSubscriptionId, plan, intent.id);
       res.json({ currency, ...result.session });
     } catch (err) {

@@ -15,6 +15,7 @@ import { WEBHOOK_FORMATS, type ChannelConfig, type Delivery, type WebhookFormat 
 import { isExpired } from "./evaluate.js";
 import { alertService, type AlertServiceOptions } from "./service.js";
 import { alertInputSchema, CHANNELS, type Alert, type AlertInput } from "./schema.js";
+import { eventsRepo } from "../events/repo.js";
 
 /**
  * Server-side alerts for the signed-in user.
@@ -171,6 +172,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
 
   router.use(requireAuth, express.json({ limit: "32kb" }));
 
+  const events = eventsRepo(ctx.db);
   const usage = (user: User) => ({ active: repo.countActive(user.id), limit: limitsFor(user.plan).serverAlerts });
 
   /** Alerts the plan limit paused that are still off: what the one plain notice in the alerts view needs. Null when none. */
@@ -235,6 +237,7 @@ export function alertsRouter(ctx: AppContext, options?: AlertServiceOptions): Ro
     if (!admissible(res, user, body.data, body.data.active)) return;
     const alert = repo.create(user.id, body.data);
     engine.refresh(alert.id);
+    events.record(user.id, "first_alert_created");
     res.status(201).json({ alert });
   });
 

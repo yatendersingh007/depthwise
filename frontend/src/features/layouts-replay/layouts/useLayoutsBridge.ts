@@ -5,6 +5,7 @@ import type { ChartConfig, Layout } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { activeLayout, gridCount, layoutDirty, linksForNewGrid, propagateLinks, updateLayout, type LinkGroup, type SavedLayout } from "./model";
 import { getLayouts, initLayouts, setLayouts, useLayouts } from "./store";
+import { track } from "@/lib/track";
 
 const AUTOSAVE_MS = 600;
 
@@ -71,6 +72,7 @@ export function useLayoutsBridge() {
       if (!s) return;
       const name = activeLayout(s).name;
       const saved = saveNow();
+      if (saved) track("layout_saved");
       notify({ kind: "fill", title: saved ? "Layout saved" : "Layout up to date", body: saved ? `“${name}” holds the charts on screen.` : `“${name}” has no unsaved changes.` });
     };
     window.addEventListener("keydown", onKey);

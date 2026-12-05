@@ -30,6 +30,7 @@ import { focusSentence, isPaidPlan, planRows, priceLabel, SHOW_PLAN_PRICES, sort
 import { useBilling } from "./useBilling";
 import { AccountIcon } from "./icons";
 import styles from "./account.module.css";
+import { track } from "@/lib/track";
 
 /** Plan switching without payment exists only on development backends (POST /api/billing/dev-upgrade). */
 const DEV_BILLING = process.env.NODE_ENV !== "production";
@@ -57,6 +58,11 @@ export default function PlansView({ data }: OverlayProps) {
   const focusData = data as { feature?: Feature; amount?: number } | null;
   const focus = focusData?.feature;
   const focusAmount = typeof focusData?.amount === "number" && focusData.amount > 0 ? focusData.amount : 1;
+
+  // Product measurement: this account looked at the plans (counted once a day; signed-out visitors are not counted).
+  useEffect(() => {
+    track("plans_viewed", focus ? { source: focus } : undefined);
+  }, [focus]);
 
   useEffect(() => {
     unmounted.current = false;
@@ -106,6 +112,7 @@ export default function PlansView({ data }: OverlayProps) {
 
   const buy = async (plan: Plan) => {
     if (!currency) return;
+    track("upgrade_clicked", { plan: plan.id, currency });
     setActionError(null);
     setCheckout({ phase: "starting", plan: plan.id });
     try {

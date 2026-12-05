@@ -8,6 +8,7 @@ import { paddleProvider } from "./paddle.js";
 import { razorpayProvider } from "./razorpay.js";
 import { billingRepo, type ReviewReason, type Subscription, type SubscriptionPatch } from "./repo.js";
 import type { BillingProvider, NormalizedEvent, ProviderId } from "./types.js";
+import { eventsRepo } from "../events/repo.js";
 
 /** "parked": a verified event that names a subscription we cannot tie to a checkout we started; stored in billing_review, no entitlement change. */
 export type ApplyResult = "applied" | "duplicate" | "ignored" | "stale" | "unknown_subscription" | "parked";
@@ -38,6 +39,7 @@ export function createBillingService(db: DatabaseSync, users: UsersRepo, setting
   onPlanChange?: (userId: string, plan: PlanId) => void,
 ) {
   const repo = billingRepo(db);
+  const events = eventsRepo(db);
   const now = () => (settings.now ?? Date.now)();
   const fetchFn = settings.fetch ?? fetch;
   const providers: Partial<Record<ProviderId, BillingProvider>> = {};
@@ -54,6 +56,10 @@ export function createBillingService(db: DatabaseSync, users: UsersRepo, setting
     const plan = effectivePlan(subs, settings.graceMs, now());
     const user = users.findById(userId);
     if (user && user.plan !== plan) {
+      // The first paid plan an account ever had (the step is recorded once per account).
+      if (user.plan === "free" && plan !== "free") {
+        events.record(userId, "checkout_succeeded", { plan, provider: subs.find((s) => s.plan === plan)?.provider });
+      }
       users.setPlan(userId, plan);
       onPlanChange?.(userId, plan);
     }

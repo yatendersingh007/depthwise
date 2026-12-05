@@ -57,6 +57,7 @@ import { chartPalette, useTheme } from "@/lib/theme";
 import { registerChartTestApi } from "@/lib/chartTestApi";
 import { xToLogical } from "@/features/drawings/coords";
 import { useChartHost } from "@/lib/workspace";
+import { track } from "@/lib/track";
 
 /** Theme-dependent colors and fonts of the chart canvas. */
 function themeOptions(): DeepPartial<ChartOptions> {
@@ -662,6 +663,7 @@ export default function Chart(props: Props) {
         if (gen !== genRef.current) return;
         feed.setHistory(data);
         setAccess(null);
+        if (data.length > 0) track("first_chart_loaded");
         olderRef.current.done = data.length < 1000;
         setLoading(false);
         if (feed.overridden) return; // a plugin's candles stay on screen
