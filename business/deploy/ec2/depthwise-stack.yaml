@@ -42,7 +42,9 @@ Parameters:
     Description: GitHub user that owns the GHCR token stored in SSM (lowercase)
   CloudflaredImage:
     Type: String
-    Default: cloudflare/cloudflared:2026.12.0
+    Description: Pinned by digest on purpose. To upgrade, change the tag and digest together in a reviewed commit.
+    Default: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    AllowedPattern: '^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'
 
 Conditions:
   MakeOidc: !Equals [!Ref CreateGitHubOidcProvider, "true"]
@@ -328,8 +330,10 @@ Resources:
             Condition:
               StringEquals:
                 "token.actions.githubusercontent.com:aud": sts.amazonaws.com
-                # Only a workflow running on the main branch of this one repository can become this role.
-                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+                # Only the deploy job of release.yml on main, in this one repository, running under the GitHub
+                # environment "production" (which needs the owner's approval click), can become this role.
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepo}:environment:production"
+                "token.actions.githubusercontent.com:job_workflow_ref": !Sub "${GitHubRepo}/.github/workflows/release.yml@refs/heads/main"
       Policies:
         - PolicyName: deploy-only
           PolicyDocument:

@@ -15,6 +15,7 @@ name: Release
 #   BING_SITE_VERIFICATION      Bing Webmaster verification token (Phase 4)
 #   CLARITY_ID                  Microsoft Clarity project id (public; the app loads it only after consent)
 #   GA4_ID                      GA4 measurement id, G-XXXXXXXXXX (public; loaded only after consent)
+# The deploy job runs in the GitHub environment "production" (owner approval, branch main only); see OWNER_ACTIONS F1b.
 # Until they exist the workflow ends in the "gate" job with a notice and deploys nothing.
 # There are no repository secrets: AWS access is a short-lived OIDC token, and the images are pushed with the
 # job's own GITHUB_TOKEN. The AWS trust policy accepts only repo:<owner>/<repo>:ref:refs/heads/main.
@@ -98,8 +99,8 @@ jobs:
       contents: read
       packages: write
     outputs:
-      api: ${{ steps.push-api.outputs.digest }}
-      web: ${{ steps.push-web.outputs.digest }}
+      api: ${{ steps.push.outputs.api }}
+      web: ${{ steps.push.outputs.web }}
       prefix: ${{ steps.names.outputs.prefix }}
     env:
       PLATFORM: ${{ vars.IMAGE_PLATFORM || 'linux/arm64' }}
@@ -155,41 +156,31 @@ jobs:
           bash business/deploy/scripts/scan-image.sh dw-api:scan api "$PLATFORM"
           bash business/deploy/scripts/scan-image.sh dw-web:scan web "$PLATFORM"
 
-      # 3. Only now push, by digest.
-      - name: Push api
-        id: push-api
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: .
-          file: backend/Dockerfile
-          platforms: ${{ env.PLATFORM }}
-          push: true
-          tags: ${{ steps.names.outputs.prefix }}-api:${{ needs.gate.outputs.sha }}
-          cache-from: type=gha,scope=api
-      - name: Push web
-        id: push-web
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: .
-          file: frontend/Dockerfile
-          platforms: ${{ env.PLATFORM }}
-          push: true
-          tags: ${{ steps.names.outputs.prefix }}-web:${{ needs.gate.outputs.sha }}
-          build-args: |
-            NEXT_PUBLIC_API_URL=https://api.${{ env.APP_DOMAIN }}
-            NEXT_PUBLIC_SITE_URL=${{ vars.SITE_URL || format('https://app.{0}', env.APP_DOMAIN) }}
-            NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=${{ vars.GOOGLE_SITE_VERIFICATION }}
-            NEXT_PUBLIC_BING_SITE_VERIFICATION=${{ vars.BING_SITE_VERIFICATION }}
-            NEXT_PUBLIC_CLARITY_ID=${{ vars.CLARITY_ID }}
-            NEXT_PUBLIC_GA4_ID=${{ vars.GA4_ID }}
-            REQUIRE_SITE_URL=1
-          cache-from: type=gha,scope=web
+      # 3. Push the exact images that were scanned (no second build), then record their digests.
+      - name: Push the scanned images
+        id: push
+        env:
+          PREFIX: ${{ steps.names.outputs.prefix }}
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          for svc in api web; do
+            docker tag "dw-$svc:scan" "$PREFIX-$svc:$SHA"
+            docker push "$PREFIX-$svc:$SHA" >/dev/null
+            ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$PREFIX-$svc:$SHA")
+            digest=${ref##*@}
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $svc"; exit 1; }
+            echo "$svc=$digest" >>"$GITHUB_OUTPUT"
+            echo "$svc pushed as $digest"
+          done
 
   deploy:
     name: Deploy to production (SSM, no SSH)
     needs: [gate, build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The "production" environment holds a required reviewer (the owner), so no deploy starts without a click,
+    # and the AWS trust accepts only tokens issued for this environment and this workflow file.
+    environment: production
     permissions:
       contents: read
       id-token: write
