@@ -54,7 +54,7 @@ export const MARKETS: readonly SeoMarket[] = [
     description: "Charts for perpetual contracts that track US shares and funds such as NVIDIA, Tesla, Apple, SPY and QQQ, with the same tools as crypto.",
     intro: [
       "These are perpetual contracts that track the price of a US share or fund. They are derivatives, not the shares themselves: you cannot own the company through them, and they have their own trading schedule and tick size.",
-      "Each market below opens the full chart, with indicators, drawings, order flow and alerts, the same as any other market on the platform.",
+      "Each market below opens the full chart, with indicators and drawing tools. Alerts and order flow are for the crypto markets.",
     ],
     indexable: true,
   },
@@ -62,10 +62,10 @@ export const MARKETS: readonly SeoMarket[] = [
     slug: "commodities",
     name: "Commodities",
     title: "Gold, silver and oil perpetual charts",
-    description: "Charts for gold, silver and crude oil perpetual contracts, with indicators, drawings, order flow and alerts.",
+    description: "Charts for gold, silver and crude oil perpetual contracts, with indicators and drawing tools.",
     intro: [
       "Perpetual contracts that track the price of gold, silver and crude oil, with no expiry date. They are derivatives that follow a commodity price, not the physical metal or barrel.",
-      "Each market below opens the full chart, with indicators, drawings, order flow and alerts.",
+      "Each market below opens the full chart, with indicators and drawing tools. Alerts and order flow are for the crypto markets.",
     ],
     indexable: true,
   },

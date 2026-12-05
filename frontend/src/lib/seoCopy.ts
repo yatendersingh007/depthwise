@@ -15,7 +15,7 @@ export function symbolTitle(s: SeoSymbol): string {
 export function symbolDescription(s: SeoSymbol): string {
   return s.market === "crypto-spot"
     ? `Live ${s.name} (${s.code}/USDT) chart with indicators, drawing tools, order flow and a liquidity heatmap. Free to use without an account.`
-    : `Live ${s.name} perpetual chart with indicators, drawing tools, order flow and alerts. Free to use without an account.`;
+    : `Live ${s.name} perpetual chart with indicators and drawing tools. Free to use without an account.`;
 }
 
 /** The "what it is" paragraphs under the h1. */
@@ -35,12 +35,12 @@ export function symbolIntro(s: SeoSymbol): readonly string[] {
     case "us-stock-perpetuals":
       return [
         `A perpetual contract that tracks the price of ${s.name}. It is a derivative, not the share itself: you cannot own the company through it, and its trading schedule and tick size are those of the contract.`,
-        `${SITE.name} draws it as candles with indicators, drawing tools, order flow and alerts, the same as any other market on the platform.`,
+        `${SITE.name} draws it as candles with the full set of indicators and drawing tools. Alerts and order flow are for the crypto markets.`,
       ];
     case "commodities":
       return [
         `A perpetual contract that tracks the price of ${s.name.toLowerCase().startsWith("wti") ? s.name : s.name.toLowerCase()}, with no expiry date. It is a derivative that follows the commodity price, not the physical metal or barrel.`,
-        `${SITE.name} draws it as candles with indicators, drawing tools, order flow and alerts.`,
+        `${SITE.name} draws it as candles with the full set of indicators and drawing tools. Alerts and order flow are for the crypto markets.`,
       ];
   }
 }
