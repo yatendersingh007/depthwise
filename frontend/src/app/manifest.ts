@@ -12,9 +12,9 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#06070F",
     theme_color: "#06070F",
     icons: [
-      { src: "/brand/depthwise-icon-192.png", sizes: "192x192", type: "image/png" },
-      { src: "/brand/depthwise-icon-512.png", sizes: "512x512", type: "image/png" },
-      { src: "/brand/depthwise-icon.svg", sizes: "any", type: "image/svg+xml" },
+      { src: "/brand/depthbeam-icon-192.png", sizes: "192x192", type: "image/png" },
+      { src: "/brand/depthbeam-icon-512.png", sizes: "512x512", type: "image/png" },
+      { src: "/brand/depthbeam-icon.svg", sizes: "any", type: "image/svg+xml" },
     ],
   };
 }

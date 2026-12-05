@@ -18,7 +18,7 @@ export default function HomeLayout({ children }: { children: React.ReactNode }) 
     <>
       <JsonLd
         data={[
-          { "@context": "https://schema.org", "@type": "Organization", name: SITE.name, url: absoluteUrl("/"), logo: absoluteUrl("/brand/depthwise-icon-512.png") },
+          { "@context": "https://schema.org", "@type": "Organization", name: SITE.name, url: absoluteUrl("/"), logo: absoluteUrl("/brand/depthbeam-icon-512.png") },
           { "@context": "https://schema.org", "@type": "WebSite", name: SITE.name, url: absoluteUrl("/") },
           {
             "@context": "https://schema.org",

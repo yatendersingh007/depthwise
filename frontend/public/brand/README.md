@@ -10,13 +10,13 @@ works unchanged on dark glass, light glass, photos of the app and the ink app ti
 
 | File | Use |
 |---|---|
-| `depthwise-mark.svg` | Master mark, regular cut (line 10/100). Bare, transparent. 33 px and up: in-app, site, social, print. |
-| `depthwise-mark-small.svg` | Small-size cut (line 13/100), bare. 16 to 32 px. |
-| `depthwise-icon-large.svg` | App icon: the mark at 66 % on the ink tile, regular cut. 128 px and up. |
-| `depthwise-icon.svg` | App icon, small cut. 16 to 64 px (and the manifest's `any`-size icon). |
-| `depthwise-icon-{16,32,64}.png` | Tile renders from the small cut. |
-| `depthwise-icon-{192,512}.png` | Tile renders from the large cut (PWA manifest). |
-| `depthwise-mark-{16,32}.png` / `-{64,192,512}.png` | Bare, transparent renders (small cut / regular cut). |
+| `depthbeam-mark.svg` | Master mark, regular cut (line 10/100). Bare, transparent. 33 px and up: in-app, site, social, print. |
+| `depthbeam-mark-small.svg` | Small-size cut (line 13/100), bare. 16 to 32 px. |
+| `depthbeam-icon-large.svg` | App icon: the mark at 66 % on the ink tile, regular cut. 128 px and up. |
+| `depthbeam-icon.svg` | App icon, small cut. 16 to 64 px (and the manifest's `any`-size icon). |
+| `depthbeam-icon-{16,32,64}.png` | Tile renders from the small cut. |
+| `depthbeam-icon-{192,512}.png` | Tile renders from the large cut (PWA manifest). |
+| `depthbeam-mark-{16,32}.png` / `-{64,192,512}.png` | Bare, transparent renders (small cut / regular cut). |
 | `../../src/app/icon.svg` | Browser favicon: bare mark, small cut (checked at 16 px on light and dark tab strips). |
 | `../../src/app/apple-icon.png` | iOS home-screen icon, 180 px, full bleed on the ink tile (iOS rounds it). |
 | `share-image-source.html` | Source of the link-preview images (see below). |
@@ -64,7 +64,7 @@ the wordmark's cap height.
 - **Light** backgrounds and white glass: the bare mark, as is; the gradient keeps ≥ 3:1 against
   white along the violet half, and the cut stays legible. Don't add a dark outline.
 - Where you need a fixed, opaque badge (app stores, home screens, avatars), use the ink tile
-  (`depthwise-icon*.svg`), on both light and dark.
+  (`depthbeam-icon*.svg`), on both light and dark.
 
 ## Don'ts
 
