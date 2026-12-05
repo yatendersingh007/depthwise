@@ -6,7 +6,7 @@ Rules for the whole list: never paste a password, token, key or TOTP secret into
 
 The product is called Depthbeam and the domain is `depthbeam.com`, so the site is `https://app.depthbeam.com` and the API is `https://api.depthbeam.com`. Only this one domain is bought for now (no extra redirect domains). `<repo>` is github.com/yatendersingh007/depthwise. Internal names keep their old spelling on purpose (the repository, the CloudFormation stack `depthwise`, the role and SSM document `depthwise-deploy`, the tunnel `depthwise-prod`, the parameter path `/depthwise/prod/`, the container and image names), because renaming them adds risk and nobody sees them. Only what visitors see uses the product name.
 
-Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Money: about 22 USD a month (about Rs 1,900 plus GST) plus the domain (about 10 to 15 USD a year).
+Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Money: a new AWS account gets sign-up credits (up to 200 USD, see B1) that should cover the first months. After that the run cost is about 18 to 19 USD a month (about Rs 1,650 plus GST), plus the domain (about 10 to 12 USD a year).
 
 ## Part A: before anything else (decisions)
 
@@ -21,6 +21,8 @@ Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Mone
 
 ### B1. AWS account (about 20 minutes, needs a card and a phone)
 
+Credits: AWS gives a **new** customer 100 USD on sign-up and up to 100 USD more for trying services (launching an EC2 instance is one). They only apply to an account that has never existed before, so tell Main first if you already have an AWS account. The 6-month Free Plan clock starts at sign-up, so create the account when you are ready to do Part C the same day. After the stack is running, open the console **Billing and Cost Management**, **Account**, **Upgrade plan**, and move to the Paid plan: unused credits stay usable for up to 12 months from sign-up, and the free plan would otherwise block some services. Check **Credits** in the console to see what you actually received. After credits end, expect about 18 to 19 USD a month plus GST.
+
 1. Go to aws.amazon.com, press **Create an AWS account**. Enter your e-mail, an account name (for example `depthwise`), then verify the e-mail code.
 2. Choose a strong password (store it in your password manager).
 3. Account type **Personal** or **Business** as you prefer. Enter name, address and phone. A phone verification follows.
@@ -28,7 +30,7 @@ Time: about 2 to 3 hours in total, mostly waiting for verification e-mails. Mone
 5. Choose the **Basic support, free** plan.
 6. Sign in to the console with the **root user**. Top right, set the region to **Asia Pacific (Mumbai) ap-south-1** and keep it there for everything.
 7. **Turn on MFA for root** (do this before anything else): top right account name, **Security credentials**, **Multi-factor authentication (MFA)**, **Assign MFA device**, authenticator app, scan, enter two codes.
-8. **Billing alarm**: search **Budgets**, **Create budget**, **Customize (advanced)**, **Cost budget**, monthly, amount **35 USD**, add alert thresholds at 80% of actual and 100% of forecast, to your alarm e-mail. Also in **Billing preferences** switch on **Receive Billing Alerts** and **Free Tier usage alerts**.
+8. **Billing alarm**: search **Budgets**, **Create budget**, **Customize (advanced)**, **Cost budget**, monthly, amount **10 USD**, add alert thresholds at 80% of actual and 100% of forecast, to your alarm e-mail. Also in **Billing preferences** switch on **Receive Billing Alerts** and **Free Tier usage alerts**.
 9. **Daily-use user (do not work as root)**: search **IAM**, **Users**, **Create user** named `owner`, tick **Provide user access to the AWS Management Console**, set a password, **Attach policies directly**, choose `AdministratorAccess`. After creating, open the user, **Security credentials**, **Assign MFA device**. Sign out of root and sign in as `owner` from now on (use the account sign-in URL shown on the IAM dashboard). Create no access keys for either user.
 
 ### B2. Cloudflare account (about 10 minutes)
@@ -115,7 +117,7 @@ Do not create `BILLING_ENABLED`, `BILLING_SANDBOX`, `ALLOW_LOCALHOST_ORIGINS`, o
 E2b. The free AI answer key (a separate, small, prepaid key; this is what limits the worst-case bill):
 
 1. In the Novita dashboard (novita.ai, Key Management) create a **new** API key named `depthwise-free`. Do not reuse any key you use elsewhere or have given to anyone.
-2. Add a prepaid balance of **$20**. That is the most the free answer can ever cost you.
+2. Add the smallest prepaid balance the provider allows (about **$5**). That is the most the free answer can ever cost you; top up later only if the free answers are being used.
 3. Turn **auto top-up / auto-recharge OFF**. If the provider offers a per-key or monthly spend limit, set it too.
 4. Paste the key into `AI_API_KEY` (E2). When the balance runs out, the free answer simply stops until you top up; nothing else is affected.
 5. Put a calendar reminder to check the balance weekly in the first month.
