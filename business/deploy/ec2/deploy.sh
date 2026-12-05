@@ -28,7 +28,7 @@ ENV
 # The Dhan lock hands over by itself; the old process holds it for up to 30 s after it stops.
 compose up -d --remove-orphans
 ok=0
-for i in $(seq 1 40); do
+for _ in $(seq 1 40); do
   if docker exec depthwise-api-1 node -e "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null &&
      docker exec depthwise-web-1 node -e "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" 2>/dev/null; then ok=1; break; fi
   sleep 3
