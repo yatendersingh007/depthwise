@@ -15,12 +15,22 @@ RUN npm ci --workspace frontend --include-workspace-root=false
 FROM deps AS build
 ARG NEXT_PUBLIC_API_URL=http://localhost:4000
 ARG NEXT_PUBLIC_WS_URL=
+# Public site address (canonical URLs, sitemap, structured data) and the optional search-console verification
+# tokens (these end up in a meta tag, so they are public by nature). REQUIRE_SITE_URL=1 makes the build fail
+# when the site address is missing, so a release can never ship with localhost canonicals.
+ARG NEXT_PUBLIC_SITE_URL=
+ARG NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=
+ARG NEXT_PUBLIC_BING_SITE_VERIFICATION=
+ARG REQUIRE_SITE_URL=
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NEXT_OUTPUT=standalone \
     NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 COPY frontend frontend
-# An empty NEXT_PUBLIC_WS_URL must be unset, not "", so the app derives it from the API URL.
-RUN if [ -z "$NEXT_PUBLIC_WS_URL" ]; then unset NEXT_PUBLIC_WS_URL; fi; npm run build --workspace frontend
+# An empty optional value must be unset, not "", so the app falls back to its default (the WebSocket address is
+# derived from the API URL).
+RUN for v in NEXT_PUBLIC_WS_URL NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION NEXT_PUBLIC_BING_SITE_VERIFICATION REQUIRE_SITE_URL; do \
+      eval "val=\${$v}"; [ -n "$val" ] || unset "$v"; \
+    done; npm run build --workspace frontend
 # Source maps, test files and notes must never ship in the image (server maps sit under .next/server).
 RUN find /app/frontend/.next -type f \( -name '*.map' -o -name '*.test.*' -o -name '*.md' \) -not -path '*/node_modules/*' -delete
 

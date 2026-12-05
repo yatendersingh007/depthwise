@@ -9,6 +9,10 @@ name: Release
 #   OPS_BUCKET     output OpsBucketName
 #   APP_DOMAIN     the registrable domain, e.g. example.com (app.<APP_DOMAIN> and api.<APP_DOMAIN> are derived)
 #   IMAGE_PLATFORM linux/arm64 for t4g, linux/amd64 for t3 (default linux/arm64)
+# Optional variables (public values baked into the web build):
+#   SITE_URL                    canonical site address, default https://app.<APP_DOMAIN>
+#   GOOGLE_SITE_VERIFICATION    Search Console verification token (Phase 4)
+#   BING_SITE_VERIFICATION      Bing Webmaster verification token (Phase 4)
 # Until they exist the workflow ends in the "gate" job with a notice and deploys nothing.
 # There are no repository secrets: AWS access is a short-lived OIDC token, and the images are pushed with the
 # job's own GITHUB_TOKEN. The AWS trust policy accepts only repo:<owner>/<repo>:ref:refs/heads/main.
@@ -134,6 +138,10 @@ jobs:
           tags: dw-web:scan
           build-args: |
             NEXT_PUBLIC_API_URL=https://api.${{ env.APP_DOMAIN }}
+            NEXT_PUBLIC_SITE_URL=${{ vars.SITE_URL || format('https://app.{0}', env.APP_DOMAIN) }}
+            NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=${{ vars.GOOGLE_SITE_VERIFICATION }}
+            NEXT_PUBLIC_BING_SITE_VERIFICATION=${{ vars.BING_SITE_VERIFICATION }}
+            REQUIRE_SITE_URL=1
           cache-from: type=gha,scope=web
           cache-to: type=gha,scope=web,mode=max
 
@@ -165,6 +173,10 @@ jobs:
           tags: ${{ steps.names.outputs.prefix }}-web:${{ needs.gate.outputs.sha }}
           build-args: |
             NEXT_PUBLIC_API_URL=https://api.${{ env.APP_DOMAIN }}
+            NEXT_PUBLIC_SITE_URL=${{ vars.SITE_URL || format('https://app.{0}', env.APP_DOMAIN) }}
+            NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=${{ vars.GOOGLE_SITE_VERIFICATION }}
+            NEXT_PUBLIC_BING_SITE_VERIFICATION=${{ vars.BING_SITE_VERIFICATION }}
+            REQUIRE_SITE_URL=1
           cache-from: type=gha,scope=web
 
   deploy:
