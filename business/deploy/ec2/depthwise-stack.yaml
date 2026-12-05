@@ -294,7 +294,7 @@ Resources:
   SnapshotPolicy:
     Type: AWS::DLM::LifecyclePolicy
     Properties:
-      Description: depthwise daily EBS snapshots, 7 kept
+      Description: depthwise daily EBS snapshots 7 kept
       State: ENABLED
       ExecutionRoleArn: !GetAtt DlmRole.Arn
       PolicyDetails:
