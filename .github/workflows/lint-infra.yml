@@ -1,0 +1,39 @@
+name: Lint infrastructure
+
+# Static checks for the deploy files, run on GitHub runners (nothing is installed on the owner's Mac).
+on:
+  push:
+    branches: [main]
+    paths: ["business/deploy/**", ".github/workflows/**"]
+  pull_request:
+    paths: ["business/deploy/**", ".github/workflows/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: shellcheck (preinstalled on the runner)
+        run: shellcheck --severity=warning business/deploy/ec2/*.sh business/deploy/scripts/*.sh
+      - name: cfn-lint
+        run: |
+          pip install --quiet "cfn-lint==1.61.0"
+          cfn-lint business/deploy/ec2/depthwise-stack.yaml
+      - name: Compose file renders
+        run: |
+          printf 'API_IMAGE=a\nWEB_IMAGE=b\nCLOUDFLARED_IMAGE=c\n' > /tmp/images.env
+          sudo mkdir -p /run/depthwise && sudo touch /run/depthwise/app.env /run/depthwise/tunnel.env && sudo chmod 644 /run/depthwise/*.env
+          docker compose -f business/deploy/ec2/docker-compose.prod.yml --env-file /tmp/images.env config -q
+      - name: The stack has no inbound rules and the compose file publishes no ports
+        run: |
+          ! grep -n 'SecurityGroupIngress' business/deploy/ec2/depthwise-stack.yaml
+          ! grep -nE '^\s+ports:' business/deploy/ec2/docker-compose.prod.yml
