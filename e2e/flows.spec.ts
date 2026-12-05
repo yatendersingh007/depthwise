@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { priceAt } from "./fakeBinance/data";
 import { FAKE_AI_REPLY } from "./fakeProviders";
-import { cell, legend, openApp, openDockTab, openSidebarTab, uniqueEmail } from "./helpers";
+import { cell, legend, openApp, openDockTab, openSidebarTab, uniqueEmail, waitForMail } from "./helpers";
 
 /**
  * Core flows, start to finish, on the fixture market (E2E_BINANCE=fixture): a paper trade, a price alert
@@ -126,13 +126,27 @@ test.describe("core flows", () => {
     await expect(page.getByTestId("live-spot-only")).toHaveCount(0);
   });
 
-  test("Ask AI answers a question from the fake model", async ({ page }) => {
+  test("Ask AI answers a question from the fake model", async ({ page, request }) => {
     await openApp(page);
-    await signUp(page, "ai");
+    const started = Date.now();
+    const email = await signUp(page, "ai");
     await openSidebarTab(page, /^AI/);
     const panel = page.locator("[data-ai-panel]");
     await expect(panel.getByTestId("ai-unavailable")).toHaveCount(0);
     const box = panel.getByRole("textbox", { name: "Message the AI analyst" });
+
+    // The free request needs a confirmed email: until then the panel asks for it and the composer stays shut.
+    await expect(panel.getByTestId("ai-confirm-email")).toBeVisible();
+    await expect(box).toBeDisabled();
+    const confirm = await waitForMail(request, email, /confirm/i, started - 1000);
+    await page.goto(confirm.link!);
+    await expect(page.getByRole("heading", { name: "Email confirmed" })).toBeVisible();
+
+    await openApp(page);
+    // The sidebar may come back on the AI tab after the reload; only click it when it is not already open.
+    const aiTab = page.getByRole("tablist", { name: "Sidebar" }).getByRole("tab", { name: /^AI/ });
+    if ((await aiTab.getAttribute("aria-selected")) !== "true") await openSidebarTab(page, /^AI/);
+    await expect(panel.getByTestId("ai-confirm-email")).toHaveCount(0);
     await expect(box).toBeEnabled();
     await box.fill("What is the chart doing?");
     await panel.getByRole("button", { name: "Send", exact: true }).click();
