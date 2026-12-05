@@ -53,6 +53,20 @@ const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
 /** Starts the shared quote snapshots (and the quote cache) over, as a freshly started server has them. */
 const coldServer = () => setQuoteSnapshotTiming({ openMs: 3_600_000, closedMs: 3_600_000 });
 const ownerSession = () => dhanService().resolve(undefined).session;
+/**
+ * Starts a counted test from a quiet server. The background previous-close filler (30 s between reads here, on a
+ * real timer) may still hold reads queued by an earlier test; one of them landing inside a counted window is a real
+ * upstream call, but not one these tests are about (it is the server's own, against the background share), and on a
+ * slow machine it turned 150 anonymous cold reads into 151 data calls. The budget itself held: exactly 150 were
+ * answered. Stop the old filler and keeper (dropping what they queued), start fresh ones, let an in-flight read
+ * finish, then clear the call log.
+ */
+const quiet = async () => {
+  stopPrevCloseKeepers();
+  setPrevCloseFillGap(30_000);
+  await new Promise((r) => setTimeout(r, 50));
+  dhan.calls.length = 0;
+};
 const cold = (i: number) => `/api/klines?symbol=DHAN:S${i}&interval=1d&limit=2&endTime=${Date.UTC(2026, 10, 1 + (i % 15)) + i}`;
 
 beforeAll(async () => {
@@ -87,7 +101,7 @@ afterAll(async () => {
 describe("lead 18: anonymous visitors and the shared Dhan budgets", () => {
   it("ten anonymous whole-listing snapshots cost one fill of the list, and another visitor is still served", async () => {
     freshMinute();
-    dhan.calls.length = 0;
+    await quiet();
     for (let i = 0; i < 10; i++) {
       const r = await attacker.get("/api/tickers/snapshot?exchange=dhan");
       expect(r.status).toBe(200);
@@ -124,7 +138,7 @@ describe("lead 18: anonymous visitors and the shared Dhan budgets", () => {
 
   it("sixty anonymous depth reads stop at the anonymous half of the quote budget", async () => {
     freshMinute();
-    dhan.calls.length = 0;
+    await quiet();
     const statuses: number[] = [];
     for (let i = 0; i < 60; i++) statuses.push((await attacker.get(`/api/depth?symbol=DHAN:S${i}`)).status);
     const ok = statuses.filter((s) => s === 200).length;
@@ -140,7 +154,7 @@ describe("lead 18: anonymous visitors and the shared Dhan budgets", () => {
 
   it("three hundred anonymous cold chart reads stop at the anonymous half of the data budget", async () => {
     freshMinute();
-    dhan.calls.length = 0;
+    await quiet();
     let ok = 0;
     for (let i = 0; i < 300; i++) {
       // A different symbol and end time each time: never a cache hit.
@@ -158,7 +172,7 @@ describe("lead 18: anonymous visitors and the shared Dhan budgets", () => {
 
   it("the owner is never starved: the anonymous share is full, and the owner still gets the other half", async () => {
     freshMinute();
-    dhan.calls.length = 0;
+    await quiet();
     for (let i = 0; i < 40; i++) await attacker.get(`/api/depth?symbol=DHAN:S${i}`);
     const session = ownerSession();
     expect(session.anonQuote.used()).toBe(30);
@@ -173,6 +187,7 @@ describe("lead 18: anonymous visitors and the shared Dhan budgets", () => {
 
   it("a hundred anonymous visitors, each asking for a snapshot, a depth read and a cold chart", async () => {
     freshMinute();
+    await quiet();
     coldServer();
     dhan.calls.length = 0;
     const list = "/api/tickers/snapshot?exchange=dhan";
