@@ -110,22 +110,22 @@ describe("own AI provider key (BYOK) helpers", () => {
 
   it("names the provider and model under own-key answers only, with usage when reported", () => {
     let m: ChatMessage = { id: "a", role: "assistant", content: "" };
-    m = messageAfter(m, { type: "meta", credits: { used: 0, limit: 1, remaining: 1, resetsAt: 0 }, using: "plan" });
+    m = messageAfter(m, { type: "meta", free: { used: false, available: true, paused: false }, using: "free" });
     expect(m.answeredBy).toBeUndefined();
-    m = messageAfter(m, { type: "meta", credits: { used: 0, limit: 1, remaining: 1, resetsAt: 0 }, using: "own_key", provider: "OpenRouter", model: "acme/model-1" });
-    m = messageAfter(m, { type: "done", credits: { used: 0, limit: 1, remaining: 1, resetsAt: 0 }, usage: { inputTokens: 1200, outputTokens: 340 } });
+    m = messageAfter(m, { type: "meta", free: { used: false, available: true, paused: false }, using: "own_key", provider: "OpenRouter", model: "acme/model-1" });
+    m = messageAfter(m, { type: "done", free: { used: false, available: true, paused: false }, usage: { inputTokens: 1200, outputTokens: 340 } });
     expect(answeredByLine(m.answeredBy!)).toBe("Answered with your OpenRouter key · acme/model-1 · 1,200 in / 340 out tokens");
     expect(answeredByLine({ provider: "Anthropic" })).toBe("Answered with your Anthropic key");
   });
 
   it("appends the effort to the own-key footer when one was set", () => {
     let m: ChatMessage = { id: "a", role: "assistant", content: "" };
-    m = messageAfter(m, { type: "meta", credits: { used: 0, limit: 1, remaining: 1, resetsAt: 0 }, using: "own_key", provider: "OpenRouter", model: "acme/model-1", effort: "high" });
-    m = messageAfter(m, { type: "done", credits: { used: 0, limit: 1, remaining: 1, resetsAt: 0 }, usage: { inputTokens: 10, outputTokens: 5 } });
+    m = messageAfter(m, { type: "meta", free: { used: false, available: true, paused: false }, using: "own_key", provider: "OpenRouter", model: "acme/model-1", effort: "high" });
+    m = messageAfter(m, { type: "done", free: { used: false, available: true, paused: false }, usage: { inputTokens: 10, outputTokens: 5 } });
     expect(answeredByLine(m.answeredBy!)).toBe("Answered with your OpenRouter key · acme/model-1 · 10 in / 5 out tokens · high effort");
     expect(answeredByLine({ provider: "OpenAI", model: "gpt-x", effort: "xhigh" })).toBe("Answered with your OpenAI key · gpt-x · extra high effort");
     // A plan answer never gets one.
-    expect(messageAfter({ id: "b", role: "assistant", content: "" }, { type: "meta", credits: { used: 0, limit: 1, remaining: 1, resetsAt: 0 }, using: "plan", effort: "high" }).answeredBy).toBeUndefined();
+    expect(messageAfter({ id: "b", role: "assistant", content: "" }, { type: "meta", free: { used: false, available: true, paused: false }, using: "free", effort: "high" }).answeredBy).toBeUndefined();
   });
 });
 

@@ -168,7 +168,7 @@ describe("streaming answers through a mocked SSE stream (ai-5)", () => {
 
   it("renders text chunk by chunk, tools, proposals and notices, ignoring pings and junk", async () => {
     const chunks = [
-      'event: meta\ndata: {"credits":{"used":1,"limit":50,"remaining":49,"resetsAt":0}}\n\n',
+      'event: meta\ndata: {"free":{"used":true,"available":false,"paused":false}}\n\n',
       ": ping\n\n",
       'event: tool\ndata: {"id":"t1","name":"get_klines","status":"running"}\n\n',
       'event: text\ndata: {"delta":"BTC is "}\n\nevent: te',
@@ -177,7 +177,7 @@ describe("streaming answers through a mocked SSE stream (ai-5)", () => {
       "event: text\ndata: not json\n\n",
       'event: proposal\ndata: {"proposal":{"kind":"alert","data":{"symbol":"BTCUSDT","price":70000,"direction":"above"}}}\n\n',
       'event: notice\ndata: {"message":"Data is delayed."}\n\n',
-      'event: done\ndata: {"credits":{"used":1,"limit":50,"remaining":49,"resetsAt":0}}\n\n',
+      'event: done\ndata: {"free":{"used":true,"available":false,"paused":false}}\n\n',
     ];
     vi.stubGlobal("fetch", sseFetch(chunks));
     const events: ChatStreamEvent[] = [];
@@ -208,11 +208,11 @@ describe("streaming answers through a mocked SSE stream (ai-5)", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ error: "You've used this month's AI credits." }), { status: 402, headers: { "content-type": "application/json" } })),
+      vi.fn(async () => new Response(JSON.stringify({ error: "You've used your free AI answer. Connect your own key to keep asking." }), { status: 402, headers: { "content-type": "application/json" } })),
     );
     await expect(streamChat({ messages: [{ role: "user", content: "?" }], context: { symbol: "BTCUSDT", interval: "1h" } }, () => {}, new AbortController().signal)).rejects.toMatchObject({
       status: 402,
-      message: "You've used this month's AI credits.",
+      message: "You've used your free AI answer. Connect your own key to keep asking.",
     });
   });
 });

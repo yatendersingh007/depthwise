@@ -140,7 +140,7 @@ test.describe("panels", () => {
   test("Ask AI tells users it is unavailable, without developer instructions", async ({ page }) => {
     // The fixture-mode backend has a fake model configured (playwright.config.ts, used by flows.spec.ts), so the
     // "not configured" answer is stubbed here: this test is about what a user reads when the analyst is off.
-    await page.route("**/api/ai/status", (route) => route.fulfill({ json: { enabled: false, signedIn: false, credits: null, byok: null } }));
+    await page.route("**/api/ai/status", (route) => route.fulfill({ json: { enabled: false, signedIn: false, free: null, byok: null } }));
     await page.reload();
     await expect(legend(page)).toBeVisible({ timeout: 90_000 });
     await openSidebarTab(page, /^AI/);

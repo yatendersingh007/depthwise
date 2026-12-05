@@ -39,8 +39,8 @@ browser ──HTTPS / WSS──▶ api.example.com (backend) ──▶ api.binan
 | `LOG_REQUESTS` | backend | `1` for one JSON line per request |
 | `WS_REQUIRE_AUTH` | backend | `1` to refuse WebSocket upgrades without a signed-in session (default: anonymous sockets get the free plan) |
 | `DISABLED_SOURCES` | backend | Kill switch: comma-separated sources to stop serving, e.g. `binance`. Live subscriptions on them are dropped and new ones refused. Also takes the data-panel ids (see "Data provider keys") |
-| `AI_PROVIDER` / `AI_API_KEY` / `AI_MODEL` | backend | The server's AI provider, key and model (plan credits are spent on it). Depthwise uses `novita` with `zai-org/glm-5.3` (Novita's OpenAI-compatible API at `https://api.novita.ai/openai`; keys at novita.ai → Key Management). `ANTHROPIC_API_KEY` still works with `AI_PROVIDER=anthropic`. Unset: the Analyst works only for users who saved their own key (see "AI Analyst: plan credits and users' own keys") |
-| `BYOK_ALLOW_CUSTOM_BASE_URL` | backend | Default `true`. `false` hides the "Custom (OpenAI-compatible)" AI provider, so users can only pick the built-in presets (see "AI Analyst: plan credits and users' own keys") |
+| `AI_PROVIDER` / `AI_API_KEY` / `AI_MODEL` | backend | The server's AI provider, key and model. It answers only the one free request each account gets, so use a separate key with a small prepaid balance and auto top-up off, and a cheap Flash-class model. Depthwise uses `novita` with `zai-org/glm-5.3` (Novita's OpenAI-compatible API at `https://api.novita.ai/openai`; keys at novita.ai → Key Management). `ANTHROPIC_API_KEY` still works with `AI_PROVIDER=anthropic`. Unset: the Analyst works only for users who saved their own key (see "AI Analyst: one free request and users' own keys") |
+| `BYOK_ALLOW_CUSTOM_BASE_URL` | backend | Default `true`. `false` hides the "Custom (OpenAI-compatible)" AI provider, so users can only pick the built-in presets (see "AI Analyst: one free request and users' own keys") |
 | `KEY_ENCRYPTION_SECRET` | backend | 32+ random characters (`openssl rand -base64 48`), stored as a secret. **Required** to save exchange API keys and users' own AI provider keys (AES-256-GCM). Changing or losing it makes every stored key unreadable: users must add them again |
 | `CMC_API_KEY` / `COINALYZE_API_KEY` / `FRED_API_KEY` / `EIA_API_KEY` / `SEC_USER_AGENT` | backend | Optional data-panel sources; each panel stays hidden until its key is set (see "Data provider keys"). Keep them in your secret store |
 | `<VENDOR>_API_KEY` | backend | Any provider registered with `requiresEnv` in the provider registry (`backend/src/exchanges/registry.ts`) is served only once its variable is set. The frontend lists venues from `/api/markets/exchanges`, so nothing else changes |
@@ -266,10 +266,16 @@ client token, and log lines carry the provider's status and error code, never a 
   (scripts), `https://api.razorpay.com`, `https://buy.paddle.com` and `https://sandbox-buy.paddle.com`
   (frames), and `https://api.razorpay.com` (connect). A proxy with its own CSP must keep them.
 
-### AI Analyst: plan credits and users' own keys
+### AI Analyst: one free request and users' own keys
 
-Every plan includes monthly AI credits, spent on the server's key (`AI_PROVIDER` + `AI_API_KEY`; Novita GLM-5.3 in Depthwise's setup). A signed-in user may
-also save their own key for an AI provider in Settings → AI → "AI provider" ("bring your own key"):
+There are no plan credits. Each account gets **one free AI request, for life**, answered on the server's key (`AI_PROVIDER` + `AI_API_KEY` + `AI_MODEL`), which
+should be a separate key with a small prepaid balance (auto top-up off) on a cheap Flash-class model. The spend is bounded three ways: `AI_FREE_MAX_TOKENS`
+(default 8000) caps one answer, `AI_FREE_MONTHLY_CAP` (default 3000; 0 pauses it) caps free answers per UTC month across all accounts (then the panel says the free
+answer is paused and asks for a key), and the provider balance itself. The one-per-account rule is server-enforced (`users.ai_free_used_at`, migration 056); a request
+that fails before any answer text gives it back. After that, answers come from the user's own key: a signed-in user may save a key for an AI provider in
+Settings → AI → "AI provider" ("bring your own key"), or click **Connect OpenRouter** (OAuth with PKCE: the user approves at OpenRouter, the backend trades the
+code for a key owned by the user's OpenRouter account and stores it encrypted like any key; `OPENROUTER_CONNECT_MODEL` sets the model it starts on, default
+`openrouter/auto`). The callback is `PUBLIC_API_URL/api/ai/openrouter/callback`, so `PUBLIC_API_URL` must be the public API address. Paid top-ups are not built.
 
 - **Providers.** Anthropic (the same Messages API path as the server key), and any OpenAI-compatible
   Chat Completions service: presets for OpenAI, OpenRouter, Novita AI, Isoquant, AI/ML API (aimlapi.com), Groq,
@@ -304,8 +310,8 @@ also save their own key for an AI provider in Settings → AI → "AI provider" 
 - **Tools.** The analyst's tools (market data, drawings, alerts, strategies) are sent as OpenAI function
   tools. If the model refuses tools (400/404/422 mentioning tools or function calling), the answer is
   retried without them and a note says chart actions are unavailable with that model.
-- **When it is used.** While plan credits remain, questions spend a credit on the server's key. Once they
-  are used up, questions go to the user's active key and spend no credits. A user can switch on "Always
+- **When it is used.** While the account still has its free request, the first question spends it on the server's key. Once it
+  is used, questions go to the user's active key. A user can switch on "Always
   use my key" to use it from the start. Guests can't save a key. If the server has no
   server key (`AI_API_KEY`), users with a saved key can still use the Analyst.
 - **Billing and data.** Requests made with a user's key are billed by that provider to the user's own

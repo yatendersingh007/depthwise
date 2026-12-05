@@ -3,18 +3,21 @@ import type { Interval } from "@/lib/types";
 import { createSseParser } from "./sse";
 import type { Proposal } from "./spec";
 
-export interface Credits {
-  used: number;
-  limit: number;
-  remaining: number;
-  resetsAt: number;
+/** The account's one free AI request, for life (backend/src/ai/usage.ts). */
+export interface FreeRequest {
+  /** Already spent. */
+  used: boolean;
+  /** Can be spent now: not used, the server key is set and the server-wide monthly cap is not reached. */
+  available: boolean;
+  /** The server-wide monthly cap is reached, so nobody's free request is served until the month turns. */
+  paused: boolean;
 }
 
 /** GET /api/ai/status. The server never sends its model id. */
 export interface AiStatus {
   enabled: boolean;
   signedIn: boolean;
-  credits: Credits | null;
+  free: FreeRequest | null;
   /**
    * The signed-in user's own provider key (null for guests): whether one can be saved, one is active,
    * it is always used, and the active provider's name.
@@ -143,6 +146,12 @@ export const activateByok = (provider: string) => changed(apiRequest<ByokState>(
 export const deleteByok = (provider?: string) =>
   changed(apiRequest<void>(provider ? `/api/ai/byok/${encodeURIComponent(provider)}` : "/api/ai/byok", { method: "DELETE" }));
 
+/** Tells the analyst panel its key situation changed (for changes that happen outside these calls, like the OpenRouter return). */
+export const notifyByokChanged = () => byokListeners.forEach((fn) => fn());
+
+/** Starts "Connect OpenRouter" (OAuth with PKCE): the server returns the OpenRouter page to send the user to. */
+export const startOpenRouterConnect = () => apiRequest<{ url: string }>("/api/ai/openrouter/connect", { method: "POST" });
+
 export type AnswerRating = "helpful" | "wrong";
 
 /** POST /api/ai/feedback: a rating on one answer (null withdraws it). No question or answer text is sent. */
@@ -173,20 +182,20 @@ export const contextIndicators = (labels: readonly string[]) => labels.map((l) =
 /** Events of POST /api/ai/chat (backend/src/ai/routes.ts). */
 export type ChatStreamEvent =
   /** Own-key answers name the user's provider and (when they chose one) their model. */
-  | { type: "meta"; credits: Credits; using?: "plan" | "own_key"; provider?: string; model?: string; effort?: string }
+  | { type: "meta"; free: FreeRequest; using?: "free" | "own_key"; provider?: string; model?: string; effort?: string }
   | { type: "text"; delta: string }
   | { type: "tool"; id: string; name: string; status: "running" | "done" | "error"; summary?: string }
   | { type: "proposal"; proposal: Proposal }
   | { type: "notice"; message: string }
   /** `usage`: tokens the user's own provider reported for this answer. */
-  | { type: "done"; credits: Credits; usage?: { inputTokens: number; outputTokens: number } }
-  | { type: "error"; code: string; message: string; credits?: Credits; using?: "plan" | "own_key"; provider?: string; model?: string };
+  | { type: "done"; free: FreeRequest; usage?: { inputTokens: number; outputTokens: number } }
+  | { type: "error"; code: string; message: string; free?: FreeRequest; using?: "free" | "own_key"; provider?: string; model?: string };
 
 const EVENTS = new Set(["meta", "text", "tool", "proposal", "notice", "done", "error"]);
 
 /**
  * Streams one analyst answer. Resolves when the stream ends; throws ApiError for a non-2xx answer
- * (401 signed out, 402 credits used, 429 too fast, 503 not configured) and TypeError when offline.
+ * (401 signed out, 402 free request used, 429 too fast, 503 not configured or paused) and TypeError when offline.
  */
 export async function streamChat(body: ChatRequest, onEvent: (e: ChatStreamEvent) => void, signal: AbortSignal): Promise<void> {
   const res = await fetch(`${API_URL}/api/ai/chat`, {

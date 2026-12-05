@@ -8,7 +8,6 @@ export interface PlanLimits {
   indicatorsPerChart: number | null;
   serverAlerts: number;
   webhooks: boolean;
-  aiCreditsPerMonth: number;
   orderFlowHistoryDays: number;
   portfolioBacktests: boolean;
   stateKeys: number;

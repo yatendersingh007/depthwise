@@ -49,8 +49,6 @@ function featurePhrase(feature: keyof PlanLimits, amount: number): string {
       return amount > 1 ? `${amount} server alerts` : "server alerts";
     case "webhooks":
       return "webhook alerts";
-    case "aiCreditsPerMonth":
-      return amount > 1 ? `${amount} AI assistant requests a month` : "the AI assistant";
     case "orderFlowHistoryDays":
       return amount > 1 ? `${amount} days of order-flow history` : "order-flow history";
     case "portfolioBacktests":
@@ -99,7 +97,6 @@ export function planRows(l: PlanLimits): Row[] {
     },
     { feature: "serverAlerts", text: `${plural(l.serverAlerts, "server alert")} that fire while you're away`, included: l.serverAlerts > 0 },
     { feature: "webhooks", text: "Webhook alerts", included: l.webhooks },
-    { feature: "aiCreditsPerMonth", text: `${plural(l.aiCreditsPerMonth, "AI assistant request")} a month`, included: l.aiCreditsPerMonth > 0 },
     { feature: "orderFlowHistoryDays", text: `${plural(l.orderFlowHistoryDays, "day")} of order-flow history`, included: l.orderFlowHistoryDays > 0 },
     { feature: "portfolioBacktests", text: "Portfolio backtests", included: l.portfolioBacktests },
     {

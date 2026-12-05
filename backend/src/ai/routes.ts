@@ -180,8 +180,8 @@ type RunMessages = { anthropic: BetaMessageParam[]; neutral: Conversation };
  * PUT    /api/ai/byok        { provider, apiKey?, baseUrl?, model?, effort? } → checked live with the provider,
  *                            stored encrypted and made active (rate-limited). Without apiKey: changes the
  *                            saved key's model and effort (no request to the provider).
- * PATCH  /api/ai/byok        { alwaysUse?, active?, provider?, model?, effort? } → use the key even while plan
- *                            credits remain / switch provider / change a saved key's model or effort (the
+ * PATCH  /api/ai/byok        { alwaysUse?, active?, provider?, model?, effort? } → use the key even while the
+ *                            free request remains / switch provider / change a saved key's model or effort (the
  *                            active key unless provider says otherwise; no key, no request to the provider).
  *                            effort is one of the provider's `efforts` or null for its default.
  * DELETE /api/ai/byok[/:provider] → 204

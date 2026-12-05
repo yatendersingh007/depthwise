@@ -6,7 +6,7 @@ import { isChartsOnly, isUnservedSymbol } from "@/lib/markets";
 import { loadJson, saveJson } from "@/lib/storage";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import type { Interval } from "@/lib/types";
-import { fetchAiStatus, sendFeedback, streamChat, type AiStatus, type AnswerRating, type ChatContext, type ChatStreamEvent, type Credits } from "./api";
+import { fetchAiStatus, sendFeedback, streamChat, type AiStatus, type AnswerRating, type ChatContext, type ChatStreamEvent, type FreeRequest } from "./api";
 import type { AnsweredBy } from "./byok";
 import { isProposal, type Proposal } from "./spec";
 import type { RangeSelection } from "./store";
@@ -101,7 +101,7 @@ export function errorMessage(err: unknown): string {
 }
 
 /**
- * One stream event applied to the answer being written (pure; credits are handled by the caller).
+ * One stream event applied to the answer being written (pure; the free-request state is handled by the caller).
  * `newId` names a proposal card.
  */
 export function messageAfter(m: ChatMessage, e: ChatStreamEvent, newId: () => string = uid): ChatMessage {
@@ -228,8 +228,8 @@ export function useCopilot(symbol: string, interval: Interval) {
     saveJson(THREADS_KEY, next);
   }, []);
 
-  const setCredits = useCallback((credits: Credits) => {
-    setStatus((s) => (s.kind === "ready" ? { kind: "ready", status: { ...s.status, credits } } : s));
+  const setFree = useCallback((free: FreeRequest) => {
+    setStatus((s) => (s.kind === "ready" ? { kind: "ready", status: { ...s.status, free } } : s));
   }, []);
 
   const patch = useCallback((id: string, fn: (m: ChatMessage) => ChatMessage) => {
@@ -238,11 +238,11 @@ export function useCopilot(symbol: string, interval: Interval) {
 
   const apply = useCallback(
     (id: string, e: ChatStreamEvent) => {
-      if (e.type === "meta" || e.type === "done") setCredits(e.credits);
-      if (e.type === "error" && e.credits) setCredits(e.credits);
+      if (e.type === "meta" || e.type === "done") setFree(e.free);
+      if (e.type === "error" && e.free) setFree(e.free);
       patch(id, (m) => messageAfter(m, e));
     },
-    [patch, setCredits],
+    [patch, setFree],
   );
 
   /** Sends a question with the chart context; returns false when it could not start (empty, or an answer is streaming). */

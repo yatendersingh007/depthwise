@@ -11,9 +11,9 @@ export { redactKeys };
 /**
  * Bring your own key (BYOK): a signed-in user's own API key for an AI provider (Anthropic, an
  * OpenAI-compatible preset such as OpenRouter or Groq, or a custom OpenAI-compatible base URL),
- * stored encrypted (table ai_byok_keys, migration 044) and used for analyst requests once the plan's
- * credits are used up, or always when the user turns that on. Such requests are billed by the
- * provider to the user's own account and spend no plan credits. A user may keep a key per provider;
+ * stored encrypted (table ai_byok_keys, migration 044) and used for analyst requests once the account's
+ * one free request is used, or always when the user turns that on. Such requests are billed by the
+ * provider to the user's own account. A user may keep a key per provider;
  * one is active. Keys are write-only: no response, log line or stream event ever contains one, and
  * error text is passed through `redactKeys` before it is stored, logged or streamed.
  */
@@ -52,7 +52,7 @@ export interface ByokSummary {
   lastUsedAt: number | null;
   lastError: string | null;
   lastErrorAt: number | null;
-  /** Use the active key even while plan credits remain. */
+  /** Use the active key even while the account still has its free request. */
   alwaysUse: boolean;
   /** The active provider's id and label. */
   provider: string | null;

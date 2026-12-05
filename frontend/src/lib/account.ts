@@ -28,7 +28,6 @@ export const FEATURE_LABELS: Record<keyof PlanLimits, string> = {
   indicatorsPerChart: "Indicators per chart",
   serverAlerts: "Server-side alerts",
   webhooks: "Webhook alerts",
-  aiCreditsPerMonth: "AI assistant",
   orderFlowHistoryDays: "Order-flow history",
   portfolioBacktests: "Portfolio backtests",
   stateKeys: "Synced items",

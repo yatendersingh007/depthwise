@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { ACCOUNT_OVERLAY } from "@/lib/account";
+import { notifyByokChanged } from "@/features/ai-analyst/api";
 import { onRemoteStateApplied } from "@/lib/cloudSync";
 import { useWorkspace } from "@/lib/workspace";
 import { AccountIcon } from "./icons";
@@ -39,6 +40,21 @@ export default function AccountEffects() {
     url.searchParams.delete("auth");
     url.searchParams.delete("auth_error");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }, [notify]);
+
+  // "Connect OpenRouter" comes back as `/?ai=connected` or `/?ai=connect_failed`: say which, and refresh the analyst's key state.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const result = url.searchParams.get("ai");
+    if (result !== "connected" && result !== "connect_failed") return;
+    url.searchParams.delete("ai");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    if (result === "connected") {
+      notify({ kind: "fill", title: "OpenRouter connected", body: "Your OpenRouter account now answers AI questions. Pick a model in Settings, AI." });
+      notifyByokChanged();
+    } else {
+      notify({ kind: "error", title: "OpenRouter was not connected", body: "Nothing was changed. Please try again." });
+    }
   }, [notify]);
 
   // `/?signin=signin|register|forgot` (links from the reset and confirmation pages) opens the sign-in window.

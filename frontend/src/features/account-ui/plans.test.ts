@@ -9,7 +9,6 @@ const base: PlanLimits = {
   indicatorsPerChart: null,
   serverAlerts: 20,
   webhooks: false,
-  aiCreditsPerMonth: 25,
   orderFlowHistoryDays: 1,
   portfolioBacktests: false,
   stateKeys: 100,
@@ -20,7 +19,7 @@ const pro: CataloguePlan = {
   id: "pro",
   name: "Pro",
   priceUsdMonthly: 15,
-  limits: { ...base, serverAlerts: 400, webhooks: true, aiCreditsPerMonth: 1000, orderFlowHistoryDays: 90, portfolioBacktests: true, stateKeys: 500, stateBytes: 64 * MB },
+  limits: { ...base, serverAlerts: 400, webhooks: true, orderFlowHistoryDays: 90, portfolioBacktests: true, stateKeys: 500, stateBytes: 64 * MB },
 };
 const proUnlisted: CataloguePlan = { ...pro, priceUsdMonthly: null };
 

@@ -30,6 +30,7 @@ import {
   vendorCounts,
   type ProviderForm,
 } from "@/features/ai-analyst/byok";
+import ConnectOpenRouter from "@/features/ai-analyst/ConnectOpenRouter";
 import { useAuth } from "@/hooks/useAuth";
 import { ApiError } from "@/lib/api";
 import { toFormError } from "../api";
@@ -59,7 +60,7 @@ const FALLBACK_PROVIDERS: ProviderOption[] = [
   { id: "anthropic", label: "Anthropic", kind: "anthropic", baseUrl: null, keysUrl: "https://console.anthropic.com/settings/keys", keyPlaceholder: "sk-ant-…", modelExample: null, help: null },
 ];
 
-/** Settings → AI: the user's own key for an AI provider, used on top of the plan's monthly AI credits. */
+/** Settings → AI: the user's own key for an AI provider. Each account gets one free answer; after that its own key answers. */
 export default function AiKeyTab() {
   const auth = useAuth();
   if (auth.status === "loading") return <div className={`skeleton ${styles.cardSkeleton}`} aria-busy="true" />;
@@ -94,7 +95,7 @@ function ProviderCard() {
     return () => ctrl.abort();
   }, [refresh]);
 
-  const description = "Your plan includes monthly AI credits. Add your own key for an AI provider to keep asking once they run out, or to answer with a model and effort you choose.";
+  const description = "Every account gets one free AI answer. After that, connect your own AI account or add a key for a provider to keep asking, and choose the model and effort.";
 
   if (load.kind === "loading") return <div className={`skeleton ${styles.cardSkeleton}`} aria-busy="true" />;
   if (load.kind === "error") {
@@ -131,7 +132,7 @@ function ProviderCard() {
   return (
     <SettingsCard title="AI provider" description={description} icon="key">
       <p className={styles.muted}>
-        Questions answered with your key are billed by that provider directly to your account and don&apos;t use plan credits. Your question and the chart
+        Questions answered with your key are billed by that provider directly to your account. Your question and the chart
         context (symbol, timeframe, the bars you selected or see, and your indicator names) are sent to the provider you choose, and its own data policy
         applies. Keys are stored encrypted and are never shown again after you save them.
       </p>
@@ -140,6 +141,10 @@ function ProviderCard() {
         <p className={styles.muted}>Saving your own key isn&apos;t available on this server yet.</p>
       ) : (
         <>
+          <div className={styles.connectRow}>
+            <ConnectOpenRouter />
+            <span className={styles.muted}>One click, no key to copy. You pay OpenRouter directly and can revoke access there at any time.</span>
+          </div>
           {saved.length > 0 && (
             <div className={styles.inlineForm}>
               <ul className={styles.savedKeys} aria-label="Your saved keys">
@@ -165,7 +170,7 @@ function ProviderCard() {
               </ul>
               <SwitchRow
                 label="Always use my key"
-                description="Use your active key even while plan credits remain. Otherwise it is used only after they run out."
+                description="Use your active key even while your free answer is still there. Otherwise it is used once the free answer is spent."
                 checked={s.alwaysUse}
                 disabled={busy}
                 onChange={(on) =>

@@ -12,6 +12,8 @@ import { isChartsOnly } from "@/lib/markets";
 import { useWorkspace } from "@/lib/workspace";
 import { contextIndicators, onByokChange } from "./api";
 import { aiUnavailableMessage, answeredByLine } from "./byok";
+import ConnectOpenRouter from "./ConnectOpenRouter";
+import { analystAccess } from "./freeRequest";
 import { dataUsedLine } from "./dataUsed";
 import { AI_PANEL_KEY, AI_RANGE_KEY, escapeStep } from "./keys";
 import { Markdown } from "./Markdown";
@@ -39,14 +41,11 @@ function Change({ pct }: { pct: number }) {
   );
 }
 
-/** Credits left this period ("12 / 50 credits"), warning-tinted when low. */
-function CreditsPill({ credits, className = "" }: { credits: { remaining: number; limit: number; resetsAt: string | number }; className?: string }) {
+/** "1 free answer left", shown only while the account still has its one free answer. */
+function FreePill({ className = "" }: { className?: string }) {
   return (
-    <span
-      className={`${styles.credits} ${credits.remaining <= Math.max(3, credits.limit * 0.1) ? styles.low : ""} ${className}`}
-      title={`Resets ${new Date(credits.resetsAt).toLocaleDateString()}`}
-    >
-      <span className="num">{credits.remaining}</span> / <span className="num">{credits.limit}</span> credits
+    <span className={`${styles.credits} ${className}`} title="Every account gets one free answer. After that, answers use your own AI key.">
+      <span className="num">1</span> free answer left
     </span>
   );
 }
@@ -107,14 +106,15 @@ export default function AnalystPanel() {
   const enabled = status.kind === "ready" && status.status.enabled;
   const signedIn = status.kind === "ready" && status.status.signedIn;
   const ready = enabled && signedIn;
-  const credits = status.kind === "ready" ? status.status.credits : null;
+  const free = status.kind === "ready" ? status.status.free : null;
   const byok = status.kind === "ready" ? status.status.byok : null;
-  const outOfCredits = credits != null && credits.remaining <= 0;
-  // With their own Anthropic key saved, a user keeps asking after the plan's credits run out.
-  const ownKeyAnswers = Boolean(byok?.present) && (byok?.alwaysUse || outOfCredits);
+  const access = analystAccess(free, byok);
+  const freeLeft = access?.kind === "free_left";
+  // With their own key saved, a user keeps asking once the free answer is used.
+  const ownKeyAnswers = access?.ownKeyAnswers ?? false;
   // Indian (charts-only) markets are never sent to the analyst.
   const indian = isChartsOnly(symbol);
-  const blocked = (outOfCredits && !byok?.present) || indian;
+  const blocked = Boolean(access?.blocked) || indian;
   const ownProvider = byok?.provider || "AI provider";
   const canSend = ready && !streaming && !blocked;
 
@@ -239,7 +239,7 @@ export default function AnalystPanel() {
               Reads this chart&apos;s market data · <kbd>{AI_PANEL_KEY.label}</kbd>
             </span>
           </div>
-          {credits && <CreditsPill credits={credits} className={styles.creditsInline} />}
+          {freeLeft && <FreePill className={styles.creditsInline} />}
           <button
             ref={historyBtn}
             type="button"
@@ -263,9 +263,9 @@ export default function AnalystPanel() {
           </button>
         </header>
         {/* A narrow panel has no room for the pill beside the title: it gets its own row (ai.module.css swaps them). */}
-        {credits && (
+        {freeLeft && (
           <div className={styles.creditsRow}>
-            <CreditsPill credits={credits} />
+            <FreePill />
           </div>
         )}
       </div>
@@ -373,7 +373,7 @@ export default function AnalystPanel() {
         <>
           {!signedIn && (
             <div className={styles.notice} role="status">
-              <span>Sign in to ask the analyst. Questions use monthly credits from your plan. Anything you&apos;ve typed is kept.</span>
+              <span>Sign in to ask the analyst. Every account gets one free answer. Anything you&apos;ve typed is kept.</span>
               <span className={styles.gateActions}>
                 <button type="button" className="btn small" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.signIn, { mode: "signin" })}>
                   Sign in
@@ -389,30 +389,32 @@ export default function AnalystPanel() {
               Not available for Indian market data. Ask AI works on the crypto markets; switch the chart to one to ask about it.
             </div>
           )}
-          {signedIn && blocked && !indian && credits && (
-            <div className={styles.notice} role="status">
-              {byok?.available ? (
-                <>
-                  <span>
-                    You&apos;ve used this month&apos;s AI credits. They reset on {new Date(credits.resetsAt).toLocaleDateString()}. To keep asking now, add your own
-                    key for an AI provider (Anthropic, OpenAI, OpenRouter and others); the provider bills what you use to your account. Your question is kept.
-                  </span>
-                  <span className={styles.gateActions}>
-                    <button type="button" className="btn small" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.settings, { tab: "ai" })}>
-                      Add an AI provider key
-                    </button>
-                  </span>
-                </>
-              ) : (
-                <>
-                  You&apos;ve used this month&apos;s AI credits. They reset on {new Date(credits.resetsAt).toLocaleDateString()}. Your question is kept until then.
-                </>
+          {signedIn && !indian && access && access.blocked && (
+            <div className={styles.notice} role="status" data-testid="ai-needs-key">
+              <span>
+                {access.paused
+                  ? "The free AI answer is paused for now."
+                  : "You've used your free AI answer."}{" "}
+                {byok?.available
+                  ? "To keep asking, connect your own AI account or add a key for a provider (Anthropic, OpenAI, OpenRouter and others). Your provider bills you directly for what you use. Your question is kept."
+                  : "Your question is kept."}
+              </span>
+              {byok?.available && (
+                <span className={styles.gateActions}>
+                  <ConnectOpenRouter />
+                  <button type="button" className="btn small" onClick={() => ws.openOverlay(ACCOUNT_OVERLAY.settings, { tab: "ai" })}>
+                    Add an AI provider key
+                  </button>
+                  <button type="button" className="btn small" disabled title="Coming soon" aria-label="Top up credit (coming soon)">
+                    Top up credit
+                  </button>
+                </span>
               )}
             </div>
           )}
-          {signedIn && ownKeyAnswers && !byok?.alwaysUse && (
+          {signedIn && ownKeyAnswers && !freeLeft && !byok?.alwaysUse && (
             <div className={styles.notice} role="status">
-              This month&apos;s credits are used up, so answers now use your own {ownProvider} key (billed by {ownProvider} to your account).
+              Your free answer is used, so answers now use your own {ownProvider} key (billed by {ownProvider} to your account).
             </div>
           )}
           <div className={styles.composer}>
@@ -441,7 +443,8 @@ export default function AnalystPanel() {
             )}
           </div>
           <span id="ai-composer-hint" className={styles.hint}>
-            Enter to send · Shift+Enter for a new line · Esc steps back · {ownKeyAnswers ? `questions use your own ${ownProvider} key` : "each question uses 1 credit"}
+            Enter to send · Shift+Enter for a new line · Esc steps back
+            {ownKeyAnswers ? ` · questions use your own ${ownProvider} key` : freeLeft ? " · the first question uses your free answer" : ""}
           </span>
         </>
       )}

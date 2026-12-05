@@ -283,8 +283,8 @@ npm run dev
   server (see *Accounts and cloud sync*); signed out, everything stays in the browser's localStorage, and signing out
   clears the synced data from the browser (device-only preferences stay). The
   free plan is generous: unlimited indicators (a notice at 25 per chart suggests hiding some, nothing is
-  blocked), every layout up to 8 charts, 20 server alerts and 25 AI questions a month. Pro adds portfolio
-  backtests, webhooks, longer order-flow history, more alerts and more AI credits. Locked controls show an
+  blocked), every layout up to 8 charts, 20 server alerts and one free AI answer per account. Pro adds portfolio
+  backtests, webhooks, longer order-flow history and more alerts. Locked controls show an
   inline "Pro" badge that opens the plans view, which names the plan that covers the locked feature. Paid
   prices are hidden in production builds until data licences are on record (`SHOW_PLAN_PRICES`).
 - **Payments:** Pro is sold through Razorpay for Indian users (INR: UPI, cards) and Paddle Billing for
@@ -436,7 +436,7 @@ documented in `frontend/DESIGN.md`). New features plug into the shell through `f
 | `GET /api/ai/byok` | The user's own AI provider keys: `{ available, customAllowed, providers, saved: [{ provider, label, baseUrl, model, effort, last4, addedAt, lastUsedAt, lastError, lastErrorAt, active }], present, provider, model, effort, alwaysUse, … }`, never a key; each provider lists its `efforts` (null = no effort control) |
 | `POST /api/ai/byok/test` | `{ provider, apiKey?, baseUrl?, model? }` → `{ ok, models, modelInfo? }` (context length, price per 1M tokens and reasoning support per model when the provider lists them): checks the typed (or saved) key with the provider and lists its models; saves nothing; counts toward the key-check limit |
 | `PUT /api/ai/byok` | `{ provider, apiKey?, baseUrl?, model?, effort? }` (`provider` defaults to `anthropic`); checked live with the provider, stored encrypted and made active (422 `byok_rejected` / `byok_model_unknown` / `byok_base_url`, 502 `byok_unverified`, 503 `byok_unavailable` without `KEY_ENCRYPTION_SECRET`); without `apiKey` it only changes the saved key's model and effort; 400 `byok_effort` for a level the provider doesn't take; 5 key checks per user per 10 min |
-| `PATCH /api/ai/byok` / `DELETE /api/ai/byok[/:provider]` | `{ alwaysUse?, active?, provider?, model?, effort? }` (use the key even while credits remain / switch the active provider / change a saved key's model or effort without the key, the active one unless `provider` is given) / remove one provider's key or all |
+| `PATCH /api/ai/byok` / `DELETE /api/ai/byok[/:provider]` | `{ alwaysUse?, active?, provider?, model?, effort? }` (use the key even while the free request remains / switch the active provider / change a saved key's model or effort without the key, the active one unless `provider` is given) / remove one provider's key or all |
 | `POST /api/billing/dev-upgrade` | `{ plan }`; development only, switches plan without payment |
 | `GET /api/billing/config?tz=` | `{ enabled, sandbox, suggestedCurrency, graceDays, providers }` with public identifiers only (Razorpay key id, Paddle client token) |
 | `POST /api/billing/checkout` | `{ plan, currency?: "INR" \| "USD", timeZone? }`; signed in with a confirmed email (403 `email_unverified`); 503 `billing_disabled` while `BILLING_ENABLED` is off → Razorpay subscription id or Paddle price id + custom data |
@@ -478,7 +478,7 @@ sealed with the shared AES-256-GCM box in `backend/src/security/secretBox.ts` (a
 keys); `routes.ts` decides per request whether a plan credit and the server key or the user's key answers.
 `providers/` holds the provider presets, the OpenAI-compatible Chat Completions adapter
 (`openaiCompat.ts`, same events as the Anthropic loop), the SSRF-guarded HTTP transport (`netGuard.ts`)
-and key redaction (`redact.ts`); see DEPLOY.md "AI Analyst: plan credits and users' own keys". The panel, range tool and chart overlay are in `frontend/src/features/ai-analyst/`.
+and key redaction (`redact.ts`); see DEPLOY.md "AI Analyst: one free request and users' own keys". The panel, range tool and chart overlay are in `frontend/src/features/ai-analyst/`.
 
 ### Live execution
 
@@ -514,11 +514,14 @@ REST: `/api/execution/{status,keys,mode,account,rules,orders,orders/open,orders/
 | `NODE_ENV` | `production` enables Secure cookies and disables the dev upgrade endpoint |
 | `TRUST_PROXY` | unset; set (e.g. `1`) behind a reverse proxy so rate limits see client IPs |
 | `BILLING_ENABLED` / `BILLING_SANDBOX` | off / on: no real checkout until Binance's written OK; `RAZORPAY_*` and `PADDLE_*` keys, plan ids and webhook secrets in `.env.example` and DEPLOY.md "Payments" |
-| `AI_PROVIDER` | `anthropic` in code; `.env.example` sets `novita` (Depthwise runs plan credits on Novita GLM-5.3). Any preset or `custom` + `AI_BASE_URL` |
+| `AI_PROVIDER` | `anthropic` in code; `.env.example` sets `novita` (Depthwise runs the one free request on a capped Novita key). Any preset or `custom` + `AI_BASE_URL` |
 | `AI_API_KEY` (or `ANTHROPIC_API_KEY` for anthropic) | unset (Analyst off, with a clear message in the panel, except for users who saved their own key) |
 | `AI_MODEL` | `zai-org/glm-5.3` on novita, `claude-opus-5-5` on anthropic, required otherwise |
 | `AI_EFFORT` | `medium` (`low` … `max`) |
 | `AI_RATE_PER_MINUTE` | `6` chat requests per user per minute |
+| `AI_FREE_MAX_TOKENS` | `8000`: the most output tokens (reasoning included) one free answer may use on the server key |
+| `AI_FREE_MONTHLY_CAP` | `3000` free answers per UTC month across all accounts; `0` pauses the free request |
+| `OPENROUTER_CONNECT_MODEL` | model a key from "Connect OpenRouter" starts on (default `openrouter/auto`) |
 | `BYOK_ALLOW_CUSTOM_BASE_URL` | `true`; `false` hides the "Custom (OpenAI-compatible)" provider (users can't enter their own base URL) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | unset (Google sign-in off) |
 | `ORDERFLOW_HEATMAP_BUCKET_MS` / `ORDERFLOW_HEATMAP_RETENTION_MIN` | `5000` / `240` (heatmap column width and history kept per symbol) |
@@ -607,7 +610,7 @@ backtests and the screener work out of the box). Set these to turn on the rest:
   Requests to OpenAI-compatible providers are SSRF-guarded: https only, no IP literals, no host resolving
   to a private, loopback, link-local or metadata address (checked at save and per request), no redirects,
   and time and size limits.
-- AI requests need an account, are rate-limited and metered by plan credits; the model only sees our own
+- AI requests need an account, are rate-limited; each account gets one free answer, then uses its own key; the model only sees our own
   market data through tools. Plan gates in the UI are presentation; the server enforces alert, webhook,
   AI and sync limits.
 - See [DEPLOY.md](DEPLOY.md) section 6 for the production checklist.

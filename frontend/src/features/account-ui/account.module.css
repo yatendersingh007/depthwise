@@ -589,6 +589,13 @@
   text-align: center;
   line-height: 1.45;
 }
+
+.connectRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
 .fineprint {
   display: flex;
   align-items: center;
