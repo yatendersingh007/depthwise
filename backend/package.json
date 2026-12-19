@@ -14,14 +14,14 @@
     "test": "vitest run --root .. --project backend"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.12.0",
+    "@anthropic-ai/sdk": "^1.21.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
-    "nodemailer": "^10.6.1",
+    "nodemailer": "^10.6.7",
     "web-push": "^4.0.0",
-    "ws": "^8.23.1",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -33,7 +33,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.2",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   }
 }
