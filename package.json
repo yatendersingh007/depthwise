@@ -1,6 +1,9 @@
 {
   "name": "depthwise",
+  "version": "0.1.0",
+  "description": "Depthbeam: open-source crypto and markets charting web app",
   "private": true,
+  "license": "MIT",
   "workspaces": [
     "backend",
     "frontend"
